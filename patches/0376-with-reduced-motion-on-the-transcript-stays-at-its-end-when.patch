@@ -1,0 +1,38 @@
+From d07c57d63dd78983b29d0367b68b252baafd768f Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 23:12:32 +0000
+Subject: [PATCH] With reduced motion on, the transcript stays at its end when
+ the composer's dock grows: the column's end padding no longer lands a frame
+ late
+
+---
+ src/components/ChatView.tsx  | 2 +-
+ src/components/GroupView.tsx | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/components/ChatView.tsx b/src/components/ChatView.tsx
+index 006bf932efbbd31d11a0d91c39e4dec8e84b0b7d..2a634602a26333438ae5b5435a8e757e2f25b357 100644
+--- a/src/components/ChatView.tsx
++++ b/src/components/ChatView.tsx
+@@ -1379,7 +1379,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
+           ref={transcriptRef}
+           // groups sit 16px apart
+           data-simple-rows=""
+-          className="glass-scroller-content chat-column relative flex w-full flex-col gap-4 rounded-[18px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
++          className="glass-scroller-content chat-column relative flex w-full transition-none flex-col gap-4 rounded-[18px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+           data-dock-pad=""
+           // 64px between the last row and the composer (grok leaves 54), so the working line has room above the message box
+           style={{ paddingBottom: `calc(${composerDock.pad} + ${SIMPLE_TRAILING_GAP - (statusSlot ? SIMPLE_STATUS_SLOT : 0)}px)` }}
+diff --git a/src/components/GroupView.tsx b/src/components/GroupView.tsx
+index a4c29d36cc6cc7b6a06f00dea24d65eb2a0a2d3c..479f59533a8c96ef0c9f0bc674187b0026fde433 100644
+--- a/src/components/GroupView.tsx
++++ b/src/components/GroupView.tsx
+@@ -1079,7 +1079,7 @@ export function GroupView({ group: room }: { group: Group }) {
+         <div
+           ref={transcriptRef}
+           data-simple-rows=""
+-          className="glass-scroller-content chat-column relative flex w-full flex-col gap-4 rounded-[18px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
++          className="glass-scroller-content chat-column relative flex w-full transition-none flex-col gap-4 rounded-[18px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+           data-dock-pad=""
+           style={{ paddingBottom: `calc(${composerDock.pad} + ${SIMPLE_TRAILING_GAP + USAGE_ROW_GAP - (statusSlot ? SIMPLE_STATUS_SLOT : 0)}px)` }}
+           tabIndex={0}

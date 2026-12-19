@@ -1,0 +1,858 @@
+From 6c40f2b54081e829160aab7af02dfab2908d2cd5 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 14:09:28 +0000
+Subject: [PATCH] Devices carry a last-seen time: the device link records when
+ each Device last answered and keeps it in devices.json, list_devices says
+ "offline (last seen <time>, <age>)" and marks Home and always-on Devices,
+ every offline error that names a Device says when it was last seen, and the
+ bot list takes Devices' online state from the link alone
+
+---
+ server/device-bots.e2e.test.ts                |  4 +-
+ server/device-bots/routes.ts                  | 25 +++----
+ server/device-engines.e2e.test.ts             |  6 +-
+ server/device-link/link.ts                    | 33 +++++++--
+ server/device-move.e2e.test.ts                |  4 +-
+ server/device-picker.e2e.test.ts              |  6 +-
+ .../full.tools-list.json                      |  2 +-
+ .../agents-catalog-goldens/profiles.json      | 72 +++++++++----------
+ server/drivers/agents-device-tools.ts         |  2 +-
+ server/edits-to-owner.e2e.test.ts             |  6 +-
+ server/index.ts                               |  2 +-
+ server/list-devices.e2e.test.ts               | 27 ++++---
+ server/list-engines.e2e.test.ts               |  4 +-
+ server/remote-thread-persona.e2e.test.ts      |  6 +-
+ server/remote-threads/persona.ts              | 13 ++--
+ server/routes/device-tools.test.ts            | 17 +++++
+ server/routes/device-tools.ts                 | 14 ++--
+ server/teammates-elsewhere.e2e.test.ts        |  4 +-
+ server/testing/linked-servers.ts              |  5 ++
+ shared/device-link.ts                         |  3 +
+ 20 files changed, 153 insertions(+), 102 deletions(-)
+ create mode 100644 server/routes/device-tools.test.ts
+
+diff --git a/server/device-bots.e2e.test.ts b/server/device-bots.e2e.test.ts
+index 37bb2ad8068a1531135b9ffb7b76af0361ac6968..28f24e50f82b77d566f5af264800233582d0dd9d 100644
+--- a/server/device-bots.e2e.test.ts
++++ b/server/device-bots.e2e.test.ts
+@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+ import { runControlDusk } from "../scripts/control-dusk.ts";
+ import { APP_STREAM, appStreamRequest } from "./device-bots/serve.ts";
+ import { removeTempDir } from "./testing/cleanup.ts";
+-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ import type { RestartableServer } from "./testing/restartable-server.ts";
+ import { openSse, type SseRecorder } from "./testing/sse.ts";
+ 
+@@ -173,7 +173,7 @@ describe("one bot list across Devices", () => {
+     }
+     expect(await bot(desktopD, scout.id)).toMatchObject({ name: "Scout", section: "Team", deviceOffline: true });
+     expect(await group(desktopD, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
+-    expect(await api(desktopD, "GET", `/api/threads/${scout.threadId}/messages`)).toMatchObject({ status: 503, error: "server-a is offline." });
++    expect(await api(desktopD, "GET", `/api/threads/${scout.threadId}/messages`)).toMatchObject({ status: 503, error: expect.stringMatching(recentlyOfflineError("server-a", ".")) });
+ 
+     await desktopD.stop();
+     await desktopD.start();
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index dea416ee84114bffed77add8dd48bfdba36d0511..2282908cc02829d9e7fbecf78546b1e45d715313 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -66,9 +66,9 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+   hostedHere: HostedHere; localBot(id: string): object | null }):
+   { routes: RouteHandler; index: HomeIndex; botsElsewhere(): BotRow[]; shapeFrame(payload: Record<string, unknown>): Record<string, unknown> | null } {
+   const { link, broadcast, here, store, hostedHere } = deps;
+-  const online = new Set<string>();
+-  const heard = new Set<string>();
+-  const isOnline = (deviceId: string) => heard.has(deviceId) ? online.has(deviceId) : link.devices().some((device) => device.id === deviceId && device.online);
++  const onlineOthers = () => new Set(link.devices().filter((device) => !device.self && device.online).map((device) => device.id));
++  const isOnline = (deviceId: string) => onlineOthers().has(deviceId);
++  let shownOnline = new Set<string>();
+   const following = new Set<string>();
+   const owners = { bots: new Map<string, string>(), groups: new Map<string, string>(), threads: new Map<string, string>() };
+   const threadBots = new Map<string, string>();
+@@ -173,13 +173,6 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     for (const row of remoteBots(index.lastRead()).filter((one) => one.owner === deviceId)) broadcast({ kind: "bot", bot: shown(row), [RELAYED_FIELD]: deviceId });
+     for (const row of remoteGroups(index.lastRead()).filter((one) => one.owner === deviceId)) broadcast({ kind: "group", group: shown(row), [RELAYED_FIELD]: deviceId });
+   };
+-  const heardFrom = (deviceId: string, answered: boolean) => {
+-    const was = isOnline(deviceId);
+-    heard.add(deviceId);
+-    if (answered) online.add(deviceId);
+-    else online.delete(deviceId);
+-    if (was !== answered) announce(deviceId);
+-  };
+ 
+   async function ask(deviceId: string, method: string, path: string, timeoutMs = 30_000) {
+     const answer = await link.call(deviceId, appRequest, { method, path }, { timeoutMs });
+@@ -234,11 +227,9 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+           await link.call(deviceId, appEvents, { stream, after, waitMs: POLL_WAIT_MS }, { timeoutMs: POLL_WAIT_MS + 5_000 });
+         stream = answer.stream;
+         after = answer.last;
+-        heardFrom(deviceId, true);
+         for (const frame of answer.frames) relay(deviceId, frame.payload);
+       } catch {
+         stream = null;
+-        heardFrom(deviceId, false);
+         await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+       }
+     }
+@@ -253,6 +244,9 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+       following.add(deviceId);
+       void follow(deviceId);
+     }
++    const nowOnline = onlineOthers();
++    for (const deviceId of new Set([...nowOnline, ...shownOnline])) if (nowOnline.has(deviceId) !== shownOnline.has(deviceId)) announce(deviceId);
++    shownOnline = nowOnline;
+     const gap = listGap();
+     if (gap === shownGap) return;
+     const view = index.lastRead();
+@@ -311,7 +305,6 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+       if (res.headersSent) throw error;
+       if (req.destroyed && !req.complete) return void res.destroy();
+       const status = Number(Reflect.get(Object(error), "status")) || 502;
+-      if (status >= 502) heardFrom(deviceId, false);
+       const why = whyNotOnline(link.devices().find((device) => device.id === deviceId) ?? { name: "That device" });
+       const offline = status >= 502;
+       const offlineReason = method === "GET" || method === "HEAD" ? why : `${why.slice(0, -1)}, so nothing was changed.`;
+@@ -321,7 +314,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+   }
+ 
+   async function fromOthers<T>(path: string): Promise<Map<string, T>> {
+-    const read = await Promise.all([...online].map(async (deviceId) => [deviceId, await askJson<T>(deviceId, path).catch(() => null)] as const));
++    const read = await Promise.all([...onlineOthers()].map(async (deviceId) => [deviceId, await askJson<T>(deviceId, path).catch(() => null)] as const));
+     return new Map(read.filter((entry): entry is readonly [string, Awaited<T>] => entry[1] !== null));
+   }
+ 
+@@ -388,7 +381,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+   }
+ 
+   async function readAllElsewhere(path: string): Promise<typeof PASS> {
+-    await Promise.all([...online].map((deviceId) => ask(deviceId, "POST", path).catch(() => null)));
++    await Promise.all([...onlineOthers()].map((deviceId) => ask(deviceId, "POST", path).catch(() => null)));
+     return PASS;
+   }
+ 
+@@ -429,7 +422,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+ 
+   async function fromHolder(name: string, { req, res, method, path }: RouteContext): Promise<typeof PASS | void> {
+     const known = holders.get(name);
+-    const others = link.devices().filter((device) => !device.self && isOnline(device.id)).map((device) => device.id);
++    const others = [...onlineOthers()];
+     const answers = await Promise.all((known ? [known] : others).map((deviceId) =>
+       sendStream(deviceId, method, path, req.headers).then((answer) => ({ deviceId, answer }), () => null)));
+     const found = answers.find((entry) => entry && entry.answer.statusCode !== 404);
+diff --git a/server/device-engines.e2e.test.ts b/server/device-engines.e2e.test.ts
+index 43b3c4f4ae182387ab0a76380e14b6e96621b0ee..67c1283bc22432e85e40ad6b31314ada996a8a12 100644
+--- a/server/device-engines.e2e.test.ts
++++ b/server/device-engines.e2e.test.ts
+@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+ 
+ import type { DevicesView } from "../shared/device-link.ts";
+ import { runControlDusk } from "../scripts/control-dusk.ts";
+-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ 
+ const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
+ const ONLY_ON_B = "Work Claude only on laptop-b";
+@@ -135,10 +135,10 @@ describe("engines on a Device, asked live", () => {
+   it("says laptop-b is offline when it is", async () => {
+     await laptopB.stop();
+     const asked = await api(serverA, "GET", `/api/engines?onDevice=${laptopB.id}`);
+-    expect(asked).toMatchObject({ status: 503, body: { error: "laptop-b is offline." } });
++    expect(asked).toMatchObject({ status: 503, body: { error: expect.stringMatching(recentlyOfflineError("laptop-b", ".")) } });
+     const [offline] = await duskBotTurn("T48-OFFLINE", [
+       { tool: "dusk_action", arguments: { action: "device.engines", input: {}, device: "laptop-b" }, expectError: true },
+     ]);
+-    expect(offline).toContain("laptop-b is offline.");
++    expect(offline).toMatch(recentlyOfflineError("laptop-b", "."));
+   }, 240_000);
+ });
+diff --git a/server/device-link/link.ts b/server/device-link/link.ts
+index faf23abee13e50a1a3067682a56410fb95ef3b9e..89baad2126a5e3a43d362323771d677c4ca3cce1 100644
+--- a/server/device-link/link.ts
++++ b/server/device-link/link.ts
+@@ -17,6 +17,7 @@ const REFRESH_MS = 3_000;
+ const PROBE_MS = 2_000;
+ export const OFFLINE_WITHIN_MS = REFRESH_MS + PROBE_MS;
+ const OWNER_CHECK_MS = 60_000;
++const SEEN_SAVE_MS = 60_000;
+ const CALLER_HEADER = "x-dusk-device";
+ 
+ const identity = linkRoute("identity", z.object({}), deviceIdentity);
+@@ -24,7 +25,7 @@ const settings = linkRoute("device-settings", deviceSettings, deviceIdentity);
+ 
+ const savedSchema = z.object({
+   self: z.object({ name: z.string().optional(), alwaysOn: z.boolean().optional() }).default({}),
+-  peers: z.record(z.string(), z.object({ name: z.string(), alwaysOn: z.boolean(), address: z.string(), platform: z.string().optional() })).default({}),
++  peers: z.record(z.string(), z.object({ name: z.string(), alwaysOn: z.boolean(), address: z.string(), platform: z.string().optional(), lastSeenAt: z.string().optional() })).default({}),
+ });
+ 
+ type Handler = (input: unknown, caller: LinkCaller) => Promise<unknown>;
+@@ -55,8 +56,19 @@ export function onlineDevice(link: Pick<DeviceLink, "devices">, wanted: string)
+   return device;
+ }
+ 
+-export function whyNotOnline(device: Pick<WireDevice, "name" | "unreachablePort">): string {
+-  return device.unreachablePort === undefined ? `${device.name} is offline.`
++function ago(seconds: number): string {
++  if (seconds < 60) return "just now";
++  if (seconds < 3_600) return `${Math.floor(seconds / 60)} min ago`;
++  if (seconds < 86_400) return `${Math.floor(seconds / 3_600)} h ago`;
++  return seconds < 172_800 ? "1 day ago" : `${Math.floor(seconds / 86_400)} days ago`;
++}
++
++export function lastSeen(lastSeenAt: string, now = Date.now()): string {
++  return `last seen ${lastSeenAt}, ${ago(Math.max(0, Math.floor((now - Date.parse(lastSeenAt)) / 1_000)))}`;
++}
++
++export function whyNotOnline(device: Pick<WireDevice, "name" | "unreachablePort" | "lastSeenAt">): string {
++  return device.unreachablePort === undefined ? `${device.name} is offline${device.lastSeenAt ? ` (${lastSeen(device.lastSeenAt)})` : ""}.`
+     : `${device.name} is on, but dusk there can't be reached on port ${device.unreachablePort}; its firewall may be blocking it.`;
+ }
+ 
+@@ -84,6 +96,8 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+   let tailnet: Tailnet | null = null;
+   let online = new Set<string>();
+   let unreachable = new Set<string>();
++  const seenAt = new Map<string, string>();
++  const seenNow = (peerId: string) => seenAt.set(peerId, new Date().toISOString().replace(/\.\d+Z$/, "Z"));
+ 
+   const listener = tailnetListener("device link", port, (req, res) => void serve(req, res));
+   const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
+@@ -99,6 +113,7 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+     ...Object.entries(saved.peers)
+       .map(([peerId, peer]) => ({
+         id: peerId, name: peer.name, alwaysOn: peer.alwaysOn, ...(peer.platform ? { platform: peer.platform } : {}), online: online.has(peerId),
++        lastSeenAt: seenAt.get(peerId) ?? peer.lastSeenAt,
+         ...(unreachable.has(peerId) ? { unreachablePort: port } : {}), self: false,
+       }))
+       .sort((a, b) => a.name.localeCompare(b.name)),
+@@ -177,7 +192,8 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+     try {
+       answer = await send(address, route.name, input, options.timeoutMs ?? 30_000);
+     } catch {
+-      throw new DeviceLinkError(504, unreachable.has(deviceId) ? whyNotOnline({ name, unreachablePort: port }) : `${name} did not answer.`);
++      const device = devices().find((one) => one.id === deviceId);
++      throw new DeviceLinkError(504, device && !device.online ? whyNotOnline(device) : `${name} did not answer.`);
+     }
+     if (answer.status !== 200) throw new DeviceLinkError(answer.status, errorText(answer.body) ?? `${name} answered ${answer.status}.`);
+     const output = route.output.safeParse(answer.body);
+@@ -195,7 +211,9 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+     const them = deviceIdentity.safeParse(answer.body);
+     if (answer.status !== 200 || !them.success || them.data.id === id) return null;
+     const { name, alwaysOn, platform } = them.data;
+-    saved.peers[them.data.id] = { name, alwaysOn, address: peer.address, ...(platform ? { platform } : {}) };
++    const { lastSeenAt } = saved.peers[them.data.id] ?? {};
++    saved.peers[them.data.id] = { name, alwaysOn, address: peer.address, ...(platform ? { platform } : {}), ...(lastSeenAt ? { lastSeenAt } : {}) };
++    seenNow(them.data.id);
+     return { answered: them.data.id };
+   }
+ 
+@@ -213,6 +231,10 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+     const probed = await Promise.all(mine.map(probe));
+     online = new Set(probed.flatMap((one) => (one && "answered" in one ? [one.answered] : [])));
+     unreachable = new Set(probed.flatMap((one) => (one && "unreachable" in one ? one.unreachable : [])));
++    for (const [peerId, at] of seenAt) {
++      const peer = saved.peers[peerId];
++      if (peer && (!online.has(peerId) || !peer.lastSeenAt || Date.parse(at) - Date.parse(peer.lastSeenAt) >= SEEN_SAVE_MS)) peer.lastSeenAt = at;
++    }
+     save();
+   }
+ 
+@@ -245,6 +267,7 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+           const them = await call(deviceId, settings, change.data);
+           saved.peers[deviceId] = { ...saved.peers[deviceId]!, name: them.name, alwaysOn: them.alwaysOn };
+           online.add(deviceId);
++          seenNow(deviceId);
+           unreachable.delete(deviceId);
+           save();
+         } catch (error) {
+diff --git a/server/device-move.e2e.test.ts b/server/device-move.e2e.test.ts
+index d22804a4aa1f189a3e11c43ea93e112d4f986da6..f2d5b175961dc6d6b0a74be998b5b64d8e706995 100644
+--- a/server/device-move.e2e.test.ts
++++ b/server/device-move.e2e.test.ts
+@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
+ import type { DevicesView } from "../shared/device-link.ts";
+ import { OWN_ONLY_HEADER } from "./device-bots/serve.ts";
+ import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
+-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ import { openSse } from "./testing/sse.ts";
+ 
+ const turns = mkdtempSync(join(tmpdir(), "dusk-device-move-"));
+@@ -195,7 +195,7 @@ describe("moving a bot to another device", () => {
+     await desktopF.stop();
+     await until(OFFLINE_WITHIN_MS * 2, () => api(laptopC, "GET", "/api/devices"), (view) => (view.body as DevicesView).devices.some((device) => device.id === desktopF.id && !device.online));
+     const refused = await api(laptopC, "POST", `/api/device-moves/${bot.id}`, { deviceId: desktopF.id });
+-    expect(refused).toEqual({ status: 409, body: { error: "desktopF is offline. A bot moves only to a device dusk can reach." } });
++    expect(refused).toEqual({ status: 409, body: { error: expect.stringMatching(recentlyOfflineError("desktop-f", ". A bot moves only to a device dusk can reach.")) } });
+     expect((await botOn(laptopC, bot.id)).movedTo).toBeUndefined();
+     expect(await move(bot.id)).toBeNull();
+     await desktopF.start();
+diff --git a/server/device-picker.e2e.test.ts b/server/device-picker.e2e.test.ts
+index 0fdc3a70732758cb8de708ede18ce65e578f485e..42c31b4573b68002864c84d8c86c65242db27417 100644
+--- a/server/device-picker.e2e.test.ts
++++ b/server/device-picker.e2e.test.ts
+@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
+ 
+ import { ON_DEVICE_PARAM, type WireDevice } from "../shared/device-link.ts";
+ import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
+-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ 
+ const POLL = { timeout: 30_000, interval: 250 };
+ 
+@@ -81,10 +81,10 @@ describe("choosing the Device for a new bot or thread", () => {
+     await expect.poll(async () => (await api(laptopC, "GET", "/api/devices")).devices.find((device: WireDevice) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
+ 
+     const refused = await create("Nowhere", serverA.id);
+-    expect(refused).toMatchObject({ status: 503, error: "server-a is offline, so nothing was changed." });
++    expect(refused).toMatchObject({ status: 503, error: expect.stringMatching(recentlyOfflineError("server-a", ", so nothing was changed.")) });
+     expect(await named(laptopC, "Nowhere")).toBeUndefined();
+     expect(await api(laptopC, "POST", `/api/bots/${stays.id}/device-threads`, { device: serverA.id, threadId: stays.threadId, message: "Go" }))
+-      .toMatchObject({ status: 503, error: "server-a is offline. Online now: laptop-c (this device)." });
++      .toMatchObject({ status: 503, error: expect.stringMatching(recentlyOfflineError("server-a", ". Online now: laptop-c (this device).")) });
+ 
+     await serverA.start();
+     await expect.poll(async () => (await named(serverA, "Nowhere")), { timeout: 5_000 }).toBeUndefined();
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index 1714913130bf9d7e744eebfe4d60080efb64c521..27e039a3d603a584dc62443521e4cb8bde7efebc 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -2116,7 +2116,7 @@
+     },
+     {
+       "name": "list_devices",
+-      "description": "List the person's Devices (their computers running dusk bot): each one's name, platform, and whether it is online, unreachable (with why) or offline, marking the one you run on. A read: it changes nothing.",
++      "description": "List the person's Devices (their computers running dusk bot): each one's name, platform, and whether it is online, unreachable (with why) or offline (with when last seen), marking the one you run on. A read: it changes nothing.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index 19fefa52dbd8953323bb59918bd891549eb0b62d..572c162c97e496b92a6d0053bb3e48e2090a0a93 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 90097,
+-    "sha256": "ea6e47f97f05d6f32686adcf8a0477e4177d5db780a14dc8d5cac3049a2a4b8f",
++    "bytes": 90119,
++    "sha256": "01eb42d9ac2d2ce7db4404d63f8b4823a5fe81a0a13c62d20cff6d911c9bd52c",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -78,8 +78,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 90875,
+-    "sha256": "178ee60f63af42cfb9d3baca7c6b849ed909fb705e2e0596192430bd29d97cc9",
++    "bytes": 90897,
++    "sha256": "4c4c59a1c6679fe39d0d230a7acd9895f373bded98e5b06de530cbd450089792",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -157,8 +157,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 93333,
+-    "sha256": "7069e59fb7a841331930e24c8dc60de27b7ceaf078d2b1107394ba8faa63344b",
++    "bytes": 93355,
++    "sha256": "b6570ccd68ecf4b474497dcfc0f5e048f5d20c7af032acde2cb91fefa62edcb6",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -237,8 +237,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 94111,
+-    "sha256": "9d858bf887db2819686fe2183f6ae9d18099abe72d193e429a7803747e082b33",
++    "bytes": 94133,
++    "sha256": "962ee2fa620c7ab4d7f79a611442040b74fe3659b98dfbe8372210b4791401da",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -318,8 +318,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 81816,
+-    "sha256": "7f50cb5769b4f9256b3353b7a7a7d71c659677b1d821b8b01a14e4dfd6c29bc7",
++    "bytes": 81838,
++    "sha256": "91d2a8e264277e8900a8f145800125b7cb5a8ea2be6adf8b24c99f86d7325a23",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -391,8 +391,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 82594,
+-    "sha256": "05dffde603084d7b5cbd8a31c54d33e584f67a75b41f6fe1dbdb389af0cb12b0",
++    "bytes": 82616,
++    "sha256": "ec3797e9502cedaadbc5683db4f140cbfa10ba23bcaafffce7ebf2d2793a0459",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -465,8 +465,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 85052,
+-    "sha256": "3d9f4ba62a9239538a15d0246c80351085bb5d6fc5de094d1ea3a2649f83e0c7",
++    "bytes": 85074,
++    "sha256": "490742657b330fa3654b6223ba652b1f1b98e70424e96dc9f3983928469e5529",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -540,8 +540,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 85830,
+-    "sha256": "44ed9709f46bc322e8d7616bed4758c6d7c3f9d76ad843fd656a7b45be748fa1",
++    "bytes": 85852,
++    "sha256": "744060174fc1c01d5e08b7f33cb78abef92f69f10253a8479b24d004fcfd20a9",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -616,8 +616,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 93003,
+-    "sha256": "9f7544d8bc81370424d6b29c5f836c8b839e6b79a31ece789228f5772648e683",
++    "bytes": 93025,
++    "sha256": "5d937b43bb764a6c68f9bf75f4ee26256e9994dd5b83077591e1a05e8bdaf77e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -696,8 +696,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 84722,
+-    "sha256": "08b12b2f0973b44b5f322da59570d2a7cf26bd18cb4efc7e7d84502a018498af",
++    "bytes": 84744,
++    "sha256": "4b6721045c60579599c85f55683befe749f4fee4140096b01e3d8ba56817759e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -771,8 +771,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 102980,
+-    "sha256": "634f51503b9e5fc518e6ea7f2d27b0df6ed2a6bf11dfa6cef234f3e814cc4d80",
++    "bytes": 103002,
++    "sha256": "3b9da5e531022f7f3e1b3137b4ece397282815667367594365178bb2155690ef",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -861,8 +861,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 102980,
+-    "sha256": "634f51503b9e5fc518e6ea7f2d27b0df6ed2a6bf11dfa6cef234f3e814cc4d80",
++    "bytes": 103002,
++    "sha256": "3b9da5e531022f7f3e1b3137b4ece397282815667367594365178bb2155690ef",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -951,8 +951,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 90097,
+-    "sha256": "ea6e47f97f05d6f32686adcf8a0477e4177d5db780a14dc8d5cac3049a2a4b8f",
++    "bytes": 90119,
++    "sha256": "01eb42d9ac2d2ce7db4404d63f8b4823a5fe81a0a13c62d20cff6d911c9bd52c",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1029,8 +1029,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 90748,
+-    "sha256": "72988feb828b507fb89d854d25769a7b1cc3de466ea123faedfae8e2d6382544",
++    "bytes": 90770,
++    "sha256": "affa2d003bcee7e979fbdc1fe97bc58ce834577fe02ec1d1346f034534805c92",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1109,8 +1109,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 94762,
+-    "sha256": "e2abbd38d8f95d67b7e033c747b848f0a05377fb0f8d09856f6d5188ce1b9525",
++    "bytes": 94784,
++    "sha256": "a6c7acc87c44b7a0b4b8bbcc86e17d01078bc26c2be5b00346cf57094475f3d8",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1192,8 +1192,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 88656,
+-    "sha256": "b60e390ba1671436dbd7d80737c84849d92e4b2b25c36dd3223e75a9e2759036",
++    "bytes": 88678,
++    "sha256": "4571eb7729993b44b31e0e8b0252750ff4542b609d7b2d979cba8753709708a2",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1269,8 +1269,8 @@
+     ]
+   },
+   "default+room": {
+-    "bytes": 73630,
+-    "sha256": "b819be02fbc5218c169f573784a911638b3299c0ff7826a474ddb62004318b4a",
++    "bytes": 73652,
++    "sha256": "114e2201f1fc0da09789331eaeab581e7cf26c6311d8455b39df136869c1a26a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1333,8 +1333,8 @@
+     ]
+   },
+   "non-chief+room": {
+-    "bytes": 65349,
+-    "sha256": "c53c8d70460ebe2f4085b312573954e910a66571457e15ba66e6a3f7cd1fda23",
++    "bytes": 65371,
++    "sha256": "c9c53fd4ad7e31ecf56aeac55f4126e62451d77ca3edfa07fde479c816671bba",
+     "tools": [
+       "set_status",
+       "send_message",
+diff --git a/server/drivers/agents-device-tools.ts b/server/drivers/agents-device-tools.ts
+index f6b8f31d8ec0cec1dc4b7e9d61a8ab9d5b1f0546..bba21603285f0c9560541177d23a1cffe49cc636 100644
+--- a/server/drivers/agents-device-tools.ts
++++ b/server/drivers/agents-device-tools.ts
+@@ -27,7 +27,7 @@ export const DEVICE_TOOL_DEFINITIONS = [
+   {
+     name: LIST_DEVICES_TOOL,
+     description:
+-      "List the person's Devices (their computers running dusk bot): each one's name, platform, and whether it is online, unreachable (with why) or offline, marking the one you run on. A read: it changes nothing.",
++      "List the person's Devices (their computers running dusk bot): each one's name, platform, and whether it is online, unreachable (with why) or offline (with when last seen), marking the one you run on. A read: it changes nothing.",
+     inputSchema: { type: "object", additionalProperties: false, properties: {} },
+   },
+   {
+diff --git a/server/edits-to-owner.e2e.test.ts b/server/edits-to-owner.e2e.test.ts
+index 362c02ec8867efe4dc3669c02f9d0dc442c8d0c4..07e903815a696e91c0f0ca2dd234c3f0f5e19768 100644
+--- a/server/edits-to-owner.e2e.test.ts
++++ b/server/edits-to-owner.e2e.test.ts
+@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
+ import { request } from "node:http";
+ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+ 
+-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ import { openSse } from "./testing/sse.ts";
+ 
+ const POLL = { timeout: 20_000, interval: 100 };
+@@ -108,11 +108,11 @@ describe("every edit goes to its Owner", () => {
+     try {
+       const fromApp = await api(desktopD, "PATCH", `/api/bots/${scout.id}`, { name: "Lost" });
+       expect(fromApp.status).toBe(503);
+-      expect(fromApp.body.error).toBe("laptop-c is offline, so nothing was changed.");
++      expect(fromApp.body.error).toMatch(recentlyOfflineError("laptop-c", ", so nothing was changed."));
+       const [fromDuskBot] = await duskBotTurn("T24-OFFLINE", [
+         { tool: "dusk_action", arguments: { action: "bot.set-name", input: { id: scout.id, name: "Lost" } }, expectError: true },
+       ]);
+-      expect(fromDuskBot).toContain("laptop-c is offline, so nothing was changed.");
++      expect(fromDuskBot).toMatch(recentlyOfflineError("laptop-c", ", so nothing was changed."));
+       expect(await indexedName(scout.id)).toBe(before);
+     } finally {
+       await laptopC.start();
+diff --git a/server/index.ts b/server/index.ts
+index faa65bdbdd97c98525c1cff82f079cb5dca81f85..efe80b7208bca15fefb398a173860ffcdfff75b2 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -14557,7 +14557,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)),
+         shown: (id) => !proactive.fence.confines(id) && !botApiThread(id) && (CLOUD_TEAM ? teamHost.readableFrom(internalCapability.threadId)(id) : cloudOwnerView(internalCapability) ? cloudOwnerOnlyThread(id) : true),
+         threadBusy, queuedThreadPosition, queuedReason: queuedStatus,
+-      }), createToolTimingRoute(usageTrace, internalCapability.threadId), createAssignmentControlRoute({ from: internalSender, fromThreadId: internalCapability.threadId, ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), readBody: readInternalBody, handle: assignmentControl.handle }), createDeviceToolRoutes({ link: deviceLink, ask: askPerson }), engineListRoutes({ link: deviceLink, engines: deviceEngines, context: selectionContext }), remoteThreads.internalRoutes({ from: internalSender, fromThreadId: internalCapability.threadId, origin: () => turnOrigin(internalCapability), ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), startRefusal: () => outsideWorkStaysHere(internalCapability.threadId) ? OUTSIDE_STAYS_HERE : threadDepthHere(internalCapability.threadId) >= MAX_THREAD_DEPTH ? THREAD_DEPTH_REFUSAL : null, ask: askPerson, workerStarted: (threadId) => workerBatches.started(internalCapability.threadId, internalCapability.generation, threadId) })], { req, res, url, path, method, auth, json, readBody })) return;
++      }), createToolTimingRoute(usageTrace, internalCapability.threadId), createAssignmentControlRoute({ from: internalSender, fromThreadId: internalCapability.threadId, ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), readBody: readInternalBody, handle: assignmentControl.handle }), createDeviceToolRoutes({ link: deviceLink, home: () => home?.home() ?? null, ask: askPerson }), engineListRoutes({ link: deviceLink, engines: deviceEngines, context: selectionContext }), remoteThreads.internalRoutes({ from: internalSender, fromThreadId: internalCapability.threadId, origin: () => turnOrigin(internalCapability), ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), startRefusal: () => outsideWorkStaysHere(internalCapability.threadId) ? OUTSIDE_STAYS_HERE : threadDepthHere(internalCapability.threadId) >= MAX_THREAD_DEPTH ? THREAD_DEPTH_REFUSAL : null, ask: askPerson, workerStarted: (threadId) => workerBatches.started(internalCapability.threadId, internalCapability.generation, threadId) })], { req, res, url, path, method, auth, json, readBody })) return;
+       if (method === "POST" && path === "/api/internal/attach-file") {
+         const from = internalSender;
+         const threadId = internalCapability.threadId;
+diff --git a/server/list-devices.e2e.test.ts b/server/list-devices.e2e.test.ts
+index 375a0c7ad8a962ee08adcb0bbd0c995a596c483f..46d34c8b22fda2d8d4fcf7ea8ec5739af68526c7 100644
+--- a/server/list-devices.e2e.test.ts
++++ b/server/list-devices.e2e.test.ts
+@@ -57,25 +57,32 @@ afterAll(async () => {
+ }, 60_000);
+ 
+ describe("list_devices", () => {
+-  it("lists every Device with its platform and state, marks the bot's own, and says why one can't be reached", async () => {
++  it("lists every Device with its platform, Home, always-on and state, marks the bot's own, says why one can't be reached and when one was last seen, across a restart", async () => {
+     const bot = (await api<{ bot: { id: string; threadId: string } }>(desktopD, "POST", "/api/bots", { name: "Scout", settings: { approvalMode: "full" } })).bot;
++    await api(desktopD, "PUT", "/api/home", { home: serverA.id });
+     expect(await callTool(bot, "list_devices", {})).toEqual({ ok: true, text: [
+-      `- desktop-d (${PLATFORM}): online, the Device you run on`,
+-      `- laptop-c (${PLATFORM}): online`,
+-      `- server-a (${PLATFORM}): online`,
++      `- desktop-d (${PLATFORM}, always on): online, the Device you run on`,
++      `- laptop-c (${PLATFORM}, always on): online`,
++      `- server-a (${PLATFORM}, Home, always on): online`,
+     ].join("\n") });
+ 
+     await Promise.all([laptopC.stop(), serverA.stopKeepingTailscaleOnline()]);
+-    await expect.poll(async () => (await api<DevicesView>(desktopD, "GET", "/api/devices")).devices.filter((device) => !device.online).length,
+-      { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(2);
++    const listed = async () => (await api<DevicesView>(desktopD, "GET", "/api/devices")).devices;
++    await expect.poll(async () => (await listed()).filter((device) => !device.online).length, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(2);
++    const seen = (await listed()).find((device) => device.id === laptopC.id)!.lastSeenAt!;
++    expect(Date.now() - Date.parse(seen)).toBeLessThan(60_000);
+     const why = `server-a is on, but dusk there can't be reached on port ${linked.linkPort}; its firewall may be blocking it.`;
+     expect(await callTool(bot, "list_devices", {})).toEqual({ ok: true, text: [
+-      `- desktop-d (${PLATFORM}): online, the Device you run on`,
+-      `- laptop-c (${PLATFORM}): offline`,
+-      `- server-a (${PLATFORM}): unreachable: ${why}`,
++      `- desktop-d (${PLATFORM}, always on): online, the Device you run on`,
++      `- laptop-c (${PLATFORM}, always on): offline (last seen ${seen}, just now)`,
++      `- server-a (${PLATFORM}, Home, always on): unreachable: ${why}`,
+     ].join("\n") });
+     const onlineNow = "Online now: desktop-d (this device).";
+     expect(await callTool(bot, "run_command", { device: "server-a", command: "hostname" })).toEqual({ ok: false, text: `${why} ${onlineNow}` });
+-    expect(await callTool(bot, "run_command", { device: "laptop-c", command: "hostname" })).toEqual({ ok: false, text: `laptop-c is offline. ${onlineNow}` });
++    expect(await callTool(bot, "run_command", { device: "laptop-c", command: "hostname" })).toEqual({ ok: false, text: `laptop-c is offline (last seen ${seen}, just now). ${onlineNow}` });
++
++    await desktopD.stop();
++    await desktopD.start();
++    expect((await listed()).find((device) => device.id === laptopC.id)).toMatchObject({ online: false, lastSeenAt: seen });
+   }, 240_000);
+ });
+diff --git a/server/list-engines.e2e.test.ts b/server/list-engines.e2e.test.ts
+index 6f0c5c0d54903f9236b4b0c3bed024ece5ebb0c9..5f4339584abb86a5bc2896ab595638327161b7f6 100644
+--- a/server/list-engines.e2e.test.ts
++++ b/server/list-engines.e2e.test.ts
+@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+ 
+ import type { DevicesView } from "../shared/device-link.ts";
+ import { runControlDusk } from "../scripts/control-dusk.ts";
+-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ 
+ const TESTING = join(dirname(fileURLToPath(import.meta.url)), "testing");
+ const FAKE_CLAUDE = join(TESTING, "fake-claude-cli.ts");
+@@ -123,6 +123,6 @@ describe("bots list engines and models, here or on another Device", () => {
+ 
+     await laptopB.stop();
+     const [offline] = await duskBotTurn("T52-OFFLINE", [{ tool: "list_models", arguments: { engine: "pi", device: "laptop-b" }, expectError: true }]);
+-    expect(offline).toEqual({ isError: true, text: "laptop-b is offline. Online now: server-a (this device)." });
++    expect(offline).toEqual({ isError: true, text: expect.stringMatching(recentlyOfflineError("laptop-b", ". Online now: server-a (this device).")) });
+   }, 240_000);
+ });
+diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
+index f261a27083720c47952cdfd82e9aa64e888e7da4..e0a3b9ed8ec1963363a07fe3c66093c886dacbba 100644
+--- a/server/remote-thread-persona.e2e.test.ts
++++ b/server/remote-thread-persona.e2e.test.ts
+@@ -9,7 +9,7 @@ import { runControlDusk } from "../scripts/control-dusk.ts";
+ import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
+ import { startFakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
+ import { agentsEnv, type McpMount } from "./testing/mounted-mcp.ts";
+-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ 
+ const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
+ const FAKE_MCP = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-mcp-server.ts");
+@@ -329,7 +329,7 @@ describe("a bot's thread on another device", () => {
+     await desktopD.stop();
+     await otherOffline(serverA);
+     writeFileSync(files().release, "");
+-    expect(await serverAResult(WHILE_AWAY)).toContain("Not saved: desktop-d, where your memory lives, is offline. Put this in your result instead.");
++    expect(await serverAResult(WHILE_AWAY)).toMatch(recentlyOfflineError("Not saved: your memory lives on desktop-d, and desktop-d", ". Put this in your result instead."));
+     await desktopD.start();
+     const main = (await bots(desktopD)).find((bot) => bot.id === nova)!.threadId;
+     await expect.poll(async () => (await messages(desktopD, nova, main)).some((message) => message.role === "user" && message.text?.includes("#Tidy the shed on server-a finished")), { timeout: 60_000 }).toBe(true);
+@@ -344,7 +344,7 @@ describe("a bot's thread on another device", () => {
+     await otherOffline(serverA);
+     const refused = await followUp(persona!, "Now the roses.");
+     expect(refused.status).toBe(409);
+-    expect(await refused.text()).toContain("the bot's instructions and memory can't be read: desktop-d is offline");
++    expect(await refused.text()).toMatch(recentlyOfflineError("the bot's instructions and memory can't be read: desktop-d", ""));
+     expect((await followUp(plain!, "Now the steps.")).status).toBe(202);
+     await dumpWith("Now the steps.");
+   }, 240_000);
+diff --git a/server/remote-threads/persona.ts b/server/remote-threads/persona.ts
+index 9314b99614cc9a85d492b90a4cfb9e6647cae06e..5dafd13ebd04a375b3ce1b48a5038d57970da0df 100644
+--- a/server/remote-threads/persona.ts
++++ b/server/remote-threads/persona.ts
+@@ -2,7 +2,7 @@ import { z } from "zod";
+ 
+ import { botMoveRefusal } from "../bot-moves.ts";
+ import type { McpServerSpec, RemoteMcpSpec } from "../contracts.ts";
+-import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
++import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
+ import { botMemoryUpdate, type WriteTrust } from "../memory-forget.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+@@ -49,6 +49,7 @@ const statusOf = (result: Record<string, unknown>) => result.ok === true ? 200 :
+ 
+ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hosted: (threadId: string) => { bot?: HostedBot; plain?: boolean } | undefined) {
+   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
++  const away = (id: string) => whyNotOnline(link.devices().find((device) => device.id === id) ?? { name: id }).replace(/\.$/, "");
+   const thisTurn = new Map<string, TurnPersona>();
+ 
+   function ownBot(botId: string): BotRecord {
+@@ -93,8 +94,8 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
+     };
+   }
+ 
+-  const unreadable = (owner: string, error: DeviceLinkError) => {
+-    const why = error.status === 504 || error.status === 503 ? `${owner} is offline` : `${owner} refused it: ${error.message.replace(/\.$/, "")}`;
++  const unreadable = (ownerId: string, error: DeviceLinkError) => {
++    const why = error.status === 504 || error.status === 503 ? away(ownerId) : `${deviceName(ownerId)} refused it: ${error.message.replace(/\.$/, "")}`;
+     return Object.assign(new Error(`the bot's instructions and memory can't be read: ${why}`), { status: 409 });
+   };
+ 
+@@ -102,7 +103,7 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
+     const record = hosted(threadId);
+     if (!record?.bot || record.plain) return;
+     const device = onlineDevice(link, record.bot.ownerDeviceId);
+-    if (device instanceof DeviceLinkError) throw unreadable(deviceName(record.bot.ownerDeviceId), device);
++    if (device instanceof DeviceLinkError) throw unreadable(record.bot.ownerDeviceId, device);
+   }
+ 
+   async function read(threadId: string): Promise<void> {
+@@ -114,7 +115,7 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
+       thisTurn.set(threadId, shown(owner, await link.call(bot.ownerDeviceId, readPersona, { botId: bot.botId })));
+     } catch (error) {
+       if (!(error instanceof DeviceLinkError)) throw error;
+-      throw unreadable(owner, error);
++      throw unreadable(bot.ownerDeviceId, error);
+     }
+   }
+ 
+@@ -137,7 +138,7 @@ export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hoste
+         return json(res, statusOf(result), result);
+       } catch (error) {
+         if (!(error instanceof DeviceLinkError)) throw error;
+-        const why = error.status === 504 || error.status === 503 ? `${owner}, where your memory lives, is offline` : `${owner} refused it: ${error.message}`;
++        const why = error.status === 504 || error.status === 503 ? `your memory lives on ${owner}, and ${away(record.bot.ownerDeviceId)}` : `${owner} refused it: ${error.message}`;
+         return json(res, 502, { error: `Not saved: ${why.replace(/\.$/, "")}. Put this in your result instead.` });
+       }
+     };
+diff --git a/server/routes/device-tools.test.ts b/server/routes/device-tools.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2b39fbfe31a1ee36f474796e44ee12320dd73e94
+--- /dev/null
++++ b/server/routes/device-tools.test.ts
+@@ -0,0 +1,17 @@
++import { describe, expect, it } from "vitest";
++
++import { devicesText } from "./device-tools.ts";
++
++const secondsAgo = (seconds: number) => new Date(Date.now() - seconds * 1_000).toISOString().replace(/\.\d+Z$/, "Z");
++
++describe("devicesText", () => {
++  it("says when a Device that is not online was last seen, in minutes, hours and days", () => {
++    const device = (name: string, lastSeenAt: string) => ({ id: name, name, alwaysOn: false, online: false, self: false, lastSeenAt });
++    const [minutes, hours, days] = [secondsAgo(7 * 60 + 30), secondsAgo(3 * 3_600 + 60), secondsAgo(3 * 86_400 + 60)];
++    expect(devicesText([device("laptop-c", minutes), device("server-a", hours), device("desktop-e", days)], null)).toBe([
++      `- laptop-c: offline (last seen ${minutes}, 7 min ago)`,
++      `- server-a: offline (last seen ${hours}, 3 h ago)`,
++      `- desktop-e: offline (last seen ${days}, 3 days ago)`,
++    ].join("\n"));
++  });
++});
+diff --git a/server/routes/device-tools.ts b/server/routes/device-tools.ts
+index 7fbc29c75689c700eda5f1e4c780a648080d2e6e..e1d97dd0ebc32d0c0db24ea3af952ae1158073bb 100644
+--- a/server/routes/device-tools.ts
++++ b/server/routes/device-tools.ts
+@@ -4,7 +4,7 @@ import { RUN_COMMAND_TOOL } from "../../shared/ask-first.ts";
+ import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
+ import { runCommandRoute } from "../device-commands.ts";
+ import type { WireDevice } from "../../shared/device-link.ts";
+-import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
++import { lastSeen, onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+ import { RUN_COMMAND_DEFAULT_SECONDS, RUN_COMMAND_MAX_SECONDS } from "../drivers/agents-device-tools.ts";
+ import { PASS, type RouteHandler } from "./table.ts";
+@@ -31,21 +31,23 @@ function resultText(device: string, seconds: number, ran: Ran): { text: string;
+ 
+ const PLATFORM_NAMES: Record<string, string> = { darwin: "macOS", win32: "Windows", linux: "Linux" };
+ 
+-export function devicesText(devices: readonly WireDevice[]): string {
++export function devicesText(devices: readonly WireDevice[], home: string | null): string {
+   return devices.map((device) => {
+-    const platform = device.platform ? ` (${PLATFORM_NAMES[device.platform] ?? device.platform})` : "";
++    const marks = [device.platform && (PLATFORM_NAMES[device.platform] ?? device.platform), device.id === home && "Home", device.alwaysOn && "always on"].filter(Boolean);
++    const offline = device.lastSeenAt ? `offline (${lastSeen(device.lastSeenAt)})` : "offline";
+     const state = device.self ? "online, the Device you run on" : device.online ? "online"
+-      : device.unreachablePort === undefined ? "offline" : `unreachable: ${whyNotOnline(device)}`;
+-    return `- ${device.name}${platform}: ${state}`;
++      : device.unreachablePort === undefined ? offline : `unreachable: ${whyNotOnline(device)}`;
++    return `- ${device.name}${marks.length ? ` (${marks.join(", ")})` : ""}: ${state}`;
+   }).join("\n");
+ }
+ 
+ export function createDeviceToolRoutes(deps: {
+   link: Pick<DeviceLink, "devices" | "call">;
++  home(): string | null;
+   ask(request: AskFirstRequest): Promise<AskFirstOutcome>;
+ }): RouteHandler {
+   return async ({ req, res, path, method, json, readBody }) => {
+-    if (method === "GET" && path === "/api/internal/devices") return json(res, 200, { text: devicesText(deps.link.devices()) });
++    if (method === "GET" && path === "/api/internal/devices") return json(res, 200, { text: devicesText(deps.link.devices(), deps.home()) });
+     if (method !== "POST" || path !== "/api/internal/run-command") return PASS;
+     const parsed = body.safeParse(await readBody(req));
+     if (!parsed.success) return json(res, 400, { error: z.prettifyError(parsed.error) });
+diff --git a/server/teammates-elsewhere.e2e.test.ts b/server/teammates-elsewhere.e2e.test.ts
+index 95f575e814891d47bec44c557779e04617d0048f..94912d89b95e277924c33e627b8162f47b6ad1ae 100644
+--- a/server/teammates-elsewhere.e2e.test.ts
++++ b/server/teammates-elsewhere.e2e.test.ts
+@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+ 
+ import type { DevicesView } from "../shared/device-link.ts";
+ import { runControlDusk } from "../scripts/control-dusk.ts";
+-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ import { ownTurnText } from "./testing/room-handoff-agent.ts";
+ 
+ const POLL = { timeout: 30_000, interval: 250 };
+@@ -262,6 +262,6 @@ describe("teammates on another Device", () => {
+     expect(listedText).toMatch(new RegExp(`- Archivist \\[id: ${archivist.id}[^\\]]*, on server-b, offline: server-b is not reachable now\\]`));
+ 
+     const [refused] = replies(await say(serverA, planner, "Hand the index over 4f8b", "send-offline"));
+-    expect(refused).toMatchObject({ error: true, text: expect.stringContaining("server-b is offline. Archivist lives there, so nothing was sent.") });
++    expect(refused).toMatchObject({ error: true, text: expect.stringMatching(recentlyOfflineError("server-b", ". Archivist lives there, so nothing was sent.")) });
+   }, 180_000);
+ });
+diff --git a/server/testing/linked-servers.ts b/server/testing/linked-servers.ts
+index 8e96b6966964225f1b46472a4c83765008c9b1de..d49214c5d8ee09c3b330bbeec99caafc5f5a821c 100644
+--- a/server/testing/linked-servers.ts
++++ b/server/testing/linked-servers.ts
+@@ -20,6 +20,11 @@ export const OFF_TAILNET_ADDRESS = "127.0.0.251";
+ const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fake-tailscale.ts");
+ const ENV_KEYS = ["DUSK_TAILSCALE_CLI", "DUSK_LINK_PORT"] as const;
+ 
++const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
++
++export const recentlyOfflineError = (name: string, after: string) =>
++  new RegExp(`${escaped(name)} is offline \\(last seen \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ, (just now|\\d+ min ago)\\)${escaped(after)}`);
++
+ export interface LinkedServer extends RestartableServer {
+   /** The Tailscale host name, which is also the Device's name until renamed. */
+   host: string;
+diff --git a/shared/device-link.ts b/shared/device-link.ts
+index f73ad0d66ca747df4ed3286123ad6aac85689c48..e0a9403d06f467cd511d452dea4b8ecd71ba6cc8 100644
+--- a/shared/device-link.ts
++++ b/shared/device-link.ts
+@@ -6,6 +6,9 @@ export interface WireDevice {
+   name: string;
+   /** False for a Device seen before that does not answer the device link now. */
+   online: boolean;
++  /** When this Device last answered the device link, as ISO 8601 UTC to the second; absent for one never heard since this was
++   * recorded. */
++  lastSeenAt?: string;
+   /** Set while Tailscale reports the Device on but its dusk does not answer the device link on this port: unreachable,
+    * not offline. */
+   unreachablePort?: number;

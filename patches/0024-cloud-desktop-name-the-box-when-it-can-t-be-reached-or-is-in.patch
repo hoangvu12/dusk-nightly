@@ -1,4 +1,4 @@
-From 6f6fdf9c5006414c5a6cec7c4a9d822343b152e3 Mon Sep 17 00:00:00 2001
+From aace76e9aa6b6676d32aba0c745c08bbd7887839 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:58:20 +0000
 Subject: [PATCH] Cloud desktop: name the box when it can't be reached or is in
@@ -12,7 +12,7 @@ Subject: [PATCH] Cloud desktop: name the box when it can't be reached or is in
  4 files changed, 29 insertions(+), 9 deletions(-)
 
 diff --git a/server/index.test.ts b/server/index.test.ts
-index 2f1c58f66cbbfd4209875d0f78a2352358417090..b874aa71d06ac63a0de87c4d4e9b00f0cddd9654 100644
+index 4f619103beae28840950a66a2829836715ff7fbc..22d6eebf6b4325fd86bed66afc900db4594963b6 100644
 --- a/server/index.test.ts
 +++ b/server/index.test.ts
 @@ -3179,8 +3179,8 @@ describe("harness HTTP API", () => {

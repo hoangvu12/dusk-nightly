@@ -1,0 +1,350 @@
+From 6c816d4a7b55b2a33ef506b674e93a466021ff35 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 16:41:38 +0000
+Subject: [PATCH] A chat-app relay posts each message of a bot's turn as it
+ lands, once and in order, so an ack and the answer after it both reach
+ Telegram and the rest instead of only the turn's last message
+
+---
+ server/messengers/bridge.ts                   | 19 ++++-
+ server/messengers/telegram.test.ts            | 17 ++++
+ server/reply-bubbles.test.ts                  | 31 -------
+ server/reply-bubbles.ts                       | 28 -------
+ ...e2e.test.ts => reply-delivery.e2e.test.ts} |  0
+ server/silent-reply.test.ts                   | 83 -------------------
+ server/silent-reply.ts                        | 78 -----------------
+ 7 files changed, 35 insertions(+), 221 deletions(-)
+ delete mode 100644 server/reply-bubbles.test.ts
+ delete mode 100644 server/reply-bubbles.ts
+ rename server/{silent-reply.e2e.test.ts => reply-delivery.e2e.test.ts} (100%)
+ delete mode 100644 server/silent-reply.test.ts
+ delete mode 100644 server/silent-reply.ts
+
+diff --git a/server/messengers/bridge.ts b/server/messengers/bridge.ts
+index a1819f2f4b79e8a42564e76673379e3cccae6307..dc5cad8ea4ac07af2f9f192e6de92986600edc30 100644
+--- a/server/messengers/bridge.ts
++++ b/server/messengers/bridge.ts
+@@ -124,6 +124,8 @@ export function createMessengerBridge(deps: MessengerBridgeDeps) {
+   const log = deps.log ?? (() => {});
+   const seen = new Set<string>();
+   const posted = new Set<string>();
++  const relayed = new Set<string>();
++  const sending = new Map<string, Promise<void>>();
+   const settling = new Map<string, { cancel(): void }>();
+   const typing = new Map<string, { cancel(): void }>();
+   const inbound = new Map<string, Promise<void>>();
+@@ -197,6 +199,18 @@ export function createMessengerBridge(deps: MessengerBridgeDeps) {
+     }
+   }
+ 
++  function relay(p: MessengerPending, messages: readonly Message[]): void {
++    for (const message of messages) {
++      if (message.role !== "bot" || message.kind !== "text" || !message.text?.trim() || relayed.has(message.id)) continue;
++      relayed.add(message.id);
++      if (relayed.size > 2000) relayed.delete(relayed.values().next().value!);
++      const key = typingKey(p);
++      const next = (sending.get(key) ?? Promise.resolve()).then(() => post(p, message.text!, []));
++      sending.set(key, next);
++      void next.finally(() => { if (sending.get(key) === next) sending.delete(key); });
++    }
++  }
++
+   function result(p: MessengerPending) {
+     const messages = deps.messages(p.threadId);
+     const index = messages.findIndex((m) => m.role === "user" && m.sendId === p.sendId);
+@@ -227,8 +241,10 @@ export function createMessengerBridge(deps: MessengerBridgeDeps) {
+       if (posted.size > 2000) posted.delete(posted.values().next().value!);
+       const { p, terminal, later } = newest;
+       const end = terminal ? later.findIndex((m) => m.id === terminal.id) + 1 : later.length;
++      relay(p, later.slice(0, end));
++      await sending.get(typingKey(p));
+       const attachments = later.slice(0, end).filter((m) => m.role === "bot").flatMap((m) => m.attachments ?? []);
+-      const text = terminal ? terminal.text ?? "" : later.some((m) => m.turnSucceeded === false) ? TURN_FAILED : "";
++      const text = !terminal && later.some((m) => m.turnSucceeded === false) ? TURN_FAILED : "";
+       await post(p, text, attachments);
+     }
+   }
+@@ -240,6 +256,7 @@ export function createMessengerBridge(deps: MessengerBridgeDeps) {
+       const r = result(p);
+       if (!r) continue;
+       if (r.user.requestCancelled) { drop([p]); continue; }
++      relay(p, r.later);
+       // a question card outlives its turn, so cards are offered whether or not the turn is still running
+       const offerable = p.owner ? r.later.filter((m) => cardChoices(m.card)) : [];
+       for (const m of offerable) void offer(p, m);
+diff --git a/server/messengers/telegram.test.ts b/server/messengers/telegram.test.ts
+index 44b7981728cb15f736e0fad483ea14407b779e20..1fdb717945734fd245230a4625a2ab9315590d57 100644
+--- a/server/messengers/telegram.test.ts
++++ b/server/messengers/telegram.test.ts
+@@ -210,6 +210,23 @@ describe("Telegram chat channel", () => {
+     ]);
+   });
+ 
++  it("posts each message of a turn once, in order: the ack as it lands, then the answer", async () => {
++    const f = await claimed();
++    f.fake.message({ from: OWNER, text: "how big is the backup?" });
++    const turn = await until(() => f.sent[0]);
++    const texts = () => f.fake.sent("sendMessage").map((call) => String(call.params.text)).filter((text) => !text.startsWith("Connected."));
++
++    f.reply(turn.threadId, "Checking now", { turnTerminal: undefined } as Partial<Message>);
++    await until(() => texts().includes("Checking now"));
++    f.reply(turn.threadId, "It's 4.2 GB.");
++    await until(() => texts().includes("It's 4.2 GB."));
++    f.fake.message({ from: OWNER, text: "and yesterday's?" });
++    await until(() => f.sent[1]);
++    f.reply(turn.threadId, "3.9 GB.");
++    await until(() => texts().includes("3.9 GB."));
++    expect(texts()).toEqual(["Checking now", "It's 4.2 GB.", "3.9 GB."]);
++  });
++
+   it("says when /compact has nothing to compact or the bot is mid-reply", async () => {
+     const f = await claimed();
+     f.fake.message({ from: OWNER, text: "/compact" });
+diff --git a/server/reply-bubbles.test.ts b/server/reply-bubbles.test.ts
+deleted file mode 100644
+index a1f545bd7067872d6f099e3e8ea24250ac82606c..0000000000000000000000000000000000000000
+--- a/server/reply-bubbles.test.ts
++++ /dev/null
+@@ -1,31 +0,0 @@
+-import { describe, expect, it } from "vitest";
+-
+-import { replyBubbles } from "./reply-bubbles.ts";
+-
+-describe("replyBubbles", () => {
+-  it("leaves text with no separator exactly as it came", () => {
+-    expect(replyBubbles("On it, checking prices now.")).toEqual(["On it, checking prices now."]);
+-    expect(replyBubbles("  spaced\n\n")).toEqual(["  spaced\n\n"]);
+-    expect(replyBubbles("")).toEqual([""]);
+-    expect(replyBubbles("a --- b\n----\n-- -")).toEqual(["a --- b\n----\n-- -"]);
+-  });
+-
+-  it("splits on a line holding only ---, in order, trimmed, empty parts dropped", () => {
+-    expect(replyBubbles("The cheapest fare is ₹8,656.\n---\nNothing was booked.")).toEqual(["The cheapest fare is ₹8,656.", "Nothing was booked."]);
+-    expect(replyBubbles("---\nfirst\n\n---\n\n---\nsecond\n---  \n")).toEqual(["first", "second"]);
+-    expect(replyBubbles("one\r\n---\r\ntwo")).toEqual(["one", "two"]);
+-    expect(replyBubbles("---\n---")).toEqual([]);
+-  });
+-
+-  it("keeps a separator inside a fenced code block", () => {
+-    const yaml = "Here is the file:\n```yaml\n---\ntitle: x\n```\n---\nSources: The Verge";
+-    expect(replyBubbles(yaml)).toEqual(["Here is the file:\n```yaml\n---\ntitle: x\n```", "Sources: The Verge"]);
+-    const nested = "````md\n```\n---\n```\n````\n---\nafter";
+-    expect(replyBubbles(nested)).toEqual(["````md\n```\n---\n```\n````", "after"]);
+-    expect(replyBubbles("~~~\n---\n~~~")).toEqual(["~~~\n---\n~~~"]);
+-  });
+-
+-  it("treats an unclosed fence as code to the end", () => {
+-    expect(replyBubbles("before\n---\n```\n---\nstill code")).toEqual(["before", "```\n---\nstill code"]);
+-  });
+-});
+diff --git a/server/reply-bubbles.ts b/server/reply-bubbles.ts
+deleted file mode 100644
+index 51c5efb013675fc58a6216ec578fc0a0c700ca43..0000000000000000000000000000000000000000
+--- a/server/reply-bubbles.ts
++++ /dev/null
+@@ -1,28 +0,0 @@
+-// One assistant text item as the chat messages it becomes: a line holding only `---`, outside a fenced code block,
+-// ends one message and starts the next, so an ack, a progress note and a result can come in one item.
+-const SEPARATOR = /^[ \t]*---[ \t]*$/;
+-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+-
+-/** The item's messages in order, each trimmed, empty ones dropped; the text unchanged when it has no separator. */
+-export function replyBubbles(text: string): string[] {
+-  const lines = text.split("\n");
+-  const parts: string[][] = [[]];
+-  let fence: string | null = null;
+-  let split = false;
+-  for (const line of lines) {
+-    const bare = line.replace(/\r$/, "");
+-    const opened = FENCE.exec(bare)?.[1];
+-    if (fence) {
+-      if (opened && opened[0] === fence[0] && opened.length >= fence.length && !bare.slice(bare.indexOf(opened) + opened.length).trim()) fence = null;
+-    } else if (opened) {
+-      fence = opened;
+-    } else if (SEPARATOR.test(bare)) {
+-      split = true;
+-      parts.push([]);
+-      continue;
+-    }
+-    parts.at(-1)!.push(line);
+-  }
+-  if (!split) return [text];
+-  return parts.map((part) => part.join("\n").trim()).filter(Boolean);
+-}
+diff --git a/server/silent-reply.e2e.test.ts b/server/reply-delivery.e2e.test.ts
+similarity index 100%
+rename from server/silent-reply.e2e.test.ts
+rename to server/reply-delivery.e2e.test.ts
+diff --git a/server/silent-reply.test.ts b/server/silent-reply.test.ts
+deleted file mode 100644
+index 1024b9f12ace7cc7de4922fa108bbaf9475c0281..0000000000000000000000000000000000000000
+--- a/server/silent-reply.test.ts
++++ /dev/null
+@@ -1,83 +0,0 @@
+-import { describe, expect, it } from "vitest";
+-import { isDirectPassText, isPassStreamPrefix, PassStreamGate, stripTrailingPass } from "./silent-reply.ts";
+-
+-describe("direct-chat silent pass detection", () => {
+-  it("matches explicit parenthesized pass variants", () => {
+-    for (const sample of ["(pass)", " (pass) ", "(Pass)", "( pass ).", "\n(pass)\n"]) {
+-      expect(isDirectPassText(sample), sample).toBe(true);
+-    }
+-  });
+-
+-  it("keeps bare words and real replies visible", () => {
+-    for (const sample of ["", "   ", "pass", "Pass.", "passing the build", "(pass) actually wait", "I'll (pass)", "(passed)"]) {
+-      expect(isDirectPassText(sample), sample).toBe(false);
+-    }
+-  });
+-});
+-
+-describe("PassStreamGate", () => {
+-  it("recognizes partial prefixes of (pass) and rejects anything else", () => {
+-    for (const prefix of ["", " ", "(", "( ", "(p", "(pa", "(pas", "(pass", "(pass ", "(pass)", "(pass).", " (pass) "]) {
+-      expect(isPassStreamPrefix(prefix), JSON.stringify(prefix)).toBe(true);
+-    }
+-    for (const text of ["Sure", "Pass.", "(note", "(pass) hi", "(passed", "(pass).."]) {
+-      expect(isPassStreamPrefix(text), JSON.stringify(text)).toBe(false);
+-    }
+-  });
+-
+-  it("streams normal replies immediately with zero buffering", () => {
+-    const gate = new PassStreamGate();
+-    expect(gate.delta("t1", "On it")).toBe("On it");
+-    expect(gate.delta("t1", ", checking.")).toBe(", checking.");
+-  });
+-
+-  it("holds a leading parenthesis until the next chunk clarifies it, then flushes whole", () => {
+-    const gate = new PassStreamGate();
+-    expect(gate.delta("t1", "(")).toBeNull();
+-    expect(gate.delta("t1", "fyi")).toBe("(fyi");
+-    expect(gate.delta("t1", ") done")).toBe(") done");
+-  });
+-
+-  it("withholds every chunk of a streamed (pass) and resets cleanly for the next item", () => {
+-    const gate = new PassStreamGate();
+-    expect(gate.delta("t1", " ")).toBeNull();
+-    expect(gate.delta("t1", "(")).toBeNull();
+-    expect(gate.delta("t1", "pa")).toBeNull();
+-    expect(gate.delta("t1", "ss")).toBeNull();
+-    expect(gate.delta("t1", ")")).toBeNull();
+-    gate.reset("t1");
+-    expect(gate.delta("t1", "Next reply")).toBe("Next reply");
+-  });
+-
+-  it("strips trailing standalone (pass) lines without touching inline text or code blocks", () => {
+-    expect(stripTrailingPass("All done.\n\n(pass)")).toBe("All done.");
+-    expect(stripTrailingPass("All done.\n(Pass).")).toBe("All done.");
+-    expect(stripTrailingPass("All done.\n\n(pass)\n\n(pass)\n")).toBe("All done.");
+-    expect(stripTrailingPass("I'll (pass)")).toBe("I'll (pass)");
+-    expect(stripTrailingPass("```text\n(pass)\n```")).toBe("```text\n(pass)\n```");
+-    expect(stripTrailingPass("(pass)")).toBe("(pass)");
+-  });
+-
+-  it("gets through a long run of blank lines at once, whether or not a (pass) ends it", () => {
+-    const blanks = "\n".repeat(20_000);
+-    expect(stripTrailingPass(`Done.${blanks}x`)).toBe(`Done.${blanks}x`);
+-    expect(stripTrailingPass(`Done.${blanks}(pass)`)).toBe("Done.");
+-    expect(stripTrailingPass("Done.\r\n(pass)")).toBe("Done.");
+-    const gate = new PassStreamGate();
+-    expect(gate.delta("t1", "Done.")).toBe("Done.");
+-    expect(gate.delta("t1", blanks)).toBeNull();
+-    expect(gate.delta("t1", "x")).toBe(`${blanks}x`);
+-  });
+-
+-  it("withholds a trailing newline-prefixed (pass) during streaming and flushes normal paragraphs", () => {
+-    const gate = new PassStreamGate();
+-    expect(gate.delta("t1", "All done.\n\n")).toBe("All done.");
+-    expect(gate.delta("t1", "(")).toBeNull();
+-    expect(gate.delta("t1", "pass)")).toBeNull();
+-    gate.reset("t1");
+-
+-    expect(gate.delta("t1", "Para 1.\n\n")).toBe("Para 1.");
+-    expect(gate.delta("t1", "Para 2.")).toBe("\n\nPara 2.");
+-    expect(gate.delta("t1", "\n(note)")).toBe("\n(note)");
+-  });
+-});
+diff --git a/server/silent-reply.ts b/server/silent-reply.ts
+deleted file mode 100644
+index 40bba566ffcd8267de3dd18719a33efebb62c6f4..0000000000000000000000000000000000000000
+--- a/server/silent-reply.ts
++++ /dev/null
+@@ -1,78 +0,0 @@
+-const DIRECT_PASS = /^\(\s*pass\s*\)\.?$/i;
+-const PASS_PREFIX = /^\(\s*(?:p(?:a(?:s(?:s(?:\s*(?:\)\.?\s*)?)?)?)?)?)?$/i;
+-const WHITESPACE = /\s/;
+-
+-const ACK_WORDS = new Set(["ok", "okay", "k", "kk", "okey", "thanks", "thank", "you", "thx", "ty", "tysm", "cheers", "cool", "nice", "great", "good", "perfect",
+-  "awesome", "amazing", "got", "it", "noted", "lol", "haha", "hah", "lmao", "np", "no", "problem", "worries", "alright", "fine", "love", "this", "that", "so", "much",
+-  "very", "all", "right", "will", "do", "gracias", "danke", "merci", "grazie", "obrigado", "obrigada", "dankjewel", "спасибо", "shukriya", "dhanyavaad", "ありがとう", "谢谢", "감사합니다"]);
+-
+-/** A closing word the person owes no answer to: a thanks, an ok, a reaction. A question or anything longer is an ask. */
+-export function isAckLine(text: string): boolean {
+-  const line = text.trim().toLowerCase();
+-  if (!line || line.includes("?") || line.includes("<attached-") || line.length > 40) return false;
+-  const words = line.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+-  return words.length <= 5 && words.every((word) => ACK_WORDS.has(word));
+-}
+-
+-export function isDirectPassText(text: string | undefined): boolean {
+-  return DIRECT_PASS.test((text ?? "").trim());
+-}
+-
+-export function isPassStreamPrefix(text: string): boolean {
+-  const trimmed = text.trimStart();
+-  return trimmed.length === 0 || PASS_PREFIX.test(trimmed);
+-}
+-
+-function firstLineBreakInBlanksBefore(text: string, end: number): number {
+-  let start = end;
+-  while (start > 0 && WHITESPACE.test(text[start - 1]!)) start--;
+-  const newline = text.indexOf("\n", start);
+-  if (newline < 0 || newline >= end) return -1;
+-  return text[newline - 1] === "\r" ? newline - 1 : newline;
+-}
+-
+-function trailingPassStart(text: string): number {
+-  const open = text.lastIndexOf("(");
+-  return open >= 0 && isDirectPassText(text.slice(open)) ? firstLineBreakInBlanksBefore(text, open) : -1;
+-}
+-
+-function trailingPassPrefixStart(text: string): number {
+-  const open = text.lastIndexOf("(");
+-  const beforeOpen = open >= 0 && isPassStreamPrefix(text.slice(open)) ? firstLineBreakInBlanksBefore(text, open) : -1;
+-  return beforeOpen >= 0 ? beforeOpen : firstLineBreakInBlanksBefore(text, text.length);
+-}
+-
+-export function stripTrailingPass(text: string): string {
+-  let out = text;
+-  for (let start = trailingPassStart(out); start >= 0; start = trailingPassStart(out)) out = out.slice(0, start);
+-  return out;
+-}
+-
+-/** Holds leading or trailing newline-prefixed assistant_text deltas while they could still spell "(pass)", so clients never flash it live. */
+-export class PassStreamGate {
+-  private readonly held = new Map<string, string>();
+-  private readonly released = new Set<string>();
+-
+-  delta(threadId: string, chunk: string): string | null {
+-    const combined = (this.held.get(threadId) ?? "") + chunk;
+-    if (!this.released.has(threadId)) {
+-      if (isPassStreamPrefix(combined)) {
+-        this.held.set(threadId, combined);
+-        return null;
+-      }
+-      this.released.add(threadId);
+-    }
+-    const hold = trailingPassPrefixStart(combined);
+-    if (hold >= 0) {
+-      this.held.set(threadId, combined.slice(hold));
+-      return hold > 0 ? combined.slice(0, hold) : null;
+-    }
+-    this.held.delete(threadId);
+-    return combined;
+-  }
+-
+-  reset(threadId: string): void {
+-    this.held.delete(threadId);
+-    this.released.delete(threadId);
+-  }
+-}

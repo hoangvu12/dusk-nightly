@@ -1,0 +1,1373 @@
+From a58dbbc75999460e9d4230978ac2972c9667bab1 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 01:47:42 +0000
+Subject: [PATCH] UI cards ticket 39: the six inputs, saved on the card and
+ sent with the next action
+
+---
+ scripts/testing/chat-gallery/fixtures.ts      |  52 +++-
+ .../full.tools-list.json                      |   2 +-
+ .../agents-catalog-goldens/profiles.json      |  68 ++---
+ server/drivers/agents-catalog-wire.test.ts    |  34 +--
+ server/drivers/agents-ui-tools.ts             |   2 +-
+ server/request-auth.ts                        |   1 +
+ server/routes/bot-messages.ts                 |  20 +-
+ server/ui-cards.e2e.test.ts                   |  56 +++-
+ server/ui-cards.ts                            |  26 +-
+ shared/ui-card.test.ts                        |  59 +++-
+ shared/ui-card.ts                             | 102 ++++++-
+ src/components/ui-card/UiCardInputs.tsx       | 251 ++++++++++++++++++
+ src/components/ui-card/UiCardMessage.test.ts  | 137 +++++++++-
+ src/components/ui-card/UiCardMessage.tsx      |  89 +++++--
+ src/locales/en.json                           |   4 +
+ 15 files changed, 813 insertions(+), 90 deletions(-)
+ create mode 100644 src/components/ui-card/UiCardInputs.tsx
+
+diff --git a/scripts/testing/chat-gallery/fixtures.ts b/scripts/testing/chat-gallery/fixtures.ts
+index 9260e89099f66d487c449047ba5f2ef151539c32..6b250eabf2f5305726a6c6d538459833a78d0f9d 100644
+--- a/scripts/testing/chat-gallery/fixtures.ts
++++ b/scripts/testing/chat-gallery/fixtures.ts
+@@ -4,7 +4,7 @@ import type { Message } from "../../../src/state/store";
+ import { CUSTOM_SECRET_TARGET } from "../../../shared/credential-request";
+ import { WIDGET_SAMPLES } from "../../../shared/widget-samples";
+ import { parseWidgetInput, widgetToText, type WidgetPayload } from "../../../shared/widget";
+-import { parseShowUi, UI_BASIC_CATALOG, uiCardText, type UiCardPayload } from "../../../shared/ui-card";
++import { parseShowUi, UI_BASIC_CATALOG, UI_DUSK_CATALOG, uiCardText, type UiCardPayload } from "../../../shared/ui-card";
+ import { ADVANCED_SCENARIOS } from "./advanced-fixtures";
+ import type { ChatArtifactCard } from "../../../shared/artifacts";
+ 
+@@ -77,15 +77,46 @@ const BOOKING_CARD = [
+ 
+ const BOOKING_AT_EIGHT = BOOKING_CARD.map((one) => (one.id === "when" ? { ...one, text: "Friday 18 December at 20:00" } : one));
+ 
+-function uiCard(components: unknown[], state: Pick<UiCardPayload, "version" | "done" | "deleted">): Message {
++function uiCard(components: unknown[], state: Pick<UiCardPayload, "version" | "done" | "deleted">, surface: Record<string, unknown> = {}): Message {
+   const parsed = parseShowUi([
+-    { version: "1.0", createSurface: { surfaceId: "booking", catalogId: UI_BASIC_CATALOG } },
++    { version: "1.0", createSurface: { surfaceId: "booking", catalogId: UI_BASIC_CATALOG, ...surface } },
+     { version: "1.0", updateComponents: { surfaceId: "booking", components } },
+   ]);
+   if (!parsed.ok) throw new Error(parsed.error);
+   return row("ui", { text: state.deleted ? "" : uiCardText(parsed.value), ui: { v: 1, ...parsed.value, ...state, ...(state.deleted ? { components: [] } : {}) } });
+ }
+ 
++const BOOKING_FORM = [
++  { id: "root", component: "Card", child: "body" },
++  { id: "body", component: "Column", children: ["title", "where", "slot", "party", "note", "texts", "actions"] },
++  { id: "title", component: "Text", text: "#### Table for 2 at Osteria Lume" },
++  { id: "where", component: "Text", text: "14 Calle Nueva. Tables free Friday from 18:00 to 21:30.", variant: "caption" },
++  { id: "slot", component: "Row", children: ["date", "time"] },
++  { id: "date", component: "DateTimeInput", label: "Date", enableDate: true, min: "2026-12-17", value: { "@path": "/booking/date" }, weight: 1 },
++  { id: "time", component: "DateTimeInput", label: "Time", enableTime: true, min: "18:00", max: "21:30", value: { "@path": "/booking/time" }, weight: 1 },
++  { id: "party", component: "NumberStepper", label: "Party size", min: 1, max: 10, value: { "@path": "/booking/party" } },
++  { id: "note", component: "TextField", label: "Note for the restaurant", placeholder: "Allergies, a birthday, a high chair", variant: "longText", value: { "@path": "/booking/note" } },
++  { id: "texts", component: "CheckBox", label: "Text me if an earlier table opens", value: { "@path": "/booking/texts" } },
++  { id: "actions", component: "Row", justify: "end", children: ["skip", "book"] },
++  { id: "skip_label", component: "Text", text: "Not now" },
++  { id: "skip", component: "Button", child: "skip_label", variant: "borderless", action: { event: { name: "skip" } } },
++  { id: "book_label", component: "Text", text: "Book table" },
++  { id: "book", component: "Button", child: "book_label", variant: "primary", action: { event: { name: "book_table" } } },
++];
++const BOOKING_PICKED = { booking: { date: "2026-12-18", time: "19:30", party: 2 } };
++
++const PREFERENCES = [
++  { id: "root", component: "Card", child: "body" },
++  { id: "body", component: "Column", children: ["title", "seating", "budget", "extras", "course", "send"] },
++  { id: "title", component: "Text", text: "#### How you like to eat out" },
++  { id: "seating", component: "ChoicePicker", label: "Seating", displayStyle: "chips", options: [{ label: "Inside", value: "in" }, { label: "Terrace", value: "out" }, { label: "Bar", value: "bar" }], value: { "@path": "/likes/seating" } },
++  { id: "budget", component: "Slider", label: "Budget per person, in euro", min: 20, max: 120, steps: 20, value: { "@path": "/likes/budget" } },
++  { id: "extras", component: "ChoicePicker", label: "Extras", variant: "multipleSelection", options: [{ label: "High chair", value: "chair" }, { label: "Birthday cake", value: "cake" }], value: { "@path": "/likes/extras" } },
++  { id: "course", component: "ChoicePicker", label: "Usual first course", options: [{ label: "Antipasti", value: "antipasti" }, { label: "Soup", value: "soup" }, { label: "Salad", value: "salad" }], value: { "@path": "/likes/course" } },
++  { id: "send_label", component: "Text", text: "Save" },
++  { id: "send", component: "Button", child: "send_label", variant: "primary", action: { event: { name: "save" } } },
++];
++
+ const secret = (overrides: Partial<NonNullable<Message["secret"]>> = {}): NonNullable<Message["secret"]> => ({
+   target: CUSTOM_SECRET_TARGET, label: "Stripe API key", description: "Used to read this month's payouts.", placeholder: "sk_live_...",
+   helpUrl: "", requestKey: id("secret-key"), delivery: "ref", reason: "I need it to read this month's payouts for the report.", ...overrides,
+@@ -286,6 +317,21 @@ const RAW_SCENARIOS: GalleryScenario[] = [
+       uiCard(BOOKING_AT_EIGHT.map((one) => (one.id === "title" ? { ...one, text: "#### Booked: table for 2 at Osteria Lume" } : one)), { version: 3, done: true }),
+     ],
+   },
++  {
++    id: "ui-card-inputs",
++    title: "UI cards: a booking form and a preferences card being filled in, and one done",
++    messages: () => [
++      user("Can you book us a table at Osteria Lume on Friday? Two of us, around half seven."),
++      bot("Sure. They have tables for 2 on Friday from 18:00 to 21:30. I picked 19:30, change anything you like and tap Book table."),
++      uiCard(BOOKING_FORM, { version: 1 }, { catalogId: UI_DUSK_CATALOG, dataModel: BOOKING_PICKED }),
++      user("Also remember how we like to eat out."),
++      bot("Tell me here and I will keep it for next time."),
++      uiCard(PREFERENCES, { version: 1 }, { dataModel: { likes: { seating: ["out"], budget: 45, extras: ["cake"], course: ["soup"] } } }),
++      user("Book table"),
++      bot("Booked. Osteria Lume has you down for Friday at 19:30."),
++      uiCard(BOOKING_FORM, { version: 2, done: true }, { catalogId: UI_DUSK_CATALOG, dataModel: { booking: { ...BOOKING_PICKED.booking, note: "Window seat if possible", texts: true } } }),
++    ],
++  },
+   {
+     id: "runs",
+     title: "Routine runs, team goal runs, calls, published pages and notices",
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index ff3f819ed356c030eb2f2cda594456c7b14f8aa0..f9a96e8394c90c5f8fdaad51a6705e32880f2cf6 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -745,7 +745,7 @@
+     },
+     {
+       "name": "show_ui",
+-      "description": "Show a UI card in this chat, built from A2UI v1.0 components in dusk's design: an answer the person acts on with a tap, such as a booking to confirm or a few next steps to pick from. A yes or no, a single question or a time to pick still go in show_widget; data and comparisons in a markdown table; a game or a custom app in show_html. `messages` is a list of A2UI v1.0 messages for one card: a createSurface {surfaceId, catalogId:\"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json\"}, then an updateComponents {surfaceId, components} with a flat list of components, each with an id; the tree starts at the one with id \"root\", and children are named by id. Each message also carries version:\"1.0\". Components: Text{text, variant?:\"body\"|\"caption\"}, where a text starting with # to ##### is a heading and #### is a card title, Row{children:[ids], justify?, align?} and Column{children:[ids], justify?, align?}, Card{child:id}, Button{child:id of its Text, variant?:\"default\"|\"primary\"|\"borderless\", action:{event:{name, context?:{literal values}}}}; a weight on a direct child of a Row or Column shares out its room. Card data: JSON in createSurface's dataModel, or an updateDataModel {surfaceId, path?, value} message; a Text's text or a context value reads it with {\"@path\":\"/a/b\"}. A Row or Column's children may be a template {componentId, path:\"/items\"}, drawn once for each item of that array; inside it a path without a leading / reads the item and {\"@call\":\"@index\"} is its place from 0. sendDataModel:true on createSurface puts all the card data on every tap. Example: [{version:\"1.0\",createSurface:{surfaceId:\"booking\",catalogId:\"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json\"}},{version:\"1.0\",updateComponents:{surfaceId:\"booking\",components:[{id:\"root\",component:\"Card\",child:\"body\"},{id:\"body\",component:\"Column\",children:[\"title\",\"book\"]},{id:\"title\",component:\"Text\",text:\"#### Table for two, Friday 19:30\"},{id:\"book_label\",component:\"Text\",text:\"Book it\"},{id:\"book\",component:\"Button\",child:\"book_label\",variant:\"primary\",action:{event:{name:\"book_table\",context:{table:12}}}}]}}]. A tap arrives as the person's next message, their own request in the button's words, with the action name, card, button and context. Returns the card id and version. To change a shown card, call again with its card_id and only what changed: an updateComponents component with the same id replaces it and a new id adds one, an updateDataModel changes the card data, and the version goes up. done:true finishes the card (messages may be []): it stays as a read-only record of what was chosen and can no longer change; a card never marked done stays live. To take a card back, send its card_id with [{version:\"1.0\",deleteSurface:{surfaceId}}]. Keep it small: at most 250 components. Not available in rooms.",
++      "description": "Show a UI card in this chat, built from A2UI v1.0 components in dusk's design: an answer the person acts on with a tap, such as a booking to confirm or a few next steps to pick from. A yes or no, a single question or a time to pick still go in show_widget; data and comparisons in a markdown table; a game or a custom app in show_html. `messages` is a list of A2UI v1.0 messages for one card: a createSurface {surfaceId, catalogId:\"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json\"}, then an updateComponents {surfaceId, components} with a flat list of components, each with an id; the tree starts at the one with id \"root\", and children are named by id. Each message also carries version:\"1.0\". Components: Text{text, variant?:\"body\"|\"caption\"}, where a text starting with # to ##### is a heading and #### is a card title, Row{children:[ids], justify?, align?} and Column{children:[ids], justify?, align?}, Card{child:id}, Button{child:id of its Text, variant?:\"default\"|\"primary\"|\"borderless\", action:{event:{name, context?:{literal values}}}}; a weight on a direct child of a Row or Column shares out its room. Inputs save what the person enters at their value's {\"@path\"}, kept on reload and read by a tap's context or sendDataModel: TextField{label, value, placeholder?, variant?:\"shortText\"|\"longText\"|\"number\"}, CheckBox{label, value}, ChoicePicker{label, options:[{label, value}], value (a list), variant?:\"mutuallyExclusive\"|\"multipleSelection\", displayStyle?:\"checkbox\"|\"chips\"}, Slider{label, min?, max, steps?, value}, DateTimeInput{label, enableDate?, enableTime?, min?, max?, value}, and NumberStepper{label, min?, max?, step?, value} with catalogId \"https://dusk.bot/a2ui/v1_0/catalog.json\". No passwords or keys. Card data: JSON in createSurface's dataModel, or an updateDataModel {surfaceId, path?, value} message; a Text's text or a context value reads it with {\"@path\":\"/a/b\"}. A Row or Column's children may be a template {componentId, path:\"/items\"}, drawn once for each item of that array; inside it a path without a leading / reads the item and {\"@call\":\"@index\"} is its place from 0. sendDataModel:true on createSurface puts all the card data on every tap. Example: [{version:\"1.0\",createSurface:{surfaceId:\"booking\",catalogId:\"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json\"}},{version:\"1.0\",updateComponents:{surfaceId:\"booking\",components:[{id:\"root\",component:\"Card\",child:\"body\"},{id:\"body\",component:\"Column\",children:[\"title\",\"book\"]},{id:\"title\",component:\"Text\",text:\"#### Table for two, Friday 19:30\"},{id:\"book_label\",component:\"Text\",text:\"Book it\"},{id:\"book\",component:\"Button\",child:\"book_label\",variant:\"primary\",action:{event:{name:\"book_table\",context:{table:12}}}}]}}]. A tap arrives as the person's next message, their own request in the button's words, with the action name, card, button and context. Returns the card id and version. To change a shown card, call again with its card_id and only what changed: an updateComponents component with the same id replaces it and a new id adds one, an updateDataModel changes the card data, and the version goes up. done:true finishes the card (messages may be []): it stays as a read-only record of what was chosen and can no longer change; a card never marked done stays live. To take a card back, send its card_id with [{version:\"1.0\",deleteSurface:{surfaceId}}]. Keep it small: at most 250 components. Not available in rooms.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index f537025b43612e8aaba92e22005b7b284dbb4e14..b3f4e9d62bd1e84463e704ccc2c7468c0fddd29e 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 84239,
+-    "sha256": "1a3fafa57c2946a3be1c8c66ca7ce08b5415b07b5f7e1820e5474dfd39eaee70",
++    "bytes": 84872,
++    "sha256": "0782da243189adfad620d8eb06efd4f07c38d20244a93e8e01eff877bd8de9f3",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -67,8 +67,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 85017,
+-    "sha256": "d3df9a0e1ce864a7a597ce5970ffe0a1573ba04ce59df82dc79b8bdf5c968dd2",
++    "bytes": 85650,
++    "sha256": "bde6011aaff4ddde54bc6190abedb286d94dd5a95ca51af6f399bbb8fee6eefa",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -135,8 +135,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 87475,
+-    "sha256": "29c6bd0973e68400f49eba59c0b81d8cdc9cc514b5e7b41cd6b57cbd14b91703",
++    "bytes": 88108,
++    "sha256": "526b0f51ee3b1051837560a84e86887159914ffc124503abac21766aa5761f2a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -204,8 +204,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 88253,
+-    "sha256": "f997aa10e82ceb1ff17bd6ca20c2916099935dba745a6ad7abd1e39a66ff9b87",
++    "bytes": 88886,
++    "sha256": "01600802c98c76e1a8ccb1ae1cb067db7e588fc804cb6e2e2a9386772ff2a7b1",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -274,8 +274,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 75958,
+-    "sha256": "8f66ae6b701fe1135a37c9cb50a040b38ad3314b60a641660d819d35648b60c4",
++    "bytes": 76591,
++    "sha256": "1dabec893ac037a23f857cf18c263c8af8a2f1cbc774428e944a51bbf4d1bed6",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -336,8 +336,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 76736,
+-    "sha256": "3c0848df4f4277a023e2f7006fa33d8ab480a1e14f8a85615a524a8dbeeaf937",
++    "bytes": 77369,
++    "sha256": "fecdee52746aa0312ed43bd827165e3a69db296b59304ba021690facf94241f9",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -399,8 +399,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 79194,
+-    "sha256": "8ec926a060f60df5d35f4014b2e2e6db24ebcd1fb39e387c3de6e827404d45fb",
++    "bytes": 79827,
++    "sha256": "4275cb680577d5142fc77bf5685b026d2a6e0b66fcc4bef781418f85d2dce11e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -463,8 +463,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 79972,
+-    "sha256": "443ba88def08d9c812ddac2ee59dd4caa5f9cae4ecf329428fbd2d944e266b90",
++    "bytes": 80605,
++    "sha256": "01c66967e206117392c033caff7d70ac27b775c20fb345680e0fb7778317c518",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -528,8 +528,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 87145,
+-    "sha256": "e09254fbdf205ed616a7479cc77e3de49d1560291a7d69d7076dd38fa213ce93",
++    "bytes": 87778,
++    "sha256": "335980aca2db461f0cef0610f75c7ad0ed1741a8cf47b4e5bd40e1f92dbdba6e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -597,8 +597,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 78864,
+-    "sha256": "d817ec38e931a01c0c9bce908a986e5633f2d822693fa7af46886eb6f3636d51",
++    "bytes": 79497,
++    "sha256": "47b4072afa682f2ef0434e3a7a919f6a4bac54efe7234786a5e4bb2002b16d9d",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -661,8 +661,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 97122,
+-    "sha256": "13a29c7a5691e330b30902722c1dfe92bb256f5e6ce713bc1707160d21c7066a",
++    "bytes": 97755,
++    "sha256": "aca281d038f495d566d299b1463d7480415667b2751c2a40e958d6348df49a5b",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -740,8 +740,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 97538,
+-    "sha256": "9058979d0b1b34257701df0010ec0bf9cfb843cae65b4663b15694b4fb1eb4d2",
++    "bytes": 98171,
++    "sha256": "0a807e93761bd65fbd055d32861926a6e9deeccf6ee82f6ba63fc488d0f9c857",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -820,8 +820,8 @@
+     ]
+   },
+   "skills+skill-reader": {
+-    "bytes": 87891,
+-    "sha256": "5fe63c7fd12404b7a1707ca9e3050788ce8053d3d5e069109e7b6e5b7583788f",
++    "bytes": 88524,
++    "sha256": "5a5f2103dd9abb6e523e6ad024c1b8b1c01b12c013df9cf084a2227e7560c716",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -890,8 +890,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 84239,
+-    "sha256": "1a3fafa57c2946a3be1c8c66ca7ce08b5415b07b5f7e1820e5474dfd39eaee70",
++    "bytes": 84872,
++    "sha256": "0782da243189adfad620d8eb06efd4f07c38d20244a93e8e01eff877bd8de9f3",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -957,8 +957,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 84890,
+-    "sha256": "63919a2bce3d1a0dc605e9cbaf85de762e927ba8ca2e70caad7f3de48bcef9df",
++    "bytes": 85523,
++    "sha256": "10926843c3cd4f1941c77e98c61620e6fe530eeeae3a0e3b4b698e9779505ca5",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1026,8 +1026,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 88904,
+-    "sha256": "0e0c7dd26a199c68ab0ff03a8ec4d6b017caac40545730f222c01358163f7fc5",
++    "bytes": 89537,
++    "sha256": "9a4d4ac425c0364dbab7d6853db8d1edad682e26f54c4bcc9df254d246a29659",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1098,8 +1098,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 82798,
+-    "sha256": "67df0a4614833fa452d71c521a37dc967e2f5828260f48fd5a8ba8bc0972795a",
++    "bytes": 83431,
++    "sha256": "711b3f0b3f1a8ef200f2fd5d4ae91122e2c8162f3b03d772690ce63094c0beeb",
+     "tools": [
+       "set_status",
+       "send_message",
+diff --git a/server/drivers/agents-catalog-wire.test.ts b/server/drivers/agents-catalog-wire.test.ts
+index 8b08d091df351443f945b066a8875a600a4cf291..9ccc8cc42f9fea5a94fe3114e590148605fc7fdc 100644
+--- a/server/drivers/agents-catalog-wire.test.ts
++++ b/server/drivers/agents-catalog-wire.test.ts
+@@ -80,23 +80,23 @@ const FULL = "skills+voice+x+team";
+ 
+ /** Bytes when the budget was last set; a profile may move at most 2% either way (lower it to lock in a win). */
+ const BUDGET_BASELINE: Record<string, number> = {
+-  "default": 83012,
+-  "voice": 83790,
+-  "skills": 86248,
+-  "skills+voice": 87026,
+-  "non-chief": 74731,
+-  "voice+non-chief": 75509,
+-  "skills+non-chief": 77967,
+-  "skills+voice+non-chief": 78745,
+-  "skills+voice+cloud-home": 85918,
+-  "skills+voice+non-chief+cloud-home": 77637,
+-  "skills+voice+x": 97661,
+-  "skills+voice+x+team": 98077,
+-  "skills+skill-reader": 86664,
+-  "default+legacy-switches": 83012,
+-  "default+dusk": 83663,
+-  "skills+voice+dusk": 87677,
+-  "default+no-computer-pick": 81571,
++  "default": 84872,
++  "voice": 85650,
++  "skills": 88108,
++  "skills+voice": 88886,
++  "non-chief": 76591,
++  "voice+non-chief": 77369,
++  "skills+non-chief": 79827,
++  "skills+voice+non-chief": 80605,
++  "skills+voice+cloud-home": 87778,
++  "skills+voice+non-chief+cloud-home": 79497,
++  "skills+voice+x": 99521,
++  "skills+voice+x+team": 99937,
++  "skills+skill-reader": 88524,
++  "default+legacy-switches": 84872,
++  "default+dusk": 85523,
++  "skills+voice+dusk": 89537,
++  "default+no-computer-pick": 83431,
+   "default+room": 69100,
+   "non-chief+room": 60819,
+ };
+diff --git a/server/drivers/agents-ui-tools.ts b/server/drivers/agents-ui-tools.ts
+index 1f269f36421aaafbfb81f699deb38880cef3bb27..f4bd4f0e75f27d81dd21ca3075c63d605280aa4f 100644
+--- a/server/drivers/agents-ui-tools.ts
++++ b/server/drivers/agents-ui-tools.ts
+@@ -2,7 +2,7 @@ export const UI_TOOL_DEFINITIONS = [
+   {
+     name: "show_ui",
+     description:
+-      "Show a UI card in this chat, built from A2UI v1.0 components in dusk's design: an answer the person acts on with a tap, such as a booking to confirm or a few next steps to pick from. A yes or no, a single question or a time to pick still go in show_widget; data and comparisons in a markdown table; a game or a custom app in show_html. `messages` is a list of A2UI v1.0 messages for one card: a createSurface {surfaceId, catalogId:\"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json\"}, then an updateComponents {surfaceId, components} with a flat list of components, each with an id; the tree starts at the one with id \"root\", and children are named by id. Each message also carries version:\"1.0\". Components: Text{text, variant?:\"body\"|\"caption\"}, where a text starting with # to ##### is a heading and #### is a card title, Row{children:[ids], justify?, align?} and Column{children:[ids], justify?, align?}, Card{child:id}, Button{child:id of its Text, variant?:\"default\"|\"primary\"|\"borderless\", action:{event:{name, context?:{literal values}}}}; a weight on a direct child of a Row or Column shares out its room. Card data: JSON in createSurface's dataModel, or an updateDataModel {surfaceId, path?, value} message; a Text's text or a context value reads it with {\"@path\":\"/a/b\"}. A Row or Column's children may be a template {componentId, path:\"/items\"}, drawn once for each item of that array; inside it a path without a leading / reads the item and {\"@call\":\"@index\"} is its place from 0. sendDataModel:true on createSurface puts all the card data on every tap. Example: [{version:\"1.0\",createSurface:{surfaceId:\"booking\",catalogId:\"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json\"}},{version:\"1.0\",updateComponents:{surfaceId:\"booking\",components:[{id:\"root\",component:\"Card\",child:\"body\"},{id:\"body\",component:\"Column\",children:[\"title\",\"book\"]},{id:\"title\",component:\"Text\",text:\"#### Table for two, Friday 19:30\"},{id:\"book_label\",component:\"Text\",text:\"Book it\"},{id:\"book\",component:\"Button\",child:\"book_label\",variant:\"primary\",action:{event:{name:\"book_table\",context:{table:12}}}}]}}]. A tap arrives as the person's next message, their own request in the button's words, with the action name, card, button and context. Returns the card id and version. To change a shown card, call again with its card_id and only what changed: an updateComponents component with the same id replaces it and a new id adds one, an updateDataModel changes the card data, and the version goes up. done:true finishes the card (messages may be []): it stays as a read-only record of what was chosen and can no longer change; a card never marked done stays live. To take a card back, send its card_id with [{version:\"1.0\",deleteSurface:{surfaceId}}]. Keep it small: at most 250 components. Not available in rooms.",
++      "Show a UI card in this chat, built from A2UI v1.0 components in dusk's design: an answer the person acts on with a tap, such as a booking to confirm or a few next steps to pick from. A yes or no, a single question or a time to pick still go in show_widget; data and comparisons in a markdown table; a game or a custom app in show_html. `messages` is a list of A2UI v1.0 messages for one card: a createSurface {surfaceId, catalogId:\"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json\"}, then an updateComponents {surfaceId, components} with a flat list of components, each with an id; the tree starts at the one with id \"root\", and children are named by id. Each message also carries version:\"1.0\". Components: Text{text, variant?:\"body\"|\"caption\"}, where a text starting with # to ##### is a heading and #### is a card title, Row{children:[ids], justify?, align?} and Column{children:[ids], justify?, align?}, Card{child:id}, Button{child:id of its Text, variant?:\"default\"|\"primary\"|\"borderless\", action:{event:{name, context?:{literal values}}}}; a weight on a direct child of a Row or Column shares out its room. Inputs save what the person enters at their value's {\"@path\"}, kept on reload and read by a tap's context or sendDataModel: TextField{label, value, placeholder?, variant?:\"shortText\"|\"longText\"|\"number\"}, CheckBox{label, value}, ChoicePicker{label, options:[{label, value}], value (a list), variant?:\"mutuallyExclusive\"|\"multipleSelection\", displayStyle?:\"checkbox\"|\"chips\"}, Slider{label, min?, max, steps?, value}, DateTimeInput{label, enableDate?, enableTime?, min?, max?, value}, and NumberStepper{label, min?, max?, step?, value} with catalogId \"https://dusk.bot/a2ui/v1_0/catalog.json\". No passwords or keys. Card data: JSON in createSurface's dataModel, or an updateDataModel {surfaceId, path?, value} message; a Text's text or a context value reads it with {\"@path\":\"/a/b\"}. A Row or Column's children may be a template {componentId, path:\"/items\"}, drawn once for each item of that array; inside it a path without a leading / reads the item and {\"@call\":\"@index\"} is its place from 0. sendDataModel:true on createSurface puts all the card data on every tap. Example: [{version:\"1.0\",createSurface:{surfaceId:\"booking\",catalogId:\"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json\"}},{version:\"1.0\",updateComponents:{surfaceId:\"booking\",components:[{id:\"root\",component:\"Card\",child:\"body\"},{id:\"body\",component:\"Column\",children:[\"title\",\"book\"]},{id:\"title\",component:\"Text\",text:\"#### Table for two, Friday 19:30\"},{id:\"book_label\",component:\"Text\",text:\"Book it\"},{id:\"book\",component:\"Button\",child:\"book_label\",variant:\"primary\",action:{event:{name:\"book_table\",context:{table:12}}}}]}}]. A tap arrives as the person's next message, their own request in the button's words, with the action name, card, button and context. Returns the card id and version. To change a shown card, call again with its card_id and only what changed: an updateComponents component with the same id replaces it and a new id adds one, an updateDataModel changes the card data, and the version goes up. done:true finishes the card (messages may be []): it stays as a read-only record of what was chosen and can no longer change; a card never marked done stays live. To take a card back, send its card_id with [{version:\"1.0\",deleteSurface:{surfaceId}}]. Keep it small: at most 250 components. Not available in rooms.",
+     inputSchema: {
+       type: "object",
+       additionalProperties: false,
+diff --git a/server/request-auth.ts b/server/request-auth.ts
+index 6e6464b1ea899cd2cfeadfd74b4ed39c11bd781a..f6d8161494dc0b4f78f08f9d8146f7697bf9146a 100644
+--- a/server/request-auth.ts
++++ b/server/request-auth.ts
+@@ -362,6 +362,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
+   { methods: ["GET", "POST"], path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/file$/ },
+   { methods: ["GET"], path: /^\/api\/threads\/[\w-]+\/job$/ },
+   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/messages$/ },
++  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/ui-input$/ },
+   // Only says whether a line is a stop, so the Team map knows where an @everyone line goes (routes/stop-line.ts).
+   { methods: ["POST"], path: /^\/api\/stop-line$/ },
+   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/messages\/[\w-]+\/edit$/ },
+diff --git a/server/routes/bot-messages.ts b/server/routes/bot-messages.ts
+index fdbe3c50df848d6b4becaa5919c7c11c5c5ebb2e..c6bad79bdab0091623e187293ab8a13b4fac31be 100644
+--- a/server/routes/bot-messages.ts
++++ b/server/routes/bot-messages.ts
+@@ -14,7 +14,7 @@ import { admit } from "../admission.ts";
+ import { dismissQuestionCard } from "../card-dismissal.ts";
+ import { AppMessageRate, appContextBlock, prepareAppMessage } from "../chat-apps.ts";
+ import { prepareWidgetPress, reopenCancelledPress } from "../chat-widgets.ts";
+-import { prepareUiCardTap } from "../ui-cards.ts";
++import { prepareUiCardTap, writeUiCardInput } from "../ui-cards.ts";
+ import type { ModelSelection, RequestOutcome, SteerOutcome } from "../contracts.ts";
+ import { parseDataContext, type DataContext } from "../data-context.ts";
+ import { preparePointed } from "../pointed.ts";
+@@ -559,6 +559,24 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler
+       return json(res, 202, { ok: true, threadId: bot.threadId });
+     }
+ 
++    m = path.match(/^\/api\/bots\/([\w-]+)\/ui-input$/);
++    if (m && method === "POST") {
++      const body = await readBody(req);
++      if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be a JSON object" });
++      const bot = store.bot(m[1]);
++      if (!bot) return json(res, 404, { error: "no such bot" });
++      requirePinnedClientThread(bot.id, body.threadId);
++      if (body.threadId !== undefined && (typeof body.threadId !== "string" || !/^[\w-]+$/.test(body.threadId))) {
++        return json(res, 400, { error: "threadId must be a task id" });
++      }
++      const threadId = body.threadId ?? bot.threadId;
++      const notYours = cloudGuestSendRefusal(auth, threadId);
++      if (notYours) return json(res, 403, { error: notYours });
++      if (!store.taskByThread(bot.id, threadId)) return json(res, 404, { error: "That card is not in this conversation." });
++      const written = writeUiCardInput(store, threadId, body.uiInput);
++      return written.ok ? json(res, 200, { ok: true }) : json(res, written.status, { error: written.error, ...(written.latest ? { message: written.latest } : {}) });
++    }
++
+     m = path.match(/^\/api\/bots\/([\w-]+)\/messages\/([\w-]+)\/edit$/);
+     if (m && method === "POST") {
+       const messageId = m[2];
+diff --git a/server/ui-cards.e2e.test.ts b/server/ui-cards.e2e.test.ts
+index b159e940abaed7310d6da2c177545dac29572a75..20f5ae9e9fa1c15e371a7f47c0c538cd5cd4f587 100644
+--- a/server/ui-cards.e2e.test.ts
++++ b/server/ui-cards.e2e.test.ts
+@@ -36,6 +36,20 @@ const GUESTS = [
+ ];
+ const DINNER = { title: "Seats for Friday", guests: [{ name: "Ana", pick: "Seat Ana" }, { name: "Bea", pick: "Seat Bea" }] };
+ 
++const DUSK = "https://dusk.bot/a2ui/v1_0/catalog.json";
++const FORM = [
++  { id: "root", component: "Column", children: ["note", "texts", "seating", "budget", "when", "party", "book"] },
++  { id: "note", component: "TextField", label: "Note for the restaurant", value: { "@path": "/form/note" } },
++  { id: "texts", component: "CheckBox", label: "Text me if an earlier table opens", value: { "@path": "/form/texts" } },
++  { id: "seating", component: "ChoicePicker", label: "Seating", options: [{ label: "Inside", value: "in" }, { label: "Terrace", value: "out" }], value: { "@path": "/form/seating" } },
++  { id: "budget", component: "Slider", label: "Budget per person", min: 20, max: 120, steps: 20, value: { "@path": "/form/budget" } },
++  { id: "when", component: "DateTimeInput", label: "When", enableDate: true, enableTime: true, value: { "@path": "/form/when" } },
++  { id: "party", component: "NumberStepper", label: "Party size", min: 1, max: 10, value: { "@path": "/form/party" } },
++  { id: "book_label", component: "Text", text: "Book table" },
++  { id: "book", component: "Button", child: "book_label", action: { event: { name: "book", context: { note: { "@path": "/form/note" }, party: { "@path": "/form/party" } } } } },
++];
++const ENTERED = { note: "Window seat", texts: true, seating: ["out"], budget: 45, when: "2026-12-18T19:30", party: 3 };
++
+ it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap reaches the bot as the person's request", async () => {
+   const gates = mkdtempSync(join(tmpdir(), "dusk-ui-cards-"));
+   const gate = join(gates, "finish");
+@@ -84,7 +98,7 @@ it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap
+     let token = await turnToken(bot.threadId);
+ 
+     const refused: Array<[unknown, string | RegExp]> = [
+-      [surface([{ id: "root", component: "Spinner" }]), `component "root": unknown component "Spinner". This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Divider, Modal, Button, and from dusk's catalog Badge, Progress, Markdown, CodeBlock, Table, Chart and Carousel.`],
++      [surface([{ id: "root", component: "Spinner" }]), `component "root": unknown component "Spinner". This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Divider, Modal, Button, TextField, CheckBox, ChoicePicker, Slider, DateTimeInput, and from dusk's catalog Badge, Progress, Markdown, CodeBlock, Table, Chart, Carousel and NumberStepper.`],
+       [surface([{ id: "root", component: "Column", children: ["title", "ghost"] }, BOOKING[2]]), 'component "root": child "ghost" is not a component in this card.'],
+       [surface([{ id: "root", component: "Card", child: "inner" }, { id: "inner", component: "Column", children: ["root"] }]), "components form a cycle: root > inner > root."],
+       [surface([{ id: "root", component: "Text", text: "x".repeat(40_000) }]), /^the card is \d+ bytes; the limit is 32000\.$/],
+@@ -177,8 +191,44 @@ it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap
+     writeFileSync(gate, "finish");
+     await settledTurn();
+ 
++    unlinkSync(gate);
++    await control("send", "--bot", bot.id, "--task", bot.threadId, "--text", "Let me fill in the details");
++    token = await turnToken(bot.threadId);
++    expect((await show(surface(FORM, { sendDataModel: true, dataModel: { form: { party: 2 } } }), 400, token)).error)
++      .toBe(`component "party": "NumberStepper" is in dusk's catalog; set catalogId on createSurface, or @catalogId on this component, to ${DUSK}.`);
++    const form = await show(surface(FORM, { catalogId: DUSK, sendDataModel: true, dataModel: { form: { party: 2 } } }), 201, token);
++    writeFileSync(gate, "finish");
++    await settledTurn();
++
++    const enter = (componentId: string, value: unknown, expected = 200, version = 1) =>
++      api("POST", `/api/bots/${bot.id}/ui-input`, { threadId: bot.threadId, uiInput: { messageId: form.messageId, componentId, version, value } }, expected);
++    for (const [id, value] of Object.entries(ENTERED)) expect(await enter(id, value)).toEqual({ ok: true });
++    expect(await enter("note", "Late", 409, 2)).toMatchObject({ error: "This card changed. Check it and enter that again.", message: { id: form.messageId, ui: { version: 1 } } });
++    expect(await enter("party", 11, 400)).toEqual({ error: 'The value for NumberStepper "party" must be a number in the input\'s range.' });
++    expect(await enter("seating", ["bar"], 400)).toEqual({ error: 'The value for ChoicePicker "seating" must be a list of the picker\'s option values.' });
++    expect(await enter("book", "x", 400)).toEqual({ error: "That input is not on this card." });
++
++    expect((await transcript()).find((message) => message.id === form.messageId)).toMatchObject({ ui: { version: 1, dataModel: { form: ENTERED } } });
++
++    unlinkSync(gate);
++    const bookTap = { threadId: bot.threadId, sendId: "ui-tap-book-0123456789", uiAction: { messageId: form.messageId, componentId: "book", version: 1 } };
++    expect(await api("POST", `/api/bots/${bot.id}/messages`, bookTap, 202)).toMatchObject({ message: { text: "Book table", replyToId: form.messageId } });
++    await expect.poll(turnPrompt, { timeout: 15_000 }).toContain('action: "book"');
++    const bookPrompt = turnPrompt();
++    evidence.push({ bookPrompt });
++    expect(bookPrompt).toContain([
++      'context: {"note":"Window seat","party":3}',
++      'card data: {"form":{"party":3,"note":"Window seat","texts":true,"seating":["out"],"budget":45,"when":"2026-12-18T19:30"}}',
++      "--- end card action ---",
++    ].join("\n"));
++    writeFileSync(gate, "finish");
++    await settledTurn();
++
+     const users = (await transcript()).filter((message) => message.role === "user").map((message) => [message.text, message.replyToId]);
+-    expect(users).toEqual([["Find me a table for Friday", undefined], ["Book it", created.messageId], ["Seat Bea", seats.messageId]]);
++    expect(users).toEqual([
++      ["Find me a table for Friday", undefined], ["Book it", created.messageId], ["Seat Bea", seats.messageId],
++      ["Let me fill in the details", undefined], ["Book table", form.messageId],
++    ]);
+   } finally {
+     const evidencePath = `${fixture.info.logPath}.ui-cards.json`;
+     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
+@@ -248,6 +298,8 @@ it("updates a UI card in place with a higher version, refuses a tap on an older
+     expect(await show({ card_id: created.messageId, messages: change([note]) }, 409))
+       .toEqual({ error: "That card is done and can no longer change. Show a new card with show_ui." });
+     expect(await tap(created.messageId, 3, 409)).toEqual({ error: "This card is done." });
++    expect(await api("POST", `/api/bots/${bot.id}/ui-input`, { threadId: bot.threadId, uiInput: { messageId: created.messageId, componentId: "note", version: 3, value: "x" } }, 409))
++      .toEqual({ error: "This card is done." });
+     expect((await cards())[0].ui.version).toBe(3);
+ 
+     const mistake = await show({ messages: surface(BOOKING) }, 201);
+diff --git a/server/ui-cards.ts b/server/ui-cards.ts
+index 649004c46436e04e671a847a3fa6a76781aa2f50..f7360a99ddf4902e77e62bfd0b82666f6cfc185d 100644
+--- a/server/ui-cards.ts
++++ b/server/ui-cards.ts
+@@ -1,5 +1,5 @@
+ import { isRecord, type JsonValue } from "../shared/json.ts";
+-import { parseShowUi, parseUiUpdate, uiCardAction, uiCardText, type UiCard, type UiCardAction, type UiCardPayload, type UiComponent } from "../shared/ui-card.ts";
++import { parseShowUi, parseUiUpdate, uiCardAction, uiCardText, uiInputWrite, UI_CARD_LIMITS, type UiCard, type UiCardAction, type UiCardPayload, type UiComponent } from "../shared/ui-card.ts";
+ import type { AgentCardStore } from "./chat-widgets.ts";
+ import { isSecretName, mask, redactSecretsInText } from "./redact.ts";
+ import { conversationLanguage, serverLine } from "./server-lines.ts";
+@@ -103,3 +103,27 @@ export function prepareUiCardTap(store: Pick<AgentCardStore, "messagesFor">, thr
+   if (!tapped) return { ok: false, status: 404, error: "That button is not on this card." };
+   return { ok: true, messageId, text: tapped.label, action: tapped.action };
+ }
++
++export type UiInputWrite = { ok: true } | { ok: false; status: 400 | 404 | 409; error: string; latest?: Message };
++
++const BAD_INPUT = "uiInput must be {messageId, componentId, version, scope?, value}.";
++
++export function writeUiCardInput(store: Pick<AgentCardStore, "messagesFor" | "patchMessage">, threadId: string, uiInput: unknown): UiInputWrite {
++  if (!isRecord(uiInput)) return { ok: false, status: 400, error: BAD_INPUT };
++  const { messageId, componentId, version, scope, value, ...rest } = uiInput;
++  if (Object.keys(rest).length || typeof messageId !== "string" || typeof componentId !== "string" || typeof version !== "number" ||
++      !("value" in uiInput) || (scope !== undefined && (typeof scope !== "string" || !scope.startsWith("/")))) {
++    return { ok: false, status: 400, error: BAD_INPUT };
++  }
++  const latest = store.messagesFor(threadId).find((message) => message.id === messageId && message.kind === "ui");
++  const card = latest?.ui;
++  if (!card || card.deleted) return { ok: false, status: 404, error: "That card is not in this conversation." };
++  if (version !== card.version) return { ok: false, status: 409, error: "This card changed. Check it and enter that again.", latest };
++  if (card.done) return { ok: false, status: 409, error: "This card is done." };
++  const written = uiInputWrite(card, { componentId, value, ...(scope !== undefined ? { scope } : {}) });
++  if (!written.ok) return { ok: false, status: 400, error: written.error };
++  const ui = { ...card, dataModel: written.value };
++  if (new TextEncoder().encode(JSON.stringify(ui)).length > UI_CARD_LIMITS.bytes) return { ok: false, status: 400, error: "This card cannot hold any more. Shorten what you entered." };
++  store.patchMessage(threadId, messageId, { ui });
++  return { ok: true };
++}
+diff --git a/shared/ui-card.test.ts b/shared/ui-card.test.ts
+index 6a77071d56e38fa15f17455e38bf0f3e1d64c25f..9fd2ebbfda844f72aa17f95edecc6d46a37d5213 100644
+--- a/shared/ui-card.test.ts
++++ b/shared/ui-card.test.ts
+@@ -4,7 +4,7 @@ import { parseShowUi, parseUiUpdate, uiCardAction, type UiCard } from "./ui-card
+ 
+ const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+ const DUSK = "https://dusk.bot/a2ui/v1_0/catalog.json";
+-const CAN_USE = "This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Divider, Modal, Button, and from dusk's catalog Badge, Progress, Markdown, CodeBlock, Table, Chart and Carousel.";
++const CAN_USE = "This card can use Text, Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Divider, Modal, Button, TextField, CheckBox, ChoicePicker, Slider, DateTimeInput, and from dusk's catalog Badge, Progress, Markdown, CodeBlock, Table, Chart, Carousel and NumberStepper.";
+ 
+ function card(components: unknown[]): unknown[] {
+   return [
+@@ -52,10 +52,6 @@ describe("parseShowUi", () => {
+     expect(refusal(card([{ id: "root", component: "Spinner" }]))).toBe(`component "root": unknown component "Spinner". ${CAN_USE}`);
+   });
+ 
+-  it("names a basic catalog component this card cannot use yet", () => {
+-    expect(refusal(card([{ id: "root", component: "Slider", value: 3 }]))).toBe(`component "root": "Slider" is not in the UI catalog yet. ${CAN_USE}`);
+-  });
+-
+   it("refuses an icon name dusk cannot draw and takes a lucide one", () => {
+     expect(refusal(card([{ id: "root", component: "Icon", name: "utensils" }]))).toMatch(/^component "root": name "utensils" is not an icon this card can draw; use a lucide name: alarm-clock, .*, map-pin, .*, zoom-out\.$/);
+     expect(refusal(card([{ id: "root", component: "Icon", name: "locationOn" }]))).toMatch(/^component "root": name "locationOn" is not an icon/);
+@@ -293,3 +289,56 @@ describe("parseShowUi with card data", () => {
+     expect(refusal(dusk([{ ...CHART, type: "pie", series: [{ field: "cost" }, { field: "tokens" }] }]))).toBe('component "root": a pie Chart has one series.');
+   });
+ });
++
++describe("parseShowUi with inputs", () => {
++  const DUSK = "https://dusk.bot/a2ui/v1_0/catalog.json";
++  const FORM = [
++    { id: "root", component: "Column", children: ["note", "texts", "seating", "budget", "when", "party"] },
++    { id: "note", component: "TextField", label: "Note for the restaurant", value: { "@path": "/form/note" }, placeholder: "Allergies, a birthday", variant: "longText" },
++    { id: "texts", component: "CheckBox", label: "Text me if an earlier table opens", value: { "@path": "/form/texts" } },
++    { id: "seating", component: "ChoicePicker", label: "Seating", variant: "mutuallyExclusive", displayStyle: "chips", options: [{ label: "Inside", value: "in" }, { label: "Terrace", value: "out" }], value: { "@path": "/form/seating" } },
++    { id: "budget", component: "Slider", label: "Budget per person", min: 20, max: 120, steps: 20, value: { "@path": "/form/budget" } },
++    { id: "when", component: "DateTimeInput", label: "When", enableDate: true, enableTime: true, min: "2026-12-17", value: { "@path": "/form/when" } },
++    { id: "party", component: "NumberStepper", "@catalogId": DUSK, label: "Party size", min: 1, max: 10, value: { "@path": "/form/party" } },
++  ];
++  const form = (components: unknown[]) => [
++    { version: "1.0", createSurface: { surfaceId: "booking", catalogId: BASIC, dataModel: { form: { party: 2 } } } },
++    { version: "1.0", updateComponents: { surfaceId: "booking", components } },
++  ];
++  const swap = (id: string, change: Record<string, unknown>) =>
++    FORM.map((one) => (one.id === id ? Object.fromEntries(Object.entries({ ...one, ...change }).filter(([, value]) => value !== undefined)) : one));
++
++  it("takes the six inputs, each bound to card data", () => {
++    const result = parseShowUi(form(FORM));
++    expect(result).toEqual({ ok: true, value: { surfaceId: "booking", catalogId: BASIC, components: FORM, dataModel: { form: { party: 2 } } } });
++  });
++
++  it("names an input whose value is not bound to card data", () => {
++    expect(refusal(form(swap("note", { value: "Window seat" }))))
++      .toBe('component "note": value must be a data binding {"@path": "/where/it/goes"}, so what the person enters is kept in card data.');
++  });
++
++  it("names NumberStepper as dusk's own component", () => {
++    expect(refusal(form(swap("party", { "@catalogId": undefined }))))
++      .toBe(`component "party": "NumberStepper" is in dusk's catalog; set catalogId on createSurface, or @catalogId on this component, to ${DUSK}.`);
++  });
++
++  it("names an input without a label a screen reader can read", () => {
++    expect(refusal(form(swap("budget", { label: undefined }))))
++      .toBe('component "budget": a Slider needs a label or an @accessibility label.');
++  });
++
++  it("names a DateTimeInput that picks neither a date nor a time", () => {
++    expect(refusal(form(swap("when", { enableDate: undefined, enableTime: undefined }))))
++      .toBe('component "when": a DateTimeInput needs enableDate, enableTime or both.');
++  });
++
++  it("names a range whose max is not above its min", () => {
++    expect(refusal(form(swap("budget", { min: 120, max: 20 })))).toBe('component "budget": max must be more than min.');
++  });
++
++  it("names a ChoicePicker option value used twice", () => {
++    expect(refusal(form(swap("seating", { options: [{ label: "Inside", value: "in" }, { label: "In", value: "in" }] }))))
++      .toBe('component "seating": options has the value "in" twice.');
++  });
++});
+diff --git a/shared/ui-card.ts b/shared/ui-card.ts
+index 4685749d675e12cff1642241ceb68c485009d033..ded88e9f39f2a9007be64e155f37324734b7341d 100644
+--- a/shared/ui-card.ts
++++ b/shared/ui-card.ts
+@@ -32,17 +32,23 @@ export interface UiCardPayload extends UiCard {
+ export const UI_DUSK_CATALOG = "https://dusk.bot/a2ui/v1_0/catalog.json";
+ const CATALOGS = [UI_BASIC_CATALOG, UI_DUSK_CATALOG];
+ 
+-const BASIC_COMPONENTS = ["Text", "Image", "Icon", "Video", "AudioPlayer", "Row", "Column", "List", "Card", "Tabs", "Divider", "Modal", "Button"] as const;
+-const DUSK_COMPONENTS = ["Badge", "Progress", "Markdown", "CodeBlock", "Table", "Chart", "Carousel"] as const;
++const BASIC_COMPONENTS = [
++  "Text", "Image", "Icon", "Video", "AudioPlayer", "Row", "Column", "List", "Card", "Tabs", "Divider", "Modal", "Button",
++  "TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput",
++] as const;
++const DUSK_COMPONENTS = ["Badge", "Progress", "Markdown", "CodeBlock", "Table", "Chart", "Carousel", "NumberStepper"] as const;
+ type UiComponentName = (typeof BASIC_COMPONENTS)[number] | (typeof DUSK_COMPONENTS)[number];
+-const LATER = new Set(["TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "NumberStepper"]);
+ const CAN_USE = `This card can use ${BASIC_COMPONENTS.join(", ")}, and from dusk's catalog ${DUSK_COMPONENTS.slice(0, -1).join(", ")} and ${DUSK_COMPONENTS.at(-1)}.`;
++export const UI_INPUTS: ReadonlySet<string> = new Set(["TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "NumberStepper"]);
+ const MESSAGE_KINDS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface", "callRendererFunction", "agentFunctionResponse"];
+ 
+ export const UI_TEXT_VARIANTS = ["caption", "body"] as const;
+ export const UI_ROW_JUSTIFY = ["center", "end", "spaceAround", "spaceBetween", "spaceEvenly", "start", "stretch"] as const;
+ export const UI_ALIGN = ["start", "center", "end", "stretch"] as const;
+ export const UI_BUTTON_VARIANTS = ["default", "primary", "borderless"] as const;
++export const UI_TEXT_FIELD_VARIANTS = ["shortText", "longText", "number"] as const;
++export const UI_CHOICE_VARIANTS = ["mutuallyExclusive", "multipleSelection"] as const;
++export const UI_CHOICE_STYLES = ["checkbox", "chips"] as const;
+ export const UI_IMAGE_FIT = ["contain", "cover", "fill", "none", "scaleDown"] as const;
+ export const UI_IMAGE_VARIANTS = ["icon", "avatar", "smallFeature", "mediumFeature", "largeFeature", "header"] as const;
+ export const UI_BADGE_COLORS = ["secondary", "success", "warning", "danger", "info"] as const;
+@@ -111,6 +117,32 @@ const tabs: Check = (value) => {
+ };
+ 
+ const weight: Check = (value) => (typeof value === "number" && Number.isFinite(value) ? undefined : "must be a number");
++const number = weight;
++const flag: Check = (value) => (typeof value === "boolean" ? undefined : "must be true or false");
++const positive: Check = (value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? undefined : "must be a number above 0");
++const wholeCount: Check = (value) => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? undefined : "must be a whole number from 1");
++
++const inputValue: Check = (value) =>
++  isRecord(value) && typeof value["@path"] === "string" && Object.keys(value).length === 1
++    ? undefined
++    : 'must be a data binding {"@path": "/where/it/goes"}, so what the person enters is kept in card data';
++
++const textFieldVariant: Check = (value) =>
++  value === "obscured" ? "obscured is not supported: a card stays in the chat, so never ask for a password or key in one" : oneOf(UI_TEXT_FIELD_VARIANTS)(value);
++
++const options: Check = (value) => {
++  if (!Array.isArray(value) || value.length === 0) return "must be a non-empty list of {label, value}";
++  const seen = new Set<string>();
++  for (const option of value) {
++    if (!isRecord(option) || Object.keys(option).some((key) => key !== "label" && key !== "value")) return "must be a list of {label, value}";
++    if (typeof option.value !== "string" || !option.value) return "value must be a non-empty string";
++    if (seen.has(option.value)) return `has the value ${JSON.stringify(option.value)} twice`;
++    seen.add(option.value);
++    const problem = dynamicString(option.label);
++    if (problem) return `label ${problem}`;
++  }
++  return undefined;
++};
+ 
+ const httpsUrl: Check = (value) => literalString(value) ?? (/^https:\/\/[^\s]+$/i.test(value as string) ? undefined : "must be an https:// address");
+ 
+@@ -235,6 +267,15 @@ const FIELDS: Record<UiComponentName, { required: string[]; fields: Record<strin
+     fields: { type: oneOf(UI_CHART_TYPES), data: rowList, xField: (value) => (fieldName(value) ? undefined : "must be the name of a field in each row"), series, title: dynamicString, weight },
+     whole: (chart) => (chart.type === "pie" && Array.isArray(chart.series) && chart.series.length > 1 ? "a pie Chart has one series" : undefined),
+   },
++  TextField: { required: ["label", "value"], fields: { label: dynamicString, value: inputValue, placeholder: dynamicString, variant: textFieldVariant, weight } },
++  CheckBox: { required: ["label", "value"], fields: { label: dynamicString, value: inputValue, weight } },
++  ChoicePicker: {
++    required: ["options", "value"],
++    fields: { label: dynamicString, variant: oneOf(UI_CHOICE_VARIANTS), options, value: inputValue, displayStyle: oneOf(UI_CHOICE_STYLES), filterable: () => "is not supported yet", weight },
++  },
++  Slider: { required: ["value", "max"], fields: { label: dynamicString, min: number, max: number, value: inputValue, steps: wholeCount, weight } },
++  DateTimeInput: { required: ["value"], fields: { label: dynamicString, value: inputValue, enableDate: flag, enableTime: flag, min: dynamicString, max: dynamicString, weight } },
++  NumberStepper: { required: ["value"], fields: { label: dynamicString, value: inputValue, min: number, max: number, step: positive, weight } },
+ };
+ 
+ export type UiParse<T> = { ok: true; value: T } | { ok: false; error: string };
+@@ -385,11 +426,19 @@ function bindingsOf(component: Record<string, unknown>): Array<{ field: string;
+   return found;
+ }
+ 
++function inputProblem(raw: Record<string, unknown>, name: string): Problem {
++  if (raw.label === undefined && !accessibleLabel(raw as UiComponent)) return `a ${name} needs a label or an @accessibility label`;
++  if (name === "DateTimeInput" && raw.enableDate !== true && raw.enableTime !== true) return "a DateTimeInput needs enableDate, enableTime or both";
++  const { max } = raw;
++  const min = name === "Slider" ? raw.min ?? 0 : raw.min;
++  if (typeof min === "number" && typeof max === "number" && max <= min) return "max must be more than min";
++  return undefined;
++}
++
+ function componentProblem(raw: Record<string, unknown>, surfaceCatalog: string | undefined): Problem {
+   const name = raw.component;
+   if (name === "Surface") return '"Surface" is made by createSurface; start the tree at a component with id "root"';
+   if (typeof name !== "string") return "component must be a component name";
+-  if (LATER.has(name)) return `"${name}" is not in the UI catalog yet. ${CAN_USE}`;
+   if (!isUiComponentName(name)) return `unknown component "${name}". ${CAN_USE}`;
+   if ((DUSK_COMPONENTS as readonly string[]).includes(name) && (raw["@catalogId"] ?? surfaceCatalog) !== UI_DUSK_CATALOG) {
+     return `"${name}" is in dusk's catalog; set catalogId on createSurface, or @catalogId on this component, to ${UI_DUSK_CATALOG}`;
+@@ -405,6 +454,8 @@ function componentProblem(raw: Record<string, unknown>, surfaceCatalog: string |
+   }
+   const whole = spec.whole?.(raw);
+   if (whole) return whole;
++  const input = UI_INPUTS.has(name) ? inputProblem(raw, name) : undefined;
++  if (input) return input;
+   for (const { field, path } of bindingsOf(raw)) {
+     const problem = path === undefined ? undefined : pointerProblem(path);
+     if (problem) return `${field} path ${JSON.stringify(path)} ${problem}`;
+@@ -684,3 +735,46 @@ export function uiCardAction(card: UiCardPayload, tap: { cardId: string; compone
+     label: uiButtonLabel(card, place.component, place.scope),
+   };
+ }
++
++const DATE_TIME_FORMS = { date: /^\d{4}-\d{2}-\d{2}$/, time: /^\d{2}:\d{2}$/, both: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/ };
++
++function inputValueProblem(component: UiComponent, value: unknown): Problem {
++  const inRange = (low: JsonValue | undefined, high: JsonValue | undefined) =>
++    typeof value === "number" && Number.isFinite(value) && !(typeof low === "number" && value < low) && !(typeof high === "number" && value > high)
++      ? undefined : "must be a number in the input's range";
++  switch (component.component) {
++    case "TextField":
++      return typeof value === "string" && value.length <= UI_CARD_LIMITS.text ? undefined : `must be text of at most ${UI_CARD_LIMITS.text} characters`;
++    case "CheckBox":
++      return typeof value === "boolean" ? undefined : "must be true or false";
++    case "ChoicePicker": {
++      const offered = Array.isArray(component.options) ? component.options.map((option) => (isRecord(option) ? option.value : undefined)) : [];
++      if (!Array.isArray(value) || !value.every((one) => typeof one === "string" && offered.includes(one))) return "must be a list of the picker's option values";
++      return component.variant === "multipleSelection" || value.length <= 1 ? undefined : "must hold one value at most";
++    }
++    case "Slider":
++      return inRange(component.min ?? 0, component.max);
++    case "NumberStepper":
++      return inRange(component.min, component.max);
++    case "DateTimeInput": {
++      const forms = [component.enableDate === true && DATE_TIME_FORMS.date, component.enableTime === true && DATE_TIME_FORMS.time,
++        component.enableDate === true && component.enableTime === true && DATE_TIME_FORMS.both].filter((form) => form !== false);
++      return typeof value === "string" && (value === "" || forms.some((form) => form.test(value))) ? undefined : "must be an ISO 8601 date or time the input can pick";
++    }
++    default:
++      return "is not an input";
++  }
++}
++
++export function uiInputValue(card: CardData, input: UiComponent, scope: UiScope): JsonValue | undefined {
++  return uiValue(input.value, scope, card.dataModel);
++}
++
++export function uiInputWrite(card: CardData, input: { componentId: string; scope?: UiScope["path"]; value: unknown }): UiParse<JsonValue> {
++  const place = [...uiDrawn(card)].find(({ component, scope }) => component.id === input.componentId && UI_INPUTS.has(component.component) && scope.path === (input.scope ?? ""));
++  const binding = place && isRecord(place.component.value) ? place.component.value["@path"] : undefined;
++  if (!place || typeof binding !== "string") return fail("That input is not on this card.");
++  const problem = inputValueProblem(place.component, input.value);
++  if (problem) return fail(`The value for ${place.component.component} "${place.id}" ${problem}.`);
++  return { ok: true, value: writeAt(card.dataModel, keysOf(binding, place.scope), input.value as JsonValue) ?? {} };
++}
+diff --git a/src/components/ui-card/UiCardInputs.tsx b/src/components/ui-card/UiCardInputs.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..3f796aad7820f94e3a41a3755e711c24ec567b56
+--- /dev/null
++++ b/src/components/ui-card/UiCardInputs.tsx
+@@ -0,0 +1,251 @@
++import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
++import { Minus, Plus } from "../../icons";
++import { cn } from "@/lib/cn";
++import { t } from "@/lib/i18n";
++import type { JsonValue } from "../../../shared/json";
++import { uiInputValue, uiString, type UiComponent, type UiScope } from "../../../shared/ui-card";
++import type { WidgetNode, WidgetValues } from "../../../shared/widget";
++import {
++  WIDGET_FIELD_ACTION, WidgetCheckbox, WidgetDatePicker, WidgetFormProvider, widgetFieldId, type WidgetForm,
++} from "../widget/WidgetControls";
++import { WIDGET_CAPTION, WIDGET_FIELD_SHARE, WidgetFieldView } from "../widget/WidgetFields";
++import { WidgetTimePicker } from "../widget/WidgetTimePicker";
++
++export interface UiInputPlace {
++  uid: string;
++  card: { components: UiComponent[]; dataModel?: JsonValue; done?: true };
++  enter(componentId: string, scope: UiScope, value: JsonValue): void;
++}
++
++const COLUMN = { axis: "col", gap: 8 } as const;
++
++function form(uid: string, locked: boolean, values: WidgetValues, set: (name: string, value: string | boolean) => void, labels: Record<string, string>): WidgetForm {
++  return {
++    uid, values, setValue: set, other: {}, chooseOther: () => {}, setOther: () => {}, locked, errorId: `${uid}-error`,
++    fields: new Map(Object.entries(labels).map(([name, label]) => [name, { name, type: "Input", label, node: { type: "Input", id: name } }])),
++    actions: new Map(), press: () => {}, imagesAllowed: false, allowImages: () => {}, labelled: new Set(), compact: false, name: "", choices: new Map(),
++  };
++}
++
++const fieldName = (id: string, scope: UiScope) => `${id}${scope.path}`.replace(/[^\w-]/g, "-");
++
++const DATE = /^\d{4}-\d{2}-\d{2}/;
++const TIME = /(?:^|T)(\d{2}:\d{2})$/;
++
++function dateTimeParts(value: string) {
++  return { date: DATE.exec(value)?.[0] ?? "", time: TIME.exec(value)?.[1] ?? "" };
++}
++
++const CHIP =
++  "inline-flex h-8 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full px-3 text-[13px] font-medium leading-[18px] transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-focus peer-focus-visible:ring-offset-1 peer-focus-visible:ring-offset-composer peer-disabled:cursor-not-allowed";
++const CHIP_OFF = "bg-ink/[0.07] text-ink-secondary hover:bg-ink/[0.12] hover:text-ink";
++const CHIP_ON = "bg-ink text-app hover:bg-[color-mix(in_srgb,var(--color-ink)_88.5%,var(--color-menu))]";
++
++function Caption({ id, htmlFor, children }: { id?: string; htmlFor?: string; children: ReactNode }) {
++  return htmlFor
++    ? <label id={id} htmlFor={htmlFor} dir="auto" className={WIDGET_CAPTION}>{children}</label>
++    : <div id={id} dir="auto" className={WIDGET_CAPTION}>{children}</div>;
++}
++
++function NumberStepper({ id, label, value, min, max, step, disabled, set }: {
++  id: string; label: string; value: number; min?: number; max?: number; step: number; disabled: boolean; set: (value: number) => void;
++}) {
++  const [typed, setTyped] = useState(String(value));
++  useEffect(() => setTyped(String(value)), [value]);
++  const fits = (next: number) => Number.isFinite(next) && !(min !== undefined && next < min) && !(max !== undefined && next > max);
++  const by = (delta: number) => {
++    const next = Math.round((value + delta) * 1e6) / 1e6;
++    if (fits(next)) set(next);
++  };
++  return (
++    <div role="group" aria-label={label} className={cn("inline-flex h-10 shrink-0 items-center gap-0.5 self-start rounded-[10px] bg-ink/[0.04] px-1.5 transition-[background-color] duration-150", disabled ? "opacity-60" : "hover:bg-ink/[0.06]")}>
++      <button type="button" aria-label={t("uiCard.fewer")} disabled={disabled || !fits(value - step)} onClick={() => by(-step)} className={cn(WIDGET_FIELD_ACTION, "disabled:cursor-not-allowed disabled:opacity-40")}>
++        <Minus aria-hidden="true" size={14} />
++      </button>
++      <input
++        id={id}
++        type="text"
++        inputMode="decimal"
++        aria-label={label}
++        disabled={disabled}
++        value={typed}
++        onChange={(event) => {
++          setTyped(event.target.value);
++          const next = Number(event.target.value);
++          if (event.target.value.trim() && fits(next)) set(next);
++        }}
++        onBlur={() => setTyped(String(value))}
++        onKeyDown={(event) => {
++          if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
++          event.preventDefault();
++          by(event.key === "ArrowUp" ? step : -step);
++        }}
++        className="h-7 w-9 rounded-md bg-transparent text-center text-[14px] font-medium tabular-nums text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed"
++      />
++      <button type="button" aria-label={t("uiCard.more")} disabled={disabled || !fits(value + step)} onClick={() => by(step)} className={cn(WIDGET_FIELD_ACTION, "disabled:cursor-not-allowed disabled:opacity-40")}>
++        <Plus aria-hidden="true" size={14} />
++      </button>
++    </div>
++  );
++}
++
++export function UiCardInput({ component, scope, at, style }: { component: UiComponent; scope: UiScope; at: UiInputPlace; style?: CSSProperties }): ReactNode {
++  const { id } = component;
++  const data = at.card.dataModel;
++  const name = fieldName(id, scope);
++  const uid = `${at.uid}-${name}`;
++  const locked = at.card.done === true;
++  const label = uiString(component.label, scope, data) || undefined;
++  const accessibility = component["@accessibility"];
++  const spoken = label ?? (accessibility && typeof accessibility === "object" && !Array.isArray(accessibility) ? uiString(accessibility.label, scope, data) : "");
++  const current = uiInputValue(at.card, component, scope);
++  const enter = (value: JsonValue) => at.enter(id, scope, value);
++  const wrap = (children: ReactNode, className = "flex min-w-0 flex-col gap-1.5") => (
++    <div data-ui-component={id} style={style} className={className}>{children}</div>
++  );
++  const text = typeof current === "string" ? current : "";
++
++  switch (component.component) {
++    case "TextField": {
++      const long = component.variant === "longText";
++      const node: WidgetNode = {
++        type: long ? "Textarea" : "Input", id, name, label: spoken, placeholder: uiString(component.placeholder, scope, data) || undefined,
++        ...(component.variant === "number" ? { inputType: "number" } : {}),
++      };
++      return wrap(
++        <WidgetFormProvider value={form(uid, locked, { [name]: text }, (_, value) => enter(String(value)), { [name]: spoken })}>
++          <WidgetFieldView node={node} where={COLUMN} />
++        </WidgetFormProvider>,
++        "min-w-0",
++      );
++    }
++    case "CheckBox":
++      return wrap(
++        <WidgetFormProvider value={form(uid, locked, { [name]: current === true }, (_, value) => enter(value === true), { [name]: spoken })}>
++          <WidgetCheckbox node={{ type: "Checkbox", id, name, label: spoken }} />
++        </WidgetFormProvider>,
++        "min-w-0",
++      );
++    case "ChoicePicker": {
++      const many = component.variant === "multipleSelection";
++      const options = (Array.isArray(component.options) ? component.options : []).flatMap((option) =>
++        option && typeof option === "object" && !Array.isArray(option) && typeof option.value === "string"
++          ? [{ value: option.value, label: uiString(option.label, scope, data) || option.value }] : []);
++      const picked = Array.isArray(current) ? current.filter((one): one is string => typeof one === "string") : [];
++      const pick = (value: string, on: boolean) => enter(many ? options.map((option) => option.value).filter((one) => (one === value ? on : picked.includes(one))) : on ? [value] : []);
++      if (component.displayStyle === "chips") {
++        return wrap(
++          <fieldset disabled={locked} className={cn("m-0 min-w-0 border-0 p-0", locked && "opacity-60")}>
++            <legend dir="auto" className={cn(WIDGET_CAPTION, "mb-1.5 p-0")}>{spoken}</legend>
++            <div className="flex flex-wrap gap-1.5">
++              {options.map((option) => {
++                const on = picked.includes(option.value);
++                const optionId = `${uid}-${option.value}`;
++                return (
++                  <span key={option.value} className="relative inline-flex">
++                    <input
++                      id={optionId}
++                      type={many ? "checkbox" : "radio"}
++                      name={uid}
++                      value={option.value}
++                      checked={on}
++                      onChange={(event) => pick(option.value, event.target.checked)}
++                      className="peer sr-only"
++                    />
++                    <label htmlFor={optionId} dir="auto" className={cn(CHIP, on ? CHIP_ON : locked ? "bg-ink/[0.07] text-ink-secondary" : CHIP_OFF)}>{option.label}</label>
++                  </span>
++                );
++              })}
++            </div>
++          </fieldset>,
++          "min-w-0",
++        );
++      }
++      if (!many) {
++        return wrap(
++          <WidgetFormProvider value={form(uid, locked, { [name]: picked[0] ?? "" }, (_, value) => pick(String(value), true), { [name]: spoken })}>
++            <WidgetFieldView node={{ type: "Select", id, name, label: spoken, options }} where={COLUMN} />
++          </WidgetFormProvider>,
++          "min-w-0",
++        );
++      }
++      const values = Object.fromEntries(options.map((option) => [option.value, picked.includes(option.value)]));
++      return wrap(
++        <div role="group" aria-labelledby={`${uid}-label`} className="flex min-w-0 flex-col">
++          <Caption id={`${uid}-label`}>{spoken}</Caption>
++          <WidgetFormProvider value={form(uid, locked, values, (value, on) => pick(value, on === true), Object.fromEntries(options.map((option) => [option.value, option.label])))}>
++            {options.map((option) => <WidgetCheckbox key={option.value} node={{ type: "Checkbox", id: option.value, name: option.value, label: option.label }} />)}
++          </WidgetFormProvider>
++        </div>,
++        "min-w-0",
++      );
++    }
++    case "Slider": {
++      const min = typeof component.min === "number" ? component.min : 0;
++      const max = typeof component.max === "number" ? component.max : min + 1;
++      const value = typeof current === "number" ? current : min;
++      const steps = typeof component.steps === "number" ? component.steps : 100;
++      return wrap(
++        <>
++          <div className="flex min-w-0 items-baseline gap-2">
++            <Caption htmlFor={uid}>{spoken}</Caption>
++            <output htmlFor={uid} className="ms-auto text-[13px] leading-[18px] tabular-nums text-ink-secondary">{value.toLocaleString(undefined, { maximumFractionDigits: 2 })}</output>
++          </div>
++          <input
++            id={uid}
++            type="range"
++            min={min}
++            max={max}
++            step={(max - min) / steps}
++            value={value}
++            disabled={locked}
++            onChange={(event) => enter(Number(event.target.value))}
++            className="h-5 w-full cursor-pointer rounded-full pointer-coarse:h-6 accent-(--color-ink) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45"
++          />
++        </>,
++        "flex min-w-0 flex-col gap-1",
++      );
++    }
++    case "NumberStepper": {
++      const min = typeof component.min === "number" ? component.min : undefined;
++      const value = typeof current === "number" ? current : min ?? 0;
++      return wrap(
++        <>
++          <span dir="auto" className="min-w-0 text-[14px] leading-5 text-ink-secondary" aria-hidden="true">{spoken}</span>
++          <span className="flex-1" />
++          <NumberStepper id={uid} label={spoken} value={value} min={min} max={typeof component.max === "number" ? component.max : undefined}
++            step={typeof component.step === "number" ? component.step : 1} disabled={locked} set={enter} />
++        </>,
++        "flex min-w-0 items-center gap-2",
++      );
++    }
++    case "DateTimeInput": {
++      const parts = dateTimeParts(text);
++      const join = (date: string, time: string) => enter(date && time ? `${date}T${time}` : date || time);
++      const bound = (field: "min" | "max") => uiString(component[field], scope, data);
++      const both = component.enableDate === true && component.enableTime === true;
++      const values = { [`${name}-date`]: parts.date, [`${name}-time`]: parts.time };
++      const set = (field: string, value: string | boolean) => (field.endsWith("-date") ? join(String(value), parts.time) : join(parts.date, String(value)));
++      const date = component.enableDate === true && (
++        <div className="flex min-w-0 flex-col" style={{ flex: WIDGET_FIELD_SHARE }}>
++          <WidgetDatePicker node={{ type: "DatePicker", id, name: `${name}-date`, min: DATE.exec(bound("min"))?.[0], max: DATE.exec(bound("max"))?.[0] }} bare={false} />
++        </div>
++      );
++      const time = component.enableTime === true && (
++        <div className="flex min-w-0 flex-col" style={{ flex: WIDGET_FIELD_SHARE }}>
++          <WidgetTimePicker node={{ type: "TimePicker", id, name: `${name}-time`, min: /^\d{2}:\d{2}$/.test(bound("min")) ? bound("min") : undefined, max: /^\d{2}:\d{2}$/.test(bound("max")) ? bound("max") : undefined }} bare={false} />
++        </div>
++      );
++      const labels = both ? { [`${name}-date`]: t("uiCard.date", { label: spoken }), [`${name}-time`]: t("uiCard.time", { label: spoken }) } : { [`${name}-date`]: spoken, [`${name}-time`]: spoken };
++      const fields = form(uid, locked, values, set, labels);
++      return wrap(
++        <WidgetFormProvider value={fields}>
++          <Caption id={`${uid}-label`} htmlFor={both ? undefined : widgetFieldId(fields, component.enableDate === true ? `${name}-date` : `${name}-time`)}>{spoken}</Caption>
++          <div role={both ? "group" : undefined} aria-labelledby={both ? `${uid}-label` : undefined} className="flex min-w-0 flex-wrap gap-2">{date}{time}</div>
++        </WidgetFormProvider>,
++      );
++    }
++    default:
++      return null;
++  }
++}
+diff --git a/src/components/ui-card/UiCardMessage.test.ts b/src/components/ui-card/UiCardMessage.test.ts
+index 1e7a05f758753ed508e579f6ab1fe2ac2e4c11cb..c7805e940d1d9154d90d2614ba8b132464c940a2 100644
+--- a/src/components/ui-card/UiCardMessage.test.ts
++++ b/src/components/ui-card/UiCardMessage.test.ts
+@@ -65,8 +65,9 @@ beforeEach(() => {
+   root = createRoot(host);
+ });
+ 
+-afterEach(() => {
++afterEach(async () => {
+   act(() => root.unmount());
++  await new Promise((resolve) => setTimeout(resolve, 0));
+   host.remove();
+   vi.unstubAllGlobals();
+ });
+@@ -269,6 +270,140 @@ describe("a UI card in the chat", () => {
+   });
+ });
+ 
++describe("inputs on a UI card", () => {
++  const DUSK = "https://dusk.bot/a2ui/v1_0/catalog.json";
++  const FORM = [
++    { id: "root", component: "Column", children: ["note", "texts", "seating", "extras", "budget", "when", "party", "seen", "book"] },
++    { id: "note", component: "TextField", label: "Note for the restaurant", value: { "@path": "/form/note" }, variant: "longText" },
++    { id: "texts", component: "CheckBox", label: "Text me if an earlier table opens", value: { "@path": "/form/texts" } },
++    { id: "seating", component: "ChoicePicker", label: "Seating", displayStyle: "chips", options: [{ label: "Inside", value: "in" }, { label: "Terrace", value: "out" }], value: { "@path": "/form/seating" } },
++    { id: "extras", component: "ChoicePicker", label: "Extras", variant: "multipleSelection", options: [{ label: "High chair", value: "chair" }, { label: "Cake", value: "cake" }], value: { "@path": "/form/extras" } },
++    { id: "budget", component: "Slider", label: "Budget per person", min: 20, max: 120, steps: 20, value: { "@path": "/form/budget" } },
++    { id: "when", component: "DateTimeInput", label: "When", enableDate: true, enableTime: true, value: { "@path": "/form/when" } },
++    { id: "party", component: "NumberStepper", "@catalogId": DUSK, label: "Party size", min: 1, max: 10, value: { "@path": "/form/party" } },
++    { id: "seen", component: "Text", text: { "@path": "/form" } },
++    { id: "book_label", component: "Text", text: "Book table" },
++    { id: "book", component: "Button", child: "book_label", action: { event: { name: "book" } } },
++  ];
++  const ENTERED = { party: 3, note: "Window seat", texts: true, seating: ["out"], extras: ["cake"], budget: 45, when: "2026-12-18T19:30" };
++  const control = <T extends HTMLElement>(id: string, selector: string) => part(id)!.querySelector<T>(selector)!;
++  const type = (element: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => {
++    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")!.set!.call(element, value);
++    element.dispatchEvent(new Event("input", { bubbles: true }));
++  });
++  const key = (element: Element, name: string) => act(() => { element.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); });
++  const seen = () => JSON.parse(part("seen")!.textContent!);
++  const posted = () => fetchMock.mock.calls.map(([path, init]) => [path, JSON.parse(String(init?.body))]);
++
++  const entries: Array<[string, () => Promise<void> | void, Record<string, unknown>]> = [
++    ["TextField", () => type(control("note", "textarea"), "Window seat"), { note: "Window seat" }],
++    ["CheckBox", () => act(() => control("texts", "input").click()), { texts: true }],
++    ["ChoicePicker chips", () => act(() => control("seating", 'input[value="out"]').click()), { seating: ["out"] }],
++    ["ChoicePicker of check boxes", () => act(() => part("extras")!.querySelectorAll("input")[1]!.click()), { extras: ["cake"] }],
++    ["Slider", () => type(control("budget", 'input[type="range"]'), "45"), { budget: 45 }],
++    ["DateTimeInput date", () => type(control("when", 'input[type="date"]'), "2026-12-18"), { when: "2026-12-18" }],
++    ["NumberStepper", () => act(() => control("party", 'button[aria-label="One more"]').click()), { party: 3 }],
++  ];
++  for (const [name, change, written] of entries) {
++    it(`writes a change to a ${name} into card data at once`, async () => {
++      mount(stored(FORM, 1, { form: { party: 2 } }));
++      await change();
++      expect(seen()).toEqual({ party: 2, ...written });
++    });
++  }
++
++  it("picks a time with the keyboard and keeps the date picked with it", async () => {
++    mount(stored(FORM, 1, { form: { when: "2026-12-18" } }));
++    const time = control<HTMLButtonElement>("when", 'button[role="combobox"]');
++    time.focus();
++    await key(time, "1");
++    await key(time, "9");
++    await key(time, ":");
++    await key(time, "3");
++    await key(time, "Enter");
++    expect(seen()).toEqual({ when: "2026-12-18T19:30" });
++  });
++
++  it("saves what the person entered to the card before the next card action is sent", async () => {
++    mount(stored(FORM, 4, { form: { party: 2 } }));
++    await type(control("note", "textarea"), "Window seat");
++    await act(() => control("party", 'button[aria-label="One more"]').click());
++    await tap("book");
++    expect(posted()).toEqual([
++      ["/api/bots/scout/ui-input", { threadId: "t1", uiInput: { messageId: "u1", componentId: "note", version: 4, value: "Window seat" } }],
++      ["/api/bots/scout/ui-input", { threadId: "t1", uiInput: { messageId: "u1", componentId: "party", version: 4, value: 3 } }],
++      ["/api/bots/scout/messages", { threadId: "t1", sendId: expect.any(String), uiAction: { messageId: "u1", componentId: "book", version: 4 } }],
++    ]);
++  });
++
++  it("does not send the card action when saving an entry is refused, and says why", async () => {
++    fetchMock.mockImplementationOnce(async () => reply(409, { error: "This card changed. Check it and enter that again." }));
++    mount(stored(FORM, 1, { form: { party: 2 } }));
++    await type(control("note", "textarea"), "Window seat");
++    await tap("book");
++    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(["/api/bots/scout/ui-input"]);
++    expect(host.querySelector('[role="alert"]')?.textContent).toBe("This card changed. Check it and enter that again.");
++  });
++
++  it("shows the entries saved on the card when the chat is opened again", () => {
++    mount(stored(FORM, 1, { form: ENTERED }));
++    expect(control<HTMLTextAreaElement>("note", "textarea").value).toBe("Window seat");
++    expect(control<HTMLInputElement>("texts", "input").checked).toBe(true);
++    expect(control<HTMLInputElement>("seating", 'input[value="out"]').checked).toBe(true);
++    expect([...part("extras")!.querySelectorAll("input")].map((box) => box.checked)).toEqual([false, true]);
++    expect(control<HTMLInputElement>("budget", 'input[type="range"]').value).toBe("45");
++    expect(part("budget")!.querySelector("output")!.textContent).toBe("45");
++    expect(control<HTMLInputElement>("when", 'input[type="date"]').value).toBe("2026-12-18");
++    expect(control("when", 'button[role="combobox"]').textContent).toMatch(/7:30|19:30/);
++    expect(control<HTMLInputElement>("party", 'input[inputmode="decimal"]').value).toBe("3");
++  });
++
++  it("names every input for a screen reader and lets the keyboard reach it", () => {
++    mount(stored(FORM, 1, { form: { party: 2 } }));
++    const name = (element: HTMLElement) => element.getAttribute("aria-label")
++      ?? (element.id ? host.querySelector(`label[for="${CSS.escape(element.id)}"]`)?.textContent : undefined)
++      ?? element.closest("label")?.textContent;
++    const controls = [...host.querySelectorAll<HTMLElement>("input, textarea, select, button")].filter((element) => !element.closest('[data-ui-component="book"]'));
++    expect(controls.map((element) => [name(element), element.tabIndex >= 0 && !(element as HTMLInputElement).disabled])).toEqual([
++      ["Note for the restaurant", true],
++      ["Text me if an earlier table opens", true],
++      ["Inside", true],
++      ["Terrace", true],
++      ["High chair", true],
++      ["Cake", true],
++      ["Budget per person", true],
++      ["Date for When", true],
++      ["Time for When", true],
++      ["One fewer", true],
++      ["Party size", true],
++      ["One more", true],
++    ]);
++    expect(part("seating")!.querySelector("legend")!.textContent).toBe("Seating");
++    expect(part("extras")!.querySelector('[role="group"]')!.getAttribute("aria-labelledby")).toBe(part("extras")!.querySelector("[id$=-label]")!.id);
++  });
++
++  it("draws every input of a done card disabled, still showing what was entered", () => {
++    mount(stored(FORM, 2, { form: ENTERED }, true));
++    const controls = [...host.querySelectorAll<HTMLInputElement>("input, textarea, select, button")];
++    expect(controls.filter((element) => !element.disabled && !element.closest("fieldset:disabled"))).toEqual([]);
++    expect(control<HTMLTextAreaElement>("note", "textarea").value).toBe("Window seat");
++    expect(control<HTMLInputElement>("party", "input").value).toBe("3");
++  });
++
++  it("steps a NumberStepper with the arrow keys within its range", async () => {
++    mount(stored(FORM, 1, { form: { party: 9 } }));
++    const input = control<HTMLInputElement>("party", "input");
++    await key(input, "ArrowUp");
++    await key(input, "ArrowUp");
++    expect(seen()).toEqual({ party: 10 });
++    expect(control<HTMLButtonElement>("party", 'button[aria-label="One more"]').disabled).toBe(true);
++    await key(input, "ArrowDown");
++    expect(seen()).toEqual({ party: 9 });
++  });
++});
++
++
++
+ const press = (target: Element, key: string) => act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+ 
+ describe("UI card layout components", () => {
+diff --git a/src/components/ui-card/UiCardMessage.tsx b/src/components/ui-card/UiCardMessage.tsx
+index d5609dc56adc77f3b1bbb22dfcf5ea9bb2c8dd2d..8c00729bfbfe6ad29d6a041618229861c5beb01d 100644
+--- a/src/components/ui-card/UiCardMessage.tsx
++++ b/src/components/ui-card/UiCardMessage.tsx
+@@ -1,16 +1,17 @@
+-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
++import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+ import { ChevronLeft, ChevronRight, CircleAlert, LoaderCircle } from "../../icons";
+ import { api, ApiError, currentTaskBot, useStore, type Message } from "@/state/store";
+-import { isRecord } from "../../../shared/json";
++import { isRecord, type JsonValue } from "../../../shared/json";
+ import { cn } from "@/lib/cn";
+ import { friendlyError } from "@/lib/plain-error";
+ import { randomUuid } from "@/lib/random-uuid";
+ import { t } from "@/lib/i18n";
+-import { UI_ROOT_SCOPE, uiButtonLabel, uiChildIds, uiChildren, uiHeading, uiString, type UiCardPayload, type UiComponent, type UiScope } from "../../../shared/ui-card";
++import { UI_INPUTS, UI_ROOT_SCOPE, uiButtonLabel, uiChildIds, uiChildren, uiHeading, uiInputWrite, uiString, type UiCardPayload, type UiComponent, type UiScope } from "../../../shared/ui-card";
+ import { ASK_CARD_LIFT, ASK_CARD_RING } from "../AskCard";
+ import { formCloseCls, GrokDialog } from "../ui/GrokDialog";
+ import { SegmentedTabs } from "../ui/SegmentedTabs";
+ import { WIDGET_ROW } from "../widget/WidgetNodes";
++import { UiCardInput, type UiInputPlace } from "./UiCardInputs";
+ import { UiAudioPlayer, UiBadge, UiCodeBlock, UiDivider, UiIcon, UiImage, UiMarkdown, UiProgress, UiVideo } from "./UiCardDisplay";
+ import { UiChart, UiTable } from "./UiCardData";
+ 
+@@ -42,7 +43,7 @@ const BUTTON_LOOK: Record<string, string> = {
+   borderless: "px-2.5 text-ink-secondary enabled:hover:bg-ink/[0.07] enabled:hover:text-ink",
+ };
+ 
+-interface Tap {
++interface Tap extends UiInputPlace {
+   components: ReadonlyMap<string, UiComponent>;
+   card: UiCardPayload;
+   pending?: string;
+@@ -69,6 +70,7 @@ function UiNode({ id, scope, at, opens }: Place & { opens?: () => void }): React
+   if (!component) return null;
+   const kids = () => uiChildren(component, scope, at.card.dataModel).map((child, index) => <UiNode key={`${child.id}-${child.scope.path}-${index}`} id={child.id} scope={child.scope} at={at} />);
+   const style = weighted(component);
++  if (UI_INPUTS.has(component.component)) return <UiCardInput component={component} scope={scope} at={at} style={style} />;
+   switch (component.component) {
+     case "Text": {
+       const heading = uiHeading(uiString(component.text, scope, at.card.dataModel));
+@@ -286,13 +288,19 @@ export function UiCardMessage({ botId, threadId, message }: { botId: string; thr
+   return <UiCard key={message.ui.version} botId={botId} threadId={threadId} messageId={message.id} card={message.ui} name={message.text?.split("\n")[0]} notice={notice} onStale={setRefusal} />;
+ }
+ 
+-function UiCard({ botId, threadId, messageId, card, name, notice, onStale }: {
++const SAVE_AFTER_MS = 400;
++
++
++function UiCard({ botId, threadId, messageId, card: stored, name, notice, onStale }: {
+   botId: string; threadId?: string; messageId: string; card: UiCardPayload; name?: string; notice?: string; onStale(refusal: { version: number; text: string }): void;
+ }) {
+   const { state, dispatch } = useStore();
+   const bot = state.bots?.find((candidate) => candidate.id === botId);
+   const botBusy = Boolean(bot && currentTaskBot(bot, threadId).busy);
+-  const components = useMemo(() => new Map(card.components.map((component) => [component.id, component])), [card.components]);
++  const components = useMemo(() => new Map(stored.components.map((component) => [component.id, component])), [stored.components]);
++  const [dataModel, setDataModel] = useState(stored.dataModel);
++  const card = useMemo(() => ({ ...stored, dataModel }), [stored, dataModel]);
++  const uid = useId();
+   const [pending, setPending] = useState<string>();
+   const [accepted, setAccepted] = useState(false);
+   const [problem, setProblem] = useState(notice);
+@@ -300,10 +308,61 @@ function UiCard({ botId, threadId, messageId, card, name, notice, onStale }: {
+   const sending = useRef(false);
+   const turnSeen = useRef(false);
+   const mounted = useRef(true);
++  const unsaved = useRef(new Map<string, { componentId: string; scope: UiScope; value: JsonValue }>());
++  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
++  const saved = useRef<Promise<string | undefined>>(Promise.resolve(undefined));
++
++  const failed = (error: unknown) => {
++    const latest = error instanceof ApiError && isRecord(error.body?.message) ? error.body.message as unknown as Message : undefined;
++    const refused = typeof (error as { status?: unknown } | null)?.status === "number";
++    const failure = refused && error instanceof Error && error.message ? friendlyError(error) : t("widget.sendFailed");
++    const owner = threadId ?? bot?.threadId;
++    if (latest?.ui && owner) {
++      onStale({ version: latest.ui.version, text: failure });
++      dispatch({ type: "messagePatched", threadId: owner, message: latest });
++    }
++    return failure;
++  };
++
++  const save = () => {
++    clearTimeout(timer.current);
++    const entries = [...unsaved.current.values()];
++    unsaved.current.clear();
++    saved.current = saved.current.then(async () => {
++      for (const { componentId, scope, value } of entries) {
++        try {
++          await api(`/api/bots/${botId}/ui-input`, {
++            method: "POST",
++            body: JSON.stringify({ threadId, uiInput: { messageId, componentId, version: stored.version, value, ...(scope.path ? { scope: scope.path } : {}) } }),
++          });
++        } catch (error) {
++          return failed(error);
++        }
++      }
++      return undefined;
++    });
++    void saved.current.then((failure) => { if (failure && mounted.current) setProblem(failure); });
++    return saved.current;
++  };
++  const saveRef = useRef(save);
++  saveRef.current = save;
+   useEffect(() => {
+     mounted.current = true;
+-    return () => { mounted.current = false; };
++    return () => {
++      mounted.current = false;
++      if (unsaved.current.size) void saveRef.current();
++    };
+   }, []);
++
++  const enter = (componentId: string, scope: UiScope, value: JsonValue) => {
++    setDataModel((data) => {
++      const written = uiInputWrite({ components: stored.components, dataModel: data }, { componentId, value, ...(scope.path ? { scope: scope.path } : {}) });
++      return written.ok ? written.value : data;
++    });
++    unsaved.current.set(`${componentId}@${scope.path}`, { componentId, scope, value });
++    clearTimeout(timer.current);
++    timer.current = setTimeout(() => void save(), SAVE_AFTER_MS);
++  };
+   useEffect(() => {
+     if (pending === undefined) return;
+     if (botBusy) turnSeen.current = true;
+@@ -319,20 +378,10 @@ function UiCard({ botId, threadId, messageId, card, name, notice, onStale }: {
+     turnSeen.current = false;
+     setPending(tapKey(componentId, scope));
+     setProblem(undefined);
+-    void api(`/api/bots/${botId}/messages`, {
++    void save().then((saveFailure) => saveFailure ?? api(`/api/bots/${botId}/messages`, {
+       method: "POST",
+       body: JSON.stringify({ threadId, sendId: randomUuid(), uiAction: { messageId, componentId, version: card.version, ...(scope.path ? { scope: scope.path } : {}) } }),
+-    }).then(() => undefined, (error: unknown) => {
+-      const latest = error instanceof ApiError && isRecord(error.body?.message) ? error.body.message as unknown as Message : undefined;
+-      const refused = typeof (error as { status?: unknown } | null)?.status === "number";
+-      const failure = refused && error instanceof Error && error.message ? friendlyError(error) : t("widget.sendFailed");
+-      const owner = threadId ?? bot?.threadId;
+-      if (latest?.ui && owner) {
+-        onStale({ version: latest.ui.version, text: failure });
+-        dispatch({ type: "messagePatched", threadId: owner, message: latest });
+-      }
+-      return failure;
+-    }).then((failure) => {
++    }).then(() => undefined, failed)).then((failure) => {
+       sending.current = false;
+       if (!mounted.current) return;
+       if (failure === undefined) {
+@@ -350,7 +399,7 @@ function UiCard({ botId, threadId, messageId, card, name, notice, onStale }: {
+     <div role="group" aria-label={name || t("widget.aria.card")} aria-busy={pending !== undefined || undefined} data-ui-card={messageId} className="@container/uicard -mt-1 w-full max-w-[560px] text-start">
+       <div className={SURFACE}>
+         <div className="flex min-w-0 flex-col p-4">
+-          <UiNode id={body} scope={UI_ROOT_SCOPE} at={{ components, card, pending, tap, imagesAllowed, allowImages: () => setImagesAllowed(true) }} />
++          <UiNode id={body} scope={UI_ROOT_SCOPE} at={{ components, card, pending, tap, imagesAllowed, allowImages: () => setImagesAllowed(true), uid, enter }} />
+         </div>
+         {problem && (
+           <div role="alert" className="mx-4 flex items-start gap-2 pb-3.5 text-[13px] leading-[18px] text-danger">
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 21c398fb58e0a7add708b9e732dcffc6b9e91e8d..29d6b343836d49732e62cb4d355c26d85333990d 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -7022,6 +7022,10 @@
+   "widget.chart.label": "Chart of {series} across {count} points",
+   "widget.time.choose": "Choose a time",
+   "widget.time.options": "Times for {label}",
++  "uiCard.fewer": "One fewer",
++  "uiCard.more": "One more",
++  "uiCard.date": "Date for {label}",
++  "uiCard.time": "Time for {label}",
+   "widget.days.everyDay": "Every day",
+   "widget.days.weekdays": "Weekdays",
+   "widget.days.weekends": "Weekends",

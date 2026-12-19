@@ -1,4 +1,4 @@
-From bad6de68c42a4a64dcf5d26d3c4e337c23fe72ae Mon Sep 17 00:00:00 2001
+From 47d1d61f9ed5e3c9dca22fe5ed5e0948fce54df8 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:15:43 +0700
 Subject: [PATCH] Desktop: look for cloudflared again on the next use when the
@@ -63,7 +63,7 @@ index 0000000000000000000000000000000000000000..de6b4006dce9364d73d698c9e9a1f45e
 +  assert.equal(made.length, 1);
 +});
 diff --git a/electron/main.mjs b/electron/main.mjs
-index 8932adbfe483838c5e4669f9e9ebe8a96714ad0f..136b8302c5a5af775c94244d2c675bee95f311f6 100644
+index 9aeface418076a0450575334c38878bff832d49c..21f6fb80455f1a32423f0035fcb34705880e2b88 100644
 --- a/electron/main.mjs
 +++ b/electron/main.mjs
 @@ -66,7 +66,7 @@ import {

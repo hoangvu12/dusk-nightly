@@ -5,7 +5,7 @@
 [upstream]
 repo = "DuskBotAI/duskbot"
 branch = "main"
-# pin = "<full commit sha>"  # build on this upstream commit instead of main
+pin = "5e82b00286ebf505ecbca8ad4f132454d74b3bc3"
 
 [nightly]
 repo = "hoangvu12/dusk-nightly"
@@ -461,565 +461,1073 @@ name = "claude-and-pi-reach-dusk-bot-s-own-mcp-servers-over-loopback"
 file = "patches/0112-claude-and-pi-reach-dusk-bot-s-own-mcp-servers-over-loopback.patch"
 
 [[patch]]
-name = "tests-use-neutral-device-names-server-a-server-b-laptop-c-de"
-file = "patches/0113-tests-use-neutral-device-names-server-a-server-b-laptop-c-de.patch"
-
-[[patch]]
 name = "fake-claude-cli-puts-its-ask-socket-in-the-temp-folder-when"
-file = "patches/0114-fake-claude-cli-puts-its-ask-socket-in-the-temp-folder-when.patch"
+file = "patches/0113-fake-claude-cli-puts-its-ask-socket-in-the-temp-folder-when.patch"
 
 [[patch]]
 name = "mcp-panel-live-test-leaves-out-the-claude-code-switches-whic"
-file = "patches/0115-mcp-panel-live-test-leaves-out-the-claude-code-switches-whic.patch"
+file = "patches/0114-mcp-panel-live-test-leaves-out-the-claude-code-switches-whic.patch"
 
 [[patch]]
 name = "ci-fixes-tests-follow-lazy-computers-and-bot-kept-mcp-rows-t"
-file = "patches/0116-ci-fixes-tests-follow-lazy-computers-and-bot-kept-mcp-rows-t.patch"
+file = "patches/0115-ci-fixes-tests-follow-lazy-computers-and-bot-kept-mcp-rows-t.patch"
 
 [[patch]]
 name = "file-sizes-the-docker-command-runner-moves-to-vps-docker-tra"
-file = "patches/0117-file-sizes-the-docker-command-runner-moves-to-vps-docker-tra.patch"
+file = "patches/0116-file-sizes-the-docker-command-runner-moves-to-vps-docker-tra.patch"
 
 [[patch]]
 name = "no-comments-pass-the-docker-teardown-grace-is-named-for-what"
-file = "patches/0118-no-comments-pass-the-docker-teardown-grace-is-named-for-what.patch"
+file = "patches/0117-no-comments-pass-the-docker-teardown-grace-is-named-for-what.patch"
 
 [[patch]]
 name = "runner-tests-wait-for-docker-to-spawn-now-that-the-runner-fi"
-file = "patches/0119-runner-tests-wait-for-docker-to-spawn-now-that-the-runner-fi.patch"
+file = "patches/0118-runner-tests-wait-for-docker-to-spawn-now-that-the-runner-fi.patch"
 
 [[patch]]
 name = "wake-on-call-tests-read-the-computer-tools-loopback-http-mou"
-file = "patches/0120-wake-on-call-tests-read-the-computer-tools-loopback-http-mou.patch"
+file = "patches/0119-wake-on-call-tests-read-the-computer-tools-loopback-http-mou.patch"
 
 [[patch]]
 name = "cloud-home-test-a-bot-still-set-to-this-pc-answers-as-on-aut"
-file = "patches/0121-cloud-home-test-a-bot-still-set-to-this-pc-answers-as-on-aut.patch"
+file = "patches/0120-cloud-home-test-a-bot-still-set-to-this-pc-answers-as-on-aut.patch"
 
 [[patch]]
 name = "a-screen-job-sent-before-stop-reaches-the-cloud-goes-to-the"
-file = "patches/0122-a-screen-job-sent-before-stop-reaches-the-cloud-goes-to-the.patch"
+file = "patches/0121-a-screen-job-sent-before-stop-reaches-the-cloud-goes-to-the.patch"
 
 [[patch]]
 name = "workspace-backup-check-keeps-the-fake-engine-s-ask-socket-ou"
-file = "patches/0123-workspace-backup-check-keeps-the-fake-engine-s-ask-socket-ou.patch"
+file = "patches/0122-workspace-backup-check-keeps-the-fake-engine-s-ask-socket-ou.patch"
 
 [[patch]]
 name = "ui-cards-ticket-36-show-ui-shows-a-first-card-and-a-tap-reac"
-file = "patches/0124-ui-cards-ticket-36-show-ui-shows-a-first-card-and-a-tap-reac.patch"
+file = "patches/0123-ui-cards-ticket-36-show-ui-shows-a-first-card-and-a-tap-reac.patch"
 
 [[patch]]
 name = "ui-cards-ticket-38-card-data-paths-and-templates"
-file = "patches/0125-ui-cards-ticket-38-card-data-paths-and-templates.patch"
+file = "patches/0124-ui-cards-ticket-38-card-data-paths-and-templates.patch"
 
 [[patch]]
 name = "ui-cards-ticket-37-update-done-and-delete"
-file = "patches/0126-ui-cards-ticket-37-update-done-and-delete.patch"
+file = "patches/0125-ui-cards-ticket-37-update-done-and-delete.patch"
 
 [[patch]]
 name = "ui-cards-ticket-40-display-components"
-file = "patches/0127-ui-cards-ticket-40-display-components.patch"
+file = "patches/0126-ui-cards-ticket-40-display-components.patch"
 
 [[patch]]
 name = "ui-cards-ticket-40-follow-up-the-card-s-fallback-text-is-tra"
-file = "patches/0128-ui-cards-ticket-40-follow-up-the-card-s-fallback-text-is-tra.patch"
+file = "patches/0127-ui-cards-ticket-40-follow-up-the-card-s-fallback-text-is-tra.patch"
 
 [[patch]]
 name = "ui-cards-ticket-42-table-and-chart"
-file = "patches/0129-ui-cards-ticket-42-table-and-chart.patch"
+file = "patches/0128-ui-cards-ticket-42-table-and-chart.patch"
 
 [[patch]]
 name = "ui-cards-ticket-42-follow-up-chat-style-table-headers-no-pie"
-file = "patches/0130-ui-cards-ticket-42-follow-up-chat-style-table-headers-no-pie.patch"
+file = "patches/0129-ui-cards-ticket-42-follow-up-chat-style-table-headers-no-pie.patch"
 
 [[patch]]
 name = "ui-cards-ticket-41-list-tabs-modal-and-carousel-and-row-wrap"
-file = "patches/0131-ui-cards-ticket-41-list-tabs-modal-and-carousel-and-row-wrap.patch"
+file = "patches/0130-ui-cards-ticket-41-list-tabs-modal-and-carousel-and-row-wrap.patch"
 
 [[patch]]
 name = "ui-cards-ticket-39-the-six-inputs-saved-on-the-card-and-sent"
-file = "patches/0132-ui-cards-ticket-39-the-six-inputs-saved-on-the-card-and-sent.patch"
+file = "patches/0131-ui-cards-ticket-39-the-six-inputs-saved-on-the-card-and-sent.patch"
 
 [[patch]]
 name = "ui-cards-ticket-43-basic-functions-filter-and-checks-on-butt"
-file = "patches/0133-ui-cards-ticket-43-basic-functions-filter-and-checks-on-butt.patch"
+file = "patches/0132-ui-cards-ticket-43-basic-functions-filter-and-checks-on-butt.patch"
 
 [[patch]]
 name = "ui-cards-ticket-44-show-ui-teaches-the-catalog-gallery-for-e"
-file = "patches/0134-ui-cards-ticket-44-show-ui-teaches-the-catalog-gallery-for-e.patch"
+file = "patches/0133-ui-cards-ticket-44-show-ui-teaches-the-catalog-gallery-for-e.patch"
 
 [[patch]]
 name = "ui-cards-review-fixes-80-character-button-labels-one-label-f"
-file = "patches/0135-ui-cards-review-fixes-80-character-button-labels-one-label-f.patch"
+file = "patches/0134-ui-cards-review-fixes-80-character-button-labels-one-label-f.patch"
 
 [[patch]]
 name = "ui-cards-e2e-reads-the-turn-token-through-agentsenv-since-cl"
-file = "patches/0136-ui-cards-e2e-reads-the-turn-token-through-agentsenv-since-cl.patch"
+file = "patches/0135-ui-cards-e2e-reads-the-turn-token-through-agentsenv-since-cl.patch"
 
 [[patch]]
 name = "a-bot-s-hold-and-move-return-the-movedto-they-just-saved-wit"
-file = "patches/0137-a-bot-s-hold-and-move-return-the-movedto-they-just-saved-wit.patch"
+file = "patches/0136-a-bot-s-hold-and-move-return-the-movedto-they-just-saved-wit.patch"
 
 [[patch]]
 name = "translated-language-packs-are-typed-as-string-maps-so-the-ty"
-file = "patches/0138-translated-language-packs-are-typed-as-string-maps-so-the-ty.patch"
+file = "patches/0137-translated-language-packs-are-typed-as-string-maps-so-the-ty.patch"
 
 [[patch]]
 name = "file-sizes-the-ratchet-takes-wire-ts-and-chatview-tsx-with-u"
-file = "patches/0139-file-sizes-the-ratchet-takes-wire-ts-and-chatview-tsx-with-u.patch"
+file = "patches/0138-file-sizes-the-ratchet-takes-wire-ts-and-chatview-tsx-with-u.patch"
 
 [[patch]]
 name = "typecheck-the-server-project-runs-as-three-programs-sources"
-file = "patches/0140-typecheck-the-server-project-runs-as-three-programs-sources.patch"
+file = "patches/0139-typecheck-the-server-project-runs-as-three-programs-sources.patch"
 
 [[patch]]
 name = "where-a-bot-works-keeps-let-it-choose-after-another-place-is"
-file = "patches/0141-where-a-bot-works-keeps-let-it-choose-after-another-place-is.patch"
+file = "patches/0140-where-a-bot-works-keeps-let-it-choose-after-another-place-is.patch"
 
 [[patch]]
 name = "ui-cards-a-card-s-modal-plays-its-way-out-inside-an-animatep"
-file = "patches/0142-ui-cards-a-card-s-modal-plays-its-way-out-inside-an-animatep.patch"
+file = "patches/0141-ui-cards-a-card-s-modal-plays-its-way-out-inside-an-animatep.patch"
 
 [[patch]]
 name = "action-catalog-a-ui-card-s-saved-typing-is-the-person-s-own"
-file = "patches/0143-action-catalog-a-ui-card-s-saved-typing-is-the-person-s-own.patch"
+file = "patches/0142-action-catalog-a-ui-card-s-saved-typing-is-the-person-s-own.patch"
 
 [[patch]]
 name = "a-vps-desktop-whose-turn-ends-while-it-starts-is-handed-to-t"
-file = "patches/0144-a-vps-desktop-whose-turn-ends-while-it-starts-is-handed-to-t.patch"
+file = "patches/0143-a-vps-desktop-whose-turn-ends-while-it-starts-is-handed-to-t.patch"
 
 [[patch]]
 name = "textfilepreview-test-waits-up-to-10-s-for-the-loading-row-to"
-file = "patches/0145-textfilepreview-test-waits-up-to-10-s-for-the-loading-row-to.patch"
+file = "patches/0144-textfilepreview-test-waits-up-to-10-s-for-the-loading-row-to.patch"
 
 [[patch]]
 name = "a-room-s-member-list-is-checked-in-room-roster-ts-so-server"
-file = "patches/0146-a-room-s-member-list-is-checked-in-room-roster-ts-so-server.patch"
+file = "patches/0145-a-room-s-member-list-is-checked-in-room-roster-ts-so-server.patch"
 
 [[patch]]
 name = "a-conversation-pinned-to-the-private-desktop-this-build-does"
-file = "patches/0147-a-conversation-pinned-to-the-private-desktop-this-build-does.patch"
+file = "patches/0146-a-conversation-pinned-to-the-private-desktop-this-build-does.patch"
 
 [[patch]]
 name = "a-turn-never-contacts-its-computer-until-a-computer-tool-cal"
-file = "patches/0148-a-turn-never-contacts-its-computer-until-a-computer-tool-cal.patch"
+file = "patches/0147-a-turn-never-contacts-its-computer-until-a-computer-tool-cal.patch"
 
 [[patch]]
 name = "a-computer-is-offered-from-the-build-s-own-cua-driver-tool-l"
-file = "patches/0149-a-computer-is-offered-from-the-build-s-own-cua-driver-tool-l.patch"
+file = "patches/0148-a-computer-is-offered-from-the-build-s-own-cua-driver-tool-l.patch"
 
 [[patch]]
 name = "a-device-chosen-as-home-serves-the-index-only-from-rows-writ"
-file = "patches/0150-a-device-chosen-as-home-serves-the-index-only-from-rows-writ.patch"
+file = "patches/0149-a-device-chosen-as-home-serves-the-index-only-from-rows-writ.patch"
 
 [[patch]]
 name = "bot-order-test-waits-for-every-device-to-list-the-same-bots"
-file = "patches/0151-bot-order-test-waits-for-every-device-to-list-the-same-bots.patch"
+file = "patches/0150-bot-order-test-waits-for-every-device-to-list-the-same-bots.patch"
 
 [[patch]]
 name = "a-device-writes-its-index-rows-to-home-one-write-at-a-time-a"
-file = "patches/0152-a-device-writes-its-index-rows-to-home-one-write-at-a-time-a.patch"
+file = "patches/0151-a-device-writes-its-index-rows-to-home-one-write-at-a-time-a.patch"
 
 [[patch]]
 name = "index-rows-on-home-hold-only-what-lists-show-and-route-by-a"
-file = "patches/0153-index-rows-on-home-hold-only-what-lists-show-and-route-by-a.patch"
+file = "patches/0152-index-rows-on-home-hold-only-what-lists-show-and-route-by-a.patch"
 
 [[patch]]
 name = "room-rows-on-home-hold-only-what-lists-show-and-route-by-a-r"
-file = "patches/0154-room-rows-on-home-hold-only-what-lists-show-and-route-by-a-r.patch"
+file = "patches/0153-room-rows-on-home-hold-only-what-lists-show-and-route-by-a-r.patch"
 
 [[patch]]
 name = "tests-a-restarted-linked-server-is-ready-once-its-running-pe"
-file = "patches/0155-tests-a-restarted-linked-server-is-ready-once-its-running-pe.patch"
+file = "patches/0154-tests-a-restarted-linked-server-is-ready-once-its-running-pe.patch"
 
 [[patch]]
 name = "tests-bot-order-waits-until-the-devices-off-home-have-retire"
-file = "patches/0156-tests-bot-order-waits-until-the-devices-off-home-have-retire.patch"
+file = "patches/0155-tests-bot-order-waits-until-the-devices-off-home-have-retire.patch"
 
 [[patch]]
 name = "a-line-another-app-relays-is-no-ask-of-the-person-s-and-did"
-file = "patches/0157-a-line-another-app-relays-is-no-ask-of-the-person-s-and-did.patch"
+file = "patches/0156-a-line-another-app-relays-is-no-ask-of-the-person-s-and-did.patch"
 
 [[patch]]
 name = "threads-on-another-device-run-as-their-bot-from-the-host-s-o"
-file = "patches/0158-threads-on-another-device-run-as-their-bot-from-the-host-s-o.patch"
+file = "patches/0157-threads-on-another-device-run-as-their-bot-from-the-host-s-o.patch"
 
 [[patch]]
 name = "a-model-id-an-instance-doesn-t-offer-is-refused-with-the-ids"
-file = "patches/0159-a-model-id-an-instance-doesn-t-offer-is-refused-with-the-ids.patch"
+file = "patches/0158-a-model-id-an-instance-doesn-t-offer-is-refused-with-the-ids.patch"
 
 [[patch]]
-name = "start-thread-works-like-zeron-s-child-chats-any-conversation"
-file = "patches/0160-start-thread-works-like-zeron-s-child-chats-any-conversation.patch"
+name = "start-thread-nests-threads-like-child-chats-any-conversation"
+file = "patches/0159-start-thread-nests-threads-like-child-chats-any-conversation.patch"
 
 [[patch]]
 name = "a-thread-on-another-device-that-starts-a-thread-on-a-third-k"
-file = "patches/0161-a-thread-on-another-device-that-starts-a-thread-on-a-third-k.patch"
+file = "patches/0160-a-thread-on-another-device-that-starts-a-thread-on-a-third-k.patch"
 
 [[patch]]
 name = "a-thread-started-back-on-its-bot-s-own-device-runs-there-as"
-file = "patches/0162-a-thread-started-back-on-its-bot-s-own-device-runs-there-as.patch"
+file = "patches/0161-a-thread-started-back-on-its-bot-s-own-device-runs-there-as.patch"
 
 [[patch]]
 name = "engines-on-a-device-are-asked-live-device-engines-reads-a-de"
-file = "patches/0163-engines-on-a-device-are-asked-live-device-engines-reads-a-de.patch"
+file = "patches/0162-engines-on-a-device-are-asked-live-device-engines-reads-a-de.patch"
 
 [[patch]]
 name = "bots-list-engines-and-models-list-engines-and-list-models-re"
-file = "patches/0164-bots-list-engines-and-models-list-engines-and-list-models-re.patch"
+file = "patches/0163-bots-list-engines-and-models-list-engines-and-list-models-re.patch"
 
 [[patch]]
 name = "bots-reach-their-workers-message-thread-read-thread-and-stop"
-file = "patches/0165-bots-reach-their-workers-message-thread-read-thread-and-stop.patch"
+file = "patches/0164-bots-reach-their-workers-message-thread-read-thread-and-stop.patch"
 
 [[patch]]
 name = "worker-thread-e2e-three-workers-in-one-turn-message-read-sto"
-file = "patches/0166-worker-thread-e2e-three-workers-in-one-turn-message-read-sto.patch"
+file = "patches/0165-worker-thread-e2e-three-workers-in-one-turn-message-read-sto.patch"
 
 [[patch]]
 name = "workers-a-turn-starts-report-back-together-a-result-waits-wh"
-file = "patches/0167-workers-a-turn-starts-report-back-together-a-result-waits-wh.patch"
+file = "patches/0166-workers-a-turn-starts-report-back-together-a-result-waits-wh.patch"
 
 [[patch]]
 name = "message-thread-refuses-with-one-reason-that-names-both-its-r"
-file = "patches/0168-message-thread-refuses-with-one-reason-that-names-both-its-r.patch"
+file = "patches/0167-message-thread-refuses-with-one-reason-that-names-both-its-r.patch"
 
 [[patch]]
 name = "direct-coordination-e2e-the-person-s-follow-up-to-the-self-o"
-file = "patches/0169-direct-coordination-e2e-the-person-s-follow-up-to-the-self-o.patch"
+file = "patches/0168-direct-coordination-e2e-the-person-s-follow-up-to-the-self-o.patch"
 
 [[patch]]
 name = "settings-mcp-servers-also-use-my-claude-code-setup-owned-by"
-file = "patches/0170-settings-mcp-servers-also-use-my-claude-code-setup-owned-by.patch"
+file = "patches/0169-settings-mcp-servers-also-use-my-claude-code-setup-owned-by.patch"
 
 [[patch]]
 name = "the-claude-code-skills-switch-no-longer-says-the-person-s-ho"
-file = "patches/0171-the-claude-code-skills-switch-no-longer-says-the-person-s-ho.patch"
+file = "patches/0170-the-claude-code-skills-switch-no-longer-says-the-person-s-ho.patch"
 
 [[patch]]
 name = "files-go-up-to-100-mb-everywhere-images-stay-at-10-mb-every"
-file = "patches/0172-files-go-up-to-100-mb-everywhere-images-stay-at-10-mb-every.patch"
+file = "patches/0171-files-go-up-to-100-mb-everywhere-images-stay-at-10-mb-every.patch"
 
 [[patch]]
 name = "files-and-pictures-in-a-chat-with-another-device-s-bot-strea"
-file = "patches/0173-files-and-pictures-in-a-chat-with-another-device-s-bot-strea.patch"
+file = "patches/0172-files-and-pictures-in-a-chat-with-another-device-s-bot-strea.patch"
 
 [[patch]]
 name = "an-upload-taken-off-a-message-in-a-chat-with-another-device"
-file = "patches/0174-an-upload-taken-off-a-message-in-a-chat-with-another-device.patch"
+file = "patches/0173-an-upload-taken-off-a-message-in-a-chat-with-another-device.patch"
 
 [[patch]]
 name = "bots-see-and-hand-work-to-teammates-on-every-device-list-bot"
-file = "patches/0175-bots-see-and-hand-work-to-teammates-on-every-device-list-bot.patch"
+file = "patches/0174-bots-see-and-hand-work-to-teammates-on-every-device-list-bot.patch"
 
 [[patch]]
 name = "teammates-elsewhere-names-say-what-they-hold-used-limits-uns"
-file = "patches/0176-teammates-elsewhere-names-say-what-they-hold-used-limits-uns.patch"
+file = "patches/0175-teammates-elsewhere-names-say-what-they-hold-used-limits-uns.patch"
 
 [[patch]]
 name = "a-coordinate-bots-answer-to-a-bot-on-another-device-answers"
-file = "patches/0177-a-coordinate-bots-answer-to-a-bot-on-another-device-answers.patch"
+file = "patches/0176-a-coordinate-bots-answer-to-a-bot-on-another-device-answers.patch"
 
 [[patch]]
 name = "a-question-a-bot-on-another-device-asked-answered-by-the-per"
-file = "patches/0178-a-question-a-bot-on-another-device-asked-answered-by-the-per.patch"
+file = "patches/0177-a-question-a-bot-on-another-device-asked-answered-by-the-per.patch"
 
 [[patch]]
 name = "teammates-an-assignment-waiting-on-a-question-on-another-dev"
-file = "patches/0179-teammates-an-assignment-waiting-on-a-question-on-another-dev.patch"
+file = "patches/0178-teammates-an-assignment-waiting-on-a-question-on-another-dev.patch"
 
 [[patch]]
 name = "server-index-ts-store-ts-agents-catalog-ts-agents-call-ts-an"
-file = "patches/0180-server-index-ts-store-ts-agents-catalog-ts-agents-call-ts-an.patch"
+file = "patches/0179-server-index-ts-store-ts-agents-catalog-ts-agents-call-ts-an.patch"
 
 [[patch]]
 name = "tests-a-delegated-teammate-s-turn-has-start-thread-since-a-h"
-file = "patches/0181-tests-a-delegated-teammate-s-turn-has-start-thread-since-a-h.patch"
+file = "patches/0180-tests-a-delegated-teammate-s-turn-has-start-thread-since-a-h.patch"
 
 [[patch]]
 name = "action-catalog-device-engine-models-reads-one-engine-s-model"
-file = "patches/0182-action-catalog-device-engine-models-reads-one-engine-s-model.patch"
+file = "patches/0181-action-catalog-device-engine-models-reads-one-engine-s-model.patch"
 
 [[patch]]
 name = "an-attachment-read-from-another-device-matches-the-same-name"
-file = "patches/0183-an-attachment-read-from-another-device-matches-the-same-name.patch"
+file = "patches/0182-an-attachment-read-from-another-device-matches-the-same-name.patch"
 
 [[patch]]
 name = "a-device-tailscale-reports-on-but-whose-dusk-refuses-the-lin"
-file = "patches/0184-a-device-tailscale-reports-on-but-whose-dusk-refuses-the-lin.patch"
+file = "patches/0183-a-device-tailscale-reports-on-but-whose-dusk-refuses-the-lin.patch"
 
 [[patch]]
 name = "the-internal-device-routes-list-every-device-with-its-platfo"
-file = "patches/0185-the-internal-device-routes-list-every-device-with-its-platfo.patch"
+file = "patches/0184-the-internal-device-routes-list-every-device-with-its-platfo.patch"
 
 [[patch]]
 name = "artifacts-are-offered-only-on-a-server-signed-in-to-a-dusk-a"
-file = "patches/0186-artifacts-are-offered-only-on-a-server-signed-in-to-a-dusk-a.patch"
+file = "patches/0185-artifacts-are-offered-only-on-a-server-signed-in-to-a-dusk-a.patch"
 
 [[patch]]
 name = "bots-know-the-person-s-devices-by-name-a-read-only-list-devi"
-file = "patches/0187-bots-know-the-person-s-devices-by-name-a-read-only-list-devi.patch"
+file = "patches/0186-bots-know-the-person-s-devices-by-name-a-read-only-list-devi.patch"
 
 [[patch]]
 name = "a-device-lists-the-threads-it-hosts-for-another-device-s-bot"
-file = "patches/0188-a-device-lists-the-threads-it-hosts-for-another-device-s-bot.patch"
+file = "patches/0187-a-device-lists-the-threads-it-hosts-for-another-device-s-bot.patch"
 
 [[patch]]
 name = "an-edit-or-new-bot-sent-to-an-offline-device-answers-with-th"
-file = "patches/0189-an-edit-or-new-bot-sent-to-an-offline-device-answers-with-th.patch"
+file = "patches/0188-an-edit-or-new-bot-sent-to-an-offline-device-answers-with-th.patch"
 
 [[patch]]
 name = "tests-a-vps-and-an-auto-bot-s-e2b-fallback-are-reached-at-th"
-file = "patches/0190-tests-a-vps-and-an-auto-bot-s-e2b-fallback-are-reached-at-th.patch"
+file = "patches/0189-tests-a-vps-and-an-auto-bot-s-e2b-fallback-are-reached-at-th.patch"
 
 [[patch]]
 name = "teammates-elsewhere-type-check-they-read-the-index-s-bot-row"
-file = "patches/0191-teammates-elsewhere-type-check-they-read-the-index-s-bot-row.patch"
+file = "patches/0190-teammates-elsewhere-type-check-they-read-the-index-s-bot-row.patch"
 
 [[patch]]
 name = "the-windows-firewall-commands-are-added-by-windows-firewall"
-file = "patches/0192-the-windows-firewall-commands-are-added-by-windows-firewall.patch"
+file = "patches/0191-the-windows-firewall-commands-are-added-by-windows-firewall.patch"
 
 [[patch]]
 name = "tests-a-server-signed-in-to-no-dusk-account-reports-artifact"
-file = "patches/0193-tests-a-server-signed-in-to-no-dusk-account-reports-artifact.patch"
+file = "patches/0192-tests-a-server-signed-in-to-no-dusk-account-reports-artifact.patch"
 
 [[patch]]
 name = "threads-the-chat-header-pill-shows-the-whole-thread-path-the"
-file = "patches/0194-threads-the-chat-header-pill-shows-the-whole-thread-path-the.patch"
+file = "patches/0193-threads-the-chat-header-pill-shows-the-whole-thread-path-the.patch"
 
 [[patch]]
 name = "sidebar-bots-that-ask-fail-or-have-an-unread-reply-sit-in-a"
-file = "patches/0195-sidebar-bots-that-ask-fail-or-have-an-unread-reply-sit-in-a.patch"
+file = "patches/0194-sidebar-bots-that-ask-fail-or-have-an-unread-reply-sit-in-a.patch"
 
 [[patch]]
 name = "a-bot-uses-a-saved-vault-secret-anywhere-through-a-placehold"
-file = "patches/0196-a-bot-uses-a-saved-vault-secret-anywhere-through-a-placehold.patch"
+file = "patches/0195-a-bot-uses-a-saved-vault-secret-anywhere-through-a-placehold.patch"
 
 [[patch]]
 name = "vault-placeholders-end-to-end-a-fake-winuse-and-fake-claude"
-file = "patches/0197-vault-placeholders-end-to-end-a-fake-winuse-and-fake-claude.patch"
+file = "patches/0196-vault-placeholders-end-to-end-a-fake-winuse-and-fake-claude.patch"
 
 [[patch]]
 name = "browser-typing-by-placeholder-end-to-end-and-the-catalog-gol"
-file = "patches/0198-browser-typing-by-placeholder-end-to-end-and-the-catalog-gol.patch"
+file = "patches/0197-browser-typing-by-placeholder-end-to-end-and-the-catalog-gol.patch"
 
 [[patch]]
 name = "file-size-ratchet-ticket-60-s-code-moves-to-its-own-modules"
-file = "patches/0199-file-size-ratchet-ticket-60-s-code-moves-to-its-own-modules.patch"
+file = "patches/0198-file-size-ratchet-ticket-60-s-code-moves-to-its-own-modules.patch"
 
 [[patch]]
-name = "prompt-bots-hand-work-to-their-threads-the-way-zeron-hands-w"
-file = "patches/0200-prompt-bots-hand-work-to-their-threads-the-way-zeron-hands-w.patch"
+name = "prompt-bots-hand-work-to-their-threads-the-way-a-parent-chat"
+file = "patches/0199-prompt-bots-hand-work-to-their-threads-the-way-a-parent-chat.patch"
 
 [[patch]]
 name = "index-route-ratchet-the-use-secret-and-dusk-secret-routes-mo"
-file = "patches/0201-index-route-ratchet-the-use-secret-and-dusk-secret-routes-mo.patch"
+file = "patches/0200-index-route-ratchet-the-use-secret-and-dusk-secret-routes-mo.patch"
 
 [[patch]]
 name = "home-move-a-retired-dusk-bot-s-saved-secrets-and-logins-foll"
-file = "patches/0202-home-move-a-retired-dusk-bot-s-saved-secrets-and-logins-foll.patch"
+file = "patches/0201-home-move-a-retired-dusk-bot-s-saved-secrets-and-logins-foll.patch"
 
 [[patch]]
 name = "manage-bot-skills-works-on-the-bot-itself-too-on-the-person"
-file = "patches/0203-manage-bot-skills-works-on-the-bot-itself-too-on-the-person.patch"
+file = "patches/0202-manage-bot-skills-works-on-the-bot-itself-too-on-the-person.patch"
 
 [[patch]]
 name = "a-key-pasted-or-typed-into-the-composer-can-go-to-the-vault"
-file = "patches/0204-a-key-pasted-or-typed-into-the-composer-can-go-to-the-vault.patch"
+file = "patches/0203-a-key-pasted-or-typed-into-the-composer-can-go-to-the-vault.patch"
 
 [[patch]]
 name = "messengers-and-slack-a-moved-bot-s-pollers-and-sockets-stop"
-file = "patches/0205-messengers-and-slack-a-moved-bot-s-pollers-and-sockets-stop.patch"
+file = "patches/0204-messengers-and-slack-a-moved-bot-s-pollers-and-sockets-stop.patch"
 
 [[patch]]
 name = "tests-list-engines-scripts-every-turn-its-bot-takes-so-no-fo"
-file = "patches/0206-tests-list-engines-scripts-every-turn-its-bot-takes-so-no-fo.patch"
+file = "patches/0205-tests-list-engines-scripts-every-turn-its-bot-takes-so-no-fo.patch"
 
 [[patch]]
 name = "tests-device-engines-dusk-action-and-remote-thread-persona-s"
-file = "patches/0207-tests-device-engines-dusk-action-and-remote-thread-persona-s.patch"
+file = "patches/0206-tests-device-engines-dusk-action-and-remote-thread-persona-s.patch"
 
 [[patch]]
 name = "loading-a-tool-is-not-outside-content-claude-s-toolsearch-an"
-file = "patches/0208-loading-a-tool-is-not-outside-content-claude-s-toolsearch-an.patch"
+file = "patches/0207-loading-a-tool-is-not-outside-content-claude-s-toolsearch-an.patch"
 
 [[patch]]
 name = "every-skill-that-reaches-a-bot-switches-per-bot-from-bot-set"
-file = "patches/0209-every-skill-that-reaches-a-bot-switches-per-bot-from-bot-set.patch"
+file = "patches/0208-every-skill-that-reaches-a-bot-switches-per-bot-from-bot-set.patch"
 
 [[patch]]
 name = "tests-the-fake-claude-s-thread-title-one-shot-never-overwrit"
-file = "patches/0210-tests-the-fake-claude-s-thread-title-one-shot-never-overwrit.patch"
+file = "patches/0209-tests-the-fake-claude-s-thread-title-one-shot-never-overwrit.patch"
 
 [[patch]]
 name = "tests-vps-concurrency-s-data-folder-check-names-what-was-lef"
-file = "patches/0211-tests-vps-concurrency-s-data-folder-check-names-what-was-lef.patch"
+file = "patches/0210-tests-vps-concurrency-s-data-folder-check-names-what-was-lef.patch"
 
 [[patch]]
 name = "a-thread-s-result-on-another-device-goes-back-once-not-again"
-file = "patches/0212-a-thread-s-result-on-another-device-goes-back-once-not-again.patch"
+file = "patches/0211-a-thread-s-result-on-another-device-goes-back-once-not-again.patch"
 
 [[patch]]
 name = "coordinate-an-ask-that-nearly-fills-the-4-000-character-limi"
-file = "patches/0213-coordinate-an-ask-that-nearly-fills-the-4-000-character-limi.patch"
+file = "patches/0212-coordinate-an-ask-that-nearly-fills-the-4-000-character-limi.patch"
 
 [[patch]]
 name = "claude-turns-the-tool-search-note-gives-show-widget-wait-unt"
-file = "patches/0214-claude-turns-the-tool-search-note-gives-show-widget-wait-unt.patch"
+file = "patches/0213-claude-turns-the-tool-search-note-gives-show-widget-wait-unt.patch"
 
 [[patch]]
 name = "memory-recall-when-the-fact-search-fails-recall-says-nothing"
-file = "patches/0215-memory-recall-when-the-fact-search-fails-recall-says-nothing.patch"
+file = "patches/0214-memory-recall-when-the-fact-search-fails-recall-says-nothing.patch"
 
 [[patch]]
 name = "prompts-drop-five-clashing-lines-that-s-on-me-banned-and-sug"
-file = "patches/0216-prompts-drop-five-clashing-lines-that-s-on-me-banned-and-sug.patch"
+file = "patches/0215-prompts-drop-five-clashing-lines-that-s-on-me-banned-and-sug.patch"
 
 [[patch]]
 name = "claude-turns-leave-out-askuserquestion-and-the-built-ins-tha"
-file = "patches/0217-claude-turns-leave-out-askuserquestion-and-the-built-ins-tha.patch"
+file = "patches/0216-claude-turns-leave-out-askuserquestion-and-the-built-ins-tha.patch"
 
 [[patch]]
 name = "claude-background-calls-turn-thinking-off-only-on-haiku-a-si"
-file = "patches/0218-claude-background-calls-turn-thinking-off-only-on-haiku-a-si.patch"
+file = "patches/0217-claude-background-calls-turn-thinking-off-only-on-haiku-a-si.patch"
 
 [[patch]]
 name = "claude-built-ins-a-bot-cannot-use-are-grouped-by-why-termina"
-file = "patches/0219-claude-built-ins-a-bot-cannot-use-are-grouped-by-why-termina.patch"
+file = "patches/0218-claude-built-ins-a-bot-cannot-use-are-grouped-by-why-termina.patch"
 
 [[patch]]
 name = "tool-search-on-by-default-wherever-the-engine-has-none-of-it"
-file = "patches/0220-tool-search-on-by-default-wherever-the-engine-has-none-of-it.patch"
+file = "patches/0219-tool-search-on-by-default-wherever-the-engine-has-none-of-it.patch"
 
 [[patch]]
 name = "up-front-only-what-nearly-every-turn-needs-set-status-send-m"
-file = "patches/0221-up-front-only-what-nearly-every-turn-needs-set-status-send-m.patch"
+file = "patches/0220-up-front-only-what-nearly-every-turn-needs-set-status-send-m.patch"
 
 [[patch]]
 name = "coordinate-bots-a-brief-message-what-i-need-back-and-context"
-file = "patches/0222-coordinate-bots-a-brief-message-what-i-need-back-and-context.patch"
+file = "patches/0221-coordinate-bots-a-brief-message-what-i-need-back-and-context.patch"
 
 [[patch]]
 name = "coordinate-bots-argument-checks-and-the-brief-move-out-of-ag"
-file = "patches/0223-coordinate-bots-argument-checks-and-the-brief-move-out-of-ag.patch"
+file = "patches/0222-coordinate-bots-argument-checks-and-the-brief-move-out-of-ag.patch"
 
 [[patch]]
 name = "coordinate-bots-each-teammate-s-end-wakes-the-asker-with-a-s"
-file = "patches/0224-coordinate-bots-each-teammate-s-end-wakes-the-asker-with-a-s.patch"
+file = "patches/0223-coordinate-bots-each-teammate-s-end-wakes-the-asker-with-a-s.patch"
 
 [[patch]]
 name = "bots-hand-work-on-without-dusk-s-loop-guards-under-t3-s-hard"
-file = "patches/0225-bots-hand-work-on-without-dusk-s-loop-guards-under-t3-s-hard.patch"
+file = "patches/0224-bots-hand-work-on-without-dusk-s-loop-guards-under-t3-s-hard.patch"
 
 [[patch]]
 name = "a-teammate-is-never-refused-for-being-waited-on-for-finishin"
-file = "patches/0226-a-teammate-is-never-refused-for-being-waited-on-for-finishin.patch"
+file = "patches/0225-a-teammate-is-never-refused-for-being-waited-on-for-finishin.patch"
 
 [[patch]]
 name = "a-bot-s-report-its-question-and-the-catch-up-list-no-longer"
-file = "patches/0227-a-bot-s-report-its-question-and-the-catch-up-list-no-longer.patch"
+file = "patches/0226-a-bot-s-report-its-question-and-the-catch-up-list-no-longer.patch"
 
 [[patch]]
 name = "coordinate-bots-takes-mode-wait-t3-s-wording-at-most-45-s-wh"
-file = "patches/0228-coordinate-bots-takes-mode-wait-t3-s-wording-at-most-45-s-wh.patch"
+file = "patches/0227-coordinate-bots-takes-mode-wait-t3-s-wording-at-most-45-s-wh.patch"
 
 [[patch]]
 name = "a-helper-s-question-wakes-its-asker-with-a-pointer-and-nothi"
-file = "patches/0229-a-helper-s-question-wakes-its-asker-with-a-pointer-and-nothi.patch"
+file = "patches/0228-a-helper-s-question-wakes-its-asker-with-a-pointer-and-nothi.patch"
 
 [[patch]]
 name = "a-teammate-s-question-card-at-full-access-stays-open-waiting"
-file = "patches/0230-a-teammate-s-question-card-at-full-access-stays-open-waiting.patch"
+file = "patches/0229-a-teammate-s-question-card-at-full-access-stays-open-waiting.patch"
 
 [[patch]]
 name = "coordinate-bots-takes-an-optional-output-schema-the-helper-i"
-file = "patches/0231-coordinate-bots-takes-an-optional-output-schema-the-helper-i.patch"
+file = "patches/0230-coordinate-bots-takes-an-optional-output-schema-the-helper-i.patch"
 
 [[patch]]
 name = "coordinate-bots-isolation-worktree-each-teammate-s-new-threa"
-file = "patches/0232-coordinate-bots-isolation-worktree-each-teammate-s-new-threa.patch"
+file = "patches/0231-coordinate-bots-isolation-worktree-each-teammate-s-new-threa.patch"
 
 [[patch]]
 name = "reports-from-a-teammate-no-longer-carry-the-harness-tally-ob"
-file = "patches/0233-reports-from-a-teammate-no-longer-carry-the-harness-tally-ob.patch"
+file = "patches/0232-reports-from-a-teammate-no-longer-carry-the-harness-tally-ob.patch"
 
 [[patch]]
 name = "assignment-control-a-bot-can-read-steer-restart-or-cancel-wo"
-file = "patches/0234-assignment-control-a-bot-can-read-steer-restart-or-cancel-wo.patch"
+file = "patches/0233-assignment-control-a-bot-can-read-steer-restart-or-cancel-wo.patch"
 
 [[patch]]
 name = "fit-the-pieces-together"
-file = "patches/0235-fit-the-pieces-together.patch"
+file = "patches/0234-fit-the-pieces-together.patch"
 
 [[patch]]
 name = "assignment-status-a-teammate-that-handed-work-on-can-read-th"
-file = "patches/0236-assignment-status-a-teammate-that-handed-work-on-can-read-th.patch"
+file = "patches/0235-assignment-status-a-teammate-that-handed-work-on-can-read-th.patch"
 
 [[patch]]
 name = "tests-follow-the-t3-delivery-model-assignment-status-answers"
-file = "patches/0237-tests-follow-the-t3-delivery-model-assignment-status-answers.patch"
+file = "patches/0236-tests-follow-the-t3-delivery-model-assignment-status-answers.patch"
 
 [[patch]]
 name = "a-chief-s-level-reaches-the-second-hop-again-a-thread-hand-o"
-file = "patches/0238-a-chief-s-level-reaches-the-second-hop-again-a-thread-hand-o.patch"
+file = "patches/0237-a-chief-s-level-reaches-the-second-hop-again-a-thread-hand-o.patch"
 
 [[patch]]
 name = "a-cancelled-helper-s-cancelled-by-x-line-comes-from-the-lang"
-file = "patches/0239-a-cancelled-helper-s-cancelled-by-x-line-comes-from-the-lang.patch"
+file = "patches/0238-a-cancelled-helper-s-cancelled-by-x-line-comes-from-the-lang.patch"
 
 [[patch]]
 name = "cancelled-turn-e2e-the-fixture-model-reaches-list-bots-throu"
-file = "patches/0240-cancelled-turn-e2e-the-fixture-model-reaches-list-bots-throu.patch"
+file = "patches/0239-cancelled-turn-e2e-the-fixture-model-reaches-list-bots-throu.patch"
 
 [[patch]]
 name = "isolation-worktree-finds-git-the-way-dusk-finds-every-cli-au"
-file = "patches/0241-isolation-worktree-finds-git-the-way-dusk-finds-every-cli-au.patch"
+file = "patches/0240-isolation-worktree-finds-git-the-way-dusk-finds-every-cli-au.patch"
 
 [[patch]]
 name = "cloud-team-connections-the-scripted-hand-off-runs-only-on-th"
-file = "patches/0242-cloud-team-connections-the-scripted-hand-off-runs-only-on-th.patch"
+file = "patches/0241-cloud-team-connections-the-scripted-hand-off-runs-only-on-th.patch"
 
 [[patch]]
 name = "chief-and-teammate-e2e-tests-follow-one-pointer-wake-per-hel"
-file = "patches/0243-chief-and-teammate-e2e-tests-follow-one-pointer-wake-per-hel.patch"
-
-[[patch]]
-name = "test-the-moderation-scan-bound-allows-shared-ci-runners-10-s"
-file = "patches/0244-test-the-moderation-scan-bound-allows-shared-ci-runners-10-s.patch"
+file = "patches/0242-chief-and-teammate-e2e-tests-follow-one-pointer-wake-per-hel.patch"
 
 [[patch]]
 name = "test-the-e2b-move-test-waits-for-laptop-c-s-desktop-commands"
-file = "patches/0245-test-the-e2b-move-test-waits-for-laptop-c-s-desktop-commands.patch"
+file = "patches/0243-test-the-e2b-move-test-waits-for-laptop-c-s-desktop-commands.patch"
 
 [[patch]]
 name = "a-bot-on-another-device-no-longer-takes-dusk-down-when-the-a"
-file = "patches/0246-a-bot-on-another-device-no-longer-takes-dusk-down-when-the-a.patch"
+file = "patches/0244-a-bot-on-another-device-no-longer-takes-dusk-down-when-the-a.patch"
 
 [[patch]]
 name = "a-teammate-s-result-from-another-device-shows-in-the-asking"
-file = "patches/0247-a-teammate-s-result-from-another-device-shows-in-the-asking.patch"
+file = "patches/0245-a-teammate-s-result-from-another-device-shows-in-the-asking.patch"
 
 [[patch]]
 name = "a-bot-whose-person-has-other-devices-is-told-at-the-agents-s"
-file = "patches/0248-a-bot-whose-person-has-other-devices-is-told-at-the-agents-s.patch"
+file = "patches/0246-a-bot-whose-person-has-other-devices-is-told-at-the-agents-s.patch"
 
 [[patch]]
 name = "a-bot-moved-between-two-devices-stays-in-a-third-device-s-si"
-file = "patches/0249-a-bot-moved-between-two-devices-stays-in-a-third-device-s-si.patch"
+file = "patches/0247-a-bot-moved-between-two-devices-stays-in-a-third-device-s-si.patch"
 
 [[patch]]
 name = "a-grok-bot-marketplace-recipe-becomes-a-one-bot-package-prof"
-file = "patches/0250-a-grok-bot-marketplace-recipe-becomes-a-one-bot-package-prof.patch"
+file = "patches/0248-a-grok-bot-marketplace-recipe-becomes-a-one-bot-package-prof.patch"
 
 [[patch]]
 name = "post-api-team-library-grok-previews-a-marketplace-bot-signed"
-file = "patches/0251-post-api-team-library-grok-previews-a-marketplace-bot-signed.patch"
+file = "patches/0249-post-api-team-library-grok-previews-a-marketplace-bot-signed.patch"
 
 [[patch]]
 name = "templates-import-takes-one-link-github-as-before-or-a-grok-b"
-file = "patches/0252-templates-import-takes-one-link-github-as-before-or-a-grok-b.patch"
+file = "patches/0250-templates-import-takes-one-link-github-as-before-or-a-grok-b.patch"
 
 [[patch]]
 name = "a-grok-bot-marketplace-import-gives-the-bot-its-recipe-descr"
-file = "patches/0253-a-grok-bot-marketplace-import-gives-the-bot-its-recipe-descr.patch"
+file = "patches/0251-a-grok-bot-marketplace-import-gives-the-bot-its-recipe-descr.patch"
+
+[[patch]]
+name = "an-engine-that-sends-tool-heartbeats-and-then-goes-silent-fo"
+file = "patches/0252-an-engine-that-sends-tool-heartbeats-and-then-goes-silent-fo.patch"
+
+[[patch]]
+name = "the-first-bot-leaves-an-ai-whose-test-message-failed-once-an"
+file = "patches/0253-the-first-bot-leaves-an-ai-whose-test-message-failed-once-an.patch"
+
+[[patch]]
+name = "a-failed-reply-s-card-says-why-the-engine-refused-it-in-the"
+file = "patches/0254-a-failed-reply-s-card-says-why-the-engine-refused-it-in-the.patch"
+
+[[patch]]
+name = "a-bot-moved-to-another-device-keeps-its-computer-setting-the"
+file = "patches/0255-a-bot-moved-to-another-device-keeps-its-computer-setting-the.patch"
+
+[[patch]]
+name = "a-teammate-s-work-thread-on-another-device-closes-once-its-r"
+file = "patches/0256-a-teammate-s-work-thread-on-another-device-closes-once-its-r.patch"
+
+[[patch]]
+name = "a-bot-moved-to-another-device-shows-in-the-app-of-the-device"
+file = "patches/0257-a-bot-moved-to-another-device-shows-in-the-app-of-the-device.patch"
+
+[[patch]]
+name = "a-bot-s-first-desktop-on-an-ssh-box-is-finished-even-when-th"
+file = "patches/0258-a-bot-s-first-desktop-on-an-ssh-box-is-finished-even-when-th.patch"
+
+[[patch]]
+name = "the-auto-computer-choices-the-per-thread-computer-choices-an"
+file = "patches/0259-the-auto-computer-choices-the-per-thread-computer-choices-an.patch"
+
+[[patch]]
+name = "test-computer-on-first-call-waits-with-expect-poll-instead-o"
+file = "patches/0260-test-computer-on-first-call-waits-with-expect-poll-instead-o.patch"
+
+[[patch]]
+name = "startdevicebots-returns-its-routes-and-the-server-puts-them"
+file = "patches/0261-startdevicebots-returns-its-routes-and-the-server-puts-them.patch"
+
+[[patch]]
+name = "vpssshconfigtext-takes-named-options-so-its-callers-no-longe"
+file = "patches/0262-vpssshconfigtext-takes-named-options-so-its-callers-no-longe.patch"
+
+[[patch]]
+name = "the-server-no-longer-reads-dusk-e2b-api-url-a-fixture-given"
+file = "patches/0263-the-server-no-longer-reads-dusk-e2b-api-url-a-fixture-given.patch"
+
+[[patch]]
+name = "test-the-offline-sidebar-row-test-reads-the-preview-text-the"
+file = "patches/0264-test-the-offline-sidebar-row-test-reads-the-preview-text-the.patch"
+
+[[patch]]
+name = "a-composio-key-cleared-on-another-device-stays-cleared-on-a"
+file = "patches/0265-a-composio-key-cleared-on-another-device-stays-cleared-on-a.patch"
+
+[[patch]]
+name = "a-lead-whose-last-reply-repeats-its-previous-one-word-for-wo"
+file = "patches/0266-a-lead-whose-last-reply-repeats-its-previous-one-word-for-wo.patch"
+
+[[patch]]
+name = "on-a-cloud-home-a-bot-that-moves-away-gives-up-its-telegram"
+file = "patches/0267-on-a-cloud-home-a-bot-that-moves-away-gives-up-its-telegram.patch"
+
+[[patch]]
+name = "on-a-cloud-home-a-bot-that-moves-away-leaves-the-list-of-bot"
+file = "patches/0268-on-a-cloud-home-a-bot-that-moves-away-leaves-the-list-of-bot.patch"
+
+[[patch]]
+name = "a-helper-cancelled-with-no-reason-shows-only-the-translated"
+file = "patches/0269-a-helper-cancelled-with-no-reason-shows-only-the-translated.patch"
+
+[[patch]]
+name = "assignment-read-max-bytes-names-the-claude-code-version-its"
+file = "patches/0270-assignment-read-max-bytes-names-the-claude-code-version-its.patch"
+
+[[patch]]
+name = "coordinator-report-is-takereport-reading-a-finished-helper-s"
+file = "patches/0271-coordinator-report-is-takereport-reading-a-finished-helper-s.patch"
+
+[[patch]]
+name = "coordinator-delivered-is-deliveredinturn-the-results-a-coord"
+file = "patches/0272-coordinator-delivered-is-deliveredinturn-the-results-a-coord.patch"
+
+[[patch]]
+name = "a-live-assignment-turn-names-its-purpose-answers-question-or"
+file = "patches/0273-a-live-assignment-turn-names-its-purpose-answers-question-or.patch"
+
+[[patch]]
+name = "answerssender-goes-its-one-caller-answersto-reads-what-it-ch"
+file = "patches/0274-answerssender-goes-its-one-caller-answersto-reads-what-it-ch.patch"
+
+[[patch]]
+name = "groupview-s-no-image-screen-test-renders-with-tool-calls-sho"
+file = "patches/0275-groupview-s-no-image-screen-test-renders-with-tool-calls-sho.patch"
+
+[[patch]]
+name = "the-enginessettings-signed-in-test-reads-the-account-s-own-l"
+file = "patches/0276-the-enginessettings-signed-in-test-reads-the-account-s-own-l.patch"
+
+[[patch]]
+name = "the-sidebar-density-tests-mount-real-react-components-and-re"
+file = "patches/0277-the-sidebar-density-tests-mount-real-react-components-and-re.patch"
+
+[[patch]]
+name = "the-sidebar-archive-and-restore-tests-click-the-real-menu-di"
+file = "patches/0278-the-sidebar-archive-and-restore-tests-click-the-real-menu-di.patch"
+
+[[patch]]
+name = "a-ratchet-fails-a-test-file-that-gains-a-markup-or-class-nam"
+file = "patches/0279-a-ratchet-fails-a-test-file-that-gains-a-markup-or-class-nam.patch"
+
+[[patch]]
+name = "a-bot-s-turn-lists-every-skill-switched-on-for-it-cutting-th"
+file = "patches/0280-a-bot-s-turn-lists-every-skill-switched-on-for-it-cutting-th.patch"
+
+[[patch]]
+name = "the-failed-reply-engine-reason-test-renders-the-card-with-th"
+file = "patches/0281-the-failed-reply-engine-reason-test-renders-the-card-with-th.patch"
+
+[[patch]]
+name = "a-bot-s-wake-link-works-from-the-person-s-other-devices-the"
+file = "patches/0282-a-bot-s-wake-link-works-from-the-person-s-other-devices-the.patch"
+
+[[patch]]
+name = "the-trigger-tool-tells-a-bot-it-can-set-up-automations-for-a"
+file = "patches/0283-the-trigger-tool-tells-a-bot-it-can-set-up-automations-for-a.patch"
+
+[[patch]]
+name = "a-failed-reply-s-row-keeps-keys-and-tokens-in-the-engine-s-w"
+file = "patches/0284-a-failed-reply-s-row-keeps-keys-and-tokens-in-the-engine-s-w.patch"
+
+[[patch]]
+name = "the-phone-app-built-from-the-fork-installs-beside-upstream-s"
+file = "patches/0285-the-phone-app-built-from-the-fork-installs-beside-upstream-s.patch"
+
+[[patch]]
+name = "the-phone-app-hears-of-newer-nightly-apks-from-our-own-feed"
+file = "patches/0286-the-phone-app-hears-of-newer-nightly-apks-from-our-own-feed.patch"
+
+[[patch]]
+name = "the-desktop-s-pairing-qr-is-a-duskbot-pair-link-so-the-camer"
+file = "patches/0287-the-desktop-s-pairing-qr-is-a-duskbot-pair-link-so-the-camer.patch"
+
+[[patch]]
+name = "verification-servers-reuse-the-desktop-compile-cache-in-a-se"
+file = "patches/0288-verification-servers-reuse-the-desktop-compile-cache-in-a-se.patch"
+
+[[patch]]
+name = "the-delta-context-and-direct-coordination-cases-can-run-on-s"
+file = "patches/0289-the-delta-context-and-direct-coordination-cases-can-run-on-s.patch"
+
+[[patch]]
+name = "linux-shards-use-the-file-durations-measured-with-the-server"
+file = "patches/0290-linux-shards-use-the-file-durations-measured-with-the-server.patch"
+
+[[patch]]
+name = "the-cache-bootstrap-preloads-without-replacing-the-verificat"
+file = "patches/0291-the-cache-bootstrap-preloads-without-replacing-the-verificat.patch"
+
+[[patch]]
+name = "the-restore-memory-bound-counts-retained-buffers-rather-than"
+file = "patches/0292-the-restore-memory-bound-counts-retained-buffers-rather-than.patch"
+
+[[patch]]
+name = "the-notification-check-waits-for-the-unavailable-engine-to-f"
+file = "patches/0293-the-notification-check-waits-for-the-unavailable-engine-to-f.patch"
+
+[[patch]]
+name = "isolated-http-server-cases-and-three-groups-of-limit-reset-c"
+file = "patches/0294-isolated-http-server-cases-and-three-groups-of-limit-reset-c.patch"
+
+[[patch]]
+name = "a-moved-bot-can-wake-its-sandbox-before-the-destination-refr"
+file = "patches/0295-a-moved-bot-can-wake-its-sandbox-before-the-destination-refr.patch"
+
+[[patch]]
+name = "duskbot-pair-s-phone-block-is-checked-to-print-the-same-dusk"
+file = "patches/0296-duskbot-pair-s-phone-block-is-checked-to-print-the-same-dusk.patch"
+
+[[patch]]
+name = "duskbot-serve-pair-and-the-push-pairing-e2e-expect-the-duskb"
+file = "patches/0297-duskbot-serve-pair-and-the-push-pairing-e2e-expect-the-duskb.patch"
+
+[[patch]]
+name = "the-native-compiler-sees-the-common-selectable-instance-type"
+file = "patches/0298-the-native-compiler-sees-the-common-selectable-instance-type.patch"
+
+[[patch]]
+name = "the-fast-typecheck-runs-a-pinned-native-compiler-without-cha"
+file = "patches/0299-the-fast-typecheck-runs-a-pinned-native-compiler-without-cha.patch"
+
+[[patch]]
+name = "the-restart-check-counts-each-teammate-result-once-whether-t"
+file = "patches/0300-the-restart-check-counts-each-teammate-result-once-whether-t.patch"
+
+[[patch]]
+name = "an-import-that-fails-after-making-a-bot-removes-that-bot-aga"
+file = "patches/0301-an-import-that-fails-after-making-a-bot-removes-that-bot-aga.patch"
+
+[[patch]]
+name = "a-bot-s-mcp-servers-are-its-own-list-the-update-writes-down"
+file = "patches/0302-a-bot-s-mcp-servers-are-its-own-list-the-update-writes-down.patch"
+
+[[patch]]
+name = "the-phone-s-home-list-marks-a-bot-on-an-offline-device-as-th"
+file = "patches/0303-the-phone-s-home-list-marks-a-bot-on-an-offline-device-as-th.patch"
+
+[[patch]]
+name = "a-hand-off-receipt-says-whether-the-teammate-started-the-wor"
+file = "patches/0304-a-hand-off-receipt-says-whether-the-teammate-started-the-wor.patch"
+
+[[patch]]
+name = "assignment-status-says-when-the-work-was-sent-and-started-a"
+file = "patches/0305-assignment-status-says-when-the-work-was-sent-and-started-a.patch"
+
+[[patch]]
+name = "a-bot-moved-to-another-device-stays-in-list-bots-on-the-devi"
+file = "patches/0306-a-bot-moved-to-another-device-stays-in-list-bots-on-the-devi.patch"
+
+[[patch]]
+name = "bots-a-bot-makes-start-on-the-person-s-new-bot-defaults-for"
+file = "patches/0307-bots-a-bot-makes-start-on-the-person-s-new-bot-defaults-for.patch"
+
+[[patch]]
+name = "new-bot-defaults-set-on-one-device-reach-every-device-on-the"
+file = "patches/0308-new-bot-defaults-set-on-one-device-reach-every-device-on-the.patch"
+
+[[patch]]
+name = "a-phone-paired-with-home-gets-pushes-for-bots-on-every-devic"
+file = "patches/0309-a-phone-paired-with-home-gets-pushes-for-bots-on-every-devic.patch"
+
+[[patch]]
+name = "ui-cards-fit-a-phone-chat-chips-the-slider-the-audio-seek-an"
+file = "patches/0310-ui-cards-fit-a-phone-chat-chips-the-slider-the-audio-seek-an.patch"
+
+[[patch]]
+name = "pnpm-test-phone-cards-draws-every-ui-card-in-a-phone-chat-at"
+file = "patches/0311-pnpm-test-phone-cards-draws-every-ui-card-in-a-phone-chat-at.patch"
+
+[[patch]]
+name = "a-turn-that-failed-after-writing-some-text-sends-no-finished"
+file = "patches/0312-a-turn-that-failed-after-writing-some-text-sends-no-finished.patch"
+
+[[patch]]
+name = "a-reply-claiming-a-send-save-or-change-this-turn-made-no-cal"
+file = "patches/0313-a-reply-claiming-a-send-save-or-change-this-turn-made-no-cal.patch"
+
+[[patch]]
+name = "a-status-question-s-hint-keeps-the-answer-short-and-has-the"
+file = "patches/0314-a-status-question-s-hint-keeps-the-answer-short-and-has-the.patch"
+
+[[patch]]
+name = "the-first-ack-is-never-a-question-its-writer-sees-only-the-l"
+file = "patches/0315-the-first-ack-is-never-a-question-its-writer-sees-only-the-l.patch"
+
+[[patch]]
+name = "open-items-are-named-as-asks-that-may-still-be-open-to-check"
+file = "patches/0316-open-items-are-named-as-asks-that-may-still-be-open-to-check.patch"
+
+[[patch]]
+name = "a-bot-is-told-an-app-is-not-connected-only-from-a-read-made"
+file = "patches/0317-a-bot-is-told-an-app-is-not-connected-only-from-a-read-made.patch"
+
+[[patch]]
+name = "a-backup-ai-taking-over-a-limited-turn-that-already-acted-is"
+file = "patches/0318-a-backup-ai-taking-over-a-limited-turn-that-already-acted-is.patch"
+
+[[patch]]
+name = "a-reply-s-not-confirmed-mark-reads-a-turn-s-calls-as-the-in"
+file = "patches/0319-a-reply-s-not-confirmed-mark-reads-a-turn-s-calls-as-the-in.patch"
+
+[[patch]]
+name = "devices-carry-a-last-seen-time-the-device-link-records-when"
+file = "patches/0320-devices-carry-a-last-seen-time-the-device-link-records-when.patch"
+
+[[patch]]
+name = "every-bot-with-dusk-bot-tools-is-told-in-its-prompt-which-to"
+file = "patches/0321-every-bot-with-dusk-bot-tools-is-told-in-its-prompt-which-to.patch"
+
+[[patch]]
+name = "a-reply-is-no-longer-marked-not-confirmed-by-word-matching-a"
+file = "patches/0322-a-reply-is-no-longer-marked-not-confirmed-by-word-matching-a.patch"
+
+[[patch]]
+name = "a-reply-that-says-it-sent-saved-scheduled-set-up-or-removed"
+file = "patches/0323-a-reply-that-says-it-sent-saved-scheduled-set-up-or-removed.patch"
+
+[[patch]]
+name = "a-person-s-message-reaches-the-bot-as-they-wrote-it-no-quick"
+file = "patches/0324-a-person-s-message-reaches-the-bot-as-they-wrote-it-no-quick.patch"
+
+[[patch]]
+name = "quick-updates-are-off-unless-the-person-turns-them-on-the-qu"
+file = "patches/0325-quick-updates-are-off-unless-the-person-turns-them-on-the-qu.patch"
+
+[[patch]]
+name = "the-hand-off-tests-expect-the-receipt-to-say-the-teammate-st"
+file = "patches/0326-the-hand-off-tests-expect-the-receipt-to-say-the-teammate-st.patch"
+
+[[patch]]
+name = "the-memory-order-test-waits-for-the-first-hand-off-s-turn-to"
+file = "patches/0327-the-memory-order-test-waits-for-the-first-hand-off-s-turn-to.patch"
+
+[[patch]]
+name = "the-chief-made-bot-tests-expect-a-new-bot-to-start-with-no-m"
+file = "patches/0328-the-chief-made-bot-tests-expect-a-new-bot-to-start-with-no-m.patch"
+
+[[patch]]
+name = "the-first-start-after-the-mcp-list-update-writes-lists-only"
+file = "patches/0329-the-first-start-after-the-mcp-list-update-writes-lists-only.patch"
+
+[[patch]]
+name = "the-second-server-test-gives-the-refused-server-30-seconds-t"
+file = "patches/0330-the-second-server-test-gives-the-refused-server-30-seconds-t.patch"
+
+[[patch]]
+name = "work-handed-to-a-bot-on-another-device-is-read-from-that-dev"
+file = "patches/0331-work-handed-to-a-bot-on-another-device-is-read-from-that-dev.patch"
+
+[[patch]]
+name = "list-bots-reads-one-live-directory-each-bot-on-one-line-with"
+file = "patches/0332-list-bots-reads-one-live-directory-each-bot-on-one-line-with.patch"
+
+[[patch]]
+name = "the-prompt-s-tool-map-names-get-bot-beside-list-bots-for-eve"
+file = "patches/0333-the-prompt-s-tool-map-names-get-bot-beside-list-bots-for-eve.patch"
+
+[[patch]]
+name = "a-finished-turn-is-no-longer-sent-back-for-an-ask-the-harnes"
+file = "patches/0334-a-finished-turn-is-no-longer-sent-back-for-an-ask-the-harnes.patch"
+
+[[patch]]
+name = "stop-thread-with-all-true-stops-every-thread-and-teammate-ha"
+file = "patches/0335-stop-thread-with-all-true-stops-every-thread-and-teammate-ha.patch"
+
+[[patch]]
+name = "bots-save-memory-only-when-they-choose-to-in-the-moment-or-t"
+file = "patches/0336-bots-save-memory-only-when-they-choose-to-in-the-moment-or-t.patch"
+
+[[patch]]
+name = "lines-a-bot-writes-into-its-memory-files-with-its-own-file-t"
+file = "patches/0337-lines-a-bot-writes-into-its-memory-files-with-its-own-file-t.patch"
+
+[[patch]]
+name = "memory-update-and-memory-log-describe-when-to-save-the-way-g"
+file = "patches/0338-memory-update-and-memory-log-describe-when-to-save-the-way-g.patch"
+
+[[patch]]
+name = "a-turn-no-longer-has-notes-or-old-chats-recalled-in-front-of"
+file = "patches/0339-a-turn-no-longer-has-notes-or-old-chats-recalled-in-front-of.patch"
+
+[[patch]]
+name = "the-reply-behaviour-check-expects-the-work-habits-for-quick"
+file = "patches/0340-the-reply-behaviour-check-expects-the-work-habits-for-quick.patch"
+
+[[patch]]
+name = "memory-saves-only-people-places-and-organisations-lasting-fa"
+file = "patches/0341-memory-saves-only-people-places-and-organisations-lasting-fa.patch"
+
+[[patch]]
+name = "a-chat-app-relay-posts-each-message-of-a-bot-s-turn-as-it-la"
+file = "patches/0342-a-chat-app-relay-posts-each-message-of-a-bot-s-turn-as-it-la.patch"
+
+[[patch]]
+name = "a-bot-reaches-the-person-only-through-send-message-each-call"
+file = "patches/0343-a-bot-reaches-the-person-only-through-send-message-each-call.patch"
+
+[[patch]]
+name = "the-reply-habits-and-the-persona-no-longer-tell-a-bot-to-pas"
+file = "patches/0344-the-reply-habits-and-the-persona-no-longer-tell-a-bot-to-pas.patch"
+
+[[patch]]
+name = "the-move-check-shows-a-moved-conversation-is-its-owner-s-on"
+file = "patches/0345-the-move-check-shows-a-moved-conversation-is-its-owner-s-on.patch"
+
+[[patch]]
+name = "pages-read-with-read-pages-web-search-x-and-research-answers"
+file = "patches/0346-pages-read-with-read-pages-web-search-x-and-research-answers.patch"
+
+[[patch]]
+name = "a-turn-s-prompt-no-longer-carries-the-rosters-team-availabil"
+file = "patches/0347-a-turn-s-prompt-no-longer-carries-the-rosters-team-availabil.patch"
+
+[[patch]]
+name = "the-docs-describe-teammates-open-hand-offs-a-chief-s-team-an"
+file = "patches/0348-the-docs-describe-teammates-open-hand-offs-a-chief-s-team-an.patch"
+
+[[patch]]
+name = "an-automation-run-with-nothing-new-sends-nothing-the-automat"
+file = "patches/0349-an-automation-run-with-nothing-new-sends-nothing-the-automat.patch"
+
+[[patch]]
+name = "a-read-and-draft-run-can-send-so-the-morning-watch-s-answer"
+file = "patches/0350-a-read-and-draft-run-can-send-so-the-morning-watch-s-answer.patch"
+
+[[patch]]
+name = "trigger-info-and-trigger-reach-a-bot-on-another-device-on-th"
+file = "patches/0351-trigger-info-and-trigger-reach-a-bot-on-another-device-on-th.patch"
+
+[[patch]]
+name = "a-bot-moved-to-another-device-leaves-no-copy-behind-only-a-m"
+file = "patches/0352-a-bot-moved-to-another-device-leaves-no-copy-behind-only-a-m.patch"
+
+[[patch]]
+name = "the-ci-shard-weights-no-longer-list-the-two-memory-capture-e"
+file = "patches/0353-the-ci-shard-weights-no-longer-list-the-two-memory-capture-e.patch"
+
+[[patch]]
+name = "the-chief-of-staff-prompt-test-expects-no-roster-in-the-team"
+file = "patches/0354-the-chief-of-staff-prompt-test-expects-no-roster-in-the-team.patch"
+
+[[patch]]
+name = "the-connector-relay-tests-expect-a-connected-app-s-answer-in"
+file = "patches/0355-the-connector-relay-tests-expect-a-connected-app-s-answer-in.patch"
+
+[[patch]]
+name = "the-worker-read-test-has-its-worker-write-the-long-thread-as"
+file = "patches/0356-the-worker-read-test-has-its-worker-write-the-long-thread-as.patch"
+
+[[patch]]
+name = "a-bot-s-persona-is-one-short-block-with-a-voice-slot-the-def"
+file = "patches/0357-a-bot-s-persona-is-one-short-block-with-a-voice-slot-the-def.patch"
+
+[[patch]]
+name = "the-prompt-states-each-rule-once-in-short-headed-sections-me"
+file = "patches/0358-the-prompt-states-each-rule-once-in-short-headed-sections-me.patch"
+
+[[patch]]
+name = "round-2-the-audit-and-council-fixes-end-turn-required-the-re"
+file = "patches/0359-round-2-the-audit-and-council-fixes-end-turn-required-the-re.patch"
+
+[[patch]]
+name = "the-prompt-fits-under-28-000-bytes-and-the-tool-texts-under"
+file = "patches/0360-the-prompt-fits-under-28-000-bytes-and-the-tool-texts-under.patch"
+
+[[patch]]
+name = "round-3-a-how-question-gets-checked-steps-and-an-offer-turns"
+file = "patches/0361-round-3-a-how-question-gets-checked-steps-and-an-offer-turns.patch"
+
+[[patch]]
+name = "a-bundled-dusk-app-skill-maps-where-things-are-in-the-app-by"
+file = "patches/0362-a-bundled-dusk-app-skill-maps-where-things-are-in-the-app-by.patch"
+
+[[patch]]
+name = "bots-and-errors-send-the-person-to-settings-by-the-panes-and"
+file = "patches/0363-bots-and-errors-send-the-person-to-settings-by-the-panes-and.patch"
+
+[[patch]]
+name = "key-errors-and-bot-notes-send-the-person-to-settings-models"
+file = "patches/0364-key-errors-and-bot-notes-send-the-person-to-settings-models.patch"
+
+[[patch]]
+name = "round-4-end-turn-may-ride-a-same-step-ack-that-only-waits-a"
+file = "patches/0365-round-4-end-turn-may-ride-a-same-step-ack-that-only-waits-a.patch"
+
+[[patch]]
+name = "a-new-chat-with-no-notes-greets-without-a-model-call-even-wh"
+file = "patches/0366-a-new-chat-with-no-notes-greets-without-a-model-call-even-wh.patch"
+
+[[patch]]
+name = "retry-list-entries-expire-90-days-after-they-were-listed-and"
+file = "patches/0367-retry-list-entries-expire-90-days-after-they-were-listed-and.patch"
+
+[[patch]]
+name = "a-script-lists-the-tests-that-failed-and-then-passed-on-a-re"
+file = "patches/0368-a-script-lists-the-tests-that-failed-and-then-passed-on-a-re.patch"
+
+[[patch]]
+name = "a-person-s-message-sent-while-a-subagent-works-past-a-minute"
+file = "patches/0369-a-person-s-message-sent-while-a-subagent-works-past-a-minute.patch"
+
+[[patch]]
+name = "a-thread-a-bot-opened-hands-its-result-back-once-a-later-tur"
+file = "patches/0370-a-thread-a-bot-opened-hands-its-result-back-once-a-later-tur.patch"
+
+[[patch]]
+name = "a-chat-s-done-waits-while-threads-or-subagents-it-started-st"
+file = "patches/0371-a-chat-s-done-waits-while-threads-or-subagents-it-started-st.patch"
+
+[[patch]]
+name = "a-message-sent-while-the-bot-works-never-stops-the-turn-it-g"
+file = "patches/0372-a-message-sent-while-the-bot-works-never-stops-the-turn-it-g.patch"
+
+[[patch]]
+name = "a-thread-a-bot-opened-on-itself-keeps-its-own-chip-in-the-ch"
+file = "patches/0373-a-thread-a-bot-opened-on-itself-keeps-its-own-chip-in-the-ch.patch"
+
+[[patch]]
+name = "a-chat-lists-the-subagents-and-threads-it-started-that-still"
+file = "patches/0374-a-chat-lists-the-subagents-and-threads-it-started-that-still.patch"
+
+[[patch]]
+name = "a-conversation-s-wire-task-lists-the-background-jobs-the-bot"
+file = "patches/0375-a-conversation-s-wire-task-lists-the-background-jobs-the-bot.patch"
+
+[[patch]]
+name = "with-reduced-motion-on-the-transcript-stays-at-its-end-when"
+file = "patches/0376-with-reduced-motion-on-the-transcript-stays-at-its-end-when.patch"
+
+[[patch]]
+name = "what-a-chat-started-that-still-runs-sits-in-the-composer-s-o"
+file = "patches/0377-what-a-chat-started-that-still-runs-sits-in-the-composer-s-o.patch"
+
+[[patch]]
+name = "tests-run-on-vitest-5-1-the-retry-runner-s-tests-read-the-js"
+file = "patches/0378-tests-run-on-vitest-5-1-the-retry-runner-s-tests-read-the-js.patch"
+
+[[patch]]
+name = "a-run-with-sequence-shuffle-files-shuffles-its-files-vitest"
+file = "patches/0379-a-run-with-sequence-shuffle-files-shuffles-its-files-vitest.patch"
+
+[[patch]]
+name = "a-quick-reply-sent-while-the-bot-works-can-read-and-search-t"
+file = "patches/0380-a-quick-reply-sent-while-the-bot-works-can-read-and-search-t.patch"

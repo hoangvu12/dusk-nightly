@@ -1,0 +1,429 @@
+From 90227d6ab86007c1f34534b26c7305312c93a94c Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 14:28:28 +0000
+Subject: [PATCH] A person's message reaches the bot as they wrote it: no
+ quick-question, venting or long-chat hint is added by word matching, and a
+ status question no longer switches the automation gate off
+
+---
+ docs/verification/openai-tools.md  | 11 +----
+ server/api-turn-budget.e2e.test.ts |  4 +-
+ server/contracts.ts                |  3 --
+ server/drivers/openai-chat.ts      |  6 +--
+ server/habit-reminder.test.ts      | 64 ------------------------------
+ server/habit-reminder.ts           | 49 -----------------------
+ server/host/finish-guard.ts        | 10 ++---
+ server/index.ts                    | 11 +++--
+ server/turn-context.e2e.test.ts    | 19 ---------
+ server/turn-stop-gates.ts          |  8 +---
+ 10 files changed, 17 insertions(+), 168 deletions(-)
+ delete mode 100644 server/habit-reminder.test.ts
+ delete mode 100644 server/habit-reminder.ts
+
+diff --git a/docs/verification/openai-tools.md b/docs/verification/openai-tools.md
+index d7a05e5d9d87493f7baefa6bf824b52ae493175a..96ac8429e68d10416d38e4f1d379911612cc7607 100644
+--- a/docs/verification/openai-tools.md
++++ b/docs/verification/openai-tools.md
+@@ -226,7 +226,7 @@ setup cancellation and direct-turn mounting. The selected-image and browser
+ checks are fixture evidence; real provider authentication and production VPS
+ reachability are outside these tests.
+ 
+-## Turn size, cache-friendly prefix and quick questions
++## Turn size and cache-friendly prefix
+ 
+ An API engine resends the whole turn on every step, so three things keep each
+ request small and its start unchanged for the provider's prefix cache:
+@@ -245,17 +245,10 @@ request small and its start unchanged for the provider's prefix cache:
+   idle fold (a few minutes after the turn, never on the person's time) writes
+   them into the conversation's checkpoint summary, and later turns replay that
+   summary before the recent messages.
+-- **Hints ride one turn**: the long-chat reminder and the quick-answer and
+-  venting hints are dropped from a person's message when it replays in later
+-  turns (`withoutTurnHints`).
+-- **Status questions** (`asksAboutChat` in `server/habit-reminder.ts`): a short
+-  yes/no or status question with no request in it ("ur done with the orders
+-  right") gets a hint to answer in a line or two, checking first with one tool
+-  call anything that can have changed since.
+ 
+ ```sh
+ pnpm exec vitest run server/api-turn-budget.e2e.test.ts
+-pnpm exec vitest run server/drivers/chat-turn-budget.test.ts server/context-rebuild.test.ts server/habit-reminder.test.ts server/turn-stop-gates.test.ts
++pnpm exec vitest run server/drivers/chat-turn-budget.test.ts server/context-rebuild.test.ts server/turn-stop-gates.test.ts
+ ```
+ 
+ `server/api-turn-budget.e2e.test.ts` replays a 40-turn chat on a fake
+diff --git a/server/api-turn-budget.e2e.test.ts b/server/api-turn-budget.e2e.test.ts
+index 618adccd42fd7f2a41da0062132f024376de2207..3e82cea751da079ade6459b3b537920c0e787511 100644
+--- a/server/api-turn-budget.e2e.test.ts
++++ b/server/api-turn-budget.e2e.test.ts
+@@ -3,7 +3,6 @@ import { writeFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { expect, it } from "vitest";
+ import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
+-import { QUICK_QUESTION_HINT } from "./habit-reminder.ts";
+ 
+ const MCP_FIXTURE = `
+ import { createInterface } from 'node:readline';
+@@ -149,7 +148,7 @@ it("keeps an API engine's per-request prompt bounded, its prefix stable, its ear
+     const questionToolCalls = lastQuestion.slice(questionAt).filter((message) => message.role === "tool").length;
+     const summaries = other.filter((request) => !/one short chat message/.test(text(request.messages[0]?.content))).length;
+     const replayed = JSON.stringify(lastQuestion);
+-    const report = { rows, prefixes, questionRequests: questionRequests.length, questionToolCalls, questionHint: text(lastQuestion[questionAt]?.content), summaries,
++    const report = { rows, prefixes, questionRequests: questionRequests.length, questionToolCalls, summaries,
+       summarized: replayed.includes("Earlier conversation summary"), firstAsk: replayed.includes("Run order batch 1 and post"),
+       dump: process.env.API_TURN_BUDGET_DUMP ? { tools: lastQuestion.length && questionRequests.at(-1)!.request.tools, system: text(lastQuestion[0]?.content), preview: await api("GET", `/api/bots/${bot.id}/system-prompt`) } : undefined };
+     if (process.env.API_TURN_BUDGET_REPORT) writeFileSync(process.env.API_TURN_BUDGET_REPORT, JSON.stringify(report, null, 1));
+@@ -160,7 +159,6 @@ it("keeps an API engine's per-request prompt bounded, its prefix stable, its ear
+     expect(kept.length / prefixes.length, JSON.stringify(prefixes)).toBeGreaterThanOrEqual(0.7);
+     expect(report.questionRequests).toBe(1);
+     expect(report.questionToolCalls).toBe(0);
+-    expect(report.questionHint).toContain(QUICK_QUESTION_HINT);
+     // the window dropped the early turns, and an idle summary kept them: the first ask still reaches the question's turn
+     expect(report.summarized).toBe(true);
+     expect(report.firstAsk).toBe(true);
+diff --git a/server/contracts.ts b/server/contracts.ts
+index 876b1906eff938aaeba7f7a90f97e1debc900d90..b6e64d5d5baa32fb86c569547e6b8964c48d2d3b 100644
+--- a/server/contracts.ts
++++ b/server/contracts.ts
+@@ -220,9 +220,6 @@ export interface SendTurnInput {
+   /** Times an API-model turn that answers after a failed tool call, without saying what failed, is sent back to fix it
+    * (`loopGuard.correctiveRounds`); absent is the driver's default (2); never after a denial. */
+   toolErrorCorrectiveRounds?: number;
+-  /** The person's message only asks where things stand (a yes/no or status question, no request): a reply recapping
+-   * earlier turns' work is not held to this turn's tool calls. */
+-  asksAboutChat?: true;
+   /** The chat-completions AIs a chat-engine turn falls back to, best first, when its own AI's provider refuses or drops a
+    * request after its retries; read only on such a failure: `limit` for a usage or rate limit, `outage` for anything else. */
+   chatBackups?: (why: "limit" | "outage") => readonly ChatBackup[];
+diff --git a/server/drivers/openai-chat.ts b/server/drivers/openai-chat.ts
+index 7f2e4aa6ae2c6e66250e10ec2214fd4d6c4cd208..3d0e8a0f3f0466b712d12bc30d83159736cfc21e 100644
+--- a/server/drivers/openai-chat.ts
++++ b/server/drivers/openai-chat.ts
+@@ -15,7 +15,7 @@ import { toolDetailPreview } from "../tool-summary.ts";
+ import { ChatToolMountError, ChatToolSessionError, chatToolNotices, mountChatTools, type ChatToolDefinition, type ChatToolSession, type ChatToolResult } from "./chat-mcp-tools.ts";
+ import { noteToolBudget } from "../tool-budgets.ts";
+ import { assertImageTransport, chatImageBudget, chatToolImages, chatUserContent, type ChatContentPart } from "./chat-images.ts";
+-import { trimBrowserContext } from "./chat-context-trim.ts"; import { engineRefusedImage } from "../turn-images.ts"; import { boundTurnResults } from "./chat-turn-budget.ts"; import { withoutTurnHints } from "../habit-reminder.ts";
++import { trimBrowserContext } from "./chat-context-trim.ts"; import { engineRefusedImage } from "../turn-images.ts"; import { boundTurnResults } from "./chat-turn-budget.ts";
+ import { promptHalves, volatileContextNote, withContextNote } from "./prompt-split.ts";
+ import { createChatToolApproval, refusal } from "./chat-tool-approval.ts";
+ import { chatToolBatches } from "./chat-tool-batches.ts";
+@@ -403,7 +403,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
+     const kept = turn.recalled ? turn.text.replace(`${turn.recalled}\n\n`, "") : turn.text;
+     const record = {
+       text: kept,
+-      sent: textOnly(withContextNote(note, withoutTurnHints(kept))),
++      sent: textOnly(withContextNote(note, kept)),
+       ...(note ? { volatile } : {}),
+       after: transcript.length ? fingerprint(transcript.at(-1)!.text) : "",
+     };
+@@ -510,7 +510,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
+       let nudges = 0, effectful = 0, toolsRan = 0, toolFailedEver = false, lastReply = "", cutContinues = 0;
+       const said: string[] = []; let unread: string[] = [];
+       const steps: { title: string; ok: boolean }[] = []; let spent = `${MAX_CHAT_ROUNDS} steps`;
+-      let callsAtNudge = -1; const gates = new TurnGates(); gates.recap = turn.asksAboutChat === true; const repeats = new ChatRepeatGuard({ stops: Boolean(options.localModel) });
++      let callsAtNudge = -1; const gates = new TurnGates(); const repeats = new ChatRepeatGuard({ stops: Boolean(options.localModel) });
+       let unreadable: false | "call" | "reasoning" = false, askedAgain = false, nudged = false, forceTool = false, forced: "required" | undefined;
+       const gatewaySession = conversationSession(turn.threadId), backups = new TurnBackups(turn.chatBackups); let carrier: ChatBackup | undefined, modelChecked = false, serverModels: string[] | undefined;
+       try {
+diff --git a/server/habit-reminder.test.ts b/server/habit-reminder.test.ts
+deleted file mode 100644
+index e000e26139163f7b56c8de8a07403a7ad4d65831..0000000000000000000000000000000000000000
+--- a/server/habit-reminder.test.ts
++++ /dev/null
+@@ -1,64 +0,0 @@
+-import { describe, expect, it } from "vitest";
+-import { asksAboutChat, withoutTurnHints, chatMessageCount, HABIT_REMINDER, HABIT_REMINDER_AFTER, habitReminder, QUICK_QUESTION_HINT, VENT_HINT, venting } from "./habit-reminder.ts";
+-import { turnClockLine, withTurnClock } from "./turn-clock.ts";
+-import { withoutTurnClock } from "./testing/turn-clock-text.ts";
+-
+-const rows = (count: number) => Array.from({ length: count }, (_, index) => ({ role: index % 2 ? "bot" as const : "user" as const, kind: "text" as const }));
+-
+-describe("habit reminder", () => {
+-  it("counts only text messages, not activity or digest rows", () => {
+-    expect(chatMessageCount([...rows(3), { kind: "activity" as const }, { kind: "digest" as const }])).toBe(3);
+-  });
+-
+-  it("rides only once the chat reaches 20 messages", () => {
+-    expect(HABIT_REMINDER_AFTER).toBe(20);
+-    expect(habitReminder(chatMessageCount(rows(19)))).toBe("");
+-    expect(habitReminder(chatMessageCount(rows(20)))).toBe(` ${HABIT_REMINDER}`);
+-    expect(habitReminder(400)).toBe(` ${HABIT_REMINDER}`);
+-  });
+-
+-  it("never asks for a time-of-day greeting: it rides only long chats, where one is out of place", () => {
+-    expect(HABIT_REMINDER).not.toMatch(/\bgreet for\b/);
+-    expect(HABIT_REMINDER).toContain("no time-of-day greeting in an ongoing chat");
+-  });
+-
+-  it("is one fixed short line on the clock line, which the clock-stripping helper still removes whole", () => {
+-    expect(HABIT_REMINDER).not.toMatch(/\n|\u2014/);
+-    expect(Math.ceil(Buffer.byteLength(HABIT_REMINDER) / 4)).toBeLessThanOrEqual(60);
+-    const clock = turnClockLine(Date.UTC(2026, 10, 11, 16, 0), "Asia/Kolkata") + habitReminder(25);
+-    expect(withoutTurnClock(withTurnClock(clock, "hi guys"))).toBe("hi guys");
+-  });
+-
+-  it("adds the venting hint only to a message that is a feeling with no ask in it", () => {
+-    for (const text of ["ugh mondays. my inbox is a disaster and i have 3 meetings before lunch", "so tired of this week", "honestly feeling burnt out"]) {
+-      expect(venting(text), text).toBe(true);
+-    }
+-    for (const text of ["ugh, can you clear my inbox?", "remind me at 5, long day", "what's on my calendar", "thanks!", ""]) {
+-      expect(venting(text), text).toBe(false);
+-    }
+-    expect(habitReminder(3, "ugh mondays")).toBe(` ${VENT_HINT}`);
+-    expect(habitReminder(25, "ugh mondays")).toBe(` ${HABIT_REMINDER} ${VENT_HINT}`);
+-    expect(VENT_HINT).not.toMatch(/\n|\u2014/);
+-  });
+-
+-  it("adds the quick-answer hint to a status question and never to a request", () => {
+-    for (const text of ["yeah so like ur done with doing more orders right", "did you post it?", "so how many orders are left", "hey are we good on the invoices"]) {
+-      expect(asksAboutChat(text), text).toBe(true);
+-    }
+-    for (const text of ["can you post it?", "post the next batch", "Run order batch 3 and post what is ready.", "please check the site, is it up?", "thanks!", "keep going", "", "is it done?\nalso send the report"]) {
+-      expect(asksAboutChat(text), text).toBe(false);
+-    }
+-    expect(habitReminder(3, "did you post it?")).toBe(` ${QUICK_QUESTION_HINT}`);
+-    expect(habitReminder(3, "is it done?")).not.toMatch(/without tools/);
+-    expect(habitReminder(3, "is it done?")).toContain("can have changed since (a job, a teammate, a send, a routine), check that with one tool call first");
+-    expect(habitReminder(25, "post it")).toBe(` ${HABIT_REMINDER}`);
+-    expect(QUICK_QUESTION_HINT).not.toMatch(/\n|\u2014/);
+-  });
+-
+-  it("drops the hints from a turn's text when it replays later, keeping the clock line and the person's words", () => {
+-    const clock = turnClockLine(Date.UTC(2026, 10, 11, 16, 0), "Asia/Kolkata") + habitReminder(25, "did you post it?");
+-    const replayed = withoutTurnHints(withTurnClock(clock, "did you post it?"));
+-    expect(replayed).toBe(withTurnClock(turnClockLine(Date.UTC(2026, 10, 11, 16, 0), "Asia/Kolkata"), "did you post it?"));
+-    expect(withoutTurnHints("plain words")).toBe("plain words");
+-  });
+-});
+diff --git a/server/habit-reminder.ts b/server/habit-reminder.ts
+deleted file mode 100644
+index c83f73789e2de2a01ca6a5bcc6498603dec168a7..0000000000000000000000000000000000000000
+--- a/server/habit-reminder.ts
++++ /dev/null
+@@ -1,49 +0,0 @@
+-import type { WireMessage } from "../shared/wire.ts";
+-
+-/** Text messages in the chat, the person's and the bots', before the reminder starts riding each turn. */
+-export const HABIT_REMINDER_AFTER = 20;
+-
+-export const HABIT_REMINDER = "Reminder: do the whole ask now, not a plan; say done only for what a tool really did; stop at once when told; result first; no narration between tool calls; no tool or file names; no time-of-day greeting in an ongoing chat.";
+-
+-export function chatMessageCount(messages: ReadonlyArray<Pick<WireMessage, "kind">>): number {
+-  let count = 0;
+-  for (const message of messages) if (message.kind === "text") count += 1;
+-  return count;
+-}
+-
+-export const VENT_HINT = "This message reads as venting: answer the feeling first, in one line of your own words (not theirs back), give no fix or advice they did not ask for, and add at most one gentle question or one small offer.";
+-
+-const FEELING = /\b(?:ugh+|argh+|sigh|so tired|exhausted|drained|stressed|stressful|overwhelmed|frustrat(?:ed|ing)|annoyed|annoying|sick of|fed up|i hate|hate (?:this|it|mondays)|rough (?:day|week|morning)|long (?:day|week)|burn(?:ed|t) out|can'?t deal|anxious|upset|sad|disaster|nightmare|mondays)\b/i;
+-const ASKS = /\?|\b(?:can you|could you|would you|will you|please|pls|help me|remind|make|write|draft|find|set up|schedule|send|book|fix|show me|tell me|what|how|why|when|where)\b/i;
+-
+-/** whether a person's message is mostly a feeling with no ask in it */
+-export function venting(text: string): boolean {
+-  const line = text.trim();
+-  return line.length > 0 && line.length <= 400 && FEELING.test(line) && !ASKS.test(line);
+-}
+-
+-export const QUICK_QUESTION_HINT = "This is a quick question about this chat: keep the answer to a line or two. When it depends on something that can have changed since (a job, a teammate, a send, a routine), check that with one tool call first.";
+-
+-const REQUEST = /\b(?:can|could|would|will|wanna|want to) (?:you|u|ya)\b|\b(?:please|pls|plz)\b|^(?:go|do|make|send|post|write|check|look|find|search|run|start|stop|fix|set|add|remove|delete|cancel|book|buy|draft|create|update|show|tell|give|get|open|read|pull|schedule|remind|redo|retry|continue|keep)\b/i;
+-const FILLER = "(?:(?:yeah|yes|yep|ok(?:ay)?|so|and|but|wait|hey|like|um+|hmm+|oh|btw|also)[\\s,]+)*";
+-const QUESTION = new RegExp(`\\?\\s*$|^${FILLER}(?:are|is|was|were|did|do|does|have|has|had|ur|u|r|you|you're|youre|it's|its|all|everything|any|anything|how many|how much|what|which|when|where|who|why)\\b|\\b(?:right|correct|yeah|yes|no|ok|done|true|innit|yet)\\s*[?.!]*$`, "i");
+-
+-/** whether a person's message only asks about where things stand (a yes/no or status question), with no request in it */
+-export function asksAboutChat(text: string): boolean {
+-  const line = text.trim();
+-  return line.length > 0 && line.length <= 200 && !line.includes("\n") && QUESTION.test(line) && !REQUEST.test(line);
+-}
+-
+-/** the reminder for a long chat, the venting hint for a message that is only a feeling, and the quick-answer hint for a
+- * status question */
+-export function habitReminder(chatMessages: number, text = ""): string {
+-  return (chatMessages >= HABIT_REMINDER_AFTER ? ` ${HABIT_REMINDER}` : "") + (venting(text) ? ` ${VENT_HINT}` : "")
+-    + (asksAboutChat(text) ? ` ${QUICK_QUESTION_HINT}` : "");
+-}
+-
+-/** A turn's text as it replays in later turns: the hints were for that turn only, so they stop riding every replay. */
+-export function withoutTurnHints(text: string): string {
+-  let out = text;
+-  for (const hint of [HABIT_REMINDER, VENT_HINT, QUICK_QUESTION_HINT]) out = out.split(` ${hint}`).join("");
+-  return out;
+-}
+diff --git a/server/host/finish-guard.ts b/server/host/finish-guard.ts
+index 3ca69387159f522bb58737034712cfb9d42d7b31..0acaa04f81a99f04667a0fca3ea731184c69f0f9 100644
+--- a/server/host/finish-guard.ts
++++ b/server/host/finish-guard.ts
+@@ -82,7 +82,7 @@ export function planSignature(plan: PlanSteps): string {
+ const endsOnQuestion = (text: string) => /\?\s*[)"'”]?\s*$/.test(text.trim());
+ 
+ /** Why a finished turn should carry on, or null. */
+-export function finishReason(turn: { text: string; tools: number; plan: PlanSteps | null; toolsAfterText?: number; cut?: boolean; scheduled?: boolean; effectful?: number; gated?: readonly string[]; unread?: string | null; asks?: readonly string[]; card?: boolean; recap?: boolean; automations?: ReadonlySet<AutomationDeed> }): FinishReason | null {
++export function finishReason(turn: { text: string; tools: number; plan: PlanSteps | null; toolsAfterText?: number; cut?: boolean; scheduled?: boolean; effectful?: number; gated?: readonly string[]; unread?: string | null; asks?: readonly string[]; card?: boolean; automations?: ReadonlySet<AutomationDeed> }): FinishReason | null {
+   if (!turn.text.trim()) return null;
+   if (turn.cut) return { kind: "cut" };
+   if (turn.asks?.some(goOrder) && !turn.gated?.includes("open_items")) return { kind: "asks", items: [...turn.asks] };
+@@ -91,7 +91,7 @@ export function finishReason(turn: { text: string; tools: number; plan: PlanStep
+   // only once work is underway: a question before any tool ran may be the soul's own "ask before you start"
+   if (lastWords && turn.tools > 0 && asksToCarryOn(turn.text)) return { kind: "next" };
+   // before the question check: "Want me to delete the old ones?" is the bot's own call to make
+-  if (turn.automations && !turn.recap && !turn.gated?.includes("automation") && automationLeftUndone(turn.text, turn.automations).length) return { kind: "automation" };
++  if (turn.automations && !turn.gated?.includes("automation") && automationLeftUndone(turn.text, turn.automations).length) return { kind: "automation" };
+   if (endsOnQuestion(turn.text)) return null;
+   if (turn.plan && turn.plan.open > 0) return { kind: "plan", ...turn.plan };
+   if (!turn.scheduled && !turn.gated?.includes("follow_up") && promisesFollowUp(turn.text)) return { kind: "promise" };
+@@ -128,8 +128,6 @@ export interface FinishGuardDeps {
+   /** Something waits on the person, a message of theirs is queued, the thread is busy again, or it waits on teammates'
+    * answers, which resume it (a carry-on there would take that turn's place and could not reach them). */
+   held(threadId: string): boolean;
+-  /** The person's message only asks where things stand. Asked when the turn starts. */
+-  recap?(threadId: string): boolean;
+   /** Starts the next turn with a note only the bot reads. */
+   carryOn(botId: string, threadId: string, note: string): Promise<unknown>;
+   /** The quiet line the person sees, "Continuing: 2 of 5 steps left". */
+@@ -142,7 +140,7 @@ export interface FinishGuardDeps {
+   review?: (botId: string, threadId: string, turn: { said: readonly string[]; startedAt: number }) => Promise<string[] | null>;
+ }
+ 
+-interface Turn { text: string; said: string[]; recap: boolean; tools: number; toolsAfterText: number; plan: PlanSteps | null; carriable: boolean; scheduled: boolean; handedOff: boolean; effectful: number; acted: number; unread: string | null; made: boolean; card: boolean; startedAt: number; automations: Set<AutomationDeed> }
++interface Turn { text: string; said: string[]; tools: number; toolsAfterText: number; plan: PlanSteps | null; carriable: boolean; scheduled: boolean; handedOff: boolean; effectful: number; acted: number; unread: string | null; made: boolean; card: boolean; startedAt: number; automations: Set<AutomationDeed> }
+ 
+ export function createFinishGuard(deps: FinishGuardDeps) {
+   const later = deps.later ?? ((run: () => void, ms: number) => { setTimeout(run, ms).unref?.(); });
+@@ -166,7 +164,7 @@ export function createFinishGuard(deps: FinishGuardDeps) {
+         const state = carried.get(threadId);
+         if (state?.ours) state.ours = false;
+         else carried.delete(threadId);
+-        turns.set(threadId, { text: "", said: [], recap: deps.recap?.(threadId) === true, tools: 0, toolsAfterText: 0, plan: null, carriable: deps.botOf(threadId) !== null, scheduled: false, handedOff: false, effectful: 0, acted: 0, unread: null, made: false, card: false, startedAt: Date.now(), automations: new Set() });
++        turns.set(threadId, { text: "", said: [], tools: 0, toolsAfterText: 0, plan: null, carriable: deps.botOf(threadId) !== null, scheduled: false, handedOff: false, effectful: 0, acted: 0, unread: null, made: false, card: false, startedAt: Date.now(), automations: new Set() });
+         return;
+       }
+       const turn = turns.get(threadId);
+diff --git a/server/index.ts b/server/index.ts
+index 2775f618bbcddc7fd25ee5d76158f6fe0aae2b89..3a6002a8ca0e8514dacac5a17bfefe6957483809 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -132,7 +132,7 @@ import { personsOwnWords, readOutsideContent } from "./memory-trust.ts"; import
+ import { embedderSettled, stopEmbedder, warmEmbedder } from "./memory-embed.ts";
+ import { generalForPrompt, listGeneralHistory } from "./general-memory.ts";
+ import { computerFailuresToResolve, RESOLVE_SCAN } from "./computer-failure-resolution.ts";
+-import { asksAboutChat, chatMessageCount, habitReminder } from "./habit-reminder.ts"; import { HANDOFF_BRIEF_RULE } from "./handoff-brief.ts"; import { hostTimeZone, personTimeZone, takesTurnClock, withTurnClock } from "./turn-clock.ts"; import { createStartFreshSession } from "./fresh-session.ts";
++import { HANDOFF_BRIEF_RULE } from "./handoff-brief.ts"; import { hostTimeZone, personTimeZone, takesTurnClock, withTurnClock } from "./turn-clock.ts"; import { createStartFreshSession } from "./fresh-session.ts";
+ import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-upkeep.ts";
+ import { createImportDistill, importDistillFile } from "./import-distill.ts";
+ import { createCacheKeepWarm, type KeepWarmStatus, type KeepWarmTarget } from "./cache-keepwarm.ts";
+@@ -7952,7 +7952,7 @@ const batchContinue = createBatchContinue({ botOf: oneOnOne, read: (botId, threa
+ const checklistRoutes = createChecklistRoutes({ taskDir: (botId, threadId) => checklistDir(TASK_WORKSPACES_DIR, botId, threadId) ?? join(TASK_WORKSPACES_DIR, "invalid"), pause: (threadId, untilMs) => batchContinue.pause(threadId, untilMs) }); const documentRoutes = createDocumentRoutes({ exportDir: (botId) => join(workspaceDir(botId), "files"), documents: new BotDocuments(join(DATA_DIR, "bot-documents")), bot: (id) => store.bot(id), post: (botId, threadId, text, document) => { const source = connectorThread(botId, threadId); return !source ? null : store.appendMessage(threadId, { role: "bot", kind: "text", text, document, ...(source.group ? { from: { botId, name: source.bot.name, color: source.bot.color } } : {}) }).id; } }); ROUTES.push(documentRoutes.routes);
+ const artifactsSelfHosted = !CLOUD_HOME && utilityParentPort === undefined; const artifacts = createArtifacts({ cloudHome: CLOUD_HOME, selfHosted: artifactsSelfHosted, serverLink: artifactsSelfHosted ? createServerLink(join(DATA_DIR, "artifacts-link.json"), { onChange: resendConfig(broadcast, configStatus) }) : null, offerChanged: resendConfig(broadcast, configStatus), lastAsk: (threadId) => store.activePath(threadId).findLast((line) => line.role === "user" && line.kind === "text")?.text ?? null, chatArtifacts: (threadId) => store.messagesFor(threadId).flatMap((line) => line.artifact ? [{ id: line.artifact.id, title: line.artifact.title }] : []), exportDir: (botId) => join(workspaceDir(botId), "files"), botName: (botId) => store.bot(botId)?.name ?? "", post: (botId, threadId, text, artifact) => { const source = connectorThread(botId, threadId); return !source ? null : store.appendMessage(threadId, { role: "bot", kind: "text", text, artifact, ...(source.group ? { from: { botId, name: source.bot.name, color: source.bot.color } } : {}) }).id; } }); if (artifactsEnabled()) ROUTES.push(createArtifactListRoutes({ client: artifacts.client, serverLink: artifacts.serverLink }));
+ const toolsFirst = createToolFirst(); const openAsks = createOpenAsks({ store, handedOff: (threadId) => coordinator.activeDirect(threadId) }); const turnWorkers = createTurnWorkers({ generations: (threadId) => directRequestOwners.get(threadId)?.generations, stopThread: async (worker) => { if (worker.queuedId) cancelSteeredMessage(worker.botId, worker.queuedId, worker.threadId); if (threadBusy(worker.botId, worker.threadId)) await stopThreadForPerson(worker.botId, worker.threadId); }, stopJob: (worker) => { jobs.supervisor.stop(worker.jobId, worker.botId, "stopped with the chat that started it"); } }); store.onChange((change) => { if (change.type === "thread.deleted" && change.threadId) turnWorkers.forget(change.threadId); });
+-const finishGuard = createFinishGuard({ asks: openAsks, recap: (threadId) => asksAboutChat(store.activePath(threadId).findLast((line) => line.role === "user" && line.kind === "text")?.text ?? ""), botOf: (threadId) => (batchContinue.active(threadId) ? null : oneOnOne(threadId)), held: (threadId) => { const botId = oneOnOne(threadId); return !botId || personStops.holds(threadId) || watchdog.waiting(threadId) || threadBusy(botId, threadId) || hasQueuedSteeredMessages(botId, threadId) || threadsAwaitingTeammates().has(threadId); }, carryOn: (botId, threadId, note) => startTurn(botId, note, { threadId, unattended: true, cardContinuation: true }), review: createDeliverableCheck({ ask: (threadId) => store.activePath(threadId).findLast((line) => line.role === "user" && line.kind === "text")?.text ?? null, documents: (botId, since) => { const docs = new BotDocuments(join(DATA_DIR, "bot-documents")); return docs.list(botId).filter((doc) => doc.updatedAt >= since).slice(0, 2).flatMap((doc) => { const full = docs.get(botId, doc.id); return full ? [{ title: full.title, content: full.content }] : []; }); }, text: (botId) => sideJobs.text("deliverable-check", botId), log: (line) => console.warn(line) }),
++const finishGuard = createFinishGuard({ asks: openAsks, botOf: (threadId) => (batchContinue.active(threadId) ? null : oneOnOne(threadId)), held: (threadId) => { const botId = oneOnOne(threadId); return !botId || personStops.holds(threadId) || watchdog.waiting(threadId) || threadBusy(botId, threadId) || hasQueuedSteeredMessages(botId, threadId) || threadsAwaitingTeammates().has(threadId); }, carryOn: (botId, threadId, note) => startTurn(botId, note, { threadId, unattended: true, cardContinuation: true }), review: createDeliverableCheck({ ask: (threadId) => store.activePath(threadId).findLast((line) => line.role === "user" && line.kind === "text")?.text ?? null, documents: (botId, since) => { const docs = new BotDocuments(join(DATA_DIR, "bot-documents")); return docs.list(botId).filter((doc) => doc.updatedAt >= since).slice(0, 2).flatMap((doc) => { const full = docs.get(botId, doc.id); return full ? [{ title: full.title, content: full.content }] : []; }); }, text: (botId) => sideJobs.text("deliverable-check", botId), log: (line) => console.warn(line) }),
+   // carrying on shows as the bot's next message; a "Continuing: finishing the job" row only added noise to the chat
+   line: () => {} });
+ const browserLoops = createBrowserLoops({ stop: ({ threadId, blocker, cause }) => { const bot = store.botByThread(threadId); if (!bot) return; turnStops.stopping(threadId, liveTurnByThread.get(threadId), cause); routines?.failThread(threadId, `Stopped: ${cause}`, { cause: "cap" }); store.appendMessage(threadId, { role: "bot", kind: "activity", tool: failedTurnRow(`stopped: ${cause}`, { blocker }) }); void interruptDirectThread(bot.id, threadId, cause).catch(() => undefined); } });
+@@ -9507,7 +9507,7 @@ async function beginTurn(
+       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
+       // Before sendTurn: an adapter may emit the whole turn before it resolves.
+       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
+-      const clock = takesTurnClock(userTurnText) && !introTurns.has(threadId) ? personClock(Date.now(), personTimeZone(proactive.brief.timeZone()), previousPersonMessageAt(activeMessages, userMessage.id), askedElsewhereAt(store.bot(bot.id)?.tasks, threadId)) + habitReminder(chatMessageCount(activeMessages), userTurnText) + nearLimitNote(limitClock.limit(instanceId), engineName(instanceId), personTimeZone(proactive.brief.timeZone())) : "";
++      const clock = takesTurnClock(userTurnText) && !introTurns.has(threadId) ? personClock(Date.now(), personTimeZone(proactive.brief.timeZone()), previousPersonMessageAt(activeMessages, userMessage.id), askedElsewhereAt(store.bot(bot.id)?.tasks, threadId)) + nearLimitNote(limitClock.limit(instanceId), engineName(instanceId), personTimeZone(proactive.brief.timeZone())) : "";
+       const shareNote = skillsHost.shareNote(bot, threadId, Boolean(privateWorkspace));
+       const ownBackups = () => turnBot(bot.id, threadId) ?? bot;
+       const startupRecovery = (opts?.automaticRecoveryIndex ?? 0) < startupBackups(ownBackups(), cfg.automaticRecovery).length;
+@@ -9531,7 +9531,7 @@ async function beginTurn(
+         resumeCursor: dispatchContext.resumeCursor,
+         sessionReset: dispatchContext.sessionReset,
+         ...(dispatchContext.recoveryText !== undefined ? { recoveryText: withTurnClock(clock, attachmentsForBox(dispatchContext.recoveryText, cwd) + shareNote.text) } : {}),
+-        transcript, ...(personLine && asksAboutChat(userTurnText) ? { asksAboutChat: true as const } : {}),
++        transcript,
+         system: prompt.text,
+         systemStable: prompt.stable,
+         systemVolatile: prompt.volatile,
+@@ -11464,8 +11464,7 @@ async function runClaimedGroupMemberTurn(
+     if (roomReset || displaced) broadcast({ kind: "group", group: publicGroupState(store.group(groupId) ?? group) });
+     const roomShareNote = skillsHost.shareNote(bot, threadId, Boolean(workspace));
+     const clock = personClock(Date.now(), personTimeZone(proactive.brief.timeZone()),
+-      hop === 0 && !orchestration && !cardContinuation && latestUser ? previousPersonMessageAt(store.activePath(threadId), latestUser.id) : undefined, askedElsewhereAt(store.bot(readyBot.id)?.tasks, threadId)) +
+-      habitReminder(chatMessageCount(store.activePath(threadId)));
++      hop === 0 && !orchestration && !cardContinuation && latestUser ? previousPersonMessageAt(store.activePath(threadId), latestUser.id) : undefined, askedElsewhereAt(store.bot(readyBot.id)?.tasks, threadId));
+     const roomToolScope = toolScopeForTurn(readyBot.id), roomSettings = settingsTurnFields(cfg, shared, DATA_DIR, managedPolicy.restrictsMcp(), readyBot.mcpServers);
+     const roomSession = roomSessions.dispatch({
+       threadId, botId: readyBot.id, claimId: internalGeneration, instance, guestConfined: roomGuestConfined, reset: Boolean(roomReset), hooks: Boolean(integrations.hooks),
+diff --git a/server/turn-context.e2e.test.ts b/server/turn-context.e2e.test.ts
+index ae4c85dcc40e96a1aa0af2a51509ba3e17b5a02e..48e61071302748d0248e4536f03f95fa7319a909 100644
+--- a/server/turn-context.e2e.test.ts
++++ b/server/turn-context.e2e.test.ts
+@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
+ import { afterAll, beforeAll, expect, it } from "vitest";
+ import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
+ import type { WireBot } from "../shared/wire.ts";
+-import { HABIT_REMINDER } from "./habit-reminder.ts";
+ import { HANDOFF_BRIEF_RULE } from "./handoff-brief.ts";
+ import { splitLaunchNote } from "./testing/launch-note.ts";
+ import { NEXT_STEP_LEAD } from "./tool-next-step.ts";
+@@ -70,24 +69,6 @@ it("tells time in the zone the person's app gave, with the part of the day", asy
+   expect(prompt).toMatch(/^Current time when this message was sent: \w+day (morning|afternoon|evening|night), \d{4}-\d{2}-\d{2} \d{2}:\d{2} America\/New_York \(Eastern time, UTC-0[45]:00\)\./);
+ }, 60_000);
+ 
+-it("re-sends the one-line habit reminder once the chat reaches 20 messages, and not before", async () => {
+-  const bot = await newBot("Longchat");
+-  const textRows = async () => ((await api<{ messages: Array<{ role: string; kind: string }> }>(`/api/threads/${encodeURIComponent(bot.threadId)}/messages?limit=200`)).body.messages)
+-    .filter((row) => row.kind === "text" && (row.role === "user" || row.role === "bot")).length;
+-  const carried: boolean[] = [], expected: boolean[] = [];
+-  for (let index = 1; index <= 11; index += 1) {
+-    // the person's new message is the one more
+-    expected.push((await textRows()) + 1 >= 20);
+-    await turn(bot.id, bot.threadId, `Long chat message number ${index}.`);
+-    const prompt = promptWith(`Long chat message number ${index}.`)!;
+-    carried.push(prompt.split("\n")[0]!.includes(HABIT_REMINDER));
+-    expect(prompt.match(/Reminder: /g)?.length ?? 0).toBeLessThanOrEqual(1);
+-  }
+-  expect(carried).toEqual(expected);
+-  expect(carried[0]).toBe(false);
+-  expect(carried.at(-1)).toBe(true);
+-}, 180_000);
+-
+ it("a failed call to the person's own MCP server reads with what to do next", async () => {
+   const failure = join(scratch, "mcp-failure.txt");
+   writeFileSync(failure, "HTTP 429 Too Many Requests");
+diff --git a/server/turn-stop-gates.ts b/server/turn-stop-gates.ts
+index 59a04dce6b03e783cad641a037f9543207d86ce4..04db35405a78b30e2b801df1f660fb54b1cd397a 100644
+--- a/server/turn-stop-gates.ts
++++ b/server/turn-stop-gates.ts
+@@ -265,8 +265,6 @@ export interface TurnSoFar {
+   unconfirmed: string | null;
+   /** The last change no lookup followed, by tool name, whatever its tool answered; it counts only when the reply calls the work done. */
+   unread?: string | null;
+-  /** The person only asked where things stand, so the reply may recap what earlier turns did. */
+-  recap?: boolean;
+   /** What successful calls did to the bot's automations. */
+   automations?: ReadonlySet<AutomationDeed>;
+ }
+@@ -277,7 +275,7 @@ export function stopGateFor(turn: TurnSoFar): { gate: StopGate; note: string } |
+   if (!turn.applied.has("follow_up") && turn.canSchedule && !turn.scheduled && promisesFollowUp(turn.reply)) {
+     return { gate: "follow_up", note: stopGateNote("follow_up") };
+   }
+-  if (!turn.applied.has("automation") && turn.canSchedule && !turn.recap && automationLeftUndone(turn.reply, turn.automations ?? new Set()).length) {
++  if (!turn.applied.has("automation") && turn.canSchedule && automationLeftUndone(turn.reply, turn.automations ?? new Set()).length) {
+     return { gate: "automation", note: stopGateNote("automation") };
+   }
+   const items = !turn.applied.has("checklist") && turn.effectful > 0 ? openChecklist(turn.reply) : null;
+@@ -298,8 +296,6 @@ export class TurnGates {
+   private unconfirmed: string | null = null;
+   private unread: string | null = null;
+   private readonly automations = new Set<AutomationDeed>();
+-  /** The turn answers a status question: a recap of earlier turns' work. */
+-  recap = false;
+   private lookupFor = (_tool: string) => false;
+ 
+   /** `automationRun`: a routine's own run, whose promises of later work are its routine's. */
+@@ -325,7 +321,7 @@ export class TurnGates {
+ 
+   /** The note to send back for a reply that would end the turn, or null; a note given counts as applied. */
+   gate(reply: string): string | null {
+-    const found = stopGateFor({ reply, applied: this.applied, canSchedule: this.canSchedule, scheduled: this.scheduled, effectful: this.effectful, unconfirmed: this.unconfirmed, unread: this.unread, recap: this.recap, automations: this.automations });
++    const found = stopGateFor({ reply, applied: this.applied, canSchedule: this.canSchedule, scheduled: this.scheduled, effectful: this.effectful, unconfirmed: this.unconfirmed, unread: this.unread, automations: this.automations });
+     if (found) this.applied.add(found.gate);
+     return found?.note ?? null;
+   }

@@ -1,4 +1,4 @@
-From b08448661c22806794cd66d2b1b17db2f9e9a77f Mon Sep 17 00:00:00 2001
+From 5fa888a513ce3ea8d8fcc1c33560986d95336aa5 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 08:41:55 +0000
 Subject: [PATCH] Computers: an SSH box signs in with a key, a token as its
@@ -19,7 +19,7 @@ Subject: [PATCH] Computers: an SSH box signs in with a key, a token as its
  create mode 100644 src/components/ComputersSettings.dom.test.ts
 
 diff --git a/server/computers.e2e.test.ts b/server/computers.e2e.test.ts
-index c42769e9394598392e6b7860957bac00a053c25d..db5486cdc80d315b9af15784a22e56fae00c8d04 100644
+index 56f6b9440a96c1b528f698f5d914e16e27ebe2e0..04539d06a3bfac31543061e6a28a5dfcd6e27680 100644
 --- a/server/computers.e2e.test.ts
 +++ b/server/computers.e2e.test.ts
 @@ -1,6 +1,7 @@
@@ -39,7 +39,7 @@ index c42769e9394598392e6b7860957bac00a053c25d..db5486cdc80d315b9af15784a22e56fa
  
  type Bot = { id: string; threadId: string; computer?: string; vpsAlias?: string };
  type SshCall = { args: string[]; config: string | null; block: string[]; identity: string | null };
-@@ -23,6 +26,7 @@ let laptop: LinkedServer;
+@@ -23,6 +26,7 @@ let laptopC: LinkedServer;
  let box: Awaited<ReturnType<typeof createTeamVpsFixture>>;
  let directory: string;
  let sshLog: string;
@@ -55,7 +55,7 @@ index c42769e9394598392e6b7860957bac00a053c25d..db5486cdc80d315b9af15784a22e56fa
 +const callsTo = (server: LinkedServer, alias: string) => sshCalls().filter((call) => call.config?.startsWith(dirname(server.dataDir)) && call.args.at(-2) === alias);
 +
 +async function neverStored(secret: string): Promise<void> {
-+  for (const server of [pc, sg, laptop]) {
++  for (const server of [desktopD, serverA, laptopC]) {
 +    expect(JSON.stringify(await api(server, "/api/computers")).includes(secret)).toBe(false);
 +    expect(JSON.stringify(await api(server, "/api/saved-secrets")).includes(secret)).toBe(false);
 +    expect(readFileSync(join(server.dataDir, "computers.json"), "utf8").includes(secret)).toBe(false);
@@ -94,30 +94,30 @@ index c42769e9394598392e6b7860957bac00a053c25d..db5486cdc80d315b9af15784a22e56fa
    }
    `, { mode: 0o700 });
      Object.assign(process.env, { DUSK_VERIFY_HOME_OUTSIDE: "1", DUSK_VPS_DESKTOP: "cua" });
--    linked = await launchLinkedServers(["pc", "linux-sg", "laptop"], { pathFirst: here });
+-    linked = await launchLinkedServers(["desktop-d", "server-a", "laptop-c"], { pathFirst: here });
 +    const sshKeygenDir = dirname(execFileSync("which", ["ssh-keygen"], { encoding: "utf8" }).trim());
-+    linked = await launchLinkedServers(["pc", "linux-sg", "laptop"], { pathFirst: `${here}:${sshKeygenDir}` });
-     [pc, sg, laptop] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
-     expect((await api(pc, "/api/home", { method: "PUT", body: { home: sg.id } })).status).toBe(200);
++    linked = await launchLinkedServers(["desktop-d", "server-a", "laptop-c"], { pathFirst: `${here}:${sshKeygenDir}` });
+     [desktopD, serverA, laptopC] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
+     expect((await api(desktopD, "/api/home", { method: "PUT", body: { home: serverA.id } })).status).toBe(200);
    }, 120_000);
 @@ -164,4 +188,50 @@ describe.skipIf(process.platform === "win32")("Computers added once", () => {
      expect(notes).toContain("Studio box was removed from your computers, so this bot is back on auto.");
-     expect((await api(laptop, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} })).status).not.toBe(200);
+     expect((await api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} })).status).not.toBe(200);
    }, 60_000);
 +
 +  it("adds a box that signs in with a token as its user name, keeping the token only in the vault", async () => {
-+    expect((await api(pc, "/api/computers", { method: "POST", body: { login: "token", name: "Token box", address: "ubuntu@box.example.test:2222", secret: TOKEN } })).status).toBe(400);
-+    const added = await api<{ computer: WireComputer }>(pc, "/api/computers", { method: "POST", body: { login: "token", name: "Token box", address: "box.example.test:2222", secret: TOKEN } });
++    expect((await api(desktopD, "/api/computers", { method: "POST", body: { login: "token", name: "Token box", address: "ubuntu@box.example.test:2222", secret: TOKEN } })).status).toBe(400);
++    const added = await api<{ computer: WireComputer }>(desktopD, "/api/computers", { method: "POST", body: { login: "token", name: "Token box", address: "box.example.test:2222", secret: TOKEN } });
 +    expect(added.status, JSON.stringify(added.body)).toBe(201);
 +    computer = added.body.computer;
 +    expect(computer).toMatchObject({ kind: "ssh", name: "Token box", address: "box.example.test:2222" });
-+    await within(() => computers(laptop), (list) => list.some((one) => one.id === computer.id));
++    await within(() => computers(laptopC), (list) => list.some((one) => one.id === computer.id));
 +
-+    const bot = await botOnBox(laptop, "Token worker");
-+    const provisioned = await within(() => api(laptop, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} }), (answer) => answer.status === 200);
++    const bot = await botOnBox(laptopC, "Token worker");
++    const provisioned = await within(() => api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} }), (answer) => answer.status === 200);
 +    expect(provisioned.status, JSON.stringify(provisioned.body)).toBe(200);
 +    expect(container(bot.id)).toMatchObject({ State: { Running: true } });
-+    const calls = callsTo(laptop, computer.alias);
++    const calls = callsTo(laptopC, computer.alias);
 +    expect(calls.length).toBeGreaterThan(0);
 +    for (const call of calls) {
 +      expect(call.block).toEqual(expect.arrayContaining(["HostName box.example.test", `User ${TOKEN}`, "IdentityFile none", "Port 2222"]));
@@ -127,9 +127,9 @@ index c42769e9394598392e6b7860957bac00a053c25d..db5486cdc80d315b9af15784a22e56fa
 +  }, 90_000);
 +
 +  it("adds a box that signs in with a password by installing a key of its own there once", async () => {
-+    const refused = await api<{ error: string }>(pc, "/api/computers", { method: "POST", body: { login: "password", name: "Password box", address: "u@box.example.test", secret: "wrong" } });
++    const refused = await api<{ error: string }>(desktopD, "/api/computers", { method: "POST", body: { login: "password", name: "Password box", address: "u@box.example.test", secret: "wrong" } });
 +    expect(refused).toMatchObject({ status: 400, body: { error: "The box refused that user name and password." } });
-+    const added = await api<{ computer: WireComputer }>(pc, "/api/computers", { method: "POST", body: { login: "password", name: "Password box", address: "u@box.example.test", secret: PASSWORD } });
++    const added = await api<{ computer: WireComputer }>(desktopD, "/api/computers", { method: "POST", body: { login: "password", name: "Password box", address: "u@box.example.test", secret: PASSWORD } });
 +    expect(added.status, JSON.stringify(added.body)).toBe(201);
 +    computer = added.body.computer;
 +    const login = passwordLogins().at(-1)!;
@@ -137,12 +137,12 @@ index c42769e9394598392e6b7860957bac00a053c25d..db5486cdc80d315b9af15784a22e56fa
 +    const installed = /ssh-ed25519 [A-Za-z0-9+/=]+/.exec(login.command)?.[0];
 +    expect(installed).toBeDefined();
 +    expect(sshCalls().some((call) => call.args.some((arg) => arg.includes(PASSWORD)))).toBe(false);
-+    await within(() => computers(laptop), (list) => list.some((one) => one.id === computer.id));
++    await within(() => computers(laptopC), (list) => list.some((one) => one.id === computer.id));
 +
-+    const bot = await botOnBox(laptop, "Password worker");
-+    const provisioned = await within(() => api(laptop, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} }), (answer) => answer.status === 200);
++    const bot = await botOnBox(laptopC, "Password worker");
++    const provisioned = await within(() => api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} }), (answer) => answer.status === 200);
 +    expect(provisioned.status, JSON.stringify(provisioned.body)).toBe(200);
-+    const calls = callsTo(laptop, computer.alias);
++    const calls = callsTo(laptopC, computer.alias);
 +    expect(calls.length).toBeGreaterThan(0);
 +    const keyFile = join(directory, "password-box-key");
 +    writeFileSync(keyFile, calls[0]!.identity!, { mode: 0o600 });
@@ -505,10 +505,10 @@ index 275646d9b2a747ce550a391b3b86d482c87c509f..23c18a7a6f296feb4c703b93c0750392
          )}
        </AnimatePresence>
 diff --git a/src/locales/en.json b/src/locales/en.json
-index abc5892df9c6524205338ad64c1c3594902e03d8..b12673b3fa75398240cd5c2bb1adcd52ab672d66 100644
+index 74a743b3120e08d81835410e84d42ae5f772353d..d140b8cca6c6ce507b5757857acdac362cf3ed7a 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -6220,10 +6220,16 @@
+@@ -6226,10 +6226,16 @@
    "settings.computers.hint": "Add a computer once and bots on every device can use it. Each bot gets its own desktop there the first time it needs a screen.",
    "settings.computers.empty": "No computers yet.",
    "settings.computers.add": "Add a computer",

@@ -1,4 +1,4 @@
-From e7349a7ec951c2112706aaee74ff76ddd6334292 Mon Sep 17 00:00:00 2001
+From 97006fbd08d9c37cbfbeba6b3c3670c1ac6ec79c Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 05:15:51 +0000
 Subject: [PATCH] Room threads: return child messages and results to the member
@@ -12,10 +12,10 @@ Subject: [PATCH] Room threads: return child messages and results to the member
  4 files changed, 33 insertions(+), 11 deletions(-)
 
 diff --git a/server/index.ts b/server/index.ts
-index f8b59e6c9de31ff2540bea9d3e17e6b3a683e9ee..119f65c62968dc2eb964d3e6654c77f0bf6c0675 100644
+index 42d0e72854701a9f573117c3a9a416394216ee48..f524c801100f2eb67203d32e656d038f130af3af 100644
 --- a/server/index.ts
 +++ b/server/index.ts
-@@ -11930,6 +11930,7 @@ type StartGroupTurnOptions = {
+@@ -11932,6 +11932,7 @@ type StartGroupTurnOptions = {
    threadId?: string;
    goalCoordinatorBotId?: string;
    goalRunId?: string; mentions?: string[];
@@ -23,7 +23,7 @@ index f8b59e6c9de31ff2540bea9d3e17e6b3a683e9ee..119f65c62968dc2eb964d3e6654c77f0
    via?: "api";
    sender?: ResolvedSender;
    trigger?: UsageTrigger;
-@@ -12025,7 +12026,7 @@ function startGroupTurn(
+@@ -12027,7 +12028,7 @@ function startGroupTurn(
          sendId,
          channelMode,
          queueId,
@@ -32,7 +32,7 @@ index f8b59e6c9de31ff2540bea9d3e17e6b3a683e9ee..119f65c62968dc2eb964d3e6654c77f0
          sender: options.sender, ...(options.refs?.length ? { refs: options.refs } : {}),
        });
    if (options.trigger) turnTriggers.set(threadId, options.trigger);
-@@ -12044,7 +12045,7 @@ function startGroupTurn(
+@@ -12046,7 +12047,7 @@ function startGroupTurn(
        },
      });
    }
@@ -41,7 +41,7 @@ index f8b59e6c9de31ff2540bea9d3e17e6b3a683e9ee..119f65c62968dc2eb964d3e6654c77f0
    if (!group.dm) {
      const addressed = stopWordPlacement(text) === "adjacent" ? undefined : message.id;
      for (const held of responders.filter(isHeld)) noteHeldSkip(group.id, threadId, held, addressed);
-@@ -12062,7 +12063,7 @@ function startGroupTurn(
+@@ -12064,7 +12065,7 @@ function startGroupTurn(
      responders = last ? [last] : [];
    }
    // Auto's responders are a fallback until the decision model answers; the append and the return stay synchronous.
@@ -50,7 +50,7 @@ index f8b59e6c9de31ff2540bea9d3e17e6b3a683e9ee..119f65c62968dc2eb964d3e6654c77f0
      roomResponders(text, availableMembers, { kind: "mentions" }, options.mentions).length === 0;
  
    if (!responders.length && !goalCoordinator && !autoRoute) {
-@@ -12104,7 +12105,7 @@ function startGroupTurn(
+@@ -12106,7 +12107,7 @@ function startGroupTurn(
      goalCoordinator || autoRoute ? [] : responders.map((responder) => responder.id),
    );
    // Only a person's own chat line; ownerTurnRefusal still proves it is the owner's.
@@ -59,7 +59,7 @@ index f8b59e6c9de31ff2540bea9d3e17e6b3a683e9ee..119f65c62968dc2eb964d3e6654c77f0
      operation.requestMessageId = message.id;
    }
    const routing = autoRoute
-@@ -13292,7 +13293,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+@@ -13294,7 +13295,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
  ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
  const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
  ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
@@ -145,23 +145,23 @@ index 27b99ac020f1af897890eadb85bfc95ee504282b..1a89e2dcde1141a760e594a8951b7d10
        peerAsk: { botId: from.botId, name: from.botName },
        origin: input.origin,
 diff --git a/server/thread-messages.e2e.test.ts b/server/thread-messages.e2e.test.ts
-index da75d8291d6f274611cdcf4809cf2ebfcc75b157..db176237fdd89767071ff99a9ac9e2c66f112f44 100644
+index 9634be5a040ea6750112184a2ddc2c9e9efeeb37..732074179ec109f5f220aeab56dfd24e3c255de0 100644
 --- a/server/thread-messages.e2e.test.ts
 +++ b/server/thread-messages.e2e.test.ts
 @@ -160,6 +160,16 @@ describe("messages between threads on different devices", () => {
-     expect(await activities("us", helpers.us.id, right)).toEqual(expect.arrayContaining(["Sent a message to #Left on linux-sg", `Sent a message to ${await threadLabel("pc", parent.threadId)} on pc`]));
+     expect(await activities("serverB", helpers.serverB.id, right)).toEqual(expect.arrayContaining(["Sent a message to #Left on server-a", `Sent a message to ${await threadLabel("desktopD", parent.threadId)} on desktop-d`]));
    }, 240_000);
  
 +  it("a child messages its parent in a room and reports its result there", async () => {
 +    await quiet();
-+    const { channel } = await runControlDusk(["new-channel", "--name", "Planning", "--members", helpers.pc.id, "--url", servers.pc.url]) as { channel: { id: string; activeTaskId: string } };
-+    const [sent] = await scripted("sg", [message(channel.activeTaskId, "The outline is ready.")], () => scripted("pc", [startOn("linux-sg", "Outline")], () =>
-+      runControlDusk(["send-channel", "--channel", channel.id, "--text", "Start planning.", "--url", servers.pc.url])));
-+    expect(sent).toContain("Sent to #Planning on pc.");
-+    const lines = async () => ((await (await fetch(`${servers.pc.url}/api/threads/${channel.activeTaskId}/messages`)).json()) as { messages: Line[] }).messages.map((line) => line.text);
-+    await expect.poll(lines, { timeout: 30_000 }).toEqual(expect.arrayContaining([expect.stringContaining("The outline is ready."), expect.stringContaining("#Outline on linux-sg finished")]));
++    const { channel } = await runControlDusk(["new-channel", "--name", "Planning", "--members", helpers.desktopD.id, "--url", servers.desktopD.url]) as { channel: { id: string; activeTaskId: string } };
++    const [sent] = await scripted("serverA", [message(channel.activeTaskId, "The outline is ready.")], () => scripted("desktopD", [startOn("server-a", "Outline")], () =>
++      runControlDusk(["send-channel", "--channel", channel.id, "--text", "Start planning.", "--url", servers.desktopD.url])));
++    expect(sent).toContain("Sent to #Planning on desktop-d.");
++    const lines = async () => ((await (await fetch(`${servers.desktopD.url}/api/threads/${channel.activeTaskId}/messages`)).json()) as { messages: Line[] }).messages.map((line) => line.text);
++    await expect.poll(lines, { timeout: 30_000 }).toEqual(expect.arrayContaining([expect.stringContaining("The outline is ready."), expect.stringContaining("#Outline on server-a finished")]));
 +  }, 120_000);
 +
    it("refuses messages to threads outside the sender's family, from a parent and from a child", async () => {
-     const parent = helpers.pc;
-     await runControlDusk(["new-bot", "--name", "Other", "--url", servers.pc.url]);
+     const parent = helpers.desktopD;
+     await runControlDusk(["new-bot", "--name", "Other", "--url", servers.desktopD.url]);

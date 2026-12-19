@@ -1,4 +1,4 @@
-From af55a5a2f6e355b73813bac1908bb7940e7fb1e8 Mon Sep 17 00:00:00 2001
+From d538f8e01cb564c00144dc78b17543c7e7169b46 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:21:09 +0700
 Subject: [PATCH] Home tests: wait for a later shared change to arrive instead
@@ -9,25 +9,25 @@ Subject: [PATCH] Home tests: wait for a later shared change to arrive instead
  1 file changed, 2 insertions(+), 3 deletions(-)
 
 diff --git a/server/home.e2e.test.ts b/server/home.e2e.test.ts
-index 5c5e7c3957230ee542e3e1f743f3770993ca95ee..40c1bb47e30e457a1f7d56ebf7be5679fef2c906 100644
+index 5e1422270d3c3276dc48f614d2c08e784c01b6e5..5adcc94bf48225cb8ded89a1b9e652ae17e96dea 100644
 --- a/server/home.e2e.test.ts
 +++ b/server/home.e2e.test.ts
 @@ -121,7 +121,8 @@ describe("Home and shared settings", () => {
-     const before = await threadLimit(laptop);
-     expect((await api(pc, "/api/config", { method: "PATCH", body: { threads: { maxConcurrentPerBot: 3 } } })).status).toBe(200);
-     expect(await threadLimit(pc)).toBe(3);
+     const before = await threadLimit(laptopC);
+     expect((await api(desktopD, "/api/config", { method: "PATCH", body: { threads: { maxConcurrentPerBot: 3 } } })).status).toBe(200);
+     expect(await threadLimit(desktopD)).toBe(3);
 -    await new Promise((resolve) => setTimeout(resolve, 6_000));
-+    expect((await api(pc, "/api/sidebar-sections", { method: "POST", body: { name: "After the limit" } })).status).toBeLessThan(300);
-+    expect(await within(() => sections(laptop), (names) => names.includes("After the limit"))).toContain("After the limit");
-     expect(await threadLimit(laptop)).toBe(before);
++    expect((await api(desktopD, "/api/sidebar-sections", { method: "POST", body: { name: "After the limit" } })).status).toBeLessThan(300);
++    expect(await within(() => sections(laptopC), (names) => names.includes("After the limit"))).toContain("After the limit");
+     expect(await threadLimit(laptopC)).toBe(before);
      expect(before).not.toBe(3);
    }, 30_000);
 @@ -133,8 +134,6 @@ describe("Home and shared settings", () => {
-     expect(await loginNames(laptop)).toEqual(["owner"]);
-     expect((await addLogin(pc, "while-down", NEW_PASSWORD)).status).toBe(201);
-     expect(await loginNames(pc)).toEqual(["owner", "while-down"]);
+     expect(await loginNames(laptopC)).toEqual(["owner"]);
+     expect((await addLogin(desktopD, "while-down", NEW_PASSWORD)).status).toBe(201);
+     expect(await loginNames(desktopD)).toEqual(["owner", "while-down"]);
 -    await new Promise((resolve) => setTimeout(resolve, 5_000));
--    expect(await loginNames(laptop), "nothing moves while Home is away").toEqual(["owner"]);
+-    expect(await loginNames(laptopC), "nothing moves while Home is away").toEqual(["owner"]);
  
-     await sg.start();
-     expect(await within(() => loginNames(laptop), (names) => names.length === 2)).toEqual(["owner", "while-down"]);
+     await serverA.start();
+     expect(await within(() => loginNames(laptopC), (names) => names.length === 2)).toEqual(["owner", "while-down"]);

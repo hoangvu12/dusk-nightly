@@ -1,4 +1,4 @@
-From 7651d7f5200d582c0dcc70a6b65118abbd3a13f4 Mon Sep 17 00:00:00 2001
+From 812ffda3dac26193d172e68340f481240eefe13d Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 21:27:43 +0000
 Subject: [PATCH] The Vault is read from Home at the moment of use
@@ -121,7 +121,7 @@ index 10bcdada1cc53a4bbe009701af6458dafdbe7e40..e5819485ac228161d4d5747e70fb5284
        ? [...new Set(raw.secretLabels.filter((label) => typeof label === "string" && label.trim() && label.length <= LABEL_MAX).map((label) => label.trim()))].slice(0, MAX_ITEMS)
        : [];
 diff --git a/electron/vault-copy.node-test.mjs b/electron/vault-copy.node-test.mjs
-index 5670621b8375217cc54cfad8d2df36b0b4530841..dc2e3570f0ec8ea993232f443a38b78b6518dfca 100644
+index 5670621b8375217cc54cfad8d2df36b0b4530841..d1e9f5ba32490a10280c354d152fc3c7bdf63ccf 100644
 --- a/electron/vault-copy.node-test.mjs
 +++ b/electron/vault-copy.node-test.mjs
 @@ -98,3 +98,22 @@ test("only this computer's page and the person's own place's page may copy, and
@@ -139,7 +139,7 @@ index 5670621b8375217cc54cfad8d2df36b0b4530841..dc2e3570f0ec8ea993232f443a38b78b
 +    localRequest: async (route) => reply(route === "/api/home" ? { home: "home-1" } : { bots: [] }),
 +    handoff: async () => { throw new Error("unused"); },
 +    fetch: async (url) => reply(new URL(url).pathname === "/api/home" ? { home: homeAt[new URL(url).origin] } : { bots: [] }),
-+    environments: () => Object.keys(homeAt).map((origin, index) => ({ kind: "remote", origin, id: `s${index}`, name: origin.includes("linked") ? "Laptop" : "VPS" })),
++    environments: () => Object.keys(homeAt).map((origin, index) => ({ kind: "remote", origin, id: `s${index}`, name: origin.includes("linked") ? "Laptop C" : "VPS" })),
 +    cloud: () => ({ origin: null, asleep: false }),
 +    ownHome: { owns: () => true },
 +  });
@@ -448,7 +448,7 @@ index 23bc813d0a882b46bac6b134164c207340d8e210..00ada9aa7061cc2d51958f9247ac6612
        remember: () => {},
        stepContext: () => ({ botId: "b1", botName: "Vaultie", threadId: "t1", generation: "g1", turnId: () => null, record: false }),
 diff --git a/server/computers.e2e.test.ts b/server/computers.e2e.test.ts
-index db5486cdc80d315b9af15784a22e56fae00c8d04..c040d73c5424fc7222827cb5ef849cf06fb9a65f 100644
+index 04539d06a3bfac31543061e6a28a5dfcd6e27680..4f9cb7b30509c9a16d43690e74b5643725de6ce9 100644
 --- a/server/computers.e2e.test.ts
 +++ b/server/computers.e2e.test.ts
 @@ -1,5 +1,5 @@
@@ -472,7 +472,7 @@ index db5486cdc80d315b9af15784a22e56fae00c8d04..c040d73c5424fc7222827cb5ef849cf0
 +}
 +
  async function neverStored(secret: string): Promise<void> {
-   for (const server of [pc, sg, laptop]) {
+   for (const server of [desktopD, serverA, laptopC]) {
      expect(JSON.stringify(await api(server, "/api/computers")).includes(secret)).toBe(false);
      expect(JSON.stringify(await api(server, "/api/saved-secrets")).includes(secret)).toBe(false);
 -    expect(readFileSync(join(server.dataDir, "computers.json"), "utf8").includes(secret)).toBe(false);
@@ -488,7 +488,7 @@ index db5486cdc80d315b9af15784a22e56fae00c8d04..c040d73c5424fc7222827cb5ef849cf0
    }, 120_000);
  
 -  it("never shows the key again and never writes it to a log", async () => {
--    for (const server of [pc, sg, laptop]) {
+-    for (const server of [desktopD, serverA, laptopC]) {
 -      const listed = JSON.stringify(await api(server, "/api/computers"));
 -      const vault = JSON.stringify(await api(server, "/api/saved-secrets"));
 -      expect(listed.includes(KEY_BODY)).toBe(false);
@@ -860,7 +860,7 @@ index 0b01333cc84405faf8f1a10aa97f1a9b94e7e4ff..8caccec835e724c98047a5037a435ccb
          tags: { duskComputer: computerId },
          ...(fakeApi ? { endpoints: { apiUrl: fakeApi, sandboxUrl: fakeApi } } : {}),
 diff --git a/server/home.e2e.test.ts b/server/home.e2e.test.ts
-index e957de683ba18dbba7d322224cc0c50bb9b1452b..104191f0d88c0079e3330d95d4047f8b32e5550e 100644
+index bb5d1acfd29aea5d3d74dbb3ea3ca68ca42c51a1..8d68267a1064e43073f3a190a75505baee6e782f 100644
 --- a/server/home.e2e.test.ts
 +++ b/server/home.e2e.test.ts
 @@ -1,4 +1,4 @@
@@ -873,7 +873,7 @@ index e957de683ba18dbba7d322224cc0c50bb9b1452b..104191f0d88c0079e3330d95d4047f8b
  
  const PASSWORD = "plain-password-4f1c9e";
  const NEW_PASSWORD = "while-home-slept-77ab";
--const LAPTOP_PASSWORD = "on-the-laptop-meanwhile-5c8a";
+-const LAPTOP_PASSWORD = "on-the-laptop-c-meanwhile-5c8a";
  const LATER_PASSWORD = "after-the-move-3d0e";
  const SECRET = "vault-secret-value-9b2d";
  const COMPOSIO_KEY = "ak_composio-test-6e1f";
@@ -898,50 +898,50 @@ index e957de683ba18dbba7d322224cc0c50bb9b1452b..104191f0d88c0079e3330d95d4047f8b
  
 -  it("works from each copy while Home is stopped, and keeps every Device's changes made meanwhile when it returns", async () => {
 +  it("reads no login or secret on another Device while Home is stopped, and keeps no copy there", async () => {
-+    for (const server of [pc, laptop]) {
++    for (const server of [desktopD, laptopC]) {
 +      for (const name of ["logins.json.enc", "saved-secrets.json.enc", "computers.json"]) expect(existsSync(join(server.dataDir, name)), `${name} on ${server.host}`).toBe(false);
 +    }
-     await sg.stop();
-     expect(await within(() => home(pc), (view) => !view.reachable)).toMatchObject({ home: sg.id, reachable: false });
--    expect(await within(() => home(laptop), (view) => !view.reachable)).toMatchObject({ home: sg.id, reachable: false });
--    expect(await loginNames(pc)).toEqual(["owner"]);
--    expect(await loginNames(laptop)).toEqual(["owner"]);
--    expect((await addLogin(pc, "while-down", NEW_PASSWORD)).status).toBe(201);
--    expect((await addLogin(laptop, "laptop-meanwhile", LAPTOP_PASSWORD)).status).toBe(201);
--    expect(await deleteLogin(laptop, "owner")).toBe(200);
--    expect(await loginNames(pc)).toEqual(["owner", "while-down"]);
--    expect(await loginNames(laptop)).toEqual(["laptop-meanwhile"]);
-+    for (const server of [pc, laptop]) {
+     await serverA.stop();
+     expect(await within(() => home(desktopD), (view) => !view.reachable)).toMatchObject({ home: serverA.id, reachable: false });
+-    expect(await within(() => home(laptopC), (view) => !view.reachable)).toMatchObject({ home: serverA.id, reachable: false });
+-    expect(await loginNames(desktopD)).toEqual(["owner"]);
+-    expect(await loginNames(laptopC)).toEqual(["owner"]);
+-    expect((await addLogin(desktopD, "while-down", NEW_PASSWORD)).status).toBe(201);
+-    expect((await addLogin(laptopC, "laptop-c-meanwhile", LAPTOP_PASSWORD)).status).toBe(201);
+-    expect(await deleteLogin(laptopC, "owner")).toBe(200);
+-    expect(await loginNames(desktopD)).toEqual(["owner", "while-down"]);
+-    expect(await loginNames(laptopC)).toEqual(["laptop-c-meanwhile"]);
++    for (const server of [desktopD, laptopC]) {
 +      for (const path of ["/api/logins", "/api/saved-secrets"]) {
 +        expect(await api(server, path), `${path} on ${server.host}`).toEqual({ status: 503, body: { error: "Home is offline, so the Vault can't be read until it is back." } });
 +      }
 +    }
-+    expect((await addLogin(pc, "while-down", NEW_PASSWORD)).status).toBe(503);
++    expect((await addLogin(desktopD, "while-down", NEW_PASSWORD)).status).toBe(503);
  
-     await sg.start();
--    const merged = ["laptop-meanwhile", "while-down"];
--    for (const server of [sg, pc, laptop]) expect(await within(() => loginNames(server), (names) => same(names, merged)), server.host).toEqual(merged);
--    expect((await home(pc)).reachable).toBe(true);
-+    for (const server of [sg, pc, laptop]) expect(await within(() => loginNames(server), (names) => same(names, ["owner"])), server.host).toEqual(["owner"]);
-+    expect((await addLogin(laptop, "laptop-later", NEW_PASSWORD)).status).toBe(201);
-+    expect(await deleteLogin(pc, "owner")).toBe(200);
-+    expect(await loginNames(sg)).toEqual(["laptop-later"]);
+     await serverA.start();
+-    const merged = ["laptop-c-meanwhile", "while-down"];
+-    for (const server of [serverA, desktopD, laptopC]) expect(await within(() => loginNames(server), (names) => same(names, merged)), server.host).toEqual(merged);
+-    expect((await home(desktopD)).reachable).toBe(true);
++    for (const server of [serverA, desktopD, laptopC]) expect(await within(() => loginNames(server), (names) => same(names, ["owner"])), server.host).toEqual(["owner"]);
++    expect((await addLogin(laptopC, "laptop-c-later", NEW_PASSWORD)).status).toBe(201);
++    expect(await deleteLogin(desktopD, "owner")).toBe(200);
++    expect(await loginNames(serverA)).toEqual(["laptop-c-later"]);
    }, 120_000);
  
    it("moves the shared settings to a new Home, which every Device follows, and works without the old one", async () => {
 @@ -192,12 +193,12 @@ describe("Home and shared settings", () => {
  
-     await sg.stop();
-     expect((await addLogin(pc, "after-move", LATER_PASSWORD)).status).toBe(201);
--    expect(await within(() => loginNames(laptop), (names) => names.length === 3)).toEqual(["after-move", "laptop-meanwhile", "while-down"]);
-+    expect(await within(() => loginNames(laptop), (names) => names.length === 2)).toEqual(["after-move", "laptop-later"]);
-     expect(await vaultLabels(laptop)).toEqual(["Shop API key"]);
-     expect(await home(pc)).toMatchObject({ home: laptop.id, reachable: true });
-     await sg.start();
--    expect(await within(() => loginNames(sg), (names) => names.length === 3)).toEqual(["after-move", "laptop-meanwhile", "while-down"]);
--    expect(await home(sg)).toMatchObject({ home: laptop.id, reachable: true });
-+    expect(await within(() => loginNames(sg), (names) => names.length === 2)).toEqual(["after-move", "laptop-later"]);
-+    expect(await within(() => home(sg), (view) => view.reachable)).toMatchObject({ home: laptop.id, reachable: true });
+     await serverA.stop();
+     expect((await addLogin(desktopD, "after-move", LATER_PASSWORD)).status).toBe(201);
+-    expect(await within(() => loginNames(laptopC), (names) => names.length === 3)).toEqual(["after-move", "laptop-c-meanwhile", "while-down"]);
++    expect(await within(() => loginNames(laptopC), (names) => names.length === 2)).toEqual(["after-move", "laptop-c-later"]);
+     expect(await vaultLabels(laptopC)).toEqual(["Shop API key"]);
+     expect(await home(desktopD)).toMatchObject({ home: laptopC.id, reachable: true });
+     await serverA.start();
+-    expect(await within(() => loginNames(serverA), (names) => names.length === 3)).toEqual(["after-move", "laptop-c-meanwhile", "while-down"]);
+-    expect(await home(serverA)).toMatchObject({ home: laptopC.id, reachable: true });
++    expect(await within(() => loginNames(serverA), (names) => names.length === 2)).toEqual(["after-move", "laptop-c-later"]);
++    expect(await within(() => home(serverA), (view) => view.reachable)).toMatchObject({ home: laptopC.id, reachable: true });
    }, 120_000);
  
    it("never has a secret in plain text in a data folder or on the wire", async () => {
@@ -2202,7 +2202,7 @@ index f4532e1c4e5b6b58133f7cf94f1b22c5aeadcbeb..e47109da4e4c057147fac8643fa59bd9
      } catch (error) {
        console.warn(`saved secrets: could not hand a saved secret to its bot: ${error instanceof Error ? error.name : "error"}`);
 diff --git a/server/index.ts b/server/index.ts
-index a933f27a899a803df2fb54ebcae5ef9d4b22f43a..afd76866176d4db70c5f9a85ef9e00271844b4be 100644
+index 903f73950b5833b7a55b7ae441f882c84d8e002f..1eaccd64b9ff95c31425db9cb2f1e78df21e3dd3 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -673,7 +673,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
@@ -2317,7 +2317,7 @@ index a933f27a899a803df2fb54ebcae5ef9d4b22f43a..afd76866176d4db70c5f9a85ef9e0027
        claim: async () => { await bindTurnComputer(owner, vpsResource, true); opts.onClaimed(vpsCapture); desktopLogin.prewarm(bot.id, () => vps.vpsBoxChrome(targetCfg, bot.id, remote.container_id!)); } };
    };
    const wake = () => prepareVpsTurn(owner, bot.id, alias, async () => {
-@@ -9469,6 +9479,7 @@ async function beginTurn(
+@@ -9471,6 +9481,7 @@ async function beginTurn(
        const confined = proactive.fence.confines(threadId), apiFenced = botApiThread(threadId); if (confined || apiFenced) for (const key of Object.keys(integrations) as Array<keyof typeof integrations>) if (!(apiFenced ? BOT_API_TOOLS : READ_AND_DRAFT_TOOLS).has(key)) delete integrations[key];
        const memoryShape = { managedWrites: Boolean(integrations.agents), fileTools: worksInWorkspace && !apiFenced, enabled: bot.memoryEnabled !== false, writesRefused: notesRefused };
        const heldTurnMemory = heldMemoryParts(bot, threadId, memoryShape);
@@ -2325,7 +2325,7 @@ index a933f27a899a803df2fb54ebcae5ef9d4b22f43a..afd76866176d4db70c5f9a85ef9e0027
        const prompt = buildSystemPrompt(persona, carried?.soul ?? liveBot?.soul ?? bot.soul ?? "", [
          // right after the standing instructions it overrides, ahead of the about-you block
          { id: "setup", label: "Setup", text: setupSystemPrompt(setupMode, {
-@@ -9480,14 +9491,14 @@ async function beginTurn(
+@@ -9482,14 +9493,14 @@ async function beginTurn(
          { id: "user-profile", label: "About the user", text: heldTurnMemory.about }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) }, { id: "long-waits", label: "Waiting on the person", text: teammatePrompts.personBehind(bot.id, threadId) ? teamMessages.longWaits(threadId) : "" },
          { id: "files", label: "File locations", text: worksInWorkspace ? workspaceLocationsPrompt(bot.id, cwd, liveBot?.cwd ?? bot.cwd, { attachFile: Boolean(integrations.agents) && !CLOUD_HOME, lostFolder: settledFolder?.lost }) : "" },
          { id: "shell", label: "Long-running commands", text: worksInWorkspace ? longCommandsPrompt(computerPromptKind) + (instance.driverKind === "codex" && liveApprovalMode(bot, threadId, commsDepth > 0) !== "full" ? SANDBOX_ESCALATION_PROMPT : "") : integrations.shell ? hostShellPrompt(Boolean(CLOUD_HOME)) : "" },
@@ -2342,7 +2342,7 @@ index a933f27a899a803df2fb54ebcae5ef9d4b22f43a..afd76866176d4db70c5f9a85ef9e0027
          { id: "data", label: "Data", text: integrations.data ? BUILT_IN_DATA_SYSTEM_PROMPT : "" },
          { id: "email", label: "Email", text: instance.adapter.capabilities.emailMcp === true ? emailHost.prompt(liveBot ?? bot) : "" },
          ...phones.promptParts(liveBot ?? bot, {
-@@ -10057,7 +10068,7 @@ store.reconcileInterruptedGroupGoals((runId, threadId) => {
+@@ -10059,7 +10070,7 @@ store.reconcileInterruptedGroupGoals((runId, threadId) => {
    );
    return { status, detail, finishedAt: run.finishedAt ?? groupGoalRecoveryAt };
  });
@@ -2351,7 +2351,7 @@ index a933f27a899a803df2fb54ebcae5ef9d4b22f43a..afd76866176d4db70c5f9a85ef9e0027
  const recoveryOwners = routines.routineRequestReceiptOwners();
  if (recoveryOwners.length > 0) {
    const recoveryThreads = [...new Set(recoveryOwners.map((owner) => owner.threadId))];
-@@ -11334,17 +11345,18 @@ async function runClaimedGroupMemberTurn(
+@@ -11336,17 +11347,18 @@ async function runClaimedGroupMemberTurn(
    const engineRead = registry.engineRead(instance.instanceId); if (engineRead) await engineRead;
    const shared = (await homeSettings.read()).settings;
    applyAgentsBridge(threadId, integrations, { ...cfg, claudeUserMcp: shared.claudeUserMcp }, bot, turnEngine(instance, instanceConfigs(cfg), registry.lastSnapshot(instance.instanceId), cwd));
@@ -2372,7 +2372,7 @@ index a933f27a899a803df2fb54ebcae5ef9d4b22f43a..afd76866176d4db70c5f9a85ef9e0027
      { id: "data", label: "Data", text: integrations.data ? BUILT_IN_DATA_SYSTEM_PROMPT : "" },
      { id: "email", label: "Email", text: instance.adapter.capabilities.emailMcp === true ? emailHost.prompt(readyBot) : "" },
      ...phones.promptParts(readyBot, {
-@@ -12724,9 +12736,9 @@ function claimPhoneSecretBotDeletion(botId: string): (() => void) | null {
+@@ -12726,9 +12738,9 @@ function claimPhoneSecretBotDeletion(botId: string): (() => void) | null {
    };
  }
  
@@ -2384,7 +2384,7 @@ index a933f27a899a803df2fb54ebcae5ef9d4b22f43a..afd76866176d4db70c5f9a85ef9e0027
  ROUTES.push(createSecretCardRoutes({ cards: secretCards, phoneSecretSubmissions, threadVisible: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), answerContext: (auth, botId, threadId) => ({ personalCloud: Boolean(CLOUD_PERSONAL), shared: sharedMembership(), owner: (CLOUD_TEAM ? teamOwners.routing.askedPerson(botId, threadId) : null) ?? threadStarters.get(threadId) ?? null, person: auth.kind === "session" ? personKey(auth.session) : null }) }));
  
  // By design dusk bot never receives a website password: the person signs in where the bot works, and the bot uses that session.
-@@ -12831,14 +12843,21 @@ async function saveLoginFromCard(botId: string, threadId: string, messageId: str
+@@ -12833,14 +12845,21 @@ async function saveLoginFromCard(botId: string, threadId: string, messageId: str
    const current = signInMessage(botId, threadId, messageId)?.signIn;
    if (!current || current.superseded || signInOutcome(current)) return { status: 409, body: { error: "this sign-in request was answered or replaced while the login was being saved" } };
    const place = cardLoginPlace(page.cardHost, page.observed, body.signInHost);
@@ -2409,7 +2409,7 @@ index a933f27a899a803df2fb54ebcae5ef9d4b22f43a..afd76866176d4db70c5f9a85ef9e0027
  }
  
  /** Null while the browser engine is not installed. */
-@@ -12853,7 +12872,7 @@ const { fillLoginForTurn } = createFillLoginTurn({
+@@ -12855,7 +12874,7 @@ const { fillLoginForTurn } = createFillLoginTurn({
    place: signInPlace, current: (bot, threadId) => botForThread(bot.id, threadId) ?? bot, builtInBrowserOn: () => builtInBrowserEnabled(cfg),
    browserSelectable, moveToBrowser: (turn) => selectTurnPlace(turn, "browser"), myChrome: (bot) => usesMyChrome(bot.browserProfile),
    target: botBrowserTarget, claim: claimTurnResource, withSecretInput: (session, spec, fill, ctx) => browserRuntime.withSecretInput(session, spec, fill, ctx),
@@ -2418,7 +2418,7 @@ index a933f27a899a803df2fb54ebcae5ef9d4b22f43a..afd76866176d4db70c5f9a85ef9e0027
    stepContext: (bot, turn) => stepContext(bot, turn, () => liveTurnByThread.get(turn.threadId) ?? null),
    desktop: (bot, capability: InternalCapability) => desktopLogin.openDesktopLogin(bot, capability),
    loginRejected: (botId, threadId, rejection) => secretCards.loginRejected(botId, threadId, rejection),
-@@ -13640,7 +13659,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+@@ -13642,7 +13661,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
    place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
    // the desktop brings the person's other places level at once
    changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
@@ -2427,7 +2427,7 @@ index a933f27a899a803df2fb54ebcae5ef9d4b22f43a..afd76866176d4db70c5f9a85ef9e0027
  const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
    refusal: ownerControl }); const duskManage = createDuskManage({ bot: (id) => store.bot(id) ?? undefined, bots: () => store.bots, botsElsewhere: () => deviceBots.botsElsewhere(), refusal: ownerControl, frozen: () => moveFreeze.frozen(), route: answerAsOwner, config: () => cfg as unknown as Record<string, unknown>,
      engines: async () => selectableInstances(await registry.describe()), decided: ({ asked, ...row }) => appendDecision(DATA_DIR, { ...row, decision: asked === "allow" ? "user-approved" : "auto-approved", source: asked === "allow" ? "user" : asked === "allowed-by-full-access" ? "full-access" : "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, refusal: ownerControl });
-@@ -16249,7 +16268,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+@@ -16251,7 +16270,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
        const bot = store.bot(m[1]);
        if (!bot) return json(res, 404, { error: "no such bot" });
        await homeSettings.read();
@@ -3266,7 +3266,7 @@ index f2502d06c12eee112292b8e3447ea89e30640328..b7f7c6c908ce61111927d0e49c08990e
      closeSync(log);
 diff --git a/server/vault-by-reference.e2e.test.ts b/server/vault-by-reference.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..57f16a55dce164bc85d7e90649a6c14a45884670
+index 0000000000000000000000000000000000000000..895386e80d78eb1ecb86b0c03acd7475b3307cef
 --- /dev/null
 +++ b/server/vault-by-reference.e2e.test.ts
 @@ -0,0 +1,84 @@
@@ -3286,7 +3286,7 @@ index 0000000000000000000000000000000000000000..57f16a55dce164bc85d7e90649a6c14a
 +let browser: Awaited<ReturnType<typeof fakeAgentBrowser>>;
 +let linked: LinkedServers;
 +let home: LinkedServer;
-+let laptop: LinkedServer;
++let laptopC: LinkedServer;
 +const homeOutsideBefore = process.env.DUSK_VERIFY_HOME_OUTSIDE;
 +
 +async function api<T = any>(server: LinkedServer, path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
@@ -3314,10 +3314,10 @@ index 0000000000000000000000000000000000000000..57f16a55dce164bc85d7e90649a6c14a
 +  beforeAll(async () => {
 +    process.env.DUSK_VERIFY_HOME_OUTSIDE = "1";
 +    browser = await fakeAgentBrowser("https://accounts.example.com/login");
-+    linked = await launchLinkedServers(["home", "laptop"], { scripted: true, env: browser.env });
-+    [home, laptop] = linked.servers as [LinkedServer, LinkedServer];
-+    expect((await api(laptop, "/api/home", { method: "PUT", body: { home: home.id } })).status).toBe(200);
-+    for (const deadline = Date.now() + 20_000; !(await api<HomeView>(laptop, "/api/home")).body.reachable && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 250));
++    linked = await launchLinkedServers(["home", "laptop-c"], { scripted: true, env: browser.env });
++    [home, laptopC] = linked.servers as [LinkedServer, LinkedServer];
++    expect((await api(laptopC, "/api/home", { method: "PUT", body: { home: home.id } })).status).toBe(200);
++    for (const deadline = Date.now() + 20_000; !(await api<HomeView>(laptopC, "/api/home")).body.reachable && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 250));
 +  }, 120_000);
 +
 +  afterAll(async () => {
@@ -3329,28 +3329,28 @@ index 0000000000000000000000000000000000000000..57f16a55dce164bc85d7e90649a6c14a
 +
 +  it("fills a login saved on Home from a bot on another Device, which keeps no copy of it", async () => {
 +    expect((await api(home, "/api/logins", { method: "POST", body: { site: "example.com", username: USERNAME, password: PASSWORD, bots: "all" } })).status).toBe(201);
-+    expect((await api(laptop, "/api/config", { method: "PATCH", body: { features: { browser: true, smartSetupChoices: false, llmThreadTitles: false } } })).status).toBe(200);
-+    const bot = (await api(laptop, "/api/bots", { method: "POST", body: { name: "Filler" } })).body.bot;
-+    expect((await api(laptop, `/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "browser", browserProfile: "guest" } })).status).toBe(200);
-+    writeFileSync(laptop.planPath, JSON.stringify({ [bot.id]: { turns: [{ steps: [{ tool: "fill_login", arguments: { submit: false } }], reply: "Filled." }] } }));
++    expect((await api(laptopC, "/api/config", { method: "PATCH", body: { features: { browser: true, smartSetupChoices: false, llmThreadTitles: false } } })).status).toBe(200);
++    const bot = (await api(laptopC, "/api/bots", { method: "POST", body: { name: "Filler" } })).body.bot;
++    expect((await api(laptopC, `/api/bots/${bot.id}`, { method: "PATCH", body: { computer: "browser", browserProfile: "guest" } })).status).toBe(200);
++    writeFileSync(laptopC.planPath, JSON.stringify({ [bot.id]: { turns: [{ steps: [{ tool: "fill_login", arguments: { submit: false } }], reply: "Filled." }] } }));
 +
-+    await runControlDusk(["send", "--bot", bot.id, "--task", bot.threadId, "--text", "Sign in to example.com.", "--url", laptop.url]);
-+    await expect.poll(() => evidence(laptop).length, { timeout: 30_000 }).toBe(1);
-+    const [filled] = evidence(laptop)[0].evidence.filter((entry: any) => entry.step?.tool === "fill_login").map((entry: any) => entry.response.result);
++    await runControlDusk(["send", "--bot", bot.id, "--task", bot.threadId, "--text", "Sign in to example.com.", "--url", laptopC.url]);
++    await expect.poll(() => evidence(laptopC).length, { timeout: 30_000 }).toBe(1);
++    const [filled] = evidence(laptopC)[0].evidence.filter((entry: any) => entry.step?.tool === "fill_login").map((entry: any) => entry.response.result);
 +    expect(filled.content[0].text).toMatch(new RegExp(`^Filled the username and the password for ${USERNAME} on accounts\\.example\\.com\\.`, "u"));
 +    expect(browser.page.field("#password").value).toBe(PASSWORD);
 +
-+    expect(existsSync(join(laptop.dataDir, "logins.json.enc"))).toBe(false);
-+    for (const path of [...filesUnder(dirname(laptop.dataDir)), laptop.logPath]) {
++    expect(existsSync(join(laptopC.dataDir, "logins.json.enc"))).toBe(false);
++    for (const path of [...filesUnder(dirname(laptopC.dataDir)), laptopC.logPath]) {
 +      expect(readFileSync(path).toString("latin1").includes(PASSWORD), path).toBe(false);
 +    }
 +  }, 90_000);
 +
 +  it("reads no login or secret on another Device while Home is stopped", async () => {
 +    await home.stop();
-+    await expect.poll(async () => (await api<HomeView>(laptop, "/api/home")).body.reachable, { timeout: 20_000 }).toBe(false);
++    await expect.poll(async () => (await api<HomeView>(laptopC, "/api/home")).body.reachable, { timeout: 20_000 }).toBe(false);
 +    for (const path of ["/api/logins", "/api/saved-secrets"]) {
-+      expect(await api(laptop, path), path).toEqual({ status: 503, body: { error: HOME_OFFLINE } });
++      expect(await api(laptopC, path), path).toEqual({ status: 503, body: { error: HOME_OFFLINE } });
 +    }
 +  }, 60_000);
 +});

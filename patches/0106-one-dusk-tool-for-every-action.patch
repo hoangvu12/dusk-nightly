@@ -1,4 +1,4 @@
-From 2e3ca45e0e244bf4bd75de4517537d0c84d2b949 Mon Sep 17 00:00:00 2001
+From 18a59f1dc21491e408d32e8f6352450aba7f188e Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 22:25:30 +0000
 Subject: [PATCH] One dusk tool for every Action
@@ -342,7 +342,7 @@ index 0000000000000000000000000000000000000000..34fd0169c9715beb0334f20d27fdc6e9
 +  expect(read).not.toContain(`"botId":"${owners.botId}"`);
 +}, hostTimeout(120_000));
 diff --git a/server/drivers/agents-catalog-goldens/bridged.profiles.json b/server/drivers/agents-catalog-goldens/bridged.profiles.json
-index 024072d1b14214fdada1128c9fbe67c42c17c6a1..e8880317f4a56c16b7808dd7541bcf1f37ef4562 100644
+index 27c7aee6876450fb02df34c82f75064204542bab..45bdddeb0efa1291e89f4433c2a6dbfb8e6010f7 100644
 --- a/server/drivers/agents-catalog-goldens/bridged.profiles.json
 +++ b/server/drivers/agents-catalog-goldens/bridged.profiles.json
 @@ -1,7 +1,7 @@
@@ -458,25 +458,25 @@ index 024072d1b14214fdada1128c9fbe67c42c17c6a1..e8880317f4a56c16b7808dd7541bcf1f
      ]
    },
    "skills+voice+x": {
--    "bytes": 29789,
+-    "bytes": 30286,
 -    "sha256": "34ad414f738f67bb69b44f1a119760f11771f50e15d9ad0f0ce9dbf37dd4616e",
-+    "bytes": 29802,
++    "bytes": 30299,
 +    "sha256": "74f8188228b8943f045dd020c4ca1e05498d38c8558447afac28f90db14db128",
      "tools": [
        "set_status",
        "send_message",
-@@ -326,8 +326,8 @@
+@@ -327,8 +327,8 @@
      ]
    },
    "skills+voice+x+team": {
--    "bytes": 30205,
+-    "bytes": 30702,
 -    "sha256": "9dc632eb5bf9c97fa32883e42bd2acb04e9f083b4a1c680333e9a031ad61ffe6",
-+    "bytes": 30218,
++    "bytes": 30715,
 +    "sha256": "ba8cf8262c93302b8ae6dcca8213e39e1d7de69149a6ae44e9bfa56b62b5adea",
      "tools": [
        "set_status",
        "send_message",
-@@ -357,8 +357,8 @@
+@@ -359,8 +359,8 @@
      ]
    },
    "skills+skill-reader": {
@@ -487,7 +487,7 @@ index 024072d1b14214fdada1128c9fbe67c42c17c6a1..e8880317f4a56c16b7808dd7541bcf1f
      "tools": [
        "set_status",
        "send_message",
-@@ -387,8 +387,8 @@
+@@ -389,8 +389,8 @@
      ]
    },
    "default+legacy-switches": {
@@ -498,7 +498,7 @@ index 024072d1b14214fdada1128c9fbe67c42c17c6a1..e8880317f4a56c16b7808dd7541bcf1f
      "tools": [
        "set_status",
        "send_message",
-@@ -416,8 +416,8 @@
+@@ -418,8 +418,8 @@
      ]
    },
    "default+dusk": {
@@ -509,7 +509,7 @@ index 024072d1b14214fdada1128c9fbe67c42c17c6a1..e8880317f4a56c16b7808dd7541bcf1f
      "tools": [
        "set_status",
        "send_message",
-@@ -445,8 +445,8 @@
+@@ -447,8 +447,8 @@
      ]
    },
    "skills+voice+dusk": {
@@ -520,7 +520,7 @@ index 024072d1b14214fdada1128c9fbe67c42c17c6a1..e8880317f4a56c16b7808dd7541bcf1f
      "tools": [
        "set_status",
        "send_message",
-@@ -475,8 +475,8 @@
+@@ -477,8 +477,8 @@
      ]
    },
    "default+no-computer-pick": {
@@ -532,10 +532,10 @@ index 024072d1b14214fdada1128c9fbe67c42c17c6a1..e8880317f4a56c16b7808dd7541bcf1f
        "set_status",
        "send_message",
 diff --git a/server/drivers/agents-catalog-goldens/bridged.tools-list.json b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
-index 176ec0ed653167107e6461c33b854e9bd865b8be..94e9f3707adc94bc87999492d610a65d1ff32a5e 100644
+index cde0f8c0dc082372f7d159f5c94fa4e1edf813fe..90b64e8b2630fdf799ea664a198d80aa840c6533 100644
 --- a/server/drivers/agents-catalog-goldens/bridged.tools-list.json
 +++ b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
-@@ -1070,7 +1070,7 @@
+@@ -1096,7 +1096,7 @@
      },
      {
        "name": "find_tool",
@@ -545,10 +545,10 @@ index 176ec0ed653167107e6461c33b854e9bd865b8be..94e9f3707adc94bc87999492d610a65d
          "type": "object",
          "additionalProperties": false,
 diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
-index 83d51e9930723dde29842e113fb3f11c0eb3fcb3..230a974bc32799f22ad45339b788973536071eef 100644
+index ec3f8c064ad6dc6a7c24fbc7dd30ce10fa54f424..af0358f5b7ec152fbeb27154d2a58417bf690f1c 100644
 --- a/server/drivers/agents-catalog-goldens/full.tools-list.json
 +++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
-@@ -1624,26 +1624,40 @@
+@@ -1650,26 +1650,40 @@
      },
      {
        "name": "manage_dusk",
@@ -601,7 +601,7 @@ index 83d51e9930723dde29842e113fb3f11c0eb3fcb3..230a974bc32799f22ad45339b7889735
          }
        }
 diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
-index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511b5368f2a 100644
+index 396a8dfa89a5a0e2a11834630125edec5f87d950..8455cb2b260dcae17c4531ae7f26582c2e31b550 100644
 --- a/server/drivers/agents-catalog-goldens/profiles.json
 +++ b/server/drivers/agents-catalog-goldens/profiles.json
 @@ -1,7 +1,7 @@
@@ -797,14 +797,14 @@ index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511
      ]
    },
    "skills+voice+x": {
--    "bytes": 92479,
+-    "bytes": 92976,
 -    "sha256": "acb993bf11c8bce752bc5d50611a11607acb060c0d7fc7b1b3883ab35046aa36",
-+    "bytes": 93125,
++    "bytes": 93622,
 +    "sha256": "d0c6419922adb5ea7df0c9299f5bdf52d72fc92a3378987f226dd22470888195",
      "tools": [
        "set_status",
        "send_message",
-@@ -694,6 +704,7 @@
+@@ -695,6 +705,7 @@
        "report_bug",
        "app_settings",
        "manage_dusk",
@@ -812,18 +812,18 @@ index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511
        "manage_bot_skills",
        "connect_ai_key",
        "chat_app_bots",
-@@ -717,8 +728,8 @@
+@@ -718,8 +729,8 @@
      ]
    },
    "skills+voice+x+team": {
--    "bytes": 92895,
+-    "bytes": 93392,
 -    "sha256": "2235f7470fcff81471f6a82de3757d0c12c061106675f2eca8d1ec5c61f480e0",
-+    "bytes": 93541,
++    "bytes": 94038,
 +    "sha256": "a05f63e960309a586c39ff9c94ade35b18923b825ae83f0babd31b8cc47fb143",
      "tools": [
        "set_status",
        "send_message",
-@@ -770,6 +781,7 @@
+@@ -772,6 +783,7 @@
        "report_bug",
        "app_settings",
        "manage_dusk",
@@ -831,7 +831,7 @@ index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511
        "manage_bot_skills",
        "connect_ai_key",
        "chat_app_bots",
-@@ -794,8 +806,8 @@
+@@ -796,8 +808,8 @@
      ]
    },
    "skills+skill-reader": {
@@ -842,7 +842,7 @@ index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511
      "tools": [
        "set_status",
        "send_message",
-@@ -838,6 +850,7 @@
+@@ -840,6 +852,7 @@
        "report_bug",
        "app_settings",
        "manage_dusk",
@@ -850,7 +850,7 @@ index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511
        "manage_bot_skills",
        "connect_ai_key",
        "chat_app_bots",
-@@ -862,8 +875,8 @@
+@@ -864,8 +877,8 @@
      ]
    },
    "default+legacy-switches": {
@@ -861,7 +861,7 @@ index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511
      "tools": [
        "set_status",
        "send_message",
-@@ -906,6 +919,7 @@
+@@ -908,6 +921,7 @@
        "report_bug",
        "app_settings",
        "manage_dusk",
@@ -869,7 +869,7 @@ index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511
        "manage_bot_skills",
        "connect_ai_key",
        "chat_app_bots",
-@@ -927,8 +941,8 @@
+@@ -929,8 +943,8 @@
      ]
    },
    "default+dusk": {
@@ -880,7 +880,7 @@ index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511
      "tools": [
        "set_status",
        "send_message",
-@@ -971,6 +985,7 @@
+@@ -973,6 +987,7 @@
        "report_bug",
        "app_settings",
        "manage_dusk",
@@ -888,7 +888,7 @@ index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511
        "manage_bot_skills",
        "connect_ai_key",
        "chat_app_bots",
-@@ -994,8 +1009,8 @@
+@@ -996,8 +1011,8 @@
      ]
    },
    "skills+voice+dusk": {
@@ -899,7 +899,7 @@ index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511
      "tools": [
        "set_status",
        "send_message",
-@@ -1039,6 +1054,7 @@
+@@ -1041,6 +1056,7 @@
        "report_bug",
        "app_settings",
        "manage_dusk",
@@ -907,7 +907,7 @@ index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511
        "manage_bot_skills",
        "connect_ai_key",
        "chat_app_bots",
-@@ -1064,8 +1080,8 @@
+@@ -1066,8 +1082,8 @@
      ]
    },
    "default+no-computer-pick": {
@@ -918,7 +918,7 @@ index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511
      "tools": [
        "set_status",
        "send_message",
-@@ -1107,6 +1123,7 @@
+@@ -1109,6 +1125,7 @@
        "report_bug",
        "app_settings",
        "manage_dusk",
@@ -927,7 +927,7 @@ index 044de00cd55d074bc7fe44c724cfb56c8744a3d0..c7eefb2a8e30accda604801980392511
        "connect_ai_key",
        "chat_app_bots",
 diff --git a/server/drivers/agents-catalog-wire.test.ts b/server/drivers/agents-catalog-wire.test.ts
-index 98e0b836f5174810b20374b37ba610436f9571d5..519cb44d051418ff81653a157ab90d0c31d8f20a 100644
+index 37014432af7677f7142c3b04dda086a50e622e13..3402fa75a0d56d88cb1d331f1522ceabf42d54ca 100644
 --- a/server/drivers/agents-catalog-wire.test.ts
 +++ b/server/drivers/agents-catalog-wire.test.ts
 @@ -311,7 +311,7 @@ describe("agents proxy tools/list golden", () => {
@@ -1024,7 +1024,7 @@ index 27d4bd3d6f7ef2b6a2e9db218d9136ffb07be6ed..658fbb97bd43077c778621a9b833ea13
        "chat_app_bots",
 diff --git a/server/dusk-action.e2e.test.ts b/server/dusk-action.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..8ed2465096e5a8fa4a217001af0c903347bc59a8
+index 0000000000000000000000000000000000000000..712e3acffa341ffe6b462a41cee00c9c436391a2
 --- /dev/null
 +++ b/server/dusk-action.e2e.test.ts
 @@ -0,0 +1,121 @@
@@ -1037,8 +1037,8 @@ index 0000000000000000000000000000000000000000..8ed2465096e5a8fa4a217001af0c9033
 +const homeOutsideBefore = process.env.DUSK_VERIFY_HOME_OUTSIDE;
 +
 +let linked: LinkedServers;
-+let laptop: LinkedServer;
-+let sg: LinkedServer;
++let laptopC: LinkedServer;
++let serverA: LinkedServer;
 +let duskBot: { id: string; threadId: string };
 +let scout: { id: string; threadId: string };
 +
@@ -1050,15 +1050,15 @@ index 0000000000000000000000000000000000000000..8ed2465096e5a8fa4a217001af0c9033
 +  return { status: response.status, body: text ? JSON.parse(text) : null };
 +}
 +const ownBots = async (server: LinkedServer) => (await api(server, "GET", "/api/bots?messages=0", undefined, { "x-dusk-own-only": "1" })).body.bots as Array<{ id: string; name: string; threadId: string; defaultBot?: unknown; tasks?: Array<{ threadId: string; title: string }> }>;
-+const computers = async () => ((await api(sg, "GET", "/api/computers")).body.computers as Array<{ name: string }>).map((one) => one.name);
-+const openCard = async () => ((await api(sg, "GET", `/api/threads/${duskBot.threadId}/messages?limit=200`)).body.messages as Array<{ card?: Card }>)
++const computers = async () => ((await api(serverA, "GET", "/api/computers")).body.computers as Array<{ name: string }>).map((one) => one.name);
++const openCard = async () => ((await api(serverA, "GET", `/api/threads/${duskBot.threadId}/messages?limit=200`)).body.messages as Array<{ card?: Card }>)
 +  .map((message) => message.card).find((card) => card?.tool === "dusk_action" && !card.answered);
 +
 +async function duskBotTurn(key: string, steps: unknown[]): Promise<string[]> {
-+  writeFileSync(sg.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }] } }));
-+  const sent = await api(sg, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: do it for me.`, threadId: duskBot.threadId });
++  writeFileSync(serverA.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }] } }));
++  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: do it for me.`, threadId: duskBot.threadId });
 +  expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
-+  const evidence = `${sg.planPath}.evidence.jsonl`;
++  const evidence = `${serverA.planPath}.evidence.jsonl`;
 +  const turn = () => existsSync(evidence)
 +    ? readFileSync(evidence, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)).find((entry) => entry.planKey === key) : undefined;
 +  await expect.poll(() => turn() !== undefined, { timeout: 90_000 }).toBe(true);
@@ -1067,14 +1067,14 @@ index 0000000000000000000000000000000000000000..8ed2465096e5a8fa4a217001af0c9033
 +
 +beforeAll(async () => {
 +  process.env.DUSK_VERIFY_HOME_OUTSIDE = "1";
-+  linked = await launchLinkedServers(["pc", "laptop", "linux-sg"], { scripted: true });
-+  [, laptop, sg] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
-+  expect((await api(sg, "PUT", "/api/home", { home: sg.id })).status).toBe(200);
-+  scout = (await api(laptop, "POST", "/api/bots", { name: "Scout" })).body.bot;
-+  duskBot = (await ownBots(sg)).find((bot) => bot.defaultBot)!;
-+  expect((await api(sg, "PATCH", `/api/bots/${duskBot.id}`, { approvalMode: "ask", applyToAllThreads: true, memoryUpkeep: false, computer: "off" })).status).toBe(200);
++  linked = await launchLinkedServers(["desktop-d", "laptop-c", "server-a"], { scripted: true });
++  [, laptopC, serverA] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++  expect((await api(serverA, "PUT", "/api/home", { home: serverA.id })).status).toBe(200);
++  scout = (await api(laptopC, "POST", "/api/bots", { name: "Scout" })).body.bot;
++  duskBot = (await ownBots(serverA)).find((bot) => bot.defaultBot)!;
++  expect((await api(serverA, "PATCH", `/api/bots/${duskBot.id}`, { approvalMode: "ask", applyToAllThreads: true, memoryUpkeep: false, computer: "off" })).status).toBe(200);
 +  await vi.waitFor(async () => {
-+    if (!(await api(sg, "GET", "/api/bots?messages=0")).body.bots.some((bot: { id: string }) => bot.id === scout.id)) throw new Error("Scout is not listed on Home yet");
++    if (!(await api(serverA, "GET", "/api/bots?messages=0")).body.bots.some((bot: { id: string }) => bot.id === scout.id)) throw new Error("Scout is not listed on Home yet");
 +  }, { timeout: 20_000, interval: 100 });
 +}, 120_000);
 +
@@ -1097,7 +1097,7 @@ index 0000000000000000000000000000000000000000..8ed2465096e5a8fa4a217001af0c9033
 +    expect(card.subtitle).toContain("address: \"me@10.0.0.9\"");
 +    expect(card.subtitle).not.toContain("fake");
 +    expect(await computers()).not.toContain("Build box");
-+    expect((await api(sg, "POST", `/api/threads/${duskBot.threadId}/respond`, { requestId: card.requestId, behavior: "allow" })).status).toBeLessThan(300);
++    expect((await api(serverA, "POST", `/api/threads/${duskBot.threadId}/respond`, { requestId: card.requestId, behavior: "allow" })).status).toBeLessThan(300);
 +    const [found, added] = await turn;
 +    expect(found).toContain("computer-host.add-ssh: Add an SSH computer (asks the person first");
 +    expect(added).toContain("Add an SSH computer: done.");
@@ -1105,12 +1105,12 @@ index 0000000000000000000000000000000000000000..8ed2465096e5a8fa4a217001af0c9033
 +  }, 120_000);
 +
 +  it("renames a thread on another Device at once, with no card", async () => {
-+    const threadId: string = (await api(laptop, "POST", `/api/bots/${scout.id}/tasks`, { title: "Draft" })).body.task.threadId;
++    const threadId: string = (await api(laptopC, "POST", `/api/bots/${scout.id}/tasks`, { title: "Draft" })).body.task.threadId;
 +    const [renamed] = await duskBotTurn("T30-RENAME", [
 +      { tool: "dusk_action", arguments: { action: "thread.set-title", input: { id: scout.id, threadId, title: "Launch plan" } } },
 +    ]);
 +    expect(renamed).toContain("Rename a thread: done.");
-+    expect((await ownBots(laptop)).find((bot) => bot.id === scout.id)!.tasks!.find((task) => task.threadId === threadId)!.title).toBe("Launch plan");
++    expect((await ownBots(laptopC)).find((bot) => bot.id === scout.id)!.tasks!.find((task) => task.threadId === threadId)!.title).toBe("Launch plan");
 +    expect(await openCard()).toBeUndefined();
 +  }, 120_000);
 +
@@ -1119,8 +1119,8 @@ index 0000000000000000000000000000000000000000..8ed2465096e5a8fa4a217001af0c9033
 +      { tool: "dusk_action", arguments: { action: "bot.set-color", input: { id: scout.id, color: "teal" } } },
 +    ]);
 +    expect(renamed).toContain("Change a bot's colour: done.");
-+    expect((await ownBots(laptop)).find((bot) => bot.id === scout.id)).toMatchObject({ color: "teal" });
-+    expect((await ownBots(sg)).some((bot) => bot.id === scout.id)).toBe(false);
++    expect((await ownBots(laptopC)).find((bot) => bot.id === scout.id)).toMatchObject({ color: "teal" });
++    expect((await ownBots(serverA)).some((bot) => bot.id === scout.id)).toBe(false);
 +  }, 120_000);
 +
 +  it("turns a bot's browser off at once, with no card", async () => {
@@ -1128,7 +1128,7 @@ index 0000000000000000000000000000000000000000..8ed2465096e5a8fa4a217001af0c9033
 +      { tool: "dusk_action", arguments: { action: "bot.set-browser", input: { id: scout.id, browser: false } } },
 +    ]);
 +    expect(off).toContain("Turn a bot's browser on or off: done.");
-+    expect((await ownBots(laptop)).find((bot) => bot.id === scout.id)).toMatchObject({ browser: false });
++    expect((await ownBots(laptopC)).find((bot) => bot.id === scout.id)).toMatchObject({ browser: false });
 +    expect(await openCard()).toBeUndefined();
 +  }, 120_000);
 +
@@ -1141,7 +1141,7 @@ index 0000000000000000000000000000000000000000..8ed2465096e5a8fa4a217001af0c9033
 +  }, 120_000);
 +
 +  it("calls a POST route that takes only JSON with its method, content type and body", async () => {
-+    const plain = await fetch(`${sg.url}/api/local-computer/interrupt`, { method: "POST" });
++    const plain = await fetch(`${serverA.url}/api/local-computer/interrupt`, { method: "POST" });
 +    expect(plain.status).toBe(415);
 +    const [stopped] = await duskBotTurn("T30-JSON", [
 +      { tool: "dusk_action", arguments: { action: "local-computer.interrupt", input: {} } },
@@ -1150,7 +1150,7 @@ index 0000000000000000000000000000000000000000..8ed2465096e5a8fa4a217001af0c9033
 +  }, 120_000);
 +});
 diff --git a/server/edits-to-owner.e2e.test.ts b/server/edits-to-owner.e2e.test.ts
-index 9da678f1970dd9b05c3c47e2d2db5564965a7074..4ec3460638c9c14a8e1d6fcb5420fc808c13b3ae 100644
+index a302bbdab062e69b41be804a0b62bdfccf583ec4..362c02ec8867efe4dc3669c02f9d0dc442c8d0c4 100644
 --- a/server/edits-to-owner.e2e.test.ts
 +++ b/server/edits-to-owner.e2e.test.ts
 @@ -72,12 +72,12 @@ afterAll(async () => {
@@ -1166,21 +1166,21 @@ index 9da678f1970dd9b05c3c47e2d2db5564965a7074..4ec3460638c9c14a8e1d6fcb5420fc80
      expect(read).toContain(SOUL);
 -    expect(renamed).toContain("Changed @Scout (name: \"Scout\" -> \"Ranger\")");
 +    expect(renamed).toContain("Rename a bot: done.");
-     expect((await ownBots(laptop)).find((bot) => bot.id === scout.id)?.name).toBe("Ranger");
+     expect((await ownBots(laptopC)).find((bot) => bot.id === scout.id)?.name).toBe("Ranger");
      await expect.poll(() => indexedName(scout.id), POLL).toBe("Ranger");
-     for (const server of [sg, pc]) expect((await ownBots(server)).some((bot) => bot.id === scout.id)).toBe(false);
+     for (const server of [serverA, desktopD]) expect((await ownBots(server)).some((bot) => bot.id === scout.id)).toBe(false);
 @@ -110,9 +110,9 @@ describe("every edit goes to its Owner", () => {
        expect(fromApp.status).toBe(503);
-       expect(fromApp.body.error).toBe("laptop is offline, so nothing was changed.");
+       expect(fromApp.body.error).toBe("laptop-c is offline, so nothing was changed.");
        const [fromDuskBot] = await duskBotTurn("T24-OFFLINE", [
 -        { tool: "manage_dusk", arguments: { action: "set_bot", bot: scout.id, changes: { name: "Lost" } }, expectError: true },
 +        { tool: "dusk_action", arguments: { action: "bot.set-name", input: { id: scout.id, name: "Lost" } }, expectError: true },
        ]);
--      expect(fromDuskBot).toContain("laptop is offline. Nothing was changed.");
-+      expect(fromDuskBot).toContain("laptop is offline, so nothing was changed.");
+-      expect(fromDuskBot).toContain("laptop-c is offline. Nothing was changed.");
++      expect(fromDuskBot).toContain("laptop-c is offline, so nothing was changed.");
        expect(await indexedName(scout.id)).toBe(before);
      } finally {
-       await laptop.start();
+       await laptopC.start();
 diff --git a/server/host/dusk-actions.ts b/server/host/dusk-actions.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..e902324b3c105a03971c2755740e6320c7664072
@@ -1422,7 +1422,7 @@ index 96b671f22e8a42ed7cfbb5314bcf359eaeebf791..b3aaf3de7b02f53c26796de1da68302f
    });
  });
 diff --git a/server/host/dusk-manage.ts b/server/host/dusk-manage.ts
-index ee8c57bfcf9020046cf03d72e447ed4e09e93f6e..70b809f1e7cede6b3d6af31edc771d0989c9a118 100644
+index 4b4d714a55a26698da3980b1d6dc2ab63be6f956..3c1b2d7b4929a557b81eb74501c7b7ce0f95dc50 100644
 --- a/server/host/dusk-manage.ts
 +++ b/server/host/dusk-manage.ts
 @@ -1,98 +1,45 @@
@@ -1459,7 +1459,7 @@ index ee8c57bfcf9020046cf03d72e447ed4e09e93f6e..70b809f1e7cede6b3d6af31edc771d09
  /** Security: app settings with no key, sign-in, safety, audit, computer or billing in them. */
 -export const MANAGED_APP_FIELDS = [
 +const MANAGED_APP_FIELDS = [
-   "defaultModelSelection", "newBots", "automaticRecovery", "cacheKeepWarm", "language", "computerName", "talkingStyle", "rooms", "context", "memory", "features",
+   "defaultModelSelection", "newBots", "automaticRecovery", "cacheKeepWarm", "language", "computerName", "talkingStyle", "spokenProgress", "rooms", "context", "memory", "features",
  ] as const;
 -const FEATURE_FIELDS: ReadonlySet<string> = new Set([
 -  "skillAuthoring", "showToolCalls", "browser", "llmThreadTitles", "quickUpdates", "smartSetupChoices", "autoRecall", "skillsLibrary",
@@ -1663,7 +1663,7 @@ index e811b7e1e1a771be788d421b8b464ce0dc9ac47c..9c6014d9a3361c90ffa5d0be23a15936
    if (turn.room) return CONTROL_REFUSALS.room;
    if (turn.handedOn) return CONTROL_REFUSALS.handedOn;
 diff --git a/server/index.ts b/server/index.ts
-index 54b8af6aea25881221dd4457d56bc0c15017b3da..a144b7a341fcc4f231dc6aeab26fe5826602c6ce 100644
+index 2797d9c0c6f28d40906024b4853993764340cc42..f4166baf1efbd336b8a073ee41b0631f8e3ddef6 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -667,7 +667,7 @@ import { createPersonReplies } from "./person-replies.ts";
@@ -1675,7 +1675,7 @@ index 54b8af6aea25881221dd4457d56bc0c15017b3da..a144b7a341fcc4f231dc6aeab26fe582
  import { createCardRequester, linePersonKey } from "./host/thread-person.ts"; import { ONE_CHAT_REFUSAL, selfThreadRefusal } from "./host/self-threads.ts"; import { lookedAfterBy } from "./host/looked-after.ts"; import { createActingPeople, HANDED_PEOPLE_FILE, HandedPeople, type HandedRun, keptPrivate, privateHandBack, withPerson } from "./host/acting-person.ts";
  import { createThreadRoutes } from "./routes/threads.ts";
  import { createWebhookRoutes } from "./routes/webhooks.ts";
-@@ -12339,7 +12339,7 @@ function connectorThread(botId: string, threadId: string) {
+@@ -12341,7 +12341,7 @@ function connectorThread(botId: string, threadId: string) {
    if (group?.memberIds.includes(botId)) return { bot, group };
    return null;
  }
@@ -1684,7 +1684,7 @@ index 54b8af6aea25881221dd4457d56bc0c15017b3da..a144b7a341fcc4f231dc6aeab26fe582
  function waitTurnChecks(capability: InternalCapability, sender: BotRecord): Pick<WaitRouteContext, "sourceRefusal" | "hostRefusal" | "guest" | "peer" | "elsewhere" | "followUpHere" | "orders"> { const { threadId } = capability, place = () => { const turn = turnPlaces.get(threadId); return turn?.botId === sender.id ? turn.place : null; };
    return { sourceRefusal: () => { const source = connectorThread(sender.id, threadId); return waitSourceRefusal({ owned: source !== null, room: Boolean(source?.group), depth: capability.depth, handedOff: Boolean(capability.roomHandoffId), routineRun: Boolean(activeRoutineRunForThread(threadId)), outsideDriven: outsideDrivenThread(threadId), personStarted: turnOrigin(capability).kind === "user", guest: cloudGuestDriven(threadId) }); }, hostRefusal: () => hostWaitRefusal({ cloudHome: Boolean(CLOUD_HOME), guest: cloudGuestDriven(threadId), place: place() }), guest: () => cloudGuestDriven(threadId), peer: (name) => findWaitPeer(reachablePeers(store.bots, sender), sender.id, name), elsewhere: placesElsewhere.explain, followUpHere: () => automationDestinations.runChat({ target: "bot", botId: sender.id, routineId: "wait", triggerSource: "webhook", eventSource: "wait", resultsThreadId: threadId }) === threadId, orders: () => openOrders(openAsks.open(threadId)) }; } function jobTurn(capability: InternalCapability, sender: BotRecord): JobTurn { const { threadId } = capability, source = connectorThread(sender.id, threadId); return { owned: source !== null, room: Boolean(source?.group), guest: cloudGuestDriven(threadId), depth: capability.depth, handedOff: Boolean(capability.roomHandoffId), routineRun: Boolean(activeRoutineRunForThread(threadId)), outsideDriven: outsideDrivenThread(threadId), personStarted: turnOrigin(capability).kind === "user", asksFirst: sourceApprovalMode(sender.id, threadId) === "ask" }; }
  
-@@ -13662,8 +13662,17 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+@@ -13664,8 +13664,17 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
    changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
  settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, homeStore: savedSecrets, home: homeVaults, store, language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); home = startHome({ dataDir: DATA_DIR, link: deviceLink, tookOver: (previous) => homeSettings.takeOver(previous), docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, connectors: connectorSync, tokenApps }), computers.doc] }); homeVaults.serve(deviceLink, home.state); const homeSettings = startAppSettings({ dataDir: DATA_DIR, link: deviceLink, home: home.home }); const sidebarOnHome = startSidebarOnHome({ link: deviceLink, home: homeVaults, state: home.state, store, teamComputers, settings: settingsSync, indexedSections: () => deviceBots.index.lastRead()?.sections ?? null }); ROUTES.push(computers.routes, home.routes, homeSettings.routes, createSidebarSectionRoutes({ store, teamComputers, onHome: sidebarOnHome, maxBots: MAX_WORKSPACE_BOTS, assertTeamComputerChangeIdle: prepareTeamComputerChange, wireBot })); serveIndexOnHome({ dataDir: DATA_DIR, link: deviceLink, isHome: () => indexHome(deviceLink, home!.home()) === deviceLink.id, store }); shareComposioKey({ vault, cfg });
  const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
@@ -1704,7 +1704,7 @@ index 54b8af6aea25881221dd4457d56bc0c15017b3da..a144b7a341fcc4f231dc6aeab26fe582
  // after the save's own reload of cfg, which the same tick finishes
  onConfigSaved(() => { setImmediate(() => settingsSync.touch()); });
  onAccountChoice(() => settingsSync.touch());
-@@ -13987,7 +13996,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+@@ -13989,7 +13998,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
          serverName: cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label,
        });
      }
@@ -1713,12 +1713,12 @@ index 54b8af6aea25881221dd4457d56bc0c15017b3da..a144b7a341fcc4f231dc6aeab26fe582
        sessions,
        cookieName: SESSION_COOKIE,
        streamPath: "/api/events",
-@@ -14288,7 +14297,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+@@ -14290,7 +14299,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
          catch (error) { if ((error as { code?: string }).code === "outside_workspace") return null; throw error; }
          try { requireActiveInternalCapability(); return opened; }
          catch (error) { await opened.handle.close(); throw error; }
--      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await computers.choice({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, restartsOnOwnComputer: () => selectTurnPlace(internalCapability, "cloud") }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ask: askPerson }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal }) !== PASS) return;
-+      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await computers.choice({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, restartsOnOwnComputer: () => selectTurnPlace(internalCapability, "cloud") }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, readBody: readInternalBody }) !== PASS || await duskActions.internal({ method, path, res, json, bot: internalSender, threadId: internalCapability.threadId, generation: internalCapability.generation, readBody: readInternalBody, ask: askPerson }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal }) !== PASS) return;
+-      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await computers.choice({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, restartsOnOwnComputer: () => selectTurnPlace(internalCapability, "cloud") }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ask: askPerson }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, personAsk: () => personShareAsk({ origin: turnOrigin(internalCapability), outsideDriven: outsideDrivenThread(internalCapability.threadId), notOwner: CLOUD_HOME !== null && ownerTurnRefusal(cloudOwnerTurn(internalCapability)) !== null }), openRefusal: () => internalCapability.roomHandoffId || internalCapability.externalRuntime ? "handed on" : ownerControl(internalSender.id, internalCapability.threadId, true) }) !== PASS) return;
++      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await computers.choice({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, restartsOnOwnComputer: () => selectTurnPlace(internalCapability, "cloud") }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, readBody: readInternalBody }) !== PASS || await duskActions.internal({ method, path, res, json, bot: internalSender, threadId: internalCapability.threadId, generation: internalCapability.generation, readBody: readInternalBody, ask: askPerson }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, personAsk: () => personShareAsk({ origin: turnOrigin(internalCapability), outsideDriven: outsideDrivenThread(internalCapability.threadId), notOwner: CLOUD_HOME !== null && ownerTurnRefusal(cloudOwnerTurn(internalCapability)) !== null }), openRefusal: () => internalCapability.roomHandoffId || internalCapability.externalRuntime ? "handed on" : ownerControl(internalSender.id, internalCapability.threadId, true) }) !== PASS) return;
        const delegatedThisTurn = (taskId: string) => {
          (internalCapability.delegatedThisTurn ??= new Set()).add(taskId);
        };
@@ -1820,10 +1820,10 @@ index 4a9285c60e839d32f98e12a06f12bc8ad39d40e3..16304aee735335cca301797016fcd4b4
    return card.title === APP_SETTINGS_TITLE ? t("approval.duskSettings.app", { name }) : t("approval.duskSettings.bot", { name, bot: card.title });
  }
 diff --git a/src/locales/en.json b/src/locales/en.json
-index d723d2330e8cb6c406764444b4c967fc81b3e3bd..40ef632308f89fefd42263ed4854ed87192c2acf 100644
+index a0e60f4d287cb7727279ef90c2730b38b086caca..d17e095a56582d6cff546b844619ca205392212a 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -1033,6 +1033,7 @@
+@@ -1030,6 +1030,7 @@
    "approval.deviceThread.line": "{name} wants to start a thread on {device}",
    "approval.duskSettings.bot": "{name} wants to change {bot}'s settings",
    "approval.duskSettings.app": "{name} wants to change the app's settings",

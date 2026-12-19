@@ -1,4 +1,4 @@
-From bba0e756322bddc414c09c35fbc6ec2612a0dc25 Mon Sep 17 00:00:00 2001
+From 9ddf6308a61466f30aedc3fc351cfdefd41182dc Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 03:07:54 +0000
 Subject: [PATCH] Surface gallery: the place-add shot opens Add a place by its
@@ -9,15 +9,15 @@ Subject: [PATCH] Surface gallery: the place-add shot opens Add a place by its
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/scripts/testing/surface-gallery.e2e.test.ts b/scripts/testing/surface-gallery.e2e.test.ts
-index 4763b28582f4cfb887f90c2ea37e5ae256411c8c..a828ef17c20c6720f23d95d0fc1dda6574e95cb1 100644
+index 64a2a526bd132a58e6a918af7028efaa8c82f4da..1567a6af1b4440c8952f6e6beea11a978f4a9f61 100644
 --- a/scripts/testing/surface-gallery.e2e.test.ts
 +++ b/scripts/testing/surface-gallery.e2e.test.ts
-@@ -130,7 +130,7 @@ const SMALL: Record<string, { open: string | null; run?: string; hover?: string;
-   "panel-avatar": { open: `{ type: "toggleSettings", open: true, section: "overview", botId: window.__surfaceGallery.botId }`, run: CLICK("[data-panel-avatar]"), scope: "#root" },
-   "settings-select": { open: `{ type: "toggleAppSettings", open: true, section: "general" }`, run: CLICK('[data-settings-select="theme"]'), scope: POPOVER },
-   "settings-sending": { open: `{ type: "toggleAppSettings", open: true, section: "general" }`, run: CLICK('[data-settings-select][aria-label="Sending while a bot works"]'), scope: POPOVER },
--  "place-add": { open: `{ type: "toggleAppSettings", open: true, section: "computer" }`, run: CLICK('[data-settings-dialog] button, .settings-dialog button:not([data-settings-page])', 2), scope: "[role=dialog]" },
-+  "place-add": { open: `{ type: "toggleAppSettings", open: true, section: "computer" }`, run: CLICK('[data-settings-open="add-workspace"]'), scope: "[role=dialog]" },
+@@ -134,7 +134,7 @@ const SMALL: Record<string, { open: string | null; run?: string; ready?: string;
+   "panel-avatar": { open: `{ type: "toggleSettings", open: true, section: "overview", botId: window.__surfaceGallery.botId }`, ...click("[data-panel-avatar]"), scope: "#root" },
+   "settings-select": { open: `{ type: "toggleAppSettings", open: true, section: "general" }`, ...click('[data-settings-select="theme"]'), scope: POPOVER },
+   "settings-sending": { open: `{ type: "toggleAppSettings", open: true, section: "general" }`, ...click('[data-settings-select][aria-label="Sending while a bot works"]'), scope: POPOVER },
+-  "place-add": { open: `{ type: "toggleAppSettings", open: true, section: "computer" }`, ...click('[data-settings-dialog] button, .settings-dialog button:not([data-settings-page])', 2), scope: "[role=dialog]" },
++  "place-add": { open: `{ type: "toggleAppSettings", open: true, section: "computer" }`, ...click('[data-settings-open="add-workspace"]'), scope: "[role=dialog]" },
    "tooltip-mic": { open: SELECT, hover: "[data-voice-mic]", scope: ".ui-tooltip" },
    "toast-done": { open: SELECT, query: "card=toast-done", scope: ".ui-toast" },
    "toast-error": { open: SELECT, query: "card=toast-error", scope: ".ui-toast" },

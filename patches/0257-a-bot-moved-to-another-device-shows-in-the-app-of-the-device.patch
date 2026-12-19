@@ -1,0 +1,97 @@
+From 628f2a8286996fe236345b4800fb0ff97be4768a Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:16:09 +0000
+Subject: [PATCH] A bot moved to another Device shows in the app of the Device
+ it left as the other Device lists it: that Device's own frames for the bot no
+ longer mark it archived or moved away once the Index lists it there, and a
+ frame without hidden unarchives it in the app
+
+---
+ server/device-bots/routes.ts   | 11 ++++++-----
+ server/device-move.e2e.test.ts | 18 ++++++++++++++++++
+ src/state/store.test.ts        |  7 +++++++
+ src/state/store.tsx            |  2 +-
+ 4 files changed, 32 insertions(+), 6 deletions(-)
+
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index 93cf2a19d366fc1cafa86c18de4e218648681bf2..de4c2a1a9173f51ec5efcf094aacab6e5eddb295 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -451,11 +451,12 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+   }
+ 
+   function shapeFrame(payload: Record<string, unknown>): Record<string, unknown> | null {
+-    if (payload.kind === "bot") {
+-      const bot = payload.bot as Wire;
+-      return !payload[RELAYED_FIELD] && !here(bot.id) && hostedHere.hosts(bot.id) ? null : { ...payload, bot: withHosted(bot) };
+-    }
+-    return payload;
++    if (payload.kind !== "bot") return payload;
++    const bot = payload.bot as Wire;
++    if (payload[RELAYED_FIELD] || here(bot.id)) return { ...payload, bot: withHosted(bot) };
++    if (hostedHere.hosts(bot.id)) return null;
++    const row = listGap() ? undefined : listedElsewhere(index.lastRead()).find((one) => one.id === bot.id);
++    return row ? { kind: "bot", bot: withHosted(shown(row)), [RELAYED_FIELD]: row.owner } : { ...payload, bot: withHosted(bot) };
+   }
+ 
+   const routes: RouteHandler = async (ctx) => {
+diff --git a/server/device-move.e2e.test.ts b/server/device-move.e2e.test.ts
+index e10ce086ef6532892cbd3dbf04d3214766fec782..0c0c3e975e80ef03a91a48fb764daa240432e496 100644
+--- a/server/device-move.e2e.test.ts
++++ b/server/device-move.e2e.test.ts
+@@ -122,6 +122,24 @@ describe("moving a bot to another device", () => {
+     }
+   }, 120_000);
+ 
++  it("shows the bot in the app of the device it left as the other device lists it, never as archived or moved away", async () => {
++    const bot = (await api(laptopC, "POST", "/api/bots", { name: "Robin" })).body.bot as { id: string };
++    expect((await api(laptopC, "POST", `/api/device-moves/${bot.id}`, { deviceId: desktopF.id })).status).toBe(202);
++    expect(await until(60_000, () => move(bot.id), (view) => view?.state !== "moving")).toEqual({ state: "moved", device: { id: desktopF.id, name: "desktop-f" } });
++    await until(10_000, () => botsOn(laptopC, bot.id), (shown) => shown.length === 1 && shown[0].movedTo === undefined);
++    const live = await openSse(`${laptopC.url}/api/events`);
++    try {
++      expect((await api(laptopC, "PATCH", `/api/bots/${bot.id}`, { color: "teal" }, OWN_ONLY)).status).toBe(200);
++      const later = (await api(laptopC, "POST", "/api/bots", { name: "Later" })).body.bot as { id: string };
++      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === later.id && !frame.bot.fromIndex, 20_000);
++      const frames = live.frames.filter((frame) => frame.kind === "bot" && frame.bot?.id === bot.id);
++      expect(frames.length, "the change on the device it left still reaches its app").toBeGreaterThan(0);
++      expect(frames.filter((frame) => frame.bot.hidden || frame.bot.movedTo || !frame.bot.fromIndex)).toEqual([]);
++    } finally {
++      live.close();
++    }
++  }, 120_000);
++
+   it("leaves the bot working where it was, with everything it had, when the other device stops mid-move", async () => {
+     const bot = await busyBot("Wren", 1_500_000, Date.now() + 3_600_000);
+     rmSync(TOOL_CALLS_END_ONCE_THIS_EXISTS);
+diff --git a/src/state/store.test.ts b/src/state/store.test.ts
+index 04f1dcc15c0d5440175858d634591920cd69242a..69172a75e0c7a077fdcf5d3f258d114a79bbdd27 100644
+--- a/src/state/store.test.ts
++++ b/src/state/store.test.ts
+@@ -195,6 +195,13 @@ describe("independent bot threads", () => {
+     expect(arrived.bots[0]?.movedTo).toBeUndefined();
+   });
+ 
++  it("the Index row of the device a bot moved to shows it again where it was archived as moved away", () => {
++    const left = reducer(start(), { type: "botPatched", bot: { ...bot, hidden: true, movedTo: { team: { id: "device-b", name: "Device B" }, state: "moved", at: 1 } } });
++    const listed = reducer(left, { type: "botPatched", bot: { ...bot, fromIndex: true } });
++    expect(listed.bots[0]?.hidden).toBeUndefined();
++    expect(listed.bots[0]?.movedTo).toBeUndefined();
++  });
++
+   it("keeps background bot frames from switching the visible transcript or clearing unread", () => {
+     const patched = reducer(start(), { type: "botPatched", bot: { ...bot, threadId: "second", messages: [], activeLeafId: "other" } });
+     expect(patched.bots[0]?.threadId).toBe("first");
+diff --git a/src/state/store.tsx b/src/state/store.tsx
+index 4ecc2cdb7d34a529b0b7ea98c3a60a03a01eea47..d23d17a73d39b8efed48317a79bcd95c8bf5c526 100644
+--- a/src/state/store.tsx
++++ b/src/state/store.tsx
+@@ -1253,7 +1253,7 @@ export function reducer(state: AppState, action: Action): AppState {
+         awaitingThreadSnapshot: switchedThread || b.awaitingThreadSnapshot,
+         // Complete frames omit cleared optional fields; copy them so the spread cannot keep stale values.
+         ...clearableSettings(action.bot, b),
+-        section: action.bot.section, movedTo: action.bot.movedTo,
++        section: action.bot.section, movedTo: action.bot.movedTo, hidden: action.bot.hidden,
+         tasks: action.bot.tasks ? mergeTaskStamps(b.tasks, action.bot.fromIndex ? withTaskSettings(b.tasks, action.bot.tasks) : action.bot.tasks) : b.tasks,
+         // Old approvals must never be sent to the replacement thread while its transcript loads.
+         messages: switchedThread ? [] : b.messages,

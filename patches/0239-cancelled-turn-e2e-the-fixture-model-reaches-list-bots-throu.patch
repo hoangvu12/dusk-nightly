@@ -1,0 +1,28 @@
+From ebaa4ea8b4afcabb8dfd6db6fa02856939da1ced Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 01:08:15 +0000
+Subject: [PATCH] cancelled-turn e2e: the fixture model reaches list_bots
+ through use_tool, as tool search no longer lists it up front and the chat
+ engine refuses a tool it did not offer
+
+---
+ server/cancelled-turn.e2e.test.ts | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/server/cancelled-turn.e2e.test.ts b/server/cancelled-turn.e2e.test.ts
+index 62f6f601ef0ddbe73552ad65133c2a54cabe8738..4ef144bf9610e3d8f727e6e0962b38216f93a01e 100644
+--- a/server/cancelled-turn.e2e.test.ts
++++ b/server/cancelled-turn.e2e.test.ts
+@@ -50,9 +50,9 @@ it("says in words that a turn nobody stopped was cut off, and retries the room r
+         res.end(`data: ${JSON.stringify({ error: { message: CANCELLED } })}\n\n`);
+         return;
+       }
+-      // A harmless read of the harness's own team list: like every agents
+-      // tool it asks nothing, and the turn goes on.
+-      res.end(frame({ content: PARTIAL, tool_calls: [{ index: 0, id: "look-1", type: "function", function: { name: "agents_list_bots", arguments: "{}" } }] }, "tool_calls") + "data: [DONE]\n\n");
++      // A harmless read of the harness's own team list, reached through tool search as list_bots is not listed up front:
++      // like every agents tool it asks nothing, and the turn goes on.
++      res.end(frame({ content: PARTIAL, tool_calls: [{ index: 0, id: "look-1", type: "function", function: { name: "agents_use_tool", arguments: JSON.stringify({ name: "list_bots" }) } }] }, "tool_calls") + "data: [DONE]\n\n");
+       return;
+     }
+     res.end(frame({ content: "Done." }, "stop") + "data: [DONE]\n\n");

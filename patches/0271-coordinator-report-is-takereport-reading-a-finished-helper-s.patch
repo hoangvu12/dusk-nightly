@@ -1,0 +1,105 @@
+From 519664d57d068682076ce7f69a6b33cc80aff3c3 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:18:21 +0000
+Subject: [PATCH] Coordinator.report is takeReport: reading a finished helper's
+ report marks it delivered
+
+---
+ server/coordinator.ts              |  2 +-
+ server/index.ts                    |  2 +-
+ server/runtime-coordinator.test.ts | 14 +++++++-------
+ server/runtime-coordinator.ts      |  2 +-
+ 4 files changed, 10 insertions(+), 10 deletions(-)
+
+diff --git a/server/coordinator.ts b/server/coordinator.ts
+index f3e389d380eed868c4cff391def2297886bb262c..da766bf77808346429d59148b7c00207b4d15926 100644
+--- a/server/coordinator.ts
++++ b/server/coordinator.ts
+@@ -177,7 +177,7 @@ export interface Coordinator {
+   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
+     options?: HandoffOptions): HandoffView;
+   status(id: string): StatusView | undefined;
+-  report(id: string): string | undefined;
++  takeReport(id: string): string | undefined;
+   submitOutput(id: string, json: string): string | undefined;
+   /** Every assignment this conversation was given that was open at `since` or began after, with all handed out under it; rows oldest first. */
+   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };
+diff --git a/server/index.ts b/server/index.ts
+index 39ce2c20ca643aa46dd6c4262fd3776d82cc3366..20538e8abe07be80608db335fe258e300e373d67 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -15231,7 +15231,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+               for (const lane of lanes.values()) coordinator.poll(lane);
+             }
+             const current = coordinator.status(id) ?? status;
+-            const report = EXTERNAL ? undefined : coordinator.report(id);
++            const report = EXTERNAL ? undefined : coordinator.takeReport(id);
+             return json(res, 200, { assignment: shape(current.assignment), children: current.children.map(shape), inbox: current.inbox, ...(report ? { report } : {}) });
+           }
+           await new Promise((wake) => setTimeout(wake, 500));
+diff --git a/server/runtime-coordinator.test.ts b/server/runtime-coordinator.test.ts
+index 1ee315f4eace331d13aaad964c089d99a5001629..57c6d58ec270f039d5ee1654c4aaa1a229b6b0c9 100644
+--- a/server/runtime-coordinator.test.ts
++++ b/server/runtime-coordinator.test.ts
+@@ -223,7 +223,7 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
+     expect(resume.node).toMatchObject({ id: "gen-1", status: "running", executions: 2 });
+     expect(resume.resumed).toBe(true);
+     expect(resume.text).toBe(`@builder finished assignment ${node.id}. Read it with assignment_status "${node.id}".`);
+-    const report = w.coordinator.report(node.id)!;
++    const report = w.coordinator.takeReport(node.id)!;
+     expect(report).toContain(`[From @builder (bot) · report on assignment ${node.id}: done · information only]`);
+     expect(report).toContain('What @builder said: "Built it on branch csv-export."');
+     await flush();
+@@ -331,8 +331,8 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
+     const { node: tested } = send(w, chief, "gen-1", undefined, tester, "Test it");
+     w.coordinator.tick(); await flush();
+     expect(w.coordinator.node(built.id)?.status).toBe("completed");
+-    expect(w.coordinator.report(tested.id)).toBeUndefined();
+-    expect(w.coordinator.report(built.id)).toContain('What @builder said: "Built."');
++    expect(w.coordinator.takeReport(tested.id)).toBeUndefined();
++    expect(w.coordinator.takeReport(built.id)).toContain('What @builder said: "Built."');
+     ended(w, "gen-1");
+     w.coordinator.tick(); await flush();
+     expect(w.host.runs.filter(run => run.node.id === "gen-1")).toEqual([]);
+@@ -983,7 +983,7 @@ describe("RuntimeCoordinator: modes and openers", () => {
+     expect(resume.node.id).toBe("gen-1");
+     expect(resume.resumed).toBe(true);
+     expect(resume.text).toBe(`@tester finished assignment ${node.id}. Read it with assignment_status "${node.id}".`);
+-    expect(w.coordinator.report(node.id)).toContain('What @tester said: "Use the staging bucket."');
++    expect(w.coordinator.takeReport(node.id)).toContain('What @tester said: "Use the staging bucket."');
+     await flush();
+     expect(w.coordinator.node("gen-1")?.status).toBe("completed");
+   });
+@@ -1325,8 +1325,8 @@ describe("RuntimeCoordinator: every turn a root (beginTurn, endTurn, answerRoot,
+     expect(resume).toMatchObject({ node: { id: "gen-1" }, resumed: true });
+     expect(resume.composed.turn).toBe("resume");
+     expect(resume.text).toBe(`@builder finished assignment ${node.id}. Read it with assignment_status "${node.id}".`);
+-    expect(w.coordinator.report(node.id)).toContain('What @builder said: "builder done"');
+-    expect(w.coordinator.report(node.id)).not.toContain("half built");
++    expect(w.coordinator.takeReport(node.id)).toContain('What @builder said: "builder done"');
++    expect(w.coordinator.takeReport(node.id)).not.toContain("half built");
+     await flush();
+     expect(w.coordinator.node("gen-1")?.status).toBe("completed");
+     expect(w.host.runs).toHaveLength(3);
+@@ -1483,7 +1483,7 @@ describe("RuntimeCoordinator: outward restart policy, answerNode, continuation o
+       expect(resume.composed.turn).toBe("resume");
+       expect(resume.composed.restartNote).toBe("A restart cut these teammates' turns: builder (cut after an outward action, not resumed: see its result). Check their results as usual.\n");
+       expect(resume.text).toContain(`@builder failed assignment ${node.id}.`);
+-      expect(last.coordinator.report(node.id)).toContain(`[From @builder (bot) · report on assignment ${node.id}: failed (interrupted): Interrupted by a dusk bot restart after it already sent a message (SLACK_SEND_MESSAGE)`);
++      expect(last.coordinator.takeReport(node.id)).toContain(`[From @builder (bot) · report on assignment ${node.id}: failed (interrupted): Interrupted by a dusk bot restart after it already sent a message (SLACK_SEND_MESSAGE)`);
+       await flush();
+       expect(last.coordinator.node("gen-2")?.status).toBe("completed");
+       expect(last.host.runs).toHaveLength(1);
+diff --git a/server/runtime-coordinator.ts b/server/runtime-coordinator.ts
+index 32d023c560c83a11d475481189d63dc362005ce2..99c8a6ffa3d8c8549d3ae2ed02a4405cf3867572 100644
+--- a/server/runtime-coordinator.ts
++++ b/server/runtime-coordinator.ts
+@@ -233,7 +233,7 @@ export class RuntimeCoordinator implements Coordinator {
+     return view(result.assignment, parent);
+   }
+ 
+-  report(id: string): string | undefined {
++  takeReport(id: string): string | undefined {
+     this.ready();
+     const a = this.store.get(id);
+     const parent = a?.parentId ? this.store.get(a.parentId) : undefined;

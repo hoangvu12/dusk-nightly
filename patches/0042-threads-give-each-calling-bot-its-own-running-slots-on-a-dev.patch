@@ -1,4 +1,4 @@
-From 1800d29a02bf6c41ba41f3291f4b9c46be4fb431 Mon Sep 17 00:00:00 2001
+From 887e3b87f6c202edcf0b306ee1fc29244ef8fc38 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 05:11:32 +0000
 Subject: [PATCH] Threads: give each calling bot its own running slots on a
@@ -11,7 +11,7 @@ Subject: [PATCH] Threads: give each calling bot its own running slots on a
  3 files changed, 30 insertions(+), 6 deletions(-)
 
 diff --git a/server/index.ts b/server/index.ts
-index 15a5b9bfc71ccd479346257923e884593cccb553..f8b59e6c9de31ff2540bea9d3e17e6b3a683e9ee 100644
+index a9e6a383d4ac258f80d234d718f208ee0172d77c..42d0e72854701a9f573117c3a9a416394216ee48 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -2226,7 +2226,7 @@ function parksBehindCoordination(botId: string, threadId: string): boolean {
@@ -23,7 +23,7 @@ index 15a5b9bfc71ccd479346257923e884593cccb553..f8b59e6c9de31ff2540bea9d3e17e6b3
  }
  
  function hasDirectDispatch(botId: string): boolean {
-@@ -8080,7 +8080,7 @@ function drainQueuedSendsNow() {
+@@ -8082,7 +8082,7 @@ function drainQueuedSendsNow() {
        }).catch(reject);
      }),
      // Provider completion can precede its dispatch promise: keep the queue until that exact handshake releases its claim.
@@ -32,7 +32,7 @@ index 15a5b9bfc71ccd479346257923e884593cccb553..f8b59e6c9de31ff2540bea9d3e17e6b3
        || directRootQueued(threadId) || (!head.peerAsk?.incident && parksBehindCoordination(botId, threadId)),
    );
  }
-@@ -8323,7 +8323,7 @@ async function startOrQueueOpenedThread(
+@@ -8325,7 +8325,7 @@ async function startOrQueueOpenedThread(
  ): Promise<{ state: "running" } | { state: "queued"; position: number } | { state: "failed"; error: string }> {
    const peerAsk = { botId, name: store.bot(botId)!.name, unattended: unattended || undefined };
    const decision = admit("opened-thread", {}, {
@@ -42,55 +42,55 @@ index 15a5b9bfc71ccd479346257923e884593cccb553..f8b59e6c9de31ff2540bea9d3e17e6b3
    });
    if (decision.action === "queue") {
 diff --git a/server/remote-threads.e2e.test.ts b/server/remote-threads.e2e.test.ts
-index 2dad800ef31fd5e4623125ae6d2f31def31a61f6..26a570aae7ed81bd324c7477adb670532ef508c8 100644
+index f9750d2d97d143cf93467613aafe22886e5b4ab8..ec8d2a2b499b1e2b89a6296f36cfc603b721b239 100644
 --- a/server/remote-threads.e2e.test.ts
 +++ b/server/remote-threads.e2e.test.ts
 @@ -23,7 +23,7 @@ const files = () => ({
-   release: join(scratch, "sg-release"), sgDumps: join(scratch, "sg-dumps"),
+   release: join(scratch, "server-a-release"), serverADumps: join(scratch, "server-a-dumps"),
  });
  
 -type Bot = { id: string; threadId: string; tasks: Array<{ threadId: string; title: string; busy?: boolean; modelSelection?: { instanceId: string; model: string } }> };
 +type Bot = { id: string; name: string; threadId: string; tasks: Array<{ threadId: string; title: string; busy?: boolean; modelSelection?: { instanceId: string; model: string } }> };
  
  const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
- const sgTasks = async () => (await bots(sg)).find((bot) => bot.id === sgBot)!.tasks;
+ const serverATasks = async () => (await bots(serverA)).find((bot) => bot.id === serverABot)!.tasks;
 @@ -69,7 +69,7 @@ beforeAll(async () => {
-   [pc, sg] = linked.servers as [LinkedServer, LinkedServer];
+   [desktopD, serverA] = linked.servers as [LinkedServer, LinkedServer];
    const fake = (environment: Record<string, string>) => ({ driver: "claudeAgent", displayName: "Fixture", config: { cli: FAKE_CLI }, environment });
-   await engines(pc, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results, FAKE_CLAUDE_DUMP_DIR: pcDumps }) });
--  await engines(sg, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS: "[]" }), reviewer: fake({ FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: release, FAKE_CLAUDE_DUMP_DIR: sgDumps }) });
-+  await engines(sg, { claude: fake({ FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: release }), reviewer: fake({ FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: release, FAKE_CLAUDE_DUMP_DIR: sgDumps }) });
+   await engines(desktopD, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results, FAKE_CLAUDE_DUMP_DIR: desktopDDumps }) });
+-  await engines(serverA, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS: "[]" }), reviewer: fake({ FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: release, FAKE_CLAUDE_DUMP_DIR: serverADumps }) });
++  await engines(serverA, { claude: fake({ FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: release }), reviewer: fake({ FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: release, FAKE_CLAUDE_DUMP_DIR: serverADumps }) });
    await bothOnline();
-   const patched = await fetch(`${sg.url}/api/config`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ threads: { maxConcurrentPerBot: 16 } }) });
+   const patched = await fetch(`${serverA.url}/api/config`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ threads: { maxConcurrentPerBot: 16 } }) });
    expect(patched.status).toBe(200);
 @@ -129,6 +129,27 @@ describe("threads on another device", () => {
-     await expect.poll(async () => ((await pcTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device linux-sg, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
+     await expect.poll(async () => ((await desktopDTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device server-a, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
    }, 300_000);
  
 +  it("gives each of two bots 16 slots on the same device", async () => {
-+    for (const name of ["First", "Second"]) await runControlDusk(["new-bot", "--name", name, "--url", pc.url]);
-+    const pair = (await bots(pc)).filter((bot) => ["First", "Second"].includes(bot.name));
++    for (const name of ["First", "Second"]) await runControlDusk(["new-bot", "--name", name, "--url", desktopD.url]);
++    const pair = (await bots(desktopD)).filter((bot) => ["First", "Second"].includes(bot.name));
 +    expect(pair).toHaveLength(2);
 +    rmSync(files().release, { force: true });
 +    try {
 +      for (const { id, threadId } of pair) {
 +        for (let i = 0; i < 17; i++) {
-+          const response = await fetch(`${pc.url}/api/bots/${id}/device-threads`, {
-+            method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ device: sg.id, threadId, message: `Work ${i}` }),
++          const response = await fetch(`${desktopD.url}/api/bots/${id}/device-threads`, {
++            method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ device: serverA.id, threadId, message: `Work ${i}` }),
 +          });
 +          expect(await response.json()).toMatchObject({ state: i < 16 ? "running" : "queued" });
 +        }
 +      }
-+      expect((await sgTasks()).filter((task) => task.busy)).toHaveLength(32);
++      expect((await serverATasks()).filter((task) => task.busy)).toHaveLength(32);
 +    } finally {
 +      writeFileSync(files().release, "");
 +    }
-+    await expect.poll(async () => (await sgTasks()).some((task) => task.busy), { timeout: 60_000 }).toBe(false);
++    await expect.poll(async () => (await serverATasks()).some((task) => task.busy), { timeout: 60_000 }).toBe(false);
 +  }, 300_000);
 +
    it("refuses to start a thread on an offline Device, naming it", async () => {
-     await sg.stop();
-     await expect.poll(async () => ((await (await fetch(`${pc.url}/api/devices`)).json()) as DevicesView).devices.find((device) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
+     await serverA.stop();
+     await expect.poll(async () => ((await (await fetch(`${desktopD.url}/api/devices`)).json()) as DevicesView).devices.find((device) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
 diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
 index 8982053e0f0dc33ad590e5c0082f805458df5d35..f8ad08b57b83205c948989700d5f0ca508a704b5 100644
 --- a/server/remote-threads/remote-threads.ts

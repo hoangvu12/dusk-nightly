@@ -1,4 +1,4 @@
-From f5bbb7abdf812154aa7fdd4917038ece4cd87ce1 Mon Sep 17 00:00:00 2001
+From 77987a51ef18fd69f392b6e3a8bb35d3948e2839 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 08:13:42 +0000
 Subject: [PATCH] E2B: the template is built as dusk-desktop, and the live test

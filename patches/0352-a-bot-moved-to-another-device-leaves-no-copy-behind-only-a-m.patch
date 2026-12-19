@@ -1,0 +1,767 @@
+From 3cd9eefeed3213038ece1a703918c08b58ae2235 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 16:52:48 +0000
+Subject: [PATCH] A bot moved to another Device leaves no copy behind, only a
+ moved-out entry that forwards its messages to its owner and answers "lives on
+ <Device> now" where the ask was for this Device; moving back is the move
+ itself, and copies earlier versions left behind become moved-out entries when
+ the server starts
+
+---
+ server/bot-automations.test.ts           |   2 +-
+ server/bot-automations.ts                |  12 +--
+ server/bot-directory/bot-directory.ts    |   2 +-
+ server/computers/computers.ts            |   3 +-
+ server/device-bots/routes.ts             |  28 ++++--
+ server/device-bots/start.ts              |   5 +-
+ server/device-move.e2e.test.ts           |  34 ++++---
+ server/device-move/device-moves.ts       |   5 +-
+ server/device-move/moved-out.ts          |  43 +++++++++
+ server/device-move/receive.ts            |  17 +++-
+ server/device-move/send.ts               |   7 +-
+ server/index.ts                          |  12 +--
+ server/messengers/host.ts                |   3 +-
+ server/moved-out.e2e.test.ts             | 108 +++++++++++++++++++++++
+ server/one-dusk-bot.e2e.test.ts          |   2 +-
+ server/remote-thread-persona.e2e.test.ts |   4 +-
+ server/remote-threads/persona.ts         |   6 +-
+ server/remote-threads/remote-threads.ts  |   5 +-
+ server/slack/host.ts                     |   5 +-
+ 19 files changed, 246 insertions(+), 57 deletions(-)
+ create mode 100644 server/device-move/moved-out.ts
+ create mode 100644 server/moved-out.e2e.test.ts
+
+diff --git a/server/bot-automations.test.ts b/server/bot-automations.test.ts
+index 4563ced7f313a3c5fcb91a36fa8c7f953b7c6c59..1dffd6eaaba9cb3f3fcb9b2c7f96fe3d4e2c90f2 100644
+--- a/server/bot-automations.test.ts
++++ b/server/bot-automations.test.ts
+@@ -17,7 +17,7 @@ function fixture(bots: string[], owners: { routines?: string[]; runs?: string[];
+     apps: { remove: vi.fn(async (_id: string) => true), list: () => (owners.apps ?? []).map((botId, index) => ({ id: `app-${index}`, botId })) },
+     waits: { removeForBot: vi.fn(), owners: () => owners.waits ?? [] },
+   };
+-  tieAutomationsToBots(store, automations as never);
++  tieAutomationsToBots(store, automations as never, () => false);
+   return { automations, emit: (change: { type: string; botId?: string }) => listener!(change) };
+ }
+ 
+diff --git a/server/bot-automations.ts b/server/bot-automations.ts
+index b299358877984d83838f6be683e32b6c267aaace..9b38784bc808f86fbc4364d3315694550896c104 100644
+--- a/server/bot-automations.ts
++++ b/server/bot-automations.ts
+@@ -18,11 +18,13 @@ interface Bots {
+   onChange(listener: (change: { type: string; botId?: string }) => void): unknown;
+ }
+ 
+-function removeFor(botId: string, automations: Automations): void {
+-  for (const remove of [() => automations.routines.removeForBot(botId), () => automations.webhooks.removeForBot(botId), () => automations.waits?.removeForBot(botId)]) {
++function removeFor(botId: string, automations: Automations, movedOut: boolean): void {
++  const webhooks = movedOut ? [] : [() => automations.webhooks.removeForBot(botId)];
++  for (const remove of [() => automations.routines.removeForBot(botId), ...webhooks, () => automations.waits?.removeForBot(botId)]) {
+     // A save that fails here leaves an orphan that never runs; the next start removes it.
+     try { remove(); } catch (error) { console.error(`automations: could not remove deleted bot ${botId}'s automations yet`, error); }
+   }
++  if (movedOut) return;
+   for (const trigger of automations.apps?.list().filter((candidate) => candidate.botId === botId) ?? []) {
+     automations.apps!.remove(trigger.id).catch((error: unknown) => console.error(`automations: could not remove deleted bot ${botId}'s app event yet`, error));
+   }
+@@ -30,12 +32,12 @@ function removeFor(botId: string, automations: Automations): void {
+ 
+ /** Removes automations whose bot is already gone, then each deleted bot's from now on. With no bot loaded at all nothing
+  * is removed at start, so an unreadable bots.json never reads as "every bot was deleted". */
+-export function tieAutomationsToBots(store: Bots, automations: Automations): void {
++export function tieAutomationsToBots(store: Bots, automations: Automations, movedOut: (botId: string) => boolean): void {
+   if (store.bots.length) {
+     const owners = [...automations.routines.listRoutines(), ...automations.routines.listRuns(), ...automations.webhooks.list(), ...automations.apps?.list() ?? []];
+-    for (const botId of new Set([...owners.map((owner) => owner.botId), ...automations.waits?.owners() ?? []])) if (!store.bot(botId)) removeFor(botId, automations);
++    for (const botId of new Set([...owners.map((owner) => owner.botId), ...automations.waits?.owners() ?? []])) if (!store.bot(botId)) removeFor(botId, automations, movedOut(botId));
+   }
+   store.onChange((change) => {
+-    if (change.type === "bot.deleted" && change.botId) removeFor(change.botId, automations);
++    if (change.type === "bot.deleted" && change.botId) removeFor(change.botId, automations, movedOut(change.botId));
+   });
+ }
+diff --git a/server/bot-directory/bot-directory.ts b/server/bot-directory/bot-directory.ts
+index 7bcbec8f2b6c607e1665f1ed637dab8f4540dd65..374570c91995cf6c57cd770826faafc767697351 100644
+--- a/server/bot-directory/bot-directory.ts
++++ b/server/bot-directory/bot-directory.ts
+@@ -149,7 +149,7 @@ export function createBotDirectory(deps: BotDirectoryDeps) {
+       const members = answers.flatMap(({ device, read }) => (typeof read === "string" ? [] : read.map((one) => fromNow(device.id, device.name, one))));
+       return { members: [...local, ...members], incomplete: "Home unreachable, bots on offline Devices not shown" };
+     }
+-    const rows = view.bots.filter((row) => row.owner !== link.id && !local.some((bot) => bot.id === row.id) && row.movedTo?.state !== "moved");
++    const rows = view.bots.filter((row) => row.owner !== link.id && !local.some((bot) => bot.id === row.id));
+     const owners = [...new Set(rows.map((row) => row.owner))];
+     const reads = new Map(status ? await Promise.all(owners.map(async (owner) => {
+       const device = others.find((one) => one.id === owner) ?? { id: owner, name: view.devices.find((one) => one.id === owner)?.name ?? owner, online: false, alwaysOn: false, self: false };
+diff --git a/server/computers/computers.ts b/server/computers/computers.ts
+index b5759b0a530eb64a7ecf54863c740862b3edad95..68247f91f26d3656154b8d2b93f008e911bc289a 100644
+--- a/server/computers/computers.ts
++++ b/server/computers/computers.ts
+@@ -93,6 +93,7 @@ export interface ComputersDeps {
+   homeStore: Pick<SavedSecretStore, "adopt" | "find" | "list" | "remove">;
+   home: HomeVault;
+   store: Pick<Store, "bots" | "bot" | "tasks" | "patchBot" | "patchTask" | "appendMessage">;
++  movedAway(botId: string): boolean;
+   language(): string | undefined;
+   botChanged(bot: BotRecord): void;
+ }
+@@ -247,7 +248,7 @@ export function startComputers(deps: ComputersDeps) {
+   let settling: Promise<void> | null = null;
+   const sandboxPlan = (computerId: string, botId: string): SandboxPlan => {
+     const bot = deps.store.bot(botId);
+-    if (!bot) return "remove";
++    if (!bot) return deps.movedAway(botId) ? "leave" : "remove";
+     if (bot.movedTo) return "leave";
+     const onCloud = bot.computer === undefined || bot.computer === "cloud";
+     const onThisE2b = onCloud && (!bot.vpsAlias || bot.vpsAlias === aliasOf({ id: computerId, kind: "e2b" }));
+diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
+index 2282908cc02829d9e7fbecf78546b1e45d715313..f94b09fb431e1f07ffc50d3d041fb37bdeadec80 100644
+--- a/server/device-bots/routes.ts
++++ b/server/device-bots/routes.ts
+@@ -9,6 +9,7 @@ import { text } from "node:stream/consumers";
+ import { ATTACHMENTS_DIR, FILE_MIMES, imageMimeOf } from "../attachments.ts";
+ import { onJsonBody } from "../harness/http.ts";
+ import { runsOn } from "../bot-moves.ts";
++import { livesOn, type MovedOut } from "../device-move/moved-out.ts";
+ import { ownerOrAdmin } from "../request-auth.ts";
+ import { PASS, type RouteContext, type RouteHandler } from "../routes/table.ts";
+ import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+@@ -63,11 +64,12 @@ function rawBody(req: IncomingMessage): Promise<Buffer> {
+ 
+ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payload: Record<string, unknown>, options?: { adminOnly?: boolean }) => void; here: (botId: string) => boolean;
+   store: Pick<Store, "bots" | "reorderBots" | "onChange">; own: Loopback; home(): string | null; chosenHome(): string | null;
+-  hostedHere: HostedHere; localBot(id: string): object | null }):
++  hostedHere: HostedHere; localBot(id: string): object | null; movedOut(botId: string): MovedOut | null }):
+   { routes: RouteHandler; index: HomeIndex; botsElsewhere(): BotRow[]; shapeFrame(payload: Record<string, unknown>): Record<string, unknown> | null } {
+   const { link, broadcast, here, store, hostedHere } = deps;
+   const onlineOthers = () => new Set(link.devices().filter((device) => !device.self && device.online).map((device) => device.id));
+   const isOnline = (deviceId: string) => onlineOthers().has(deviceId);
++  const movedAway = (botId: string) => (store.bots.some((bot) => bot.id === botId) ? null : deps.movedOut(botId));
+   let shownOnline = new Set<string>();
+   const following = new Set<string>();
+   const owners = { bots: new Map<string, string>(), groups: new Map<string, string>(), threads: new Map<string, string>() };
+@@ -119,7 +121,6 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+ 
+   const shown = ({ owner, ...row }: ListedRow): Wire => ({ ...elsewhere(row, owner), chiefOfStaff: undefined, deviceOffline: !isOnline(owner), fromIndex: true });
+   const remoteBots = (view: IndexView | null) => (view?.bots ?? []).filter((row) => row.owner !== link.id && !here(row.id));
+-  const listedElsewhere = (view: IndexView | null) => remoteBots(view).filter((row) => row.movedTo?.state !== "moved");
+   const remoteGroups = (view: IndexView | null) => (view?.groups ?? []).filter((row) => row.owner !== link.id);
+   const inOrder = <T extends { id: string }>(bots: readonly T[], view: IndexView | null) => reorderStable(bots, view?.order ?? []);
+   const everyBot = (view: IndexView | null) => inOrder([...store.bots.filter((bot) => here(bot.id)), ...remoteBots(view)].map(({ id }) => ({ id })), view);
+@@ -211,6 +212,8 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+       broadcast({ ...payload, bot: { ...elsewhere(bot, deviceId), chiefOfStaff: undefined, deviceOffline: false }, [RELAYED_FIELD]: deviceId });
+       return;
+     }
++    const listedOwner = kind === "bot.deleted" ? owners.bots.get(String(payload.botId)) : undefined;
++    if (listedOwner && listedOwner !== deviceId) return;
+     if (kind === "group") owners.groups.set((payload.group as Wire).id, deviceId);
+     const hostedThere = typeof payload.threadId === "string" && hostedRows.get(payload.threadId)?.owner === deviceId;
+     const about = typeof payload.botId === "string" ? payload.botId : typeof payload.threadId === "string" ? threadBots.get(payload.threadId) : undefined;
+@@ -325,7 +328,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+       const chat = body as Chat;
+       if (!Array.isArray(chat?.bots)) return body;
+       const emptyTranscript = { messages: [], hasMore: false, activeLeafId: null };
+-      const bots = listedElsewhere(view).map((row) => ({ ...shown(row), ...emptyTranscript }));
++      const bots = remoteBots(view).map((row) => ({ ...shown(row), ...emptyTranscript }));
+       const runElsewhere = new Set(bots.map((bot) => bot.id));
+       return {
+         ...chat,
+@@ -479,19 +482,30 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+   }
+ 
+   function shapeFrame(payload: Record<string, unknown>): Record<string, unknown> | null {
++    if (payload.kind === "bot.deleted" && !payload[RELAYED_FIELD] && movedAway(String(payload.botId))) {
++      const row = listGap() ? undefined : remoteBots(index.lastRead()).find((one) => one.id === payload.botId);
++      return row ? { kind: "bot", bot: withHosted(shown(row)), [RELAYED_FIELD]: row.owner } : null;
++    }
+     if (payload.kind !== "bot") return payload;
+     const bot = payload.bot as Wire;
+     if (payload[RELAYED_FIELD] || here(bot.id)) return { ...payload, bot: withHosted(bot) };
+     if (hostedHere.hosts(bot.id)) return null;
+-    const row = listGap() ? undefined : listedElsewhere(index.lastRead()).find((one) => one.id === bot.id);
++    const row = listGap() ? undefined : remoteBots(index.lastRead()).find((one) => one.id === bot.id);
+     return row ? { kind: "bot", bot: withHosted(shown(row)), [RELAYED_FIELD]: row.owner } : { ...payload, bot: withHosted(bot) };
+   }
+ 
++  function livesElsewhere({ res, path, json }: RouteContext): typeof PASS | void {
++    const botId = /^\/api\/bots\/([^/]+)/.exec(path)?.[1];
++    const entry = botId ? movedAway(decodeURIComponent(botId)) : null;
++    if (!entry) return PASS;
++    return json(res, 409, { error: livesOn(entry, link.devices().find((device) => device.id === entry.to)?.name ?? entry.to) });
++  }
++
+   const routes: RouteHandler = async (ctx) => {
+     const { req, path, method, auth } = ctx;
+     if (!path.startsWith("/api/") || !ownerOrAdmin(auth)) return PASS;
+     if (!req.headers[THREAD_ROUTED_HEADER] && (await routeByThread(ctx)) !== PASS) return;
+-    if (req.headers[OWN_ONLY_HEADER]) return PASS;
++    if (req.headers[OWN_ONLY_HEADER]) return livesElsewhere(ctx);
+     const stored = /^\/api\/attachments\/([\w.-]+)$/.exec(path)?.[1];
+     if (stored && (method === "GET" || method === "HEAD") && !existsSync(join(ATTACHMENTS_DIR, stored))) return fromHolder(stored, ctx);
+     const uploading = method === "POST" && (path === "/api/attachments" || path === "/api/files");
+@@ -502,7 +516,7 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     const owned = /^\/api\/(bots|groups|threads)\/([^/]+)/.exec(path);
+     const id = owned ? decodeURIComponent(owned[2]!) : undefined;
+     const runsHere = id !== undefined && here(owned![1] === "threads" ? threadBots.get(id) ?? id : id);
+-    const deviceId = (owned && !runsHere ? owners[owned[1] as keyof typeof owners].get(id!) : undefined) ?? ctx.url.searchParams.get(ON_DEVICE_PARAM);
++    const deviceId = (owned && !runsHere ? owners[owned[1] as keyof typeof owners].get(id!) ?? (owned[1] === "bots" ? movedAway(id!)?.to : undefined) : undefined) ?? ctx.url.searchParams.get(ON_DEVICE_PARAM);
+     if (deviceId && deviceId !== link.id) return forward(deviceId, ctx);
+     const lineDevice = inboxLines.get(/^\/api\/inbox\/([\w-]+)\/(?:read|done)$/.exec(path)?.[1] ?? "");
+     if (lineDevice && method === "POST") return markLine(lineDevice, ctx);
+@@ -517,5 +531,5 @@ export function createDeviceBotRoutes(deps: { link: DeviceLink; broadcast: (payl
+     if (path === "/api/needs-you" || path === "/api/today") return needsYou(ctx);
+     return PASS;
+   };
+-  return { routes, index, shapeFrame, botsElsewhere: () => (listGap() ? [] : listedElsewhere(index.lastRead())) };
++  return { routes, index, shapeFrame, botsElsewhere: () => (listGap() ? [] : remoteBots(index.lastRead())) };
+ }
+diff --git a/server/device-bots/start.ts b/server/device-bots/start.ts
+index ee6ea9a44d8b88737c8d4bcdcc442ed8cb341ebc..4803cc642ecdfb4baa8b1b8ca6488967846413e0 100644
+--- a/server/device-bots/start.ts
++++ b/server/device-bots/start.ts
+@@ -1,14 +1,15 @@
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { indexHome } from "../home-index/device.ts";
+ import type { Store } from "../store.ts";
++import type { MovedOut } from "../device-move/moved-out.ts";
+ import { createDeviceBotRoutes, type HostedHere } from "./routes.ts";
+ import { serveOwnApp } from "./serve.ts";
+ 
+ export function startDeviceBots(deps: { link: DeviceLink; port: number; ownerToken: () => string | undefined;
+   broadcast: (payload: Record<string, unknown>, options?: { adminOnly?: boolean }) => void; here: (botId: string) => boolean; store: Pick<Store, "bots" | "reorderBots" | "onChange">; chosenHome(): string | null;
+-  hostedHere: HostedHere; localBot(id: string): object | null }): ReturnType<typeof createDeviceBotRoutes> {
++  hostedHere: HostedHere; localBot(id: string): object | null; movedOut(botId: string): MovedOut | null }): ReturnType<typeof createDeviceBotRoutes> {
+   const own = { port: deps.port, ownerToken: deps.ownerToken };
+   serveOwnApp(deps.link, own);
+   return createDeviceBotRoutes({ link: deps.link, broadcast: deps.broadcast, here: deps.here, store: deps.store, own,
+-    home: () => indexHome(deps.link, deps.chosenHome()), chosenHome: deps.chosenHome, hostedHere: deps.hostedHere, localBot: deps.localBot });
++    home: () => indexHome(deps.link, deps.chosenHome()), chosenHome: deps.chosenHome, hostedHere: deps.hostedHere, localBot: deps.localBot, movedOut: deps.movedOut });
+ }
+diff --git a/server/device-move.e2e.test.ts b/server/device-move.e2e.test.ts
+index 830ec1b1b3ffd1be263cd528f9fa23868d027bc5..ec769ebcf71fdee8bb617a7a859462cda15a58a6 100644
+--- a/server/device-move.e2e.test.ts
++++ b/server/device-move.e2e.test.ts
+@@ -1,5 +1,5 @@
+ import { randomBytes } from "node:crypto";
+-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { afterAll, beforeAll, describe, expect, it } from "vitest";
+@@ -54,9 +54,10 @@ async function busyBot(name: string, fileBytes: number, routineAt: number) {
+   const folder = join(laptopC.dataDir, "workspaces", bot.id, "notes");
+   mkdirSync(folder, { recursive: true });
+   writeFileSync(join(folder, "plan.txt"), "dig, plant, water\n");
+-  writeFileSync(join(folder, "photos.bin"), randomBytes(fileBytes));
++  const photos = randomBytes(fileBytes);
++  writeFileSync(join(folder, "photos.bin"), photos);
+   const routine = (await api(laptopC, "POST", "/api/routines", { name: `${name} reminder`, prompt: "Say good morning.", botId: bot.id, schedule: { type: "once", at: routineAt } })).body.routine;
+-  return { ...bot, routine, said: await lines(laptopC, bot.threadId) };
++  return { ...bot, routine, photos, said: await lines(laptopC, bot.threadId) };
+ }
+ 
+ beforeAll(async () => {
+@@ -88,15 +89,14 @@ describe("moving a bot to another device", () => {
+     expect((await lines(desktopF, bot.threadId)).map((line) => line.text)).toEqual(bot.said.map((line) => line.text));
+     expect(await memory(desktopF, bot.id, "MEMORY.md")).toContain("green tea");
+     expect(await memory(desktopF, bot.id, "memory/projects.md")).toContain("garden plan");
+-    for (const name of ["plan.txt", "photos.bin"]) {
+-      expect(readFileSync(join(desktopF.dataDir, "workspaces", bot.id, "notes", name)).equals(readFileSync(join(laptopC.dataDir, "workspaces", bot.id, "notes", name)))).toBe(true);
+-    }
++    expect(readFileSync(join(desktopF.dataDir, "workspaces", bot.id, "notes", "plan.txt"), "utf8")).toBe("dig, plant, water\n");
++    expect(readFileSync(join(desktopF.dataDir, "workspaces", bot.id, "notes", "photos.bin")).equals(bot.photos)).toBe(true);
+     expect((await routinesOn(desktopF)).routines.find((routine) => routine.id === bot.routine.id)).toMatchObject({ enabled: true, nextRunAt: at, botId: bot.id });
+ 
+-    const left = await botOn(laptopC, bot.id, OWN_ONLY);
+-    expect(left).toMatchObject({ hidden: true, movedTo: { state: "moved", team: { id: desktopF.id } } });
++    expect(await botOn(laptopC, bot.id, OWN_ONLY)).toBeUndefined();
++    expect(existsSync(join(laptopC.dataDir, "workspaces", bot.id))).toBe(false);
+     expect((await routinesOn(laptopC)).routines.some((routine) => routine.botId === bot.id)).toBe(false);
+-    expect((await api(laptopC, "POST", `/api/bots/${bot.id}/messages`, { text: "are you still here?" }, OWN_ONLY)).status).toBe(409);
++    expect(await api(laptopC, "POST", `/api/bots/${bot.id}/messages`, { text: "are you still here?" }, OWN_ONLY)).toEqual({ status: 409, body: { error: "Scout lives on desktop-f now." } });
+     const listed = await until(10_000, () => botsOn(laptopC, bot.id), (shown) => shown.length === 1 && shown[0].movedTo === undefined);
+     expect(listed).toMatchObject([{ name: "Scout", deviceOffline: false }]);
+     expect(listed[0].movedTo).toBeUndefined();
+@@ -123,19 +123,15 @@ describe("moving a bot to another device", () => {
+     }
+   }, 120_000);
+ 
+-  it("shows the bot in the app of the device it left as the other device lists it, never as archived or moved away", async () => {
++  it("shows the bot in the app of the device it left as the other device lists it, never as archived, moved away or deleted", async () => {
+     const bot = (await api(laptopC, "POST", "/api/bots", { name: "Robin" })).body.bot as { id: string };
+-    expect((await api(laptopC, "POST", `/api/device-moves/${bot.id}`, { deviceId: desktopF.id })).status).toBe(202);
+-    expect(await until(60_000, () => move(bot.id), (view) => view?.state !== "moving")).toEqual({ state: "moved", device: { id: desktopF.id, name: "desktop-f" } });
+-    await until(10_000, () => botsOn(laptopC, bot.id), (shown) => shown.length === 1 && shown[0].movedTo === undefined);
+     const live = await openSse(`${laptopC.url}/api/events`);
+     try {
+-      expect((await api(laptopC, "PATCH", `/api/bots/${bot.id}`, { color: "teal" }, OWN_ONLY)).status).toBe(200);
+-      const later = (await api(laptopC, "POST", "/api/bots", { name: "Later" })).body.bot as { id: string };
+-      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === later.id && !frame.bot.fromIndex, 20_000);
+-      const frames = live.frames.filter((frame) => frame.kind === "bot" && frame.bot?.id === bot.id);
+-      expect(frames.length, "the change on the device it left still reaches its app").toBeGreaterThan(0);
+-      expect(frames.filter((frame) => frame.bot.hidden || frame.bot.movedTo || !frame.bot.fromIndex)).toEqual([]);
++      expect((await api(laptopC, "POST", `/api/device-moves/${bot.id}`, { deviceId: desktopF.id })).status).toBe(202);
++      expect(await until(60_000, () => move(bot.id), (view) => view?.state !== "moving")).toEqual({ state: "moved", device: { id: desktopF.id, name: "desktop-f" } });
++      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === bot.id && frame.bot.fromIndex, 20_000);
++      expect(live.frames.filter((frame) => (frame.kind === "bot.deleted" && frame.botId === bot.id)
++        || (frame.kind === "bot" && frame.bot?.id === bot.id && (frame.bot.hidden || frame.bot.movedTo?.state === "moved")))).toEqual([]);
+     } finally {
+       live.close();
+     }
+diff --git a/server/device-move/device-moves.ts b/server/device-move/device-moves.ts
+index 0004df0002c3aa06742c0828bc3b43b200b27001..114d75f3c6f10ee0cf49b310d9676167dac71ec6 100644
+--- a/server/device-move/device-moves.ts
++++ b/server/device-move/device-moves.ts
+@@ -2,11 +2,14 @@ import { runsOn } from "../bot-moves.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import type { Store } from "../store.ts";
+ import { startReceiving, type ReceiveDeps } from "./receive.ts";
++import { leaveForGood } from "./moved-out.ts";
+ import { revokeLeftOverSessions } from "./self-api.ts";
+ import { createDeviceMoveSender, type SendDeps } from "./send.ts";
+ 
+-export function createDeviceMoves(deps: Omit<SendDeps, "link"> & Omit<ReceiveDeps, "link"> & { link: DeviceLink }) {
++export function createDeviceMoves(deps: Omit<SendDeps, "link"> & Omit<ReceiveDeps, "link"> & { link: DeviceLink; store: Pick<Store, "bots"> }) {
+   revokeLeftOverSessions(deps.sessions);
++  const devices = new Set(deps.link.devices().filter((device) => !device.self).map((device) => device.id));
++  for (const bot of deps.store.bots) if (bot.movedTo?.state === "moved" && devices.has(bot.movedTo.team.id)) leaveForGood(deps, bot, bot.movedTo.team.id, bot.movedTo.at);
+   startReceiving(deps);
+   return createDeviceMoveSender(deps);
+ }
+diff --git a/server/device-move/moved-out.ts b/server/device-move/moved-out.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b79268515c9d2dab5e77b55fe9f2477821b1dfe4
+--- /dev/null
++++ b/server/device-move/moved-out.ts
+@@ -0,0 +1,43 @@
++import { join } from "node:path";
++import { z } from "zod";
++
++import { readSavedStateOrEmpty, writeFileAtomic } from "../atomic.ts";
++import type { BotRecord, Store } from "../store.ts";
++
++const entrySchema = z.object({ name: z.string(), to: z.string().min(1), at: z.number(), held: z.array(z.string()) });
++export type MovedOut = z.infer<typeof entrySchema> & { botId: string };
++
++export function movedOutEntries(dataDir: string) {
++  const file = join(dataDir, "moved-out.json");
++  const entries: Record<string, z.infer<typeof entrySchema>> = readSavedStateOrEmpty(file, z.record(z.string(), entrySchema), {});
++  const save = () => writeFileAtomic(file, `${JSON.stringify(entries)}\n`, { mode: 0o600 });
++  return {
++    get: (botId: string): MovedOut | null => (entries[botId] ? { botId, ...entries[botId] } : null),
++    bot: (botId: string) => (entries[botId] ? { id: botId, name: entries[botId].name, moved: true } : null),
++    add({ botId, ...entry }: MovedOut): void {
++      entries[botId] = entry;
++      save();
++    },
++    remove(botId: string): void {
++      if (!entries[botId]) return;
++      delete entries[botId];
++      save();
++    },
++  };
++}
++
++export type MovedOutEntries = ReturnType<typeof movedOutEntries>;
++
++export const livesOn = (entry: Pick<MovedOut, "name">, device: string): string => `${entry.name} lives on ${device} now.`;
++
++export interface LeaveDeps {
++  store: Pick<Store, "patchBot" | "deleteBot">;
++  movedOut: MovedOutEntries;
++}
++
++export function leaveForGood(deps: LeaveDeps, bot: BotRecord, to: string, at: number): void {
++  const held = (bot.movedTo?.held ?? []).filter((key) => !key.startsWith("routine:"));
++  deps.movedOut.add({ botId: bot.id, name: bot.name, to, at, held });
++  if (bot.defaultBot) deps.store.patchBot(bot.id, { defaultBot: undefined, chiefOfStaff: undefined });
++  deps.store.deleteBot(bot.id);
++}
+diff --git a/server/device-move/receive.ts b/server/device-move/receive.ts
+index 0ec5e7bc1c35a5b76f4aa4ca22717b2167d1d2fa..4ec811712b8b139ee6be9a19294314c4e7ee16f5 100644
+--- a/server/device-move/receive.ts
++++ b/server/device-move/receive.ts
+@@ -6,20 +6,26 @@ import { readSavedStateOrEmpty, writeFileAtomic } from "../atomic.ts";
+ import type { AutoChoice } from "../computers/auto-computer.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
++import type { AppTriggerManager } from "../app-triggers.ts";
+ import type { RoutineManager } from "../routines.ts";
+ import type { Store } from "../store.ts";
++import type { WebhookManager } from "../webhooks.ts";
+ import { moveInRefusal } from "../team-move-in.ts";
+ import { moveAbandon, moveBegin, moveDone, movePart, moveRequest } from "./link-routes.ts";
++import type { MovedOutEntries } from "./moved-out.ts";
+ import { openSelfApi, type SelfApi, type SelfSessions } from "./self-api.ts";
+ 
+ export interface ReceiveDeps {
+   link: Pick<DeviceLink, "id" | "devices" | "handle">;
+   store: Pick<Store, "ownBot" | "patchBot" | "deleteBot">;
+   routines(): Pick<RoutineManager, "listRoutines" | "update"> | null;
++  webhooks(): Pick<WebhookManager, "update"> | null;
++  appEvents(): Pick<AppTriggerManager, "update"> | null;
+   sessions: SelfSessions;
+   loopbackUrl: string;
+   dataDir: string;
+   keepAutoChoice(botId: string, choice: AutoChoice): void;
++  movedOut: Pick<MovedOutEntries, "get" | "remove">;
+ }
+ 
+ const arrivalSchema = z.object({ from: z.string(), state: z.enum(["arriving", "done"]), at: z.number() });
+@@ -84,10 +90,7 @@ export function startReceiving(deps: ReceiveDeps): void {
+ 
+   deps.link.handle(moveBegin, async ({ bot }, caller) => {
+     if (arrivals[bot]?.state === "arriving" && arrivals[bot].from === caller.id) return {};
+-    const held = deps.store.ownBot(bot);
+-    const leftBehindByEarlierMoveOut = held?.movedTo?.state === "moved";
+-    if (leftBehindByEarlierMoveOut) deps.store.deleteBot(bot);
+-    else if (held) throw new DeviceLinkError(409, `${selfName()} already has this bot.`);
++    if (deps.store.ownBot(bot)) throw new DeviceLinkError(409, `${selfName()} already has this bot.`);
+     arrivals[bot] = { from: caller.id, state: "arriving", at: Date.now() };
+     save();
+     return {};
+@@ -133,11 +136,17 @@ export function startReceiving(deps: ReceiveDeps): void {
+       const routine = id ? routines?.listRoutines().find((held) => held.id === id && held.botId === bot) : undefined;
+       if (routine && !routine.enabled && routines!.update(routine.id, { enabled: true })) switched++;
+     }
++    for (const key of deps.movedOut.get(bot)?.held ?? []) {
++      const [kind, id] = key.split(":") as [string, string];
++      if (kind === "webhook") deps.webhooks()?.update(id, { enabled: true });
++      else if (kind === "app-event") await deps.appEvents()?.update(id, { enabled: true });
++    }
+     const machineLeftBehind = computer?.computer === "local" || computer?.computer === "vm";
+     deps.store.patchBot(bot, { movedTo: undefined, computer: machineLeftBehind ? undefined : computer?.computer, vpsAlias: computer?.vpsAlias });
+     if (computer?.auto) deps.keepAutoChoice(bot, computer.auto);
+     arrivals[bot] = { ...arrival!, state: "done", at: Date.now() };
+     save();
++    deps.movedOut.remove(bot);
+     closeApi(bot);
+     return { switched };
+   });
+diff --git a/server/device-move/send.ts b/server/device-move/send.ts
+index 486a8050a702a5e26b2622c4e1f0428b880c92ee..27a6b01872a8a4030761ff315fbcbedbfc59e214 100644
+--- a/server/device-move/send.ts
++++ b/server/device-move/send.ts
+@@ -10,9 +10,12 @@ import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+ import { moveAbandon, moveBegin, moveDone, movePart, moveRequest } from "./link-routes.ts";
++import { leaveForGood, type LeaveDeps, type MovedOutEntries } from "./moved-out.ts";
+ import { openSelfApi, type SelfSessions } from "./self-api.ts";
+ 
+-export interface SendDeps extends Omit<BotMovesDeps, "now"> {
++export interface SendDeps extends Omit<BotMovesDeps, "now" | "store"> {
++  store: BotMovesDeps["store"] & LeaveDeps["store"];
++  movedOut: MovedOutEntries;
+   link: Pick<DeviceLink, "id" | "devices" | "call">;
+   sessions: SelfSessions;
+   loopbackUrl: string;
+@@ -126,7 +129,7 @@ export function createDeviceMoveSender(deps: SendDeps): { routes: RouteHandler;
+       if (arrivalGone) return failed(bot, error);
+       return;
+     }
+-    moves.moved(bot, team);
++    if (record) leaveForGood(deps, record, move.to, Date.now());
+     settle(bot, { state: "moved", device: team });
+   }
+ 
+diff --git a/server/index.ts b/server/index.ts
+index e661743701c392b4a770f57e50ce96eddfa7487c..17bea78ad861390e3fc98a561fc897b8296bd868 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -663,7 +663,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
+ import { createWebhookRoutes } from "./routes/webhooks.ts";
+ import { withBrowserFallback, withScopeHint } from "./connector-scope-hint.ts";
+ import { connectorRequestItems } from "./connector-request-items.ts";
+-import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { sharedDocs } from "./home/docs.ts"; import { savedHome, startHome } from "./home/home.ts"; import { homeElsewhere, retireDuskBotOffHome } from "./one-dusk-bot.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { indexHome } from "./home-index/device.ts"; import { startAppSettings } from "./home/app-settings.ts"; import { startSidebarOnHome } from "./home/sidebar-on-home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { homeVault } from "./home/vault.ts"; import { vaultOps } from "./vault-ops.ts"; import { receiveLoginHandoff } from "./login-handoff.ts"; import { sshForConnection } from "./vps-ssh.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { RELAYED_FIELD } from "./device-bots/serve.ts"; import { pushedFrame } from "./mobile/pushed-to.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts"; import { createTeammates, type Teammate } from "./teammates/teammates.ts";import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
++import { startDeviceLink } from "./device-link/link.ts"; import { botRunsHere, createDeviceMoves } from "./device-move/device-moves.ts"; import { movedOutEntries } from "./device-move/moved-out.ts"; import { sharedDocs } from "./home/docs.ts"; import { savedHome, startHome } from "./home/home.ts"; import { homeElsewhere, retireDuskBotOffHome } from "./one-dusk-bot.ts"; import { serveIndexOnHome } from "./home-index/on-home.ts"; import { indexHome } from "./home-index/device.ts"; import { startAppSettings } from "./home/app-settings.ts"; import { startSidebarOnHome } from "./home/sidebar-on-home.ts"; import { shareComposioKey } from "./home/composio-key.ts"; import { homeVault } from "./home/vault.ts"; import { vaultOps } from "./vault-ops.ts"; import { receiveLoginHandoff } from "./login-handoff.ts"; import { sshForConnection } from "./vps-ssh.ts"; import { startComputers } from "./computers/computers.ts"; import { startDeviceBots } from "./device-bots/start.ts"; import { RELAYED_FIELD } from "./device-bots/serve.ts"; import { pushedFrame } from "./mobile/pushed-to.ts"; import { createRemoteThreads } from "./remote-threads/remote-threads.ts"; import { winuseExe, winuseHere, winuseNote, winuseRunsThisComputer } from "./winuse.ts"; import { createTeammates, type Teammate } from "./teammates/teammates.ts";import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
+ 
+ let recheckRemoteViewers = () => {};
+ const PORT = harnessPort(), WEBHOOK_PORT = Number(process.env.DUSK_WEBHOOK_PORT || PORT + 1);
+@@ -2899,7 +2899,7 @@ const routineHolds = CLOUD_HOME ? createRoutineHoldsHost({ dataDir: DATA_DIR, st
+   appsConnected: async () => composio.configured(cfg) ? Object.values(await composio.connectedServices(cfg)).some((service) => service.connected) : false }) : null;
+ const skillsHost = createSkillsLibraryHost({ store, cfg, claudeUserSkills: () => homeSettings.lastRead().claudeUserSkills, appendSkillRequestCard, engineConfig: (instanceId) => instanceConfigs(cfg)[instanceId], instanceOf: (instanceId) => { const instance = registry.get(instanceId); return instance ? { instanceId, driverKind: instance.driverKind } : undefined; } });
+ const { listBotSkills, readBotSkillFile } = skillsHost; const cloudConnections = createCloudConnectionsHost({ cloudHome: CLOUD_HOME, ownHome: ownHome.owner, config: () => cfg, environmentId: ENVIRONMENT_ID, mcpOAuth, dataDir: DATA_DIR, connectorSync: () => connectorSyncRef, settingsSync: () => settingsSyncRef, vault: () => ({ secrets: () => savedSecrets.movable(), files: () => secretCards.movableFiles() }), email: { accounts: () => emailService.store.list(), adopt: (accounts) => emailService.adopt(accounts) }, stayedNotices: { bots: () => store.bots, language: (threadId) => threadLanguage(threadId), say: (threadId, text, kind) => { store.appendMessage(threadId, kind === "line" ? { role: "bot", kind: "text", text } : { role: "bot", kind: "activity", tool: { name: `notice: ${text}`, ok: true } }); }, notify: (text, bot, threadId) => notify(buildNoticeNotification(bot, threadId, text)) }, engines: async () => selectableInstances(await registry.describe()).filter((instance) => readyToRun(instance, selectionContext)).map((instance) => instance.instanceId) });
+-const emailHost = createEmailHost({ reviewSend: ({ botId, threadId, call, mailbox, active }) => holdOwnEmail(outboundHold, { bot: store.bot(botId), threadId, call, mailbox, active, fullAccess: roomTurnLevels.forRequest(threadId, botId, () => sourceApprovalMode(botId, threadId)) === "full" }), attachableRoots: (botId) => [join(workspaceDir(botId), "files")], service: emailService, dataDir: DATA_DIR, bot: (id) => store.bot(id), inRoom: (threadId) => Boolean(store.groupByThread(threadId)), appendMessage: (threadId, message) => { store.appendMessage(threadId, message as Parameters<typeof store.appendMessage>[1]); }, appAllowed: () => managedPolicy.appAllowed("email"), onChange: (listener) => store.onChange(listener as never), markOutside: (threadId) => outsideLineage.mark(threadId) }); const slackHost = createSlackHost({ dataDir: DATA_DIR, key: savedSecretsKey ?? fileSavedSecretsKey(DATA_DIR), bot: (id) => { const bot = store.bot(id); return bot ? { id: bot.id, name: bot.name, description: bot.description, color: bot.color, ...(bot.avatarUrl ? { avatarUrl: bot.avatarUrl } : {}), moved: Boolean(bot.movedTo) } : null; }, onStoreChange: (listener) => store.onChange(listener), messages: (threadId) => store.messagesFor(threadId), createThread: (botId, title) => store.createTask(botId, title, false, undefined, undefined, "ask")?.threadId ?? null, threadExists: (botId, threadId) => Boolean(store.taskByThread(botId, threadId)), send: async ({ botId, threadId, text, sendId, person, context }) => { outsideLineage.mark(threadId); const receipt = await acceptDirectSend({ botId, threadId, text, sendId, sender: { name: person.name }, trigger: { kind: "user", ...(person.email ? { email: person.email } : {}), label: person.name }, personPresent: false, relayed: true, ...(context ? { app: { context } } : {}) }); return { queued: "queued" in receipt, steered: "steered" in receipt && receipt.steered === true }; }, react: (threadId, messageId, person, emoji) => void store.setReaction(threadId, messageId, relayedPersonKey(person), { emoji, name: person.name, at: Date.now() }), markOutside: (threadId) => outsideLineage.mark(threadId) }); addHeldSecretScrubber((text) => slackHost.scrub(text)); let mailChatLink: MailChat | null = null; const messengerHost = createMessengerHost({ dataDir: DATA_DIR, mailChat: () => mailChatLink, chatMailbox: connectedMailboxes(emailService, () => managedPolicy.appAllowed("email")), key: savedSecretsKey ?? fileSavedSecretsKey(DATA_DIR), bot: (id) => { const bot = store.bot(id); return bot ? { id: bot.id, name: bot.name, moved: Boolean(bot.movedTo) } : null; }, onStoreChange: (listener) => store.onChange(listener), messages: (threadId) => store.messagesFor(threadId), createThread: (botId, title) => store.createTask(botId, title, false, undefined, undefined, "ask")?.threadId ?? null, threadExists: (botId, threadId) => Boolean(store.taskByThread(botId, threadId)), saveAttachment: saveSlackAttachment, readAttachment: readSlackAttachment, answerCard: (threadId, requestId, reply) => respondToCard({ auth: LOOPBACK_ADMIN, threadId, requestId, ...reply }), send: async ({ botId, threadId, text, sendId, person, outside }) => { if (outside) outsideLineage.mark(threadId); await acceptDirectSend({ botId, threadId, text, sendId, ...messengerSendAs(outside, person.name) }); }, compact: chatAppCompact({ threadBusy, trigger: messengerSendAs(false, "").trigger, log: (line) => console.warn(line), startCompact: (botId, threadId, focus, trigger) => startTurn(botId, "Summarize conversation context", { threadId, compactOnly: true, cardContinuation: true, trigger, ...(focus ? { compactFocus: focus } : {}) }) }), leftConversation: (botId, threadId) => leftForNewChat(botId, threadId, ""), newChatLine: (botId, threadId) => greetingFor(botId, threadId), hookBase: () => (CLOUD_HOME && WEBHOOK_PUBLIC_URL?.startsWith("https://") ? WEBHOOK_PUBLIC_URL.replace(/\/+$/, "") : null), smsHookBase: () => (WEBHOOK_PUBLIC_URL?.startsWith("https://") ? WEBHOOK_PUBLIC_URL.replace(/\/+$/, "") : null), arrived: () => cloudPower?.arrived("/hooks", {}), toolRefusal: (botId, threadId) => cloudGuestDriven(threadId) || botApiThread(threadId) ? "Only the bot's owner connects its chat apps, and this conversation is not theirs." : routines?.isActiveThread(threadId) || isUnattended(botId, threadId) ? "An automation run can't change the bot's chat apps; only a conversation with the person can." : null, sendRefusal: (_botId, threadId) => cloudGuestDriven(threadId) || botApiThread(threadId) ? "Only the bot's owner's own conversations message them on chat apps, and this conversation is not theirs." : null }); addHeldSecretScrubber((text) => messengerHost.scrub(text));
++const movedOut = movedOutEntries(DATA_DIR); const emailHost = createEmailHost({ reviewSend: ({ botId, threadId, call, mailbox, active }) => holdOwnEmail(outboundHold, { bot: store.bot(botId), threadId, call, mailbox, active, fullAccess: roomTurnLevels.forRequest(threadId, botId, () => sourceApprovalMode(botId, threadId)) === "full" }), attachableRoots: (botId) => [join(workspaceDir(botId), "files")], service: emailService, dataDir: DATA_DIR, bot: (id) => store.bot(id), inRoom: (threadId) => Boolean(store.groupByThread(threadId)), appendMessage: (threadId, message) => { store.appendMessage(threadId, message as Parameters<typeof store.appendMessage>[1]); }, appAllowed: () => managedPolicy.appAllowed("email"), onChange: (listener) => store.onChange(listener as never), markOutside: (threadId) => outsideLineage.mark(threadId) }); const slackHost = createSlackHost({ dataDir: DATA_DIR, key: savedSecretsKey ?? fileSavedSecretsKey(DATA_DIR), bot: (id) => { const bot = store.bot(id); return bot ? { id: bot.id, name: bot.name, description: bot.description, color: bot.color, ...(bot.avatarUrl ? { avatarUrl: bot.avatarUrl } : {}), moved: Boolean(bot.movedTo) } : movedOut.bot(id); }, onStoreChange: (listener) => store.onChange(listener), messages: (threadId) => store.messagesFor(threadId), createThread: (botId, title) => store.createTask(botId, title, false, undefined, undefined, "ask")?.threadId ?? null, threadExists: (botId, threadId) => Boolean(store.taskByThread(botId, threadId)), send: async ({ botId, threadId, text, sendId, person, context }) => { outsideLineage.mark(threadId); const receipt = await acceptDirectSend({ botId, threadId, text, sendId, sender: { name: person.name }, trigger: { kind: "user", ...(person.email ? { email: person.email } : {}), label: person.name }, personPresent: false, relayed: true, ...(context ? { app: { context } } : {}) }); return { queued: "queued" in receipt, steered: "steered" in receipt && receipt.steered === true }; }, react: (threadId, messageId, person, emoji) => void store.setReaction(threadId, messageId, relayedPersonKey(person), { emoji, name: person.name, at: Date.now() }), markOutside: (threadId) => outsideLineage.mark(threadId) }); addHeldSecretScrubber((text) => slackHost.scrub(text)); let mailChatLink: MailChat | null = null; const messengerHost = createMessengerHost({ dataDir: DATA_DIR, mailChat: () => mailChatLink, chatMailbox: connectedMailboxes(emailService, () => managedPolicy.appAllowed("email")), key: savedSecretsKey ?? fileSavedSecretsKey(DATA_DIR), bot: (id) => { const bot = store.bot(id); return bot ? { id: bot.id, name: bot.name, moved: Boolean(bot.movedTo) } : movedOut.bot(id); }, onStoreChange: (listener) => store.onChange(listener), messages: (threadId) => store.messagesFor(threadId), createThread: (botId, title) => store.createTask(botId, title, false, undefined, undefined, "ask")?.threadId ?? null, threadExists: (botId, threadId) => Boolean(store.taskByThread(botId, threadId)), saveAttachment: saveSlackAttachment, readAttachment: readSlackAttachment, answerCard: (threadId, requestId, reply) => respondToCard({ auth: LOOPBACK_ADMIN, threadId, requestId, ...reply }), send: async ({ botId, threadId, text, sendId, person, outside }) => { if (outside) outsideLineage.mark(threadId); await acceptDirectSend({ botId, threadId, text, sendId, ...messengerSendAs(outside, person.name) }); }, compact: chatAppCompact({ threadBusy, trigger: messengerSendAs(false, "").trigger, log: (line) => console.warn(line), startCompact: (botId, threadId, focus, trigger) => startTurn(botId, "Summarize conversation context", { threadId, compactOnly: true, cardContinuation: true, trigger, ...(focus ? { compactFocus: focus } : {}) }) }), leftConversation: (botId, threadId) => leftForNewChat(botId, threadId, ""), newChatLine: (botId, threadId) => greetingFor(botId, threadId), hookBase: () => (CLOUD_HOME && WEBHOOK_PUBLIC_URL?.startsWith("https://") ? WEBHOOK_PUBLIC_URL.replace(/\/+$/, "") : null), smsHookBase: () => (WEBHOOK_PUBLIC_URL?.startsWith("https://") ? WEBHOOK_PUBLIC_URL.replace(/\/+$/, "") : null), arrived: () => cloudPower?.arrived("/hooks", {}), toolRefusal: (botId, threadId) => cloudGuestDriven(threadId) || botApiThread(threadId) ? "Only the bot's owner connects its chat apps, and this conversation is not theirs." : routines?.isActiveThread(threadId) || isUnattended(botId, threadId) ? "An automation run can't change the bot's chat apps; only a conversation with the person can." : null, sendRefusal: (_botId, threadId) => cloudGuestDriven(threadId) || botApiThread(threadId) ? "Only the bot's owner's own conversations message them on chat apps, and this conversation is not theirs." : null }); addHeldSecretScrubber((text) => messengerHost.scrub(text));
+ const phoneHost = createPhones({
+   dataDir: DATA_DIR, shared: Boolean(CLOUD_TEAM), cloudHome: Boolean(CLOUD_HOME), cloudOwnerKey: CLOUD_OWNER_KEY,
+   loopbackTrust: LOOPBACK.trust, sharedMembership, store, sessions, routines: () => routines, ownerOrAdmin, cloudOwnerSession,
+@@ -10376,7 +10376,7 @@ const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (b
+ const appTriggers = createAppTriggerHost({ store, webhooks, webhookBase: () => webhookIngressStatus().baseUrl, bots: () => store.bots, routineUsage: () => spend.routineUsage(), routines: () => routines!, botState: unattendedDispatchState, timeZone: routineTimeZone, emit: broadcast, connectionMode: () => composio.connectionMode(cfg),
+   access: composio.brokerAccess, connectedApps: () => composio.connectedServices(cfg), visibleBot: (auth, botId) => visibleTo(viewerFor(auth)).bot(botId),
+   audit: (row) => appendDecision(DATA_DIR, { ...row, decision: "auto-approved", source: "routine" }) });
+-tieAutomationsToBots(store, { routines: routines!, webhooks, apps: appTriggers.manager, waits: botWaits });
++tieAutomationsToBots(store, { routines: routines!, webhooks, apps: appTriggers.manager, waits: botWaits }, (botId) => movedOut.get(botId) !== null);
+ ROUTES.push(appTriggers.routes); ROUTES.unshift(createMoveFreezeRoutes({ freeze: moveFreeze, owner: (auth) => ownHome.owner(auth), automationsOff: () => switchAutomationsOff({ routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits }), restart: () => { restartRequested = true; gracefulShutdown(); }, busy: createMoveWaits({ bots: () => store.bots, rooms: () => store.groups, answering: (id) => watchdog.answering(id), turn: botHasActiveTurn, runs: () => routines?.listRuns() ?? [], roomWorking: (id) => { const group = store.group(id); return Boolean(group && groupIsWorking(group)); }, handoffs: () => coordinator.active(), exists: (node) => !(!node.parentId && node.groupId ? roomRootProblem(node) : roomHandoffProblem(node)), signingIn: () => providerAuthSessions.active }) }));
+ // before the freeze: a frozen copy is still its owner's to delete
+ ROUTES.unshift(createStartFreshRoutes({ dataDir: DATA_DIR, owner: (auth) => ownHome.owner(auth), managed: () => CLOUD_HOME !== null || Boolean(process.env.DUSK_CLOUD_ROLE), restart: () => { restartRequested = true; gracefulShutdown(); } }));
+@@ -13047,8 +13047,8 @@ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => update
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
+ const workerThreadHost = createWorkerThreadHost({ store, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), busy: threadBusy, openAsk: (threadId, requestId) => askMessageByRequest.has(`${threadId}:${requestId}`), answerAsk: async (botId, threadId, requestId, text) => await answerRequest(threadId, botForThread(botId, threadId)?.modelSelection.instanceId ?? "", requestId, "answer", text) === "answered", canSteer: canSteerThread, steer: steerThread, startQueuedTurns: drainQueuedSends, stop: (botId, threadId) => stopThreadForPerson(botId, threadId), workerStopped: (threadId) => workerBatches.stopped(threadId), remoteWorkerLive: (threadId) => remoteThreads.workerLive(threadId) });
+-const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED, onTailnetAddress: (address) => webhookIngress?.tailnet.follow(address) }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR, autoChoice: (id) => computers.autoChoice(id), keepAutoChoice: (id, choice) => computers.keepAutoChoice(id, choice) }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const runsHere = botRunsHere(store, deviceLink.id); const botsHere = () => store.bots.filter((bot) => runsHere(bot.id)); const deviceBots = startDeviceBots({ link: deviceLink, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: runsHere, store, chosenHome: () => home?.home() ?? null,
+-  hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; } }); ROUTES.unshift(deviceBots.routes); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: { ...workerThreadHost.workers, openedOn: (botId, threadId) => handedAway(botId).find(({ node }) => node.threadId === threadId)?.away.owner }, results: { deliver: (threadId, ok, queue) => workerBatches.deliver(threadId, ok, queue) } }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
++const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED, onTailnetAddress: (address) => webhookIngress?.tailnet.follow(address) }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, movedOut, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR, autoChoice: (id) => computers.autoChoice(id), keepAutoChoice: (id, choice) => computers.keepAutoChoice(id, choice) }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const runsHere = botRunsHere(store, deviceLink.id); const botsHere = () => store.bots.filter((bot) => runsHere(bot.id)); const deviceBots = startDeviceBots({ link: deviceLink, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: runsHere, store, chosenHome: () => home?.home() ?? null,
++  hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; }, movedOut: (id) => movedOut.get(id) }); ROUTES.unshift(deviceBots.routes); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, movedOut, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: { ...workerThreadHost.workers, openedOn: (botId, threadId) => handedAway(botId).find(({ node }) => node.threadId === threadId)?.away.owner }, results: { deliver: (threadId, ok, queue) => workerBatches.deliver(threadId, ok, queue) } }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
+ const threadDepthHere = (threadId: string) => threadDepth(threadId, (id) => { const owner = store.botByThread(id); const task = owner && store.taskByThread(owner.id, id); return task?.parent?.threadId ?? task?.openedBy?.threadId; }, remoteThreads.hostedDepth);
+ const threadResults = createThreadResults({ store, busy: threadBusy, awaitsAnswerOrHandOff: (threadId) => coordinator.awaitingAnswer(threadId) || coordinator.outstandingDirect(threadId).length > 0, deliver: (bot, task, parentThreadId, { ok, result }, origin) => {
+   const text = `#${task.title} ${ok ? "finished" : "failed"} [thread id: ${task.threadId}]:\n\n${result}`;
+@@ -13401,7 +13401,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+   place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
+   // the desktop brings the person's other places level at once
+   changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
+-settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, homeStore: savedSecrets, home: homeVaults, store, language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); home = startHome({ dataDir: DATA_DIR, link: deviceLink, tookOver: (previous) => homeSettings.takeOver(previous), docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, connectors: connectorSync, tokenApps, newBotDefaults: { here: () => cfg, save: (value) => { saveConfig({ newBotDefaults: value }); Object.assign(cfg, loadConfig()); } } }), computers.doc] }); homeVaults.serve(deviceLink, home.state); const homeSettings = startAppSettings({ dataDir: DATA_DIR, link: deviceLink, home: home.home }); void homeSettings.read().then((view) => { if (view.available) pinMcpListsOnce(DATA_DIR, () => mcpListsToPin(store.bots.filter((bot) => botsBeforeStart.has(bot.id)), cfg.mcpServers, claudeCodePool(), runsClaudeCode), (botId, mcpServers) => store.patchBot(botId, { mcpServers })); }); const sidebarOnHome = startSidebarOnHome({ link: deviceLink, home: homeVaults, state: home.state, store, teamComputers, settings: settingsSync, indexedSections: () => deviceBots.index.lastRead()?.sections ?? null }); ROUTES.push(computers.routes, home.routes, homeSettings.routes, createSidebarSectionRoutes({ store, teamComputers, onHome: sidebarOnHome, maxBots: MAX_WORKSPACE_BOTS, assertTeamComputerChangeIdle: prepareTeamComputerChange, wireBot })); serveIndexOnHome({ dataDir: DATA_DIR, link: deviceLink, isHome: () => indexHome(deviceLink, home!.home()) === deviceLink.id, homeChosenAt: () => home!.chosenAt(), store }); shareComposioKey({ vault, cfg, dataDir: DATA_DIR, forgetHere: () => postDesktopPrivateMessage({ type: "duskbot:composio-key-cleared" }) });
++settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, homeStore: savedSecrets, home: homeVaults, store, movedAway: (id) => Boolean(movedOut.get(id)), language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); home = startHome({ dataDir: DATA_DIR, link: deviceLink, tookOver: (previous) => homeSettings.takeOver(previous), docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, connectors: connectorSync, tokenApps, newBotDefaults: { here: () => cfg, save: (value) => { saveConfig({ newBotDefaults: value }); Object.assign(cfg, loadConfig()); } } }), computers.doc] }); homeVaults.serve(deviceLink, home.state); const homeSettings = startAppSettings({ dataDir: DATA_DIR, link: deviceLink, home: home.home }); void homeSettings.read().then((view) => { if (view.available) pinMcpListsOnce(DATA_DIR, () => mcpListsToPin(store.bots.filter((bot) => botsBeforeStart.has(bot.id)), cfg.mcpServers, claudeCodePool(), runsClaudeCode), (botId, mcpServers) => store.patchBot(botId, { mcpServers })); }); const sidebarOnHome = startSidebarOnHome({ link: deviceLink, home: homeVaults, state: home.state, store, teamComputers, settings: settingsSync, indexedSections: () => deviceBots.index.lastRead()?.sections ?? null }); ROUTES.push(computers.routes, home.routes, homeSettings.routes, createSidebarSectionRoutes({ store, teamComputers, onHome: sidebarOnHome, maxBots: MAX_WORKSPACE_BOTS, assertTeamComputerChangeIdle: prepareTeamComputerChange, wireBot })); serveIndexOnHome({ dataDir: DATA_DIR, link: deviceLink, isHome: () => indexHome(deviceLink, home!.home()) === deviceLink.id, homeChosenAt: () => home!.chosenAt(), store }); shareComposioKey({ vault, cfg, dataDir: DATA_DIR, forgetHere: () => postDesktopPrivateMessage({ type: "duskbot:composio-key-cleared" }) });
+ const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
+   refusal: ownerControl }); const answerAs = createAnswerAs(PORT); const duskManage = createDuskManage({ config: () => cfg as unknown as Record<string, unknown> });
+ const botDirectory = createBotDirectory({ link: deviceLink, home: () => indexHome(deviceLink, home?.home() ?? null), bots: botsHere, runsCommands: (bot) => runsCommands(bot, registry.get(bot.modelSelection.instanceId)?.driverKind), routableElsewhere: (id) => Boolean(teammateAway(id)), skills: (bot) => listBotSkills(bot).filter((skill) => skill.enabled).map((skill) => skill.name), mcpServers: (bot) => Object.keys(engineMcpServers(bot)), approvalMode: approvalModeForTurn, automations: (botId) => listTriggers({ botId, routines: routines!.listRoutines(), webhooks: webhooks.list(), appTriggers: appTriggers.manager.list(), runs: [], timeZone: "UTC", now: Date.now() }).triggers?.length ?? 0, engines: async () => selectableInstances(await registry.describe()) });
+diff --git a/server/messengers/host.ts b/server/messengers/host.ts
+index 41ed30a556cde0e4d263c09b9c3a2190a69b0aa7..099e22d30b533ac6b5093b937d793b3d46f88c27 100644
+--- a/server/messengers/host.ts
++++ b/server/messengers/host.ts
+@@ -792,7 +792,8 @@ export function createMessengerHost(deps: MessengerHostDeps) {
+       if (stopWatching) return;
+       stopWatching = deps.onStoreChange((change) => {
+         if (change.type === "thread.deleted" && change.threadId) bridge.forgetThread(change.threadId);
+-        if (change.type === "bot.deleted" && change.botId) {
++        if (change.type === "bot.deleted" && change.botId && deps.bot(change.botId)?.moved) leaveMoved(change.botId);
++        else if (change.type === "bot.deleted" && change.botId) {
+           for (const platform of MESSENGER_PLATFORMS) if (secrets.ready() && link(change.botId, platform)) void disconnect(change.botId, platform);
+         }
+         if (change.type === "bot" && change.botId && deps.bot(change.botId)?.moved) leaveMoved(change.botId);
+diff --git a/server/moved-out.e2e.test.ts b/server/moved-out.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..96cf1bfbe94435f25406de5c26c8b5ca8d35e88c
+--- /dev/null
++++ b/server/moved-out.e2e.test.ts
+@@ -0,0 +1,108 @@
++import { existsSync, readFileSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
++
++import { runControlDusk } from "../scripts/control-dusk.ts";
++import { OWN_ONLY_HEADER } from "./device-bots/serve.ts";
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++
++const POLL = { timeout: 60_000, interval: 250 };
++const OWN_ONLY = { [OWN_ONLY_HEADER]: "1" };
++
++type Bot = { id: string; threadId: string; name: string };
++type Turn = { planKey?: string; evidence: Array<{ step?: unknown; response?: { result?: { content: Array<{ text: string }>; isError?: boolean } } }> };
++type Entry = { key: string; match: string[]; repeat?: boolean; steps?: unknown[]; reply?: string };
++
++let linked: LinkedServers;
++let homeC: LinkedServer;
++let deviceA: LinkedServer;
++let deviceB: LinkedServer;
++const plans = new Map<LinkedServer, Record<string, { script: Entry[] }>>();
++
++async function api(server: LinkedServer, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
++  const response = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
++  const text = await response.text();
++  return { status: response.status, body: text ? JSON.parse(text) : null };
++}
++const newBot = async (server: LinkedServer, name: string): Promise<Bot> => (await api(server, "POST", "/api/bots", { name })).body.bot;
++const ownBot = async (server: LinkedServer, id: string) => ((await api(server, "GET", "/api/bots?messages=0", undefined, OWN_ONLY)).body.bots as any[]).find((bot) => bot.id === id);
++const said = async (server: LinkedServer, threadId: string) => ((await api(server, "GET", `/api/threads/${threadId}/messages`)).body?.messages ?? []).map((line: { text?: string }) => line.text);
++
++async function move(bot: Bot, from: LinkedServer, to: LinkedServer): Promise<void> {
++  expect((await api(from, "POST", `/api/device-moves/${bot.id}`, { deviceId: to.id })).status).toBe(202);
++  await vi.waitFor(async () => { if ((await api(from, "GET", `/api/device-moves/${bot.id}`)).body.move?.state !== "moved") throw new Error(`${bot.name} has not moved yet`); }, POLL);
++}
++
++async function says(server: LinkedServer, bot: Bot, key: string, steps: unknown[]): Promise<Array<{ text: string; error: boolean }>> {
++  const plan = plans.get(server) ?? {};
++  plans.set(server, plan);
++  (plan[bot.id] ??= { script: [{ key: "anything-else", match: [], repeat: true, reply: "Nothing to add." }] }).script.unshift({ key, match: [key], steps, reply: `${key} done.` });
++  writeFileSync(server.planPath, JSON.stringify(plan));
++  const evidence = `${server.planPath}.evidence.jsonl`;
++  const turns = (): Turn[] => existsSync(evidence) ? readFileSync(evidence, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Turn) : [];
++  expect((await api(server, "POST", `/api/bots/${bot.id}/messages`, { text: key })).status).toBeLessThan(300);
++  await vi.waitFor(() => { if (!turns().some((one) => one.planKey === key)) throw new Error(`${bot.name} has not taken the ${key} turn`); }, POLL);
++  await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", server.url]);
++  return turns().find((one) => one.planKey === key)!.evidence.flatMap((entry) => entry.step && entry.response?.result
++    ? [{ text: entry.response.result.content.map((part) => part.text).join("\n"), error: entry.response.result.isError === true }] : []);
++}
++
++beforeAll(async () => {
++  linked = await launchLinkedServers(["home-c", "device-a", "device-b"], { scripted: true });
++  [homeC, deviceA, deviceB] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++  expect((await api(homeC, "PUT", "/api/home", { home: homeC.id })).status).toBe(200);
++}, 120_000);
++
++afterAll(async () => {
++  await linked?.close();
++}, 60_000);
++
++describe("a bot that moved to another Device leaves no copy behind", () => {
++  it("forwards its messages there, says where it lives to an ask meant for this Device, and starts a thread for it on the Device it left", async () => {
++    const kite = await newBot(deviceA, "Kite");
++    await move(kite, deviceA, deviceB);
++    expect(await ownBot(deviceA, kite.id)).toBeUndefined();
++    expect(await api(deviceA, "POST", `/api/bots/${kite.id}/messages`, { text: "Still there?" }, OWN_ONLY)).toEqual({ status: 409, body: { error: "Kite lives on device-b now." } });
++
++    expect((await api(deviceA, "POST", `/api/bots/${kite.id}/messages`, { text: "Forwarded hello 6a1f" })).status).toBe(202);
++    await vi.waitFor(async () => { if (!(await said(deviceB, kite.threadId)).includes("Forwarded hello 6a1f")) throw new Error("the message has not reached device-b"); }, POLL);
++    await runControlDusk(["wait", "--bot", kite.id, "--task", kite.threadId, "--timeout", "60", "--url", deviceB.url]);
++
++    expect((await api(deviceB, "PATCH", `/api/bots/${kite.id}`, { approvalMode: "full", applyToAllThreads: true })).status).toBe(200);
++    const [started] = await says(deviceB, kite, "Open a thread on device-a 2d7e", [{ tool: "start_thread", arguments: { title: "Shelf count", message: "Count the shelves.", device: "device-a" } }]);
++    expect(started).toMatchObject({ error: false, text: expect.stringMatching(/^Started thread #Shelf count on device-a \[thread id: [\w-]+\]/) });
++  }, 240_000);
++
++  it("moves back by the move itself, and leaves no copy on the Device it left the second time", async () => {
++    const wren = await newBot(deviceA, "Wren");
++    await move(wren, deviceA, deviceB);
++    await move(wren, deviceB, deviceA);
++    expect(await ownBot(deviceA, wren.id)).toMatchObject({ name: "Wren" });
++    expect((await ownBot(deviceA, wren.id)).movedTo).toBeUndefined();
++    expect(await ownBot(deviceB, wren.id)).toBeUndefined();
++    expect((await api(deviceA, "POST", `/api/bots/${wren.id}/messages`, { text: "Back home 4c1d" }, OWN_ONLY)).status).toBe(202);
++  }, 240_000);
++
++  it("keeps the bot's webhook on the Device it left, and its address takes events again once the bot moves back", async () => {
++    const plover = await newBot(deviceA, "Plover");
++    const { webhook, credential } = (await api(deviceA, "POST", "/api/webhooks", { name: "Parcel feed", prompt: "Note the parcel.", botId: plover.id })).body;
++    const post = (key: string) => fetch(credential.url, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify({ parcel: key }) });
++    expect((await post("before")).status).toBe(202);
++    await move(plover, deviceA, deviceB);
++    await move(plover, deviceB, deviceA);
++    expect(((await api(deviceA, "GET", "/api/webhooks")).body.webhooks as Array<{ id: string; enabled: boolean }>).find((one) => one.id === webhook.id)).toMatchObject({ enabled: true });
++    expect((await post("after")).status).toBe(202);
++  }, 240_000);
++
++  it("turns a copy an earlier version left behind into a moved-out entry when the server starts", async () => {
++    const gull = await newBot(deviceA, "Gull");
++    await deviceA.stop();
++    const file = join(deviceA.dataDir, "bots.json");
++    const bots = (JSON.parse(readFileSync(file, "utf8")) as Array<{ id: string }>)
++      .map((bot) => bot.id === gull.id ? { ...bot, hidden: true, movedTo: { team: { id: deviceB.id, name: "device-b" }, state: "moved", at: Date.now() } } : bot);
++    writeFileSync(file, JSON.stringify(bots));
++    await deviceA.start();
++    expect(await ownBot(deviceA, gull.id)).toBeUndefined();
++    expect(await api(deviceA, "POST", `/api/bots/${gull.id}/messages`, { text: "Still there?" }, OWN_ONLY)).toEqual({ status: 409, body: { error: "Gull lives on device-b now." } });
++  }, 240_000);
++});
+diff --git a/server/one-dusk-bot.e2e.test.ts b/server/one-dusk-bot.e2e.test.ts
+index 2073c8c1f40cbc7ce545622b0199a3d3d9c0f50e..f5423fcbb430b366406738f640fdb6bd90919d70 100644
+--- a/server/one-dusk-bot.e2e.test.ts
++++ b/server/one-dusk-bot.e2e.test.ts
+@@ -150,6 +150,6 @@ describe("one dusk bot, on Home", () => {
+       expect(await texts(server, homeDusk, ownThread)).toContain(homeChat);
+       expect(await texts(server, homeDusk, oldThread)).toContain(OLD_CHAT);
+     }
+-    expect((await ownRecords(home)).find((bot) => bot.id === homeDusk)).toMatchObject({ movedTo: { state: "moved", team: { id: laptopC.id } } });
++    expect((await ownRecords(home)).find((bot) => bot.id === homeDusk)).toBeUndefined();
+   }, 180_000);
+ });
+diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
+index e0a3b9ed8ec1963363a07fe3c66093c886dacbba..b99916922778fd5e7810b74ecf5085bd3097ab6b 100644
+--- a/server/remote-thread-persona.e2e.test.ts
++++ b/server/remote-thread-persona.e2e.test.ts
+@@ -318,8 +318,8 @@ describe("a bot's thread on another device", () => {
+     expect((await fetch(route, { method: "POST", ...json({ deviceId: serverA.id }) })).status).toBe(202);
+     await expect.poll(async () => ((await (await fetch(route)).json()) as { move: { state: string } }).move.state, { timeout: 60_000 }).toBe("moved");
+     writeFileSync(files().release, "");
+-    expect(await serverAResult("Late garden note")).toContain("Not saved: desktop-d refused it: Travelling lives in server-a now. Put this in your result instead.");
+-    await expect.poll(async () => (await rows(threadId)).map((line) => line.tool), { timeout: 15_000 }).toContainEqual({ name: expect.stringContaining("Travelling lives in server-a now"), ok: false });
++    expect(await serverAResult("Late garden note")).toContain("Not saved: desktop-d refused it: Travelling lives on server-a now. Put this in your result instead.");
++    await expect.poll(async () => (await rows(threadId)).map((line) => line.tool), { timeout: 15_000 }).toContainEqual({ name: expect.stringContaining("Travelling lives on server-a now"), ok: false });
+     rmSync(files().release, { force: true });
+   }, 120_000);
+ 
+diff --git a/server/remote-threads/persona.ts b/server/remote-threads/persona.ts
+index 5dafd13ebd04a375b3ce1b48a5038d57970da0df..bdd63c638231eb0919629a848f15155a5255c130 100644
+--- a/server/remote-threads/persona.ts
++++ b/server/remote-threads/persona.ts
+@@ -1,6 +1,7 @@
+ import { z } from "zod";
+ 
+ import { botMoveRefusal } from "../bot-moves.ts";
++import { livesOn, type MovedOutEntries } from "../device-move/moved-out.ts";
+ import type { McpServerSpec, RemoteMcpSpec } from "../contracts.ts";
+ import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
+@@ -39,6 +40,7 @@ export interface TurnPersona { name?: string; persona: string; soul: string; mem
+ export interface PersonasDeps {
+   link: DeviceLink;
+   store: Pick<Store, "ownBot">;
++  movedOut: Pick<MovedOutEntries, "get">;
+   skills: { listBotSkills(bot: BotRecord): Array<{ name: string; enabled: boolean }>; readBotSkillFile(bot: BotRecord, name: string): string | null };
+   mcp(bot: BotRecord): Promise<Record<string, McpServerSpec>>;
+ }
+@@ -47,13 +49,15 @@ const PLAIN: TurnPersona = { persona: "You run one task another device sent here
+ 
+ const statusOf = (result: Record<string, unknown>) => result.ok === true ? 200 : result.code === "conflict" || result.code === "ambiguous" ? 409 : 400;
+ 
+-export function createPersonas({ link, store, skills, mcp }: PersonasDeps, hosted: (threadId: string) => { bot?: HostedBot; plain?: boolean } | undefined) {
++export function createPersonas({ link, store, movedOut, skills, mcp }: PersonasDeps, hosted: (threadId: string) => { bot?: HostedBot; plain?: boolean } | undefined) {
+   const deviceName = (id: string) => link.devices().find((device) => device.id === id)?.name ?? id;
+   const away = (id: string) => whyNotOnline(link.devices().find((device) => device.id === id) ?? { name: id }).replace(/\.$/, "");
+   const thisTurn = new Map<string, TurnPersona>();
+ 
+   function ownBot(botId: string): BotRecord {
+     const bot = store.ownBot(botId);
++    const gone = bot ? null : movedOut.get(botId);
++    if (gone) throw new DeviceLinkError(409, livesOn(gone, deviceName(gone.to)));
+     if (!bot) throw new DeviceLinkError(404, "That bot is no longer on its device.");
+     const moved = botMoveRefusal(bot);
+     if (moved) throw new DeviceLinkError(409, moved);
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index b322198009acad7f6216e02ab6e9f4b0740fa664..cb89756fb8205da85d40b513108cd301b09bad21 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -10,6 +10,7 @@ import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
+ import { soulHash } from "../bot-folder.ts";
+ import { rotationColor } from "../bot-look.ts";
+ import { botMoveRefusal } from "../bot-moves.ts";
++import { livesOn } from "../device-move/moved-out.ts";
+ import { newId } from "../contracts.ts";
+ import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+@@ -85,6 +86,7 @@ export interface RemoteThreadsDeps {
+   dataDir: string;
+   link: DeviceLink;
+   store: Pick<Store, "bots" | "bot" | "ownBot" | "createTask" | "hostThreads" | "patchBot" | "deleteBot" | "botByThread" | "groupByThread" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange" | "tasks">;
++  movedOut: PersonasDeps["movedOut"];
+   skills: PersonasDeps["skills"];
+   mcp: PersonasDeps["mcp"];
+   indexedTitle(threadId: string): string | undefined;
+@@ -294,7 +296,8 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     const record = saved.started.find((started) => started.threadId === input.threadId && started.deviceId === caller.id && started.parent.threadId === input.parentThreadId);
+     if (!record) throw new DeviceLinkError(404, "No thread was started from here with that id.");
+     const parent = store.bot(record.parent.botId);
+-    const moved = botMoveRefusal(parent);
++    const gone = parent ? null : deps.movedOut.get(record.parent.botId);
++    const moved = gone ? livesOn(gone, deviceName(gone.to)) : botMoveRefusal(parent);
+     record.state = input.ok && !moved ? "done" : "failed";
+     record.heardAt = Date.now();
+     save();
+diff --git a/server/slack/host.ts b/server/slack/host.ts
+index 9b21212017ccf4ae819bb7fa6705ba71c639c15c..673e677b2d012e49bc3d9d56ba7aab9a86d5aac0 100644
+--- a/server/slack/host.ts
++++ b/server/slack/host.ts
+@@ -143,19 +143,20 @@ export function createSlackHost(deps: SlackHostDeps) {
+     if (change.type === "thread.deleted" && change.threadId) bridge.forgetThread(change.threadId);
+     if (!change.botId || !store.bot(change.botId)) return;
+     const botId = change.botId;
+-    if (change.type === "bot.deleted") {
++    if (change.type === "bot.deleted" && !deps.bot(botId)?.moved) {
+       sockets.stop(botId);
+       socketStates.delete(botId);
+       bridge.forgetBot(botId);
+       void provisioner.remove(botId);
+       return;
+     }
+-    if (change.type !== "bot") return;
++    if (change.type !== "bot" && change.type !== "bot.deleted") return;
+     if (deps.bot(botId)?.moved) {
+       sockets.stop(botId);
+       socketStates.delete(botId);
+       void handover.sync();
+     }
++    if (change.type === "bot.deleted") return;
+     clearTimeout(updates.get(botId));
+     updates.set(botId, setTimeout(() => {
+       updates.delete(botId);

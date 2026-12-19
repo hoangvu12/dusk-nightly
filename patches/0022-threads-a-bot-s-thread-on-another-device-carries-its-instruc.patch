@@ -1,4 +1,4 @@
-From 0ee2c3eeaec16694d9d41870afeabb51ea6a2ab6 Mon Sep 17 00:00:00 2001
+From 71b7a37baee11954a8e7a32c7f595c74da3dd0f5 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 06:57:04 +0700
 Subject: [PATCH] Threads: a bot's thread on another device carries its
@@ -72,7 +72,7 @@ index abbe71397499b50ab637b81930474a5caa1fcca0..641e22f48b5abd7a65064a6e2d23db5a
  ): Promise<ToolCallResult> {
    const { ok, body } = await context.client.apiResponse(PATH, { method: "POST", body: JSON.stringify(request) });
 diff --git a/server/index.ts b/server/index.ts
-index a891c95223d48d7082641f63ce9bb15ce50eb289..a741b1e441285e9a72f156728f7bad3d70439261 100644
+index be07e0377f3a54c00516195f5723eb27c7f76cfa..15390c5a8cc371d5447a4606972939300c7db5d9 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -1172,7 +1172,7 @@ function heldMemoryParts(bot: BotRecord, threadId: string, turnShape: Parameters
@@ -93,7 +93,7 @@ index a891c95223d48d7082641f63ce9bb15ce50eb289..a741b1e441285e9a72f156728f7bad3d
      const turn = learningOrigins.captureTurn(bot.id, event.threadId, event.turnId);
      if (turn) memoryUpkeep.noteTurn(teamHost.layer(bot.id, event.threadId), event.threadId, teamHost.ownTurn(event.threadId) && !turn.origin ? { ...turn, owner: true } : turn);
    } catch (error) {
-@@ -8984,7 +8984,7 @@ async function beginTurn(
+@@ -8986,7 +8986,7 @@ async function beginTurn(
        };
        let dispatchContext = decideContext(plannedConfig);
  
@@ -102,7 +102,7 @@ index a891c95223d48d7082641f63ce9bb15ce50eb289..a741b1e441285e9a72f156728f7bad3d
  
        {
          const drift = checkSoulDrift(bot.id, bot.soul ?? "", bot.soulHash ?? "");
-@@ -9463,7 +9463,7 @@ async function beginTurn(
+@@ -9465,7 +9465,7 @@ async function beginTurn(
        const confined = proactive.fence.confines(threadId), apiFenced = botApiThread(threadId); if (confined || apiFenced) for (const key of Object.keys(integrations) as Array<keyof typeof integrations>) if (!(apiFenced ? BOT_API_TOOLS : READ_AND_DRAFT_TOOLS).has(key)) delete integrations[key];
        const memoryShape = { managedWrites: Boolean(integrations.agents), fileTools: worksInWorkspace && !apiFenced, enabled: bot.memoryEnabled !== false, writesRefused: notesRefused };
        const heldTurnMemory = heldMemoryParts(bot, threadId, memoryShape);
@@ -111,7 +111,7 @@ index a891c95223d48d7082641f63ce9bb15ce50eb289..a741b1e441285e9a72f156728f7bad3d
          // right after the standing instructions it overrides, ahead of the about-you block
          { id: "setup", label: "Setup", text: setupSystemPrompt(setupMode, {
            skills: skillAuthoring, chief: Boolean((liveBot ?? bot).chiefOfStaff),
-@@ -9509,7 +9509,7 @@ async function beginTurn(
+@@ -9511,7 +9511,7 @@ async function beginTurn(
          { id: "teammates", label: "Teammates' work", text: readsTeammates(bot, threadId, commsDepth) ? teammatesWorkPrompt(teammatesWork(recentWorkSources(bot), bot, reachablePeers(store.bots, bot), { userName: cfg.profile?.name?.trim() || "User", include: (id) => !proactive.fence.confines(id) && (recentWorkFilter(threadId).include?.(id) ?? true), room: (group) => roomSharedWith(bot, group, (id) => store.bot(id) ?? undefined) }), Date.now(), personTimeZone(proactive.brief.timeZone())) : "" },
          { id: "memory", label: "Memory", text: heldTurnMemory.core },
          // liveBot predates awaited setup work; an assignment PUT in that window must still reach this prompt.
@@ -120,7 +120,7 @@ index a891c95223d48d7082641f63ce9bb15ce50eb289..a741b1e441285e9a72f156728f7bad3d
          { id: "skill-instructions", label: "Skill instructions", text: skillInstructions },
          { id: "playbooks", label: "Playbooks", text: packagePlaybooks },
          { id: "webhook", label: "Webhook provenance", text: opts?.automationSource === "webhook" ? WEBHOOK_PROMPT : opts?.automationSource === "api" ? BOT_API_PROMPT : "" }, { id: "channel", label: "Chat app", text: channelPrompt(messengerHost.platformOf(threadId)) }, { id: "execution", label: "Checking facts", text: supportsWorkspaceFiles(instance.driverKind) ? "" : EXECUTION_PROMPT },
-@@ -9518,7 +9518,7 @@ async function beginTurn(
+@@ -9520,7 +9520,7 @@ async function beginTurn(
        ].filter((part) => (apiFenced ? BOT_API_PARTS.has(part.id) : !confined || READ_AND_DRAFT_PARTS.has(part.id))), integrations.agents, { replyStyle: liveBot?.replyStyle ?? bot.replyStyle, talkingStyle: cfg.talkingStyle, voice: botVoice(liveBot ?? bot), quickUpdates: quickUpdatesEnabled(cfg) && sideJobs.text("turn-beat", bot.id, { instance }) !== null });
        turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile) });
        // Recall rides in front of this turn's message, never the system prompt, whose volatile half is re-sent whole on any change.
@@ -129,7 +129,7 @@ index a891c95223d48d7082641f63ce9bb15ce50eb289..a741b1e441285e9a72f156728f7bad3d
          // A routine run starts fresh, and a webhook is untrusted: neither pulls earlier conversations in.
          conversations: commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced,
          userName: userNameFor(threadId),
-@@ -13297,7 +13297,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+@@ -13299,7 +13299,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
  ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
  const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
  ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
@@ -138,7 +138,7 @@ index a891c95223d48d7082641f63ce9bb15ce50eb289..a741b1e441285e9a72f156728f7bad3d
  // `routines` is assigned at boot, so it is read per request.
  serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
    store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
-@@ -14335,7 +14335,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+@@ -14337,7 +14337,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
          return result.ok
            ? json(res, 201, { messageId: result.messageId, ...("masked" in result && result.masked ? { masked: true } : {}) })
            : json(res, result.status, { error: result.error });
@@ -149,7 +149,7 @@ index a891c95223d48d7082641f63ce9bb15ce50eb289..a741b1e441285e9a72f156728f7bad3d
          // On a Cloud home only a provably-owner conversation writes memory: it loads into the owner's turns.
 diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d00ae48019ca5016c755d518f476e98bd5639634
+index 0000000000000000000000000000000000000000..63dec14ba68f65cc2b301d3f32c44b4d36002e62
 --- /dev/null
 +++ b/server/remote-thread-persona.e2e.test.ts
 @@ -0,0 +1,168 @@
@@ -173,14 +173,14 @@ index 0000000000000000000000000000000000000000..d00ae48019ca5016c755d518f476e98b
 +const writerNotes = (writer: string) => Array.from({ length: 5 }, (_, index) => `Writer ${writer} recorded garden fact number ${index + 1}.`);
 +
 +let linked: LinkedServers;
-+let pc: LinkedServer;
-+let sg: LinkedServer;
++let desktopD: LinkedServer;
++let serverA: LinkedServer;
 +let scratch: string;
 +let nova: string;
 +let helper: string;
 +const files = () => ({
-+  tools: join(scratch, "pc-tools.json"), results: join(scratch, "pc-results.jsonl"),
-+  sgDumps: join(scratch, "sg-dumps"), sgResults: join(scratch, "sg-results.jsonl"), release: join(scratch, "sg-release"),
++  tools: join(scratch, "desktop-d-tools.json"), results: join(scratch, "desktop-d-results.jsonl"),
++  serverADumps: join(scratch, "server-a-dumps"), serverAResults: join(scratch, "server-a-results.jsonl"), release: join(scratch, "server-a-release"),
 +});
 +
 +type Bot = { id: string; threadId: string };
@@ -191,32 +191,32 @@ index 0000000000000000000000000000000000000000..d00ae48019ca5016c755d518f476e98b
 +  ((await (await fetch(`${server.url}/api/bots/${botId}/memory?notes`)).json()) as { notes: Array<{ text: string }> }).notes.map((note) => note.text).join("\n");
 +const json = (body: unknown) => ({ headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 +
-+async function pcTurn(calls: Array<Record<string, unknown>>): Promise<string[]> {
++async function desktopDTurn(calls: Array<Record<string, unknown>>): Promise<string[]> {
 +  const { tools, results } = files();
 +  writeFileSync(tools, JSON.stringify(calls.map((input) => ({ server: "agents", name: "start_thread", input }))));
 +  const count = () => existsSync(results) ? readFileSync(results, "utf8").split("\n").filter(Boolean).length : 0;
 +  const before = count();
-+  const main = (await bots(pc)).find((bot) => bot.id === nova)!.threadId;
-+  await runControlDusk(["send", "--bot", nova, "--text", "go", "--url", pc.url]);
++  const main = (await bots(desktopD)).find((bot) => bot.id === nova)!.threadId;
++  await runControlDusk(["send", "--bot", nova, "--text", "go", "--url", desktopD.url]);
 +  await expect.poll(count, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + calls.length);
 +  writeFileSync(tools, "[]");
-+  await runControlDusk(["wait", "--bot", nova, "--task", main, "--timeout", "60", "--url", pc.url]);
++  await runControlDusk(["wait", "--bot", nova, "--task", main, "--timeout", "60", "--url", desktopD.url]);
 +  return readFileSync(results, "utf8").split("\n").filter(Boolean).slice(before)
 +    .map((line) => (JSON.parse(line) as { content: Array<{ text: string }> }).content.map((part) => part.text).join("\n"));
 +}
 +
-+const startOnSg = (title: string, instanceId: string, extra: Record<string, unknown> = {}) =>
-+  ({ title, message: `Do ${title}.`, device: "linux-sg", model_selection: { instanceId, model: "claude-opus-5" }, ...extra });
++const startOnServerA = (title: string, instanceId: string, extra: Record<string, unknown> = {}) =>
++  ({ title, message: `Do ${title}.`, device: "server-a", model_selection: { instanceId, model: "claude-opus-5" }, ...extra });
 +
 +async function dumpOf(title: string): Promise<string> {
-+  const find = () => readdirSync(files().sgDumps).map((name) => readFileSync(join(files().sgDumps, name), "utf8")).find((dump) => dump.includes(`Do ${title}.`));
++  const find = () => readdirSync(files().serverADumps).map((name) => readFileSync(join(files().serverADumps, name), "utf8")).find((dump) => dump.includes(`Do ${title}.`));
 +  await expect.poll(find, { timeout: 30_000 }).toBeDefined();
 +  return find()!;
 +}
 +
-+async function sgResult(fragment: string): Promise<string> {
-+  const find = () => existsSync(files().sgResults)
-+    ? readFileSync(files().sgResults, "utf8").split("\n").filter(Boolean).map((line) => JSON.stringify(JSON.parse(line))).find((line) => line.includes(fragment))
++async function serverAResult(fragment: string): Promise<string> {
++  const find = () => existsSync(files().serverAResults)
++    ? readFileSync(files().serverAResults, "utf8").split("\n").filter(Boolean).map((line) => JSON.stringify(JSON.parse(line))).find((line) => line.includes(fragment))
 +    : undefined;
 +  await expect.poll(find, { timeout: 60_000 }).toBeDefined();
 +  return find()!;
@@ -229,24 +229,24 @@ index 0000000000000000000000000000000000000000..d00ae48019ca5016c755d518f476e98b
 +
 +beforeAll(async () => {
 +  scratch = mkdtempSync(join(tmpdir(), "dusk-remote-persona-"));
-+  const { tools, results, sgDumps, sgResults, release } = files();
++  const { tools, results, serverADumps, serverAResults, release } = files();
 +  writeFileSync(tools, "[]");
-+  mkdirSync(sgDumps);
-+  linked = await launchLinkedServers(["pc", "linux-sg"]);
-+  [pc, sg] = linked.servers as [LinkedServer, LinkedServer];
++  mkdirSync(serverADumps);
++  linked = await launchLinkedServers(["desktop-d", "server-a"]);
++  [desktopD, serverA] = linked.servers as [LinkedServer, LinkedServer];
 +  const fake = (environment: Record<string, string>) => ({ driver: "claudeAgent", displayName: "Fixture", config: { cli: FAKE_CLI }, environment });
 +  const remember = (text: string) => ({ server: "agents", name: "memory_update", input: { action: "append", text } });
-+  const onSg = (calls: unknown[], extra: Record<string, string> = {}) =>
-+    fake({ FAKE_CLAUDE_TOOL_CALLS: JSON.stringify(calls), FAKE_CLAUDE_DUMP_DIR: sgDumps, FAKE_CLAUDE_TOOL_RESULTS: sgResults, ...extra });
++  const onServerA = (calls: unknown[], extra: Record<string, string> = {}) =>
++    fake({ FAKE_CLAUDE_TOOL_CALLS: JSON.stringify(calls), FAKE_CLAUDE_DUMP_DIR: serverADumps, FAKE_CLAUDE_TOOL_RESULTS: serverAResults, ...extra });
 +  const configs: Array<[LinkedServer, Record<string, unknown>]> = [
-+    [pc, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results }) }],
-+    [sg, {
++    [desktopD, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results }) }],
++    [serverA, {
 +      claude: fake({ FAKE_CLAUDE_TOOL_CALLS: "[]" }),
-+      quiet: onSg([]),
-+      writer: onSg([remember(WRITTEN)]),
-+      writerA: onSg(writerNotes("A").map(remember)),
-+      writerB: onSg(writerNotes("B").map(remember)),
-+      away: onSg([{ name: "Bash", input: { command: "true" }, hold: true, output: "ok" }, remember(WHILE_AWAY)], { FAKE_CLAUDE_RELEASE: release }),
++      quiet: onServerA([]),
++      writer: onServerA([remember(WRITTEN)]),
++      writerA: onServerA(writerNotes("A").map(remember)),
++      writerB: onServerA(writerNotes("B").map(remember)),
++      away: onServerA([{ name: "Bash", input: { command: "true" }, hold: true, output: "ok" }, remember(WHILE_AWAY)], { FAKE_CLAUDE_RELEASE: release }),
 +    }],
 +  ];
 +  for (const [server, instances] of configs) {
@@ -255,14 +255,14 @@ index 0000000000000000000000000000000000000000..d00ae48019ca5016c755d518f476e98b
 +    await server.start();
 +  }
 +  await vi.waitFor(async () => {
-+    const views = await Promise.all([pc, sg].map(async (server) => (await (await fetch(`${server.url}/api/devices`)).json()) as DevicesView));
++    const views = await Promise.all([desktopD, serverA].map(async (server) => (await (await fetch(`${server.url}/api/devices`)).json()) as DevicesView));
 +    expect(views.every((view) => view.devices.every((device) => device.online))).toBe(true);
 +  }, { timeout: 20_000, interval: 250 });
-+  [nova, helper] = await Promise.all([pc, sg].map(async (server) => (await bots(server))[0]!.id));
-+  expect((await fetch(`${pc.url}/api/bots/${nova}`, { method: "PATCH", ...json({ name: "Nova", soul: INSTRUCTION }) })).status).toBe(200);
-+  expect((await fetch(`${pc.url}/api/bots/${nova}/memory`, { method: "PUT", ...json({ text: `# Memory\n\n- 2026-12-16 · ${REMEMBERED}\n` }) })).status).toBe(200);
++  [nova, helper] = await Promise.all([desktopD, serverA].map(async (server) => (await bots(server))[0]!.id));
++  expect((await fetch(`${desktopD.url}/api/bots/${nova}`, { method: "PATCH", ...json({ name: "Nova", soul: INSTRUCTION }) })).status).toBe(200);
++  expect((await fetch(`${desktopD.url}/api/bots/${nova}/memory`, { method: "PUT", ...json({ text: `# Memory\n\n- 2026-12-16 · ${REMEMBERED}\n` }) })).status).toBe(200);
 +  const skill = `---\nname: haiku-habit\ndescription: How Nova writes haiku.\n---\n${SKILL}\n`;
-+  const added = await fetch(`${pc.url}/api/bots/${nova}/skill-template`, { method: "POST", ...json({ name: "haiku-habit", description: "How Nova writes haiku.", source: "test", text: skill, enabled: true }) });
++  const added = await fetch(`${desktopD.url}/api/bots/${nova}/skill-template`, { method: "POST", ...json({ name: "haiku-habit", description: "How Nova writes haiku.", source: "test", text: skill, enabled: true }) });
 +  expect(added.status).toBe(201);
 +}, 240_000);
 +
@@ -273,7 +273,7 @@ index 0000000000000000000000000000000000000000..d00ae48019ca5016c755d518f476e98b
 +
 +describe("a bot's thread on another device", () => {
 +  it("acts as the bot: its instructions, skills and memory reach the thread on the other device", async () => {
-+    await pcTurn([startOnSg("Plan the week", "quiet")]);
++    await desktopDTurn([startOnServerA("Plan the week", "quiet")]);
 +    const dump = await dumpOf("Plan the week");
 +    expect(dump).toContain(INSTRUCTION);
 +    expect(dump).toContain(REMEMBERED);
@@ -282,20 +282,20 @@ index 0000000000000000000000000000000000000000..d00ae48019ca5016c755d518f476e98b
 +  }, 180_000);
 +
 +  it("saves the thread's memory note in the bot's memory on its own device, and nowhere else", async () => {
-+    await pcTurn([startOnSg("Find the key", "writer")]);
-+    await sgResult(WRITTEN);
-+    await expect.poll(() => memoryText(pc, nova), { timeout: 30_000 }).toContain(WRITTEN);
-+    expect(await memoryText(sg, helper)).not.toContain(WRITTEN);
++    await desktopDTurn([startOnServerA("Find the key", "writer")]);
++    await serverAResult(WRITTEN);
++    await expect.poll(() => memoryText(desktopD, nova), { timeout: 30_000 }).toContain(WRITTEN);
++    expect(await memoryText(serverA, helper)).not.toContain(WRITTEN);
 +  }, 180_000);
 +
 +  it("keeps every note of two threads writing memory at once, each thread's in its order", async () => {
-+    await pcTurn([startOnSg("Garden A", "writerA"), startOnSg("Garden B", "writerB")]);
++    await desktopDTurn([startOnServerA("Garden A", "writerA"), startOnServerA("Garden B", "writerB")]);
 +    const all = [...writerNotes("A"), ...writerNotes("B")];
 +    await expect.poll(async () => {
-+      const text = await memoryText(pc, nova);
++      const text = await memoryText(desktopD, nova);
 +      return all.filter((note) => text.includes(note)).length;
 +    }, { timeout: 60_000 }).toBe(all.length);
-+    const text = await memoryText(pc, nova);
++    const text = await memoryText(desktopD, nova);
 +    for (const writer of ["A", "B"]) {
 +      const at = writerNotes(writer).map((note) => text.indexOf(note));
 +      expect(at).toEqual([...at].sort((a, b) => a - b));
@@ -303,22 +303,22 @@ index 0000000000000000000000000000000000000000..d00ae48019ca5016c755d518f476e98b
 +  }, 180_000);
 +
 +  it("with plain, the thread gets only its task: none of the bot's instructions, skills or memory", async () => {
-+    await pcTurn([startOnSg("Count files", "quiet", { plain: true })]);
++    await desktopDTurn([startOnServerA("Count files", "quiet", { plain: true })]);
 +    const dump = await dumpOf("Count files");
 +    for (const carried of [INSTRUCTION, REMEMBERED, SKILL, "You are Nova"]) expect(dump).not.toContain(carried);
 +  }, 180_000);
 +
 +  it("with the bot's device offline, runs from its copy and reports its memory note as not saved", async () => {
-+    await pcTurn([startOnSg("Tidy the shed", "away")]);
++    await desktopDTurn([startOnServerA("Tidy the shed", "away")]);
 +    expect(await dumpOf("Tidy the shed")).toContain(INSTRUCTION);
-+    await pc.stop();
-+    await otherOffline(sg);
++    await desktopD.stop();
++    await otherOffline(serverA);
 +    writeFileSync(files().release, "");
-+    expect(await sgResult("Not saved")).toContain("Not saved: pc, where your memory lives, is offline. Put this in your result instead.");
-+    await pc.start();
-+    const main = (await bots(pc)).find((bot) => bot.id === nova)!.threadId;
-+    await expect.poll(async () => (await messages(pc, nova, main)).some((message) => message.role === "user" && message.text?.includes("#Tidy the shed on linux-sg finished")), { timeout: 60_000 }).toBe(true);
-+    expect(await memoryText(pc, nova)).not.toContain(WHILE_AWAY);
++    expect(await serverAResult("Not saved")).toContain("Not saved: desktop-d, where your memory lives, is offline. Put this in your result instead.");
++    await desktopD.start();
++    const main = (await bots(desktopD)).find((bot) => bot.id === nova)!.threadId;
++    await expect.poll(async () => (await messages(desktopD, nova, main)).some((message) => message.role === "user" && message.text?.includes("#Tidy the shed on server-a finished")), { timeout: 60_000 }).toBe(true);
++    expect(await memoryText(desktopD, nova)).not.toContain(WHILE_AWAY);
 +  }, 240_000);
 +});
 diff --git a/server/remote-threads/link-routes.ts b/server/remote-threads/link-routes.ts

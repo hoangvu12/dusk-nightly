@@ -1,0 +1,272 @@
+From d110de555ac4f8cb04faecbc43ce67ba32e54278 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 21:07:41 +0000
+Subject: [PATCH] tests: device-engines, dusk-action and remote-thread-persona
+ script every turn their bot takes
+
+The same race as list-engines: turns the tests did not script started beside the turn they
+sent, and could take that turn's message or its calls.
+
+device-engines and dusk-action sent "<key>: do it for me.", an order to act. A turn that only
+looks something up or is refused does not carry it out, so the finish guard sends an "order
+held" carry-on turn 400 ms after it ends. The test's next message, arriving while it runs, is
+steered into it and never gets a turn of its own: "laptop-b's own answer" timed out that way
+when T48-READ's carry-on took T48-RECHECK's message. Before this change every device-engines
+run took 3 or 4 of these carry-ons and 5 unplanned, failed turns besides its 5 scripted ones,
+and 9 of 10 dusk-action runs took 1 to 3. Each request now hands work over without ordering
+it. device-engines' offline lookup also says expectError, so its scripted turn no longer fails,
+and both laptop-b threads' results are scripted and waited for before the next message.
+dusk-action's turns now settle before the next message, as the other two files' do.
+
+remote-thread-persona's desktop-d engine read its tool calls from one file at every turn, so a
+Nova turn the test did not send (a thread's result coming back) that started before the file
+was emptied ran the calls again: 2 of 20 runs coordinated Luna and Sol twice, and one failed
+"each named teammate" with ['Luna', 'Luna', 'Sol', 'Sol']. FAKE_CLAUDE_TOOL_CALLS_FOR gives the
+calls to the one turn whose own message holds that text, and that turn takes the file. Each
+desktop-d turn now also waits for every earlier thread Nova started to report back before it
+sends, so its message is never steered into a result turn.
+
+Its "leaves no copy" check listed server-a's data folder and then read each file, so a live
+engine session's temp file removed in between failed the read with ENOENT; a file gone by the
+time it is read is no copy left behind, so it reads as empty.
+---
+ server/device-engines.e2e.test.ts        | 13 ++++++---
+ server/dusk-action.e2e.test.ts           |  4 ++-
+ server/remote-thread-persona.e2e.test.ts | 34 +++++++++++++++++-------
+ server/testing/fake-claude-cli.ts        | 16 ++++++++---
+ 4 files changed, 49 insertions(+), 18 deletions(-)
+
+diff --git a/server/device-engines.e2e.test.ts b/server/device-engines.e2e.test.ts
+index 52782b07881ad1735cd5a6f79d2d95bfbda61001..43b3c4f4ae182387ab0a76380e14b6e96621b0ee 100644
+--- a/server/device-engines.e2e.test.ts
++++ b/server/device-engines.e2e.test.ts
+@@ -31,14 +31,19 @@ const signOutOnB = async (instanceId: string) => expect((await api(laptopB, "POS
+ const enginesIn = (answer: string): Engine[] => JSON.parse(answer.slice(answer.indexOf("\n") + 1)).engines;
+ const threadOnB = async (title: string) => ((await api(laptopB, "GET", "/api/bots?messages=0")).body.bots as Hosted[])
+   .flatMap((bot) => bot.tasks).find((task) => task.hostedOn === laptopB.id && task.title === title);
++const resultBack = async (title: string) => {
++  const messages = async () => (await api(serverA, "GET", `/api/threads/${duskBot.threadId}/messages?limit=200`)).body.messages as Array<{ role: string; text?: string }>;
++  await expect.poll(async () => (await messages()).some((row) => row.role === "user" && row.text?.startsWith(`#${title} on laptop-b `)), { timeout: 60_000 }).toBe(true);
++  await runControlDusk(["wait", "--bot", duskBot.id, "--task", duskBot.threadId, "--timeout", "60", "--url", serverA.url]);
++};
+ 
+ function filesUnder(dir: string): string[] {
+   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? filesUnder(join(dir, entry.name)) : entry.isFile() ? [join(dir, entry.name)] : []);
+ }
+ 
+ async function duskBotTurn(key: string, steps: unknown[]): Promise<string[]> {
+-  writeFileSync(serverA.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }] } }));
+-  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: do it for me.`, threadId: duskBot.threadId });
++  writeFileSync(serverA.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }, { key: "result", match: ["[thread id: "], repeat: true, reply: "Noted." }] } }));
++  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: over to you.`, threadId: duskBot.threadId });
+   expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
+   const evidence = `${serverA.planPath}.evidence.jsonl`;
+   const turn = () => existsSync(evidence)
+@@ -107,6 +112,7 @@ describe("engines on a Device, asked live", () => {
+     expect(started).toMatch(/^Started thread #Signed out work on laptop-b/);
+     expect(started).toContain(`${ONLY_ON_B} does not look signed in on laptop-b, so its first turn may fail.`);
+     await expect.poll(() => threadOnB("Signed out work"), { timeout: 30_000 }).toBeDefined();
++    await resultBack("Signed out work");
+   }, 240_000);
+ 
+   it("with no engine named, runs the thread on the engine laptop-b is signed in to", async () => {
+@@ -123,6 +129,7 @@ describe("engines on a Device, asked live", () => {
+     expect(started).toMatch(/^Started thread #Picked work on laptop-b/);
+     expect(started).not.toContain("does not look signed in");
+     await expect.poll(async () => (await threadOnB("Picked work"))?.modelSelection?.instanceId, { timeout: 30_000 }).toBe(WORK);
++    await resultBack("Picked work");
+   }, 240_000);
+ 
+   it("says laptop-b is offline when it is", async () => {
+@@ -130,7 +137,7 @@ describe("engines on a Device, asked live", () => {
+     const asked = await api(serverA, "GET", `/api/engines?onDevice=${laptopB.id}`);
+     expect(asked).toMatchObject({ status: 503, body: { error: "laptop-b is offline." } });
+     const [offline] = await duskBotTurn("T48-OFFLINE", [
+-      { tool: "dusk_action", arguments: { action: "device.engines", input: {}, device: "laptop-b" } },
++      { tool: "dusk_action", arguments: { action: "device.engines", input: {}, device: "laptop-b" }, expectError: true },
+     ]);
+     expect(offline).toContain("laptop-b is offline.");
+   }, 240_000);
+diff --git a/server/dusk-action.e2e.test.ts b/server/dusk-action.e2e.test.ts
+index 769cab61f40314917b4491ba6ab3e9a38c4eb90c..a9fc303f4c4db1af10556956485d4fa296ded188 100644
+--- a/server/dusk-action.e2e.test.ts
++++ b/server/dusk-action.e2e.test.ts
+@@ -1,6 +1,7 @@
+ import { existsSync, readFileSync, writeFileSync } from "node:fs";
+ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+ 
++import { runControlDusk } from "../scripts/control-dusk.ts";
+ import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ 
+ const KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAAfake\n-----END OPENSSH PRIVATE KEY-----";
+@@ -26,12 +27,13 @@ const openCard = async () => ((await api(serverA, "GET", `/api/threads/${duskBot
+ 
+ async function duskBotTurn(key: string, steps: unknown[]): Promise<string[]> {
+   writeFileSync(serverA.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }] } }));
+-  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: do it for me.`, threadId: duskBot.threadId });
++  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: over to you.`, threadId: duskBot.threadId });
+   expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
+   const evidence = `${serverA.planPath}.evidence.jsonl`;
+   const turn = () => existsSync(evidence)
+     ? readFileSync(evidence, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)).find((entry) => entry.planKey === key) : undefined;
+   await expect.poll(() => turn() !== undefined, { timeout: 90_000 }).toBe(true);
++  await runControlDusk(["wait", "--bot", duskBot.id, "--task", duskBot.threadId, "--timeout", "60", "--url", serverA.url]);
+   return turn().evidence.filter((entry: any) => entry?.step).map((entry: any) => String(entry.response.result?.content?.[0]?.text ?? entry.response.error?.message ?? ""));
+ }
+ 
+diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
+index e57d6a37ee71f60da87481ee02339ce8fc15a82f..f261a27083720c47952cdfd82e9aa64e888e7da4 100644
+--- a/server/remote-thread-persona.e2e.test.ts
++++ b/server/remote-thread-persona.e2e.test.ts
+@@ -20,6 +20,7 @@ const SKILL = "When asked for a haiku, count syllables on your fingers first.";
+ const WRITTEN = "The person keeps the shed key under the blue pot.";
+ const WHILE_AWAY = "The person moved the bike to the garage.";
+ const CHANGED = "Sign every reply with the word Marigold.";
++const RUN_CALLS = "Run the scripted calls.";
+ const writerNotes = (writer: string) => Array.from({ length: 5 }, (_, index) => `Writer ${writer} recorded garden fact number ${index + 1}.`);
+ 
+ let linked: LinkedServers;
+@@ -41,18 +42,26 @@ const memoryText = async (server: LinkedServer, botId: string): Promise<string>
+   ((await (await fetch(`${server.url}/api/bots/${botId}/memory?notes`)).json()) as { notes: Array<{ text: string }> }).notes.map((note) => note.text).join("\n");
+ const json = (body: unknown) => ({ headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+ 
++const startedByNova: string[] = [];
++
+ async function desktopDTurn(calls: Array<Record<string, unknown>>, name = "start_thread"): Promise<string[]> {
+   const { tools, results } = files();
+-  writeFileSync(tools, JSON.stringify(calls.map((input) => ({ server: "agents", name, input }))));
+   const count = () => existsSync(results) ? readFileSync(results, "utf8").split("\n").filter(Boolean).length : 0;
+   const before = count();
+   const main = (await bots(desktopD)).find((bot) => bot.id === nova)!.threadId;
+-  await runControlDusk(["send", "--bot", nova, "--text", "go", "--url", desktopD.url]);
++  await expect.poll(async () => {
++    const said = (await messages(desktopD, nova, main)).filter((message) => message.role === "user").map((message) => message.text ?? "");
++    return startedByNova.every((threadId) => said.some((text) => text.includes(`[thread id: ${threadId}]`)));
++  }, { timeout: 60_000 }).toBe(true);
++  await runControlDusk(["wait", "--bot", nova, "--task", main, "--timeout", "60", "--url", desktopD.url]);
++  writeFileSync(tools, JSON.stringify(calls.map((input) => ({ server: "agents", name, input }))));
++  await runControlDusk(["send", "--bot", nova, "--text", RUN_CALLS, "--url", desktopD.url]);
+   await expect.poll(count, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + calls.length);
+-  writeFileSync(tools, "[]");
+   await runControlDusk(["wait", "--bot", nova, "--task", main, "--timeout", "60", "--url", desktopD.url]);
+-  return readFileSync(results, "utf8").split("\n").filter(Boolean).slice(before)
++  const receipts = readFileSync(results, "utf8").split("\n").filter(Boolean).slice(before)
+     .map((line) => (JSON.parse(line) as { content: Array<{ text: string }> }).content.map((part) => part.text).join("\n"));
++  startedByNova.push(...receipts.flatMap((receipt) => [...receipt.matchAll(/thread id: ([\w-]+)/g)].map((found) => found[1]!)));
++  return receipts;
+ }
+ 
+ const startOnServerA = (title: string, instanceId: string, extra: Record<string, unknown> = {}) =>
+@@ -86,6 +95,15 @@ function filesUnder(dir: string): string[] {
+   return readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
+ }
+ 
++function textIfStillThere(file: string): string {
++  try {
++    return readFileSync(file, "utf8");
++  } catch (error) {
++    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
++    throw error;
++  }
++}
++
+ async function otherOffline(server: LinkedServer): Promise<void> {
+   await expect.poll(async () => ((await (await fetch(`${server.url}/api/devices`)).json()) as DevicesView).devices.find((device) => !device.self)?.online,
+     { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
+@@ -94,7 +112,6 @@ async function otherOffline(server: LinkedServer): Promise<void> {
+ beforeAll(async () => {
+   scratch = mkdtempSync(join(tmpdir(), "dusk-remote-persona-"));
+   const { tools, results, serverADumps, serverAResults, release } = files();
+-  writeFileSync(tools, "[]");
+   writeFileSync(join(scratch, "server-a-tools.json"), "[]");
+   mkdirSync(serverADumps);
+   linked = await launchLinkedServers(["desktop-d", "server-a"]);
+@@ -104,7 +121,7 @@ beforeAll(async () => {
+   const onServerA = (calls: unknown[], extra: Record<string, string> = {}) =>
+     fake({ FAKE_CLAUDE_TOOL_CALLS: JSON.stringify(calls), FAKE_CLAUDE_DUMP_DIR: serverADumps, FAKE_CLAUDE_TOOL_RESULTS: serverAResults, ...extra });
+   const configs: Array<[LinkedServer, Record<string, unknown>]> = [
+-    [desktopD, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results }), chosen: fake({}) }],
++    [desktopD, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_CALLS_FOR: RUN_CALLS, FAKE_CLAUDE_TOOL_RESULTS: results }), chosen: fake({}) }],
+     [serverA, {
+       claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: join(scratch, "server-a-tools.json"), FAKE_CLAUDE_DUMP_DIR: serverADumps, FAKE_CLAUDE_TOOL_RESULTS: serverAResults, FAKE_CLAUDE_RELEASE: release }),
+       quiet: onServerA([]),
+@@ -204,16 +221,13 @@ describe("a bot's thread on another device", () => {
+ 
+   it("leaves no copy of the bot's instructions, memory or skills in the other device's data folder", async () => {
+     const copies = filesUnder(serverA.dataDir).filter((file) => {
+-      const text = readFileSync(file, "utf8");
++      const text = textIfStillThere(file);
+       return [INSTRUCTION, CHANGED, REMEMBERED, SKILL].some((carried) => text.includes(carried));
+     });
+     expect(copies).toEqual([]);
+   }, 60_000);
+ 
+   it("coordinates as each named teammate on the other device", async () => {
+-    const main = (await bots(desktopD)).find((bot) => bot.id === nova)!.threadId;
+-    await expect.poll(async () => (await messages(desktopD, nova, main)).some((message) => message.role === "user" && message.text?.includes("#Count files on server-a finished")), { timeout: 60_000 }).toBe(true);
+-    await runControlDusk(["wait", "--bot", nova, "--task", main, "--timeout", "60", "--url", desktopD.url]);
+     const ids = [];
+     for (const name of ["Luna", "Sol"]) {
+       const created = await fetch(`${desktopD.url}/api/bots`, { method: "POST", ...json({ name }) });
+diff --git a/server/testing/fake-claude-cli.ts b/server/testing/fake-claude-cli.ts
+index 517265cc09d420298a8accb98c058761e2b476bb..d80dfcd298d3bc16ed7d972efc46f582d1d946e6 100755
+--- a/server/testing/fake-claude-cli.ts
++++ b/server/testing/fake-claude-cli.ts
+@@ -45,6 +45,7 @@
+ //     (default 30000) as 2.1.306 does; hold "busy" | "idle" | "network" also keeps a stand-in child process that burns CPU,
+ //     sleeps, or holds a loopback TCP connection, as the call's command would
+ //   FAKE_CLAUDE_TOOL_CALLS_FILE  path of the same JSON, read again each turn (a warm process's turns differ); missing: none
++//   FAKE_CLAUDE_TOOL_CALLS_FOR  text: only a turn whose own message holds it runs FAKE_CLAUDE_TOOL_CALLS_FILE's calls, taking the file
+ //   FAKE_CLAUDE_TOOL_RESULTS  JSON-lines file every scripted MCP call's full, uncut result is appended to
+ //   FAKE_CLAUDE_TOOL_CALLS_BY_TURN  JSON array, one FAKE_CLAUDE_TOOL_CALLS list per reply of FAKE_CLAUDE_REPLIES (by its REPLY_STATE)
+ //   FAKE_CLAUDE_SCRIPT  JSON array of steps each happy turn plays in order instead of its replies and tool calls:
+@@ -115,7 +116,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync, renameS
+ import { createServer as createNetServer } from "node:net";
+ import { homedir, tmpdir } from "node:os";
+ import { dirname, join } from "node:path";
+-import { runRoomHandoffAgent } from "./room-handoff-agent.ts";
++import { ownTurnText, runRoomHandoffAgent } from "./room-handoff-agent.ts";
+ 
+ const mode = process.env.FAKE_CLAUDE_MODE ?? "happy";
+ const streamCadence = (() => {
+@@ -218,7 +219,7 @@ const turnScript = ((): ScriptStep[] | null => {
+     throw new Error(`FAKE_CLAUDE_SCRIPT step ${index} is not {text}, {tool: {name}}, {frame} or {waitMs}`);
+   });
+ })();
+-const turnToolCalls = (): ScriptedToolCall[] | null => {
++const turnToolCalls = (prompt: JsonValue): ScriptedToolCall[] | null => {
+   const byTurn = process.env.FAKE_CLAUDE_TOOL_CALLS_BY_TURN;
+   if (byTurn) {
+     let index = scriptedReplyIndex;
+@@ -229,6 +230,13 @@ const turnToolCalls = (): ScriptedToolCall[] | null => {
+   }
+   const file = process.env.FAKE_CLAUDE_TOOL_CALLS_FILE;
+   if (!file) return scriptedToolCallsAtStart;
++  const owner = process.env.FAKE_CLAUDE_TOOL_CALLS_FOR;
++  if (owner !== undefined) {
++    if (!ownTurnText(prompt).includes(owner)) return [];
++    const taken = `${file}.${process.pid}`;
++    try { renameSync(file, taken); } catch { return []; }
++    try { return parseToolCalls(readFileSync(taken, "utf8")) ?? []; } finally { rmSync(taken, { force: true }); }
++  }
+   try { return parseToolCalls(readFileSync(file, "utf8")) ?? []; } catch { return []; }
+ };
+ let toolUseCount = 0;
+@@ -1389,7 +1397,7 @@ const playTurn = (prompt: JsonValue, late = false) => {
+     // Deterministic delta replay for the voice-latency harness: stream each
+     // scripted reply part as fixed-size text_delta chunks at a fixed interval,
+     // then the assistant message (the driver dedups the streamed text).
+-    for (const call of process.env.FAKE_CLAUDE_TOOL_CALLS_FILE ? turnToolCalls() ?? [] : []) {
++    for (const call of process.env.FAKE_CLAUDE_TOOL_CALLS_FILE ? turnToolCalls(prompt) ?? [] : []) {
+       const id = call.id ?? `tu-${process.pid}-${++toolUseCount}`;
+       out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: call.name, input: call.input }], usage } });
+       out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !call.ok, content: call.output }] } });
+@@ -1414,7 +1422,7 @@ const playTurn = (prompt: JsonValue, late = false) => {
+     emitPart(0);
+     return;
+   }
+-  const scriptedToolCalls = turnToolCalls();
++  const scriptedToolCalls = turnToolCalls(prompt);
+   if (scriptedToolCalls?.some((call) => call.hold)) {
+     playHeldCalls(scriptedToolCalls, usage, () => {
+       for (const text of replyParts) out({ type: "assistant", message: { content: [{ type: "text", text }], usage } });

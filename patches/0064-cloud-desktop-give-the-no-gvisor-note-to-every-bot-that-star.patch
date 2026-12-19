@@ -1,4 +1,4 @@
-From 8839796d9982a473293382be91bdb6316fc68362 Mon Sep 17 00:00:00 2001
+From 70e896544c5758723f69a8ecab52a610b1fa1cf5 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:32:01 +0700
 Subject: [PATCH] Cloud desktop: give the no-gVisor note to every bot that

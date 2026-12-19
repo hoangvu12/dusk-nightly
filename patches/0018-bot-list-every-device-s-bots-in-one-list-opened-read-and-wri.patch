@@ -1,4 +1,4 @@
-From c546b5d626430baa0db225fa2540fa4ee516eabe Mon Sep 17 00:00:00 2001
+From 70cfcc10a0bf7127b5c63d3dfbe03b18e79137d1 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 06:05:58 +0700
 Subject: [PATCH] Bot list: every Device's bots in one list, opened, read and
@@ -18,7 +18,7 @@ Subject: [PATCH] Bot list: every Device's bots in one list, opened, read and
 
 diff --git a/server/device-bots.e2e.test.ts b/server/device-bots.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..9741e505532a33ce3907c3b08ac35bdb26c03b68
+index 0000000000000000000000000000000000000000..782451669fd2482b7d213a4c337809ffbd17c43d
 --- /dev/null
 +++ b/server/device-bots.e2e.test.ts
 @@ -0,0 +1,127 @@
@@ -37,8 +37,8 @@ index 0000000000000000000000000000000000000000..9741e505532a33ce3907c3b08ac35bdb
 +const FAKE_KNOBS = ["FAKE_CLAUDE_MODE", "FAKE_CLAUDE_ELICIT", "FAKE_CLAUDE_RELEASE"] as const;
 +
 +let linked: LinkedServers;
-+let pc: LinkedServer;
-+let sg: LinkedServer;
++let desktopD: LinkedServer;
++let serverA: LinkedServer;
 +let gates: string;
 +let release: string;
 +let writer: { id: string };
@@ -66,16 +66,16 @@ index 0000000000000000000000000000000000000000..9741e505532a33ce3907c3b08ac35bdb
 +    FAKE_CLAUDE_ELICIT: JSON.stringify({ mcp_server_name: "github", message: "Allow access?", mode: "form", requested_schema: { type: "object", properties: {} } }),
 +  });
 +  try {
-+    linked = await launchLinkedServers(["pc", "sg"]);
++    linked = await launchLinkedServers(["desktop-d", "server-a"]);
 +  } finally {
 +    FAKE_KNOBS.forEach((key, index) => { if (before[index] === undefined) delete process.env[key]; else process.env[key] = before[index]; });
 +  }
-+  [pc, sg] = linked.servers as [LinkedServer, LinkedServer];
-+  writer = await newBot(pc, "Writer", "Team");
-+  scout = await newBot(sg, "Scout", "Team");
-+  await newBot(sg, "Loner");
++  [desktopD, serverA] = linked.servers as [LinkedServer, LinkedServer];
++  writer = await newBot(desktopD, "Writer", "Team");
++  scout = await newBot(serverA, "Scout", "Team");
++  await newBot(serverA, "Loner");
 +  await vi.waitFor(async () => {
-+    if (!await bot(pc, scout.id) || !await bot(sg, writer.id)) throw new Error("the two Devices do not list each other's bots yet");
++    if (!await bot(desktopD, scout.id) || !await bot(serverA, writer.id)) throw new Error("the two Devices do not list each other's bots yet");
 +  }, POLL);
 +}, 120_000);
 +
@@ -86,67 +86,67 @@ index 0000000000000000000000000000000000000000..9741e505532a33ce3907c3b08ac35bdb
 +
 +describe("one bot list across Devices", () => {
 +  it("lists both Devices' bots in one list, each in its own section, with one Dusk", async () => {
-+    await expect.poll(async () => (await listed(pc)).bots.map((one) => one.name).sort(), POLL)
++    await expect.poll(async () => (await listed(desktopD)).bots.map((one) => one.name).sort(), POLL)
 +      .toEqual(["Loner", "Scout", "Writer", "dusk bot"]);
-+    const fromPc = await listed(pc);
-+    expect(fromPc.sections).toEqual(["Team"]);
-+    expect(fromPc.bots.filter((one) => one.section === "Team").map((one) => one.name).sort()).toEqual(["Scout", "Writer"]);
-+    expect(fromPc.bots.find((one) => one.name === "Loner")).toMatchObject({ deviceOffline: false });
-+    expect(fromPc.bots.filter((one) => one.defaultBot)).toHaveLength(1);
-+    await expect.poll(async () => (await bot(sg, writer.id))?.name, POLL).toBe("Writer");
-+    const boot = await api(pc, "GET", `/api/boot?messages=20&selected=${scout.id}`);
++    const fromDesktopD = await listed(desktopD);
++    expect(fromDesktopD.sections).toEqual(["Team"]);
++    expect(fromDesktopD.bots.filter((one) => one.section === "Team").map((one) => one.name).sort()).toEqual(["Scout", "Writer"]);
++    expect(fromDesktopD.bots.find((one) => one.name === "Loner")).toMatchObject({ deviceOffline: false });
++    expect(fromDesktopD.bots.filter((one) => one.defaultBot)).toHaveLength(1);
++    await expect.poll(async () => (await bot(serverA, writer.id))?.name, POLL).toBe("Writer");
++    const boot = await api(desktopD, "GET", `/api/boot?messages=20&selected=${scout.id}`);
 +    expect(boot.chat.bots.map((one: ListedBot) => one.id)).toContain(scout.id);
 +  });
 +
-+  it("opens a bot on the other Device, shows its card and its unread reply, and clears both from pc", async () => {
-+    const live: SseRecorder = await openSse(`${pc.url}/api/events`);
++  it("opens a bot on the other Device, shows its card and its unread reply, and clears both from desktop-d", async () => {
++    const live: SseRecorder = await openSse(`${desktopD.url}/api/events`);
 +    try {
-+      expect((await api(pc, "PATCH", `/api/bots/${scout.id}`, { approvalMode: "ask" })).status).toBe(200);
-+      expect(await bot(sg, scout.id)).toMatchObject({ approvalMode: "ask" });
-+      expect((await api(pc, "POST", `/api/bots/${scout.id}/messages`, { text: "Check the repos", threadId: scout.threadId })).status).toBeLessThan(300);
-+      await expect.poll(async () => (await messages(sg, scout.threadId)).some((message) => message.role === "user" && message.text === "Check the repos"), POLL).toBe(true);
++      expect((await api(desktopD, "PATCH", `/api/bots/${scout.id}`, { approvalMode: "ask" })).status).toBe(200);
++      expect(await bot(serverA, scout.id)).toMatchObject({ approvalMode: "ask" });
++      expect((await api(desktopD, "POST", `/api/bots/${scout.id}/messages`, { text: "Check the repos", threadId: scout.threadId })).status).toBeLessThan(300);
++      await expect.poll(async () => (await messages(serverA, scout.threadId)).some((message) => message.role === "user" && message.text === "Check the repos"), POLL).toBe(true);
 +
 +      const card = await live.until((frame) => frame.kind === "message" && frame.threadId === scout.threadId && frame.message?.card?.requestId);
-+      await expect.poll(async () => (await bot(pc, scout.id))?.tasks?.find((task) => task.threadId === scout.threadId)?.activity, POLL).toBe("waiting-on-you");
-+      const shown = (await messages(pc, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId);
++      await expect.poll(async () => (await bot(desktopD, scout.id))?.tasks?.find((task) => task.threadId === scout.threadId)?.activity, POLL).toBe("waiting-on-you");
++      const shown = (await messages(desktopD, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId);
 +      expect(shown.card.answered).toBeFalsy();
 +
-+      expect((await api(pc, "POST", `/api/threads/${scout.threadId}/respond`, { requestId: card.message.card.requestId, behavior: "allow" })).status).toBe(200);
-+      await expect.poll(async () => (await messages(sg, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId)?.card.answered, POLL).toBeTruthy();
++      expect((await api(desktopD, "POST", `/api/threads/${scout.threadId}/respond`, { requestId: card.message.card.requestId, behavior: "allow" })).status).toBe(200);
++      await expect.poll(async () => (await messages(serverA, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId)?.card.answered, POLL).toBeTruthy();
 +      writeFileSync(release, "");
 +
 +      const reply = await live.until((frame) => frame.kind === "message" && frame.threadId === scout.threadId && frame.message?.role === "bot" && frame.message.kind === "text");
-+      expect((await messages(pc, scout.threadId)).map((message) => message.id)).toContain(reply.message.id);
-+      await expect.poll(async () => (await bot(pc, scout.id))?.unread, POLL).toBe(true);
-+      await expect.poll(async () => (await bot(pc, scout.id))?.tasks?.find((task) => task.threadId === scout.threadId)?.activity, POLL).not.toBe("waiting-on-you");
++      expect((await messages(desktopD, scout.threadId)).map((message) => message.id)).toContain(reply.message.id);
++      await expect.poll(async () => (await bot(desktopD, scout.id))?.unread, POLL).toBe(true);
++      await expect.poll(async () => (await bot(desktopD, scout.id))?.tasks?.find((task) => task.threadId === scout.threadId)?.activity, POLL).not.toBe("waiting-on-you");
 +
-+      expect((await api(pc, "POST", `/api/bots/${scout.id}/read`, { threadId: scout.threadId })).status).toBeLessThan(300);
-+      expect((await bot(sg, scout.id))?.unread).toBe(false);
++      expect((await api(desktopD, "POST", `/api/bots/${scout.id}/read`, { threadId: scout.threadId })).status).toBeLessThan(300);
++      expect((await bot(serverA, scout.id))?.unread).toBe(false);
 +      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === scout.id && frame.bot.unread === false);
-+      expect((await bot(pc, scout.id))?.unread).toBe(false);
++      expect((await bot(desktopD, scout.id))?.unread).toBe(false);
 +    } finally {
 +      live.close();
 +    }
 +  }, 90_000);
 +
-+  it("keeps a stopped Device's bots listed as offline, across a restart of pc, and brings them back", async () => {
-+    const live = await openSse(`${pc.url}/api/events`);
-+    await sg.stop();
++  it("keeps a stopped Device's bots listed as offline, across a restart of desktop-d, and brings them back", async () => {
++    const live = await openSse(`${desktopD.url}/api/events`);
++    await serverA.stop();
 +    try {
 +      await live.until((frame) => frame.kind === "bot" && frame.bot?.id === scout.id && frame.bot.deviceOffline === true, 20_000);
 +    } finally {
 +      live.close();
 +    }
-+    expect(await bot(pc, scout.id)).toMatchObject({ name: "Scout", section: "Team", deviceOffline: true });
-+    expect((await api(pc, "GET", `/api/threads/${scout.threadId}/messages`)).status).toBe(502);
++    expect(await bot(desktopD, scout.id)).toMatchObject({ name: "Scout", section: "Team", deviceOffline: true });
++    expect((await api(desktopD, "GET", `/api/threads/${scout.threadId}/messages`)).status).toBe(502);
 +
-+    await pc.stop();
-+    await pc.start();
-+    expect(await bot(pc, scout.id)).toMatchObject({ name: "Scout", deviceOffline: true });
++    await desktopD.stop();
++    await desktopD.start();
++    expect(await bot(desktopD, scout.id)).toMatchObject({ name: "Scout", deviceOffline: true });
 +
-+    await sg.start();
-+    await expect.poll(async () => (await bot(pc, scout.id))?.deviceOffline, POLL).toBe(false);
-+    expect((await messages(pc, scout.threadId)).some((message) => message.text === "Check the repos")).toBe(true);
++    await serverA.start();
++    await expect.poll(async () => (await bot(desktopD, scout.id))?.deviceOffline, POLL).toBe(false);
++    expect((await messages(desktopD, scout.threadId)).some((message) => message.text === "Check the repos")).toBe(true);
 +  }, 120_000);
 +});
 diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
@@ -531,7 +531,7 @@ index 0000000000000000000000000000000000000000..6ee549544800084818309ded0d062d55
 +  deps.routes.unshift(createDeviceBotRoutes({ link: deps.link, dataDir: deps.dataDir, broadcast: deps.broadcast }));
 +}
 diff --git a/server/index.ts b/server/index.ts
-index 8b04e231377f66d1d83af94905e77cf490516a12..6327dec3f8fa46ab23fd7e3bb61e00efceead7e0 100644
+index 18369afdf3da023ffe2ec36a7b80bce8886c4497..fb87b244ff6652486dd8bf8475d3ec7da7ff6087 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -674,7 +674,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
@@ -543,7 +543,7 @@ index 8b04e231377f66d1d83af94905e77cf490516a12..6327dec3f8fa46ab23fd7e3bb61e00ef
  import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
  
  let recheckRemoteViewers = () => {};
-@@ -13298,7 +13298,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+@@ -13300,7 +13300,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
  ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
  const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
  ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));

@@ -1,0 +1,23 @@
+From 58e06f6b554e1f7019b61f5657c531ed3fbf1131 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:25:43 +0000
+Subject: [PATCH] test: the offline sidebar row test reads the preview text the
+ row shows, not its exact span markup and classes
+
+---
+ src/components/SidebarOfflineBot.test.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/components/SidebarOfflineBot.test.ts b/src/components/SidebarOfflineBot.test.ts
+index f449ee153213544648a0a3c144d19b9e6fe3b96c..e23d0157e6255a2419744f14acc4cbd48dc41bed 100644
+--- a/src/components/SidebarOfflineBot.test.ts
++++ b/src/components/SidebarOfflineBot.test.ts
+@@ -20,7 +20,7 @@ const scout: Bot = {
+   messages: [{ id: "b1", role: "bot", kind: "text", text: "Repos checked.", at: 1 }] as Bot["messages"],
+ };
+ 
+-const preview = (text: string) => `<span dir="auto" class="truncate">${text}</span>`;
++const preview = (text: string) => `>${text}<`;
+ 
+ function rowAfter(...frames: Array<Partial<Bot>>): string {
+   const state = frames.reduce<AppState>((current, frame) => reducer(current, { type: "botPatched", bot: { ...scout, ...frame } as Bot }), { ...initialState, bots: [scout] });

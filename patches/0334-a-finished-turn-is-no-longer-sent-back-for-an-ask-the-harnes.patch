@@ -1,0 +1,1316 @@
+From fa29b7855a764165fefea8b06bed73df58a193b5 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 16:08:15 +0000
+Subject: [PATCH] A finished turn is no longer sent back for an ask the harness
+ guessed was undelivered from the words of its reply, and no "Open items" line
+ rides the next turns: the bot keeps its own list of what is left with its
+ plan, todo or checklist tool, and the person's "do it" reaches the bot as
+ their message instead of as a send-back note
+
+---
+ scripts/testing/vitest-shard-weights.json |   3 -
+ server/host/finish-guard.test.ts          |  73 ++------------
+ server/host/finish-guard.ts               |  36 ++-----
+ server/host/message-pages.ts              |   7 +-
+ server/host/open-asks.test.ts             | 111 ----------------------
+ server/host/open-asks.ts                  |  83 ----------------
+ server/host/person-stop.test.ts           |  13 ++-
+ server/host/person-stop.ts                |   3 -
+ server/host/side-replies.ts               |   3 -
+ server/index.ts                           |  28 +++---
+ server/open-asks.e2e.test.ts              |  47 ---------
+ server/order-beats-recheck.e2e.test.ts    |  61 ------------
+ server/order-beats-rules.e2e.test.ts      |  56 -----------
+ server/prompt-surface/personal-chat.txt   |   2 +-
+ server/reply-habits.test.ts               |   1 -
+ server/reply-habits.ts                    |   2 +-
+ server/routes/waits.test.ts               |   8 --
+ server/routes/waits.ts                    |   6 +-
+ server/send-idempotency.ts                |   3 +-
+ server/turn-stop-gates.test.ts            |  64 +------------
+ server/turn-stop-gates.ts                 | 101 +-------------------
+ server/turn-watchdog.test.ts              |   2 +-
+ server/wait-host.test.ts                  |  10 --
+ server/wait-host.ts                       |   6 +-
+ shared/wire.ts                            |   2 +-
+ 25 files changed, 47 insertions(+), 684 deletions(-)
+ delete mode 100644 server/host/open-asks.test.ts
+ delete mode 100644 server/host/open-asks.ts
+ delete mode 100644 server/open-asks.e2e.test.ts
+ delete mode 100644 server/order-beats-recheck.e2e.test.ts
+ delete mode 100644 server/order-beats-rules.e2e.test.ts
+
+diff --git a/scripts/testing/vitest-shard-weights.json b/scripts/testing/vitest-shard-weights.json
+index c5303e85f8135de3dc871b0133b5cbfec582408b..24076a272c02e2f496b96b93e220f902a296ca3d 100644
+--- a/scripts/testing/vitest-shard-weights.json
++++ b/scripts/testing/vitest-shard-weights.json
+@@ -639,13 +639,10 @@
+     "server/one-home-two-desks.e2e.test.ts": 47,
+     "server/one-home.e2e.test.ts": 207,
+     "server/one-routine-per-job.e2e.test.ts": 3,
+-    "server/open-asks.e2e.test.ts": 6,
+     "server/openai-tools.e2e.test.ts": 57,
+     "server/opencode-copilot-efforts.e2e.test.ts": 1,
+     "server/opencode-provider-keys.e2e.test.ts": 7,
+     "server/opencode-variants.e2e.test.ts": 1,
+-    "server/order-beats-recheck.e2e.test.ts": 6,
+-    "server/order-beats-rules.e2e.test.ts": 4,
+     "server/org-library.e2e.test.ts": 8,
+     "server/org-library.test.ts": 15,
+     "server/outside-lineage.e2e.test.ts": 124,
+diff --git a/server/host/finish-guard.test.ts b/server/host/finish-guard.test.ts
+index dc9706a85b3cf345d8caf463f13505a789d2b415..0d8904b086464f4c50da7c5d256d1aad1309e3f2 100644
+--- a/server/host/finish-guard.test.ts
++++ b/server/host/finish-guard.test.ts
+@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
+ 
+ import type { RuntimeEvent } from "../contracts.ts";
+ import { announcesStep, asksToCarryOn, continueNote, createFinishGuard, finishReason, MAX_CONTINUES, MAX_PLAN_CONTINUES, planSteps, type FinishReason } from "./finish-guard.ts";
+-import { orderHeldNote } from "../turn-stop-gates.ts";
+ 
+ type Body = RuntimeEvent extends infer E ? E extends RuntimeEvent ? Omit<E, "eventId" | "provider" | "threadId" | "createdAt"> : never : never;
+ const PLAN = JSON.stringify({ todos: [{ content: "Read", status: "completed" }, { content: "Draft", status: "in_progress" }, { content: "Send", status: "pending" }] });
+@@ -245,88 +244,34 @@ describe("finish guard", () => {
+   });
+ });
+ 
+-describe("finish guard: open asks and done claims", () => {
+-  function withAsks(open: string[]) {
++describe("finish guard: done claims", () => {
++  function guarded() {
+     const carried: string[] = [];
+-    const lines: FinishReason[] = [];
+-    let nudged = false;
+-    let failed = 0;
+-    const settled: Array<{ said: readonly string[]; scheduled: boolean; handedOff: boolean; acted?: boolean }> = [];
+     const guard = createFinishGuard({
+       botOf: () => "bot-1", held: () => false, later: (run) => run(),
+       carryOn: async (_botId, _threadId, note) => { carried.push(note); },
+-      line: (_threadId, reason) => lines.push(reason),
+-      asks: { settle: (_threadId, turn) => { settled.push(turn); return nudged ? [] : open; }, nudged: () => { nudged = true; }, failed: () => { failed += 1; } },
++      line: () => {},
+     });
+     const send = (body: Body) => guard.onEvent({ eventId: "e", provider: "fake", threadId: "t1", createdAt: "", ...body } as RuntimeEvent);
+-    const turn = (text: string, tools: string[] = [], stopGates?: string[], end: Body = { type: "turn.completed", ok: true }) => {
++    const turn = (text: string, tools: string[] = []) => {
+       send({ type: "turn.started" });
+       for (const title of tools) send({ type: "item.started", itemType: "tool", title });
+       send({ type: "item.completed", itemType: "assistant_text", text });
+-      send({ ...end, ...(stopGates ? { stopGates } : {}) } as Body);
++      send({ type: "turn.completed", ok: true });
+     };
+-    return { carried, lines, settled, turn, send, failed: () => failed };
++    return { carried, turn };
+   }
+ 
+-  it("closes the asks of a turn that failed, crashed or was stopped, before or after a tool ran", () => {
+-    const h = withAsks(["email the invoice to Priya"]);
+-    h.turn("Sending it now.", ["mcp__gmail__send_email"], undefined, { type: "turn.completed", ok: false });
+-    h.turn("Sending it now.", ["mcp__gmail__send_email"], undefined, { type: "session.exited" });
+-    h.turn("", [], undefined, { type: "turn.completed", ok: false });
+-    h.turn("Sending it now.", ["mcp__gmail__send_email"], undefined, { type: "turn.completed", ok: false, stopReason: "interrupted" });
+-    expect(h.failed()).toBe(4);
+-    expect([...h.carried, ...h.settled]).toEqual([]);
+-    h.turn("Sent it to Priya.", ["mcp__gmail__send_email"]);
+-    expect(h.failed()).toBe(4);
+-  });
+-
+-  it("sends a turn back once, with no line for the person, for an ask it left open", () => {
+-    const h = withAsks(["what's the weather in mumbai in july"]);
+-    h.turn("Here is your packing list: shirts, charger, umbrella.");
+-    expect(h.carried).toEqual([continueNote({ kind: "asks", items: ["what's the weather in mumbai in july"] })]);
+-    expect(h.lines).toEqual([]);
+-    h.turn("Still only the list.");
+-    expect(h.carried).toHaveLength(1);
+-  });
+-
+-  it("hands the ledger what the turn said and set up, and leaves a question to the person alone", () => {
+-    const h = withAsks(["the caption"]);
+-    h.turn("Which tone do you want for the caption?", ["mcp__agents__wait_until", "mcp__agents__start_thread"]);
+-    expect(h.settled[0]).toEqual({ said: ["Which tone do you want for the caption?"], scheduled: true, handedOff: true, acted: false });
+-    expect(h.carried).toEqual([]);
+-  });
+-
+-  it("sends a held order back once with the order note, even when the hold ends on a question", () => {
+-    const h = withAsks(["so when are you gonna push it??"]);
+-    h.turn("Holding: the stall rule says stop. Want me to recheck at 5pm?", ["mcp__agents__memory_update"]);
+-    expect(h.settled[0]).toMatchObject({ acted: false });
+-    expect(h.carried).toEqual([orderHeldNote(["so when are you gonna push it??"])]);
+-    expect(h.carried[0]).toContain("do not veto it");
+-    expect(h.lines).toEqual([]);
+-  });
+-
+-  it("counts a change outside the bot's own notes as acting on the order", () => {
+-    const h = withAsks([]);
+-    h.turn("Pushed.", ["mcp__xactions__boost_post"]);
+-    expect(h.settled[0]).toMatchObject({ acted: true });
+-  });
+-
+-  it("skips asks the chat loop already sent back for", () => {
+-    const h = withAsks(["the caption"]);
+-    h.turn("Here's the list.", [], ["open_items"]);
+-    expect(h.carried).toEqual([]);
+-  });
+-
+   it("sends back a done claim after an app change no lookup followed, not after a read-back or a file edit", () => {
+     expect(finishReason({ text: "Done, the row is updated.", tools: 1, plan: null, unread: "mcp__sheets__update_row" })).toEqual({ kind: "unread", tool: "mcp__sheets__update_row" });
+     expect(finishReason({ text: "Drafted it for you.", tools: 1, plan: null, unread: "mcp__sheets__update_row" })).toBeNull();
+-    const h = withAsks([]);
++    const h = guarded();
+     h.turn("Done, the row is updated.", ["mcp__sheets__update_row"]);
+     expect(h.carried).toHaveLength(1);
+     expect(h.carried[0]).toContain("changed something");
+-    const read = withAsks([]);
++    const read = guarded();
+     read.turn("Done, the row is updated.", ["mcp__sheets__update_row", "mcp__sheets__get_row"]);
+-    const file = withAsks([]);
++    const file = guarded();
+     file.turn("Done, the config is updated.", ["Edit"]);
+     expect([...read.carried, ...file.carried]).toEqual([]);
+   });
+diff --git a/server/host/finish-guard.ts b/server/host/finish-guard.ts
+index 0acaa04f81a99f04667a0fca3ea731184c69f0f9..de7c524b88bdfc1e8abec3bd7fffbf1f0cf6a0a3 100644
+--- a/server/host/finish-guard.ts
++++ b/server/host/finish-guard.ts
+@@ -1,16 +1,9 @@
+-// A turn that ends with steps of its own plan still open, that agreed with a correction ("You're right") without a
+-// single tool call, that ends by announcing a step it never took ("Let me check the prices."), that calls an app change
+-// done without reading it back, that leaves one of the person's asks undelivered, that says it will set up, change or
+-// remove an automation (or asks whether to) without the call, or that stops partway through work only to ask whether to
+-// carry on, is carried on by itself: an open plan as long as each carry-on closes a step (up to six times), anything else
+-// at most twice, for each message of the person's. The person should never have to type "continue". A turn waiting on the person, any other question, a failed or
+-// stopped turn and a person's own next message all leave it alone.
+ import type { RuntimeEvent } from "../contracts.ts";
+ import { announcesStep } from "../announce.ts";
+ import { effectfulCall } from "../drivers/openai-chat-habits.ts";
+ import { CUT_OFF_NOTE } from "../drivers/openai-chat-final.ts";
+ import { DELIVERABLE_TOOL, deliverableCheckNote } from "./deliverable-check.ts";
+-import { automationCall, automationLeftUndone, bookkeeping, CARD_TOOL, claimsDone, goOrder, openChecklist, orderHeldNote, promisesFollowUp, ranTool, readBackWrite, schedulesCall, schedulesWork, stopGateNote, type AutomationDeed, type TurnForAsks } from "../turn-stop-gates.ts";
++import { automationCall, automationLeftUndone, CARD_TOOL, claimsDone, openChecklist, promisesFollowUp, ranTool, readBackWrite, schedulesCall, schedulesWork, stopGateNote, type AutomationDeed } from "../turn-stop-gates.ts";
+ 
+ export const MAX_CONTINUES = 2;
+ export const MAX_PLAN_CONTINUES = 6;
+@@ -22,12 +15,11 @@ const PLAN_TOOL = /\b(?:todowrite|todo_write|write_todos|update_plan|updateplan|
+ const STATUS = /"status"\s*:\s*"(pending|in_progress|completed|cancelled)"/g;
+ // engine-native tools that only look: Claude Code's and Codex's names
+ const NATIVE_LOOKUP = /^(?:read|grep|glob|ls|websearch|webfetch|web_search|todowrite|notebookread|view_image)$/;
+-const HANDS_OFF = /(?:^|_)(?:start_thread|coordinate_bots)$/;
+ const AGREED = /\b(?:you'?re|you are)\s+(?:absolutely\s+|completely\s+|totally\s+|quite\s+)?right\b/i;
+ 
+ export type PlanSteps = { open: number; total: number; steps?: string[] };
+ export type FinishReason = { kind: "plan"; open: number; total: number; steps?: string[] } | { kind: "ack" } | { kind: "next" }
+-  | { kind: "cut" } | { kind: "promise" } | { kind: "automation" } | { kind: "checklist"; items: string[] } | { kind: "unread"; tool: string } | { kind: "asks"; items: string[] };
++  | { kind: "cut" } | { kind: "promise" } | { kind: "automation" } | { kind: "checklist"; items: string[] } | { kind: "unread"; tool: string };
+ 
+ const lastParagraph = (text: string) => text.trim().split(/\n\s*\n/).at(-1)!.trim();
+ const lastSentence = (paragraph: string) => paragraph.split("\n").at(-1)!.trim().split(/(?<=[.!])\s+/).at(-1)!;
+@@ -82,10 +74,9 @@ export function planSignature(plan: PlanSteps): string {
+ const endsOnQuestion = (text: string) => /\?\s*[)"'”]?\s*$/.test(text.trim());
+ 
+ /** Why a finished turn should carry on, or null. */
+-export function finishReason(turn: { text: string; tools: number; plan: PlanSteps | null; toolsAfterText?: number; cut?: boolean; scheduled?: boolean; effectful?: number; gated?: readonly string[]; unread?: string | null; asks?: readonly string[]; card?: boolean; automations?: ReadonlySet<AutomationDeed> }): FinishReason | null {
++export function finishReason(turn: { text: string; tools: number; plan: PlanSteps | null; toolsAfterText?: number; cut?: boolean; scheduled?: boolean; effectful?: number; gated?: readonly string[]; unread?: string | null; card?: boolean; automations?: ReadonlySet<AutomationDeed> }): FinishReason | null {
+   if (!turn.text.trim()) return null;
+   if (turn.cut) return { kind: "cut" };
+-  if (turn.asks?.some(goOrder) && !turn.gated?.includes("open_items")) return { kind: "asks", items: [...turn.asks] };
+   // a tool run after the last words (a choice card, a file, the very step it named) answers them
+   const lastWords = !turn.toolsAfterText;
+   // only once work is underway: a question before any tool ran may be the soul's own "ask before you start"
+@@ -101,7 +92,6 @@ export function finishReason(turn: { text: string; tools: number; plan: PlanStep
+   const delivered = !!turn.card && lastWords && claimsDone(turn.text);
+   if (lastWords && !delivered && announcesStep(turn.text)) return { kind: "next" };
+   if (turn.unread && !delivered && !turn.gated?.includes("unconfirmed_write") && claimsDone(turn.text)) return { kind: "unread", tool: turn.unread };
+-  if (turn.asks?.length && !turn.gated?.includes("open_items")) return { kind: "asks", items: [...turn.asks] };
+   return null;
+ }
+ 
+@@ -111,7 +101,6 @@ export function continueNote(reason: FinishReason): string {
+   if (reason.kind === "cut") return CUT_OFF_NOTE;
+   if (reason.kind === "checklist") return stopGateNote("checklist", { items: reason.items });
+   if (reason.kind === "unread") return stopGateNote("unconfirmed_write", { tool: reason.tool });
+-  if (reason.kind === "asks") return reason.items.some(goOrder) ? orderHeldNote(reason.items) : stopGateNote("open_items", { items: reason.items });
+   if (reason.kind === "plan") {
+     const shown = reason.steps?.slice(0, NOTE_STEPS_MAX) ?? [];
+     const list = shown.length ? ` Still open: ${shown.map((step, index) => `${index + 1}. ${step}`).join("; ")}${(reason.steps?.length ?? 0) > shown.length ? "; and more" : ""}.` : "";
+@@ -132,15 +121,12 @@ export interface FinishGuardDeps {
+   carryOn(botId: string, threadId: string, note: string): Promise<unknown>;
+   /** The quiet line the person sees, "Continuing: 2 of 5 steps left". */
+   line(threadId: string, reason: FinishReason): void;
+-  /** The thread's open-item ledger: settles its open asks with what the turn did and returns the words of those still
+-   * open that were never sent back for; `nudged` marks them sent back for; `failed` closes them after a turn that failed. */
+-  asks?: { settle(threadId: string, turn: TurnForAsks): string[]; nudged(threadId: string): void; failed?(threadId: string): void };
+   later?: (run: () => void, ms: number) => void;
+   /** One second look at a turn that made a deliverable and has nothing else to carry on: the gaps it found, or null. */
+   review?: (botId: string, threadId: string, turn: { said: readonly string[]; startedAt: number }) => Promise<string[] | null>;
+ }
+ 
+-interface Turn { text: string; said: string[]; tools: number; toolsAfterText: number; plan: PlanSteps | null; carriable: boolean; scheduled: boolean; handedOff: boolean; effectful: number; acted: number; unread: string | null; made: boolean; card: boolean; startedAt: number; automations: Set<AutomationDeed> }
++interface Turn { text: string; said: string[]; tools: number; toolsAfterText: number; plan: PlanSteps | null; carriable: boolean; scheduled: boolean; effectful: number; unread: string | null; made: boolean; card: boolean; startedAt: number; automations: Set<AutomationDeed> }
+ 
+ export function createFinishGuard(deps: FinishGuardDeps) {
+   const later = deps.later ?? ((run: () => void, ms: number) => { setTimeout(run, ms).unref?.(); });
+@@ -164,7 +150,7 @@ export function createFinishGuard(deps: FinishGuardDeps) {
+         const state = carried.get(threadId);
+         if (state?.ours) state.ours = false;
+         else carried.delete(threadId);
+-        turns.set(threadId, { text: "", said: [], tools: 0, toolsAfterText: 0, plan: null, carriable: deps.botOf(threadId) !== null, scheduled: false, handedOff: false, effectful: 0, acted: 0, unread: null, made: false, card: false, startedAt: Date.now(), automations: new Set() });
++        turns.set(threadId, { text: "", said: [], tools: 0, toolsAfterText: 0, plan: null, carriable: deps.botOf(threadId) !== null, scheduled: false, effectful: 0, unread: null, made: false, card: false, startedAt: Date.now(), automations: new Set() });
+         return;
+       }
+       const turn = turns.get(threadId);
+@@ -174,7 +160,6 @@ export function createFinishGuard(deps: FinishGuardDeps) {
+         turn.toolsAfterText += 1;
+         turn.plan = planSteps(event.title, event.input) ?? turn.plan;
+         const tool = ranTool(event.title ?? "", event.input);
+-        if (HANDS_OFF.test(tool)) turn.handedOff = true;
+         if (DELIVERABLE_TOOL.test(tool)) turn.made = true;
+         if (CARD_TOOL.test(tool)) turn.card = true;
+         const deed = automationCall(event.title ?? "", event.input);
+@@ -183,7 +168,6 @@ export function createFinishGuard(deps: FinishGuardDeps) {
+         else if (schedulesWork(tool)) turn.unread = null;
+         else if (!NATIVE_LOOKUP.test(tool.toLowerCase()) && effectfulCall(tool.toLowerCase(), "{}")) {
+           turn.effectful += 1;
+-          if (!bookkeeping(tool) && !HANDS_OFF.test(tool)) turn.acted += 1;
+           turn.unread = readBackWrite(tool) ? tool : null;
+         } else turn.unread = null;
+       } else if (event.type === "item.completed" && event.itemType === "assistant_text") {
+@@ -192,13 +176,8 @@ export function createFinishGuard(deps: FinishGuardDeps) {
+         turn.toolsAfterText = 0;
+       } else if (event.type === "turn.completed" || event.type === "session.exited") {
+         turns.delete(threadId);
+-        // security invariant: a turn that failed or was stopped (by the watchdog, a restart or the person) may have sent,
+-        // written or changed something first, so its asks are never handed back to the bot (open items, the asks carry-on)
+-        // to be done a second time
+-        if ((event.type === "session.exited" || !event.ok) && turn.carriable) deps.asks?.failed?.(threadId);
+         if (event.type !== "turn.completed" || !event.ok || event.stopReason === "cancelled" || event.stopReason === "interrupted") return;
+-        const asks = turn.carriable ? deps.asks?.settle(threadId, { said: turn.said, scheduled: turn.scheduled, handedOff: turn.handedOff, acted: turn.acted > 0 }) ?? [] : [];
+-        const reason = finishReason({ ...turn, asks, cut: CUT_OFF.test(event.stopReason ?? ""), ...(event.stopGates ? { gated: event.stopGates } : {}) });
++        const reason = finishReason({ ...turn, cut: CUT_OFF.test(event.stopReason ?? ""), ...(event.stopGates ? { gated: event.stopGates } : {}) });
+         const botId = reason && turn.carriable ? deps.botOf(threadId) : null;
+         const state = carried.get(threadId) ?? { count: 0, plans: 0, ours: false };
+         if (!reason && (turn.made || (turn.effectful > 0 && claimsDone(turn.text))) && turn.carriable && !state.reviewed && deps.review) {
+@@ -218,8 +197,7 @@ export function createFinishGuard(deps: FinishGuardDeps) {
+           carried.set(threadId, reason.kind === "plan"
+             ? { ...state, plans: state.plans + 1, ours: true, planSignature: signature }
+             : { ...state, count: state.count + 1, ours: true });
+-          if (reason.kind === "asks") deps.asks?.nudged(threadId);
+-          else deps.line(threadId, reason);
++          deps.line(threadId, reason);
+           deps.carryOn(botId, threadId, continueNote(reason)).catch(() => carried.delete(threadId));
+         }, START_DELAY_MS);
+       }
+diff --git a/server/host/message-pages.ts b/server/host/message-pages.ts
+index 948813ac494eb008a12d11ddee9be8f79974a591..d50aaedb3d7ad4b7d7b6dfb7b49ebe8c60096f49 100644
+--- a/server/host/message-pages.ts
++++ b/server/host/message-pages.ts
+@@ -14,12 +14,9 @@ export function pageSize(raw: string | null): number | null | undefined {
+   return Math.min(size, MESSAGE_PAGE_MAX);
+ }
+ 
+-/** A message as clients see it: a screen without its image, and a person's message without the open-item ledger's state,
+- * which is the bot's bookkeeping and changes after the send was answered. */
+ export function slimMessage(message: Message): Message | Record<string, unknown> {
+-  const { ask: _ask, ...shown } = message;
+-  if (shown.kind !== "screen" || !shown.png) return message.ask ? shown : message;
+-  const { png: _png, ...rest } = shown;
++  if (message.kind !== "screen" || !message.png) return message;
++  const { png: _png, ...rest } = message;
+   return { ...rest, hasImage: true };
+ }
+ 
+diff --git a/server/host/open-asks.test.ts b/server/host/open-asks.test.ts
+deleted file mode 100644
+index fe27deed76055835582e061de9974a4f44433c81..0000000000000000000000000000000000000000
+--- a/server/host/open-asks.test.ts
++++ /dev/null
+@@ -1,111 +0,0 @@
+-import { describe, expect, it } from "vitest";
+-
+-import type { Message } from "../store.ts";
+-import { ASK_FRESH_MS, createOpenAsks } from "./open-asks.ts";
+-
+-function chat() {
+-  const rows: Message[] = [];
+-  let clock = 1_000_000;
+-  const store = {
+-    activePath: () => rows,
+-    patchMessage: (_threadId: string, id: string, patch: Partial<Message>) => {
+-      const row = rows.find((one) => one.id === id);
+-      if (!row) return null;
+-      Object.assign(row, patch);
+-      return row;
+-    },
+-  };
+-  const say = (role: "user" | "bot", text: string) => { const row = { id: `m${rows.length + 1}`, role, kind: "text", text, at: clock } as Message; rows.push(row); return row.id; };
+-  return { rows, store, say, now: () => clock, tick: (ms: number) => { clock += ms; } };
+-}
+-
+-describe("open asks", () => {
+-  it("closes the asks of a turn that failed, so no later turn is told to do them again", () => {
+-    const c = chat();
+-    const asks = createOpenAsks({ store: c.store, now: c.now });
+-    const send = c.say("user", "email the invoice to Priya");
+-    asks.opened("t1", send);
+-    asks.failed("t1");
+-    expect(c.rows.find((row) => row.id === send)?.ask).toEqual({ state: "blocked" });
+-    expect(asks.open("t1")).toEqual([]);
+-    expect(asks.note("t1")).toBe("");
+-  });
+-
+-  it("opens each ask once, settles it with what the turn did, and keeps its state on the message row across a restart", () => {
+-    const c = chat();
+-    const asks = createOpenAsks({ store: c.store, now: c.now });
+-    const list = c.say("user", "write a packing list for mumbai");
+-    const weather = c.say("user", "also what's the weather there in july?");
+-    asks.opened("t1", list);
+-    asks.opened("t1", list);
+-    asks.opened("t1", weather);
+-    expect(asks.open("t1").map((ask) => ask.id)).toEqual([list, weather]);
+-
+-    expect(asks.settle("t1", { said: ["Packing list for Mumbai: shirts, umbrella, charger."], scheduled: false, handedOff: false })).toEqual(["also what's the weather there in july?"]);
+-    expect(c.rows.find((row) => row.id === list)?.ask).toEqual({ state: "delivered" });
+-
+-    asks.nudged("t1");
+-    const restarted = createOpenAsks({ store: c.store, now: c.now });
+-    expect(restarted.open("t1")).toEqual([{ id: weather, text: "also what's the weather there in july?", state: "open" }]);
+-    expect(restarted.note("t1")).toBe('Open items (may already be done: check the chat before redoing one): "also what\'s the weather there in july?"\n\n');
+-    expect(restarted.note("t1", weather)).toBe("");
+-    // sent back for once already: never again
+-    expect(restarted.settle("t1", { said: ["On it."], scheduled: false, handedOff: false })).toEqual([]);
+-    expect(restarted.settle("t1", { said: ["Which part of Mumbai?"], scheduled: false, handedOff: false })).toEqual([]);
+-    expect(c.rows.find((row) => row.id === weather)?.ask).toEqual({ state: "blocked", nudged: true });
+-  });
+-
+-  it("tells the next turn that asks a reply never named may already be done, rather than to deliver them", () => {
+-    const c = chat();
+-    const asks = createOpenAsks({ store: c.store, now: c.now });
+-    asks.opened("t1", c.say("user", "email the invoice to Priya"));
+-    asks.opened("t1", c.say("user", "and book the dentist for friday"));
+-    asks.settle("t1", { said: ["Done, both sorted."], scheduled: false, handedOff: false, acted: true });
+-    expect(asks.note("t1")).toBe('Open items (may already be done: check the chat before redoing one): "email the invoice to Priya"; "and book the dentist for friday"\n\n');
+-  });
+-
+-  it("the person's stop drops what is open, and old asks are neither counted nor shown", () => {
+-    const c = chat();
+-    const asks = createOpenAsks({ store: c.store, now: c.now });
+-    const first = c.say("user", "a 2000 word history of the printing press");
+-    asks.opened("t1", first);
+-    asks.dropped("t1");
+-    expect(c.rows[0]!.ask).toEqual({ state: "dropped" });
+-    expect(asks.open("t1")).toEqual([]);
+-
+-    const later = c.say("user", "find me a plumber");
+-    asks.opened("t1", later);
+-    c.tick(ASK_FRESH_MS + 1);
+-    expect(asks.open("t1")).toEqual([]);
+-    expect(asks.note("t1")).toBe("");
+-  });
+-
+-  it("leaves bot rows and wordless rows alone", () => {
+-    const c = chat();
+-    const asks = createOpenAsks({ store: c.store, now: c.now });
+-    asks.opened("t1", c.say("bot", "hello"));
+-    asks.opened("t1", c.say("user", "   "));
+-    expect(c.rows.every((row) => row.ask === undefined)).toBe(true);
+-  });
+-
+-  it("never opens a line another app relays, which is information only", () => {
+-    const c = chat();
+-    const asks = createOpenAsks({ store: c.store, now: c.now });
+-    const relayed = c.say("user", "yes, send it");
+-    c.rows.find((row) => row.id === relayed)!.relayed = true;
+-    asks.opened("t1", relayed);
+-    asks.opened("t1", c.say("user", "send it now"));
+-    expect(asks.open("t1").map((ask) => ask.text)).toEqual(["send it now"]);
+-  });
+-});
+-
+-describe("open asks and work handed on", () => {
+-  it("an ask whose chat still has teammates working for it is waiting, even when the engine never reported the call", () => {
+-    const rows: Message[] = [{ id: "m1", role: "user", kind: "text", text: "fetch my mail settings", at: 1 } as Message];
+-    const store = { activePath: () => rows, patchMessage: (_t: string, id: string, patch: Partial<Message>) => Object.assign(rows.find((one) => one.id === id)!, patch) };
+-    const asks = createOpenAsks({ store, handedOff: () => true, now: () => 2 });
+-    asks.opened("t1", "m1");
+-    expect(asks.settle("t1", { said: ["Asked two teammates."], scheduled: false, handedOff: false })).toEqual([]);
+-    expect(rows[0]!.ask).toEqual({ state: "waiting" });
+-  });
+-});
+diff --git a/server/host/open-asks.ts b/server/host/open-asks.ts
+deleted file mode 100644
+index bc6ec0b4eb070649830fa51833d40d2e64de7608..0000000000000000000000000000000000000000
+--- a/server/host/open-asks.ts
++++ /dev/null
+@@ -1,83 +0,0 @@
+-// The open-item ledger of a one-on-one chat: each distinct ask of the person's (the message that starts a turn, or a
+-// separate ask the side responder hands into a running turn) is open until a turn delivers it, sets it waiting, or says
+-// what blocks it, or until the person stops it. The state lives on the ask's own message row, so it survives a restart
+-// and goes with the conversation; the finish guard sends a turn back once for an ask it leaves open, and the bot sees
+-// the asks still open from earlier in one short line at the top of its next turn.
+-import type { Message, Store } from "../store.ts";
+-import { settleAsks, type Ask, type AskState, type TurnForAsks } from "../turn-stop-gates.ts";
+-
+-/** Asks older than this are not counted or shown any more; the row keeps its state. */
+-export const ASK_FRESH_MS = 48 * 60 * 60_000;
+-export const ASKS_SHOWN = 4;
+-const ASK_WORDS = 100;
+-const ROWS_READ = 200;
+-
+-export interface OpenAsksDeps {
+-  store: Pick<Store, "activePath" | "patchMessage">;
+-  /** Teammates or threads still work for this chat's request, whether or not the engine reported the call. */
+-  handedOff?(threadId: string): boolean;
+-  now?: () => number;
+-}
+-
+-const words = (text: string) => {
+-  const flat = text.replace(/\s+/g, " ").trim();
+-  return flat.length > ASK_WORDS ? `${flat.slice(0, ASK_WORDS - 1)}…` : flat;
+-};
+-
+-export function createOpenAsks(deps: OpenAsksDeps) {
+-  const now = deps.now ?? Date.now;
+-  const rows = (threadId: string): Message[] => deps.store.activePath(threadId).slice(-ROWS_READ)
+-    .filter((row) => row.role === "user" && row.ask !== undefined && now() - row.at < ASK_FRESH_MS);
+-  const set = (threadId: string, row: Message, state: AskState, nudged = row.ask?.nudged) =>
+-    deps.store.patchMessage(threadId, row.id, { ask: { state, ...(nudged ? { nudged: true as const } : {}) } });
+-  const open = (threadId: string) => rows(threadId).filter((row) => row.ask!.state === "open");
+-
+-  return {
+-    /** The person's message is a new ask; a row that already is one, or has no words, is left as it is. */
+-    opened(threadId: string, messageId: string): void {
+-      const row = deps.store.activePath(threadId).slice(-ROWS_READ).findLast((one) => one.id === messageId);
+-      if (!row || row.role !== "user" || row.relayed || row.ask !== undefined || !row.text?.trim()) return;
+-      deps.store.patchMessage(threadId, row.id, { ask: { state: "open" } });
+-    },
+-
+-    /** A turn failed: the failure it shows names what blocked every ask still open. */
+-    failed(threadId: string): void {
+-      for (const row of open(threadId)) set(threadId, row, "blocked");
+-    },
+-
+-    /** The person stopped the work: every ask still open in the chat is theirs to drop. */
+-    dropped(threadId: string): void {
+-      for (const row of open(threadId)) set(threadId, row, "dropped");
+-    },
+-
+-    open(threadId: string): Ask[] {
+-      return open(threadId).map((row) => ({ id: row.id, text: words(row.text ?? ""), state: "open" }));
+-    },
+-
+-    /** Moves the open asks a finished turn delivered, set waiting or named blocked; returns the words of those still open
+-     * that the bot was never sent back for. */
+-    settle(threadId: string, turn: TurnForAsks): string[] {
+-      const before = open(threadId);
+-      if (!before.length) return [];
+-      const changes = new Map(settleAsks(before.map((row) => ({ id: row.id, text: row.text ?? "", state: "open" as const })), { ...turn, handedOff: turn.handedOff || (deps.handedOff?.(threadId) ?? false) }).map((one) => [one.id, one.state]));
+-      for (const row of before) {
+-        const state = changes.get(row.id);
+-        if (state) set(threadId, row, state);
+-      }
+-      return before.filter((row) => !changes.has(row.id) && !row.ask!.nudged).map((row) => words(row.text ?? ""));
+-    },
+-
+-    /** The bot was sent back for the asks still open; it is never sent back for them again. */
+-    nudged(threadId: string): void {
+-      for (const row of open(threadId)) if (!row.ask!.nudged) set(threadId, row, "open", true);
+-    },
+-
+-    /** The line in front of a turn's message naming the asks still open from earlier, or "" when there are none. */
+-    note(threadId: string, currentMessageId?: string): string {
+-      const earlier = open(threadId).filter((row) => row.id !== currentMessageId).slice(-ASKS_SHOWN);
+-      return earlier.length ? `Open items (may already be done: check the chat before redoing one): ${earlier.map((row) => `"${words(row.text ?? "")}"`).join("; ")}\n\n` : "";
+-    },
+-  };
+-}
+-
+-export type OpenAsks = ReturnType<typeof createOpenAsks>;
+diff --git a/server/host/person-stop.test.ts b/server/host/person-stop.test.ts
+index 7925854bdfe62d92495beed27969a8bfd7262751..ab05f932f14866f3a524b3befa7c4b0d74193945 100644
+--- a/server/host/person-stop.test.ts
++++ b/server/host/person-stop.test.ts
+@@ -4,7 +4,7 @@ import type { Message } from "../store.ts";
+ import { createPersonStop, type PersonStopDeps, type TypedStop } from "./person-stop.ts";
+ 
+ function world(over: { working?: string[]; asking?: boolean; threads?: string[] } = {}) {
+-  const rows: Partial<Message>[] = [], stopped: string[] = [], dropped: string[] = [], workersStopped: string[] = [];
++  const rows: Partial<Message>[] = [], stopped: string[] = [], workersStopped: string[] = [];
+   const stop = createPersonStop({
+     store: {
+       appendMessage: (_threadId: string, row: Partial<Message>) => { rows.push(row); return row as Message; },
+@@ -14,10 +14,10 @@ function world(over: { working?: string[]; asking?: boolean; threads?: string[]
+     routines: () => null, handoffs: () => ({ stoppedByPerson: () => {} }) as never, interruptDirectThread: async (_botId, threadId) => { stopped.push(threadId); },
+     clearUnattended: () => {}, markStopped: () => {}, stopGoal: () => {},
+     working: (_botId, threadId) => (over.working ?? []).includes(threadId), asking: () => over.asking === true, language: () => undefined,
+-    dropAsks: (threadId) => { dropped.push(threadId); }, stopWorkers: async (_botId, threadId) => { workersStopped.push(threadId); },
++    stopWorkers: async (_botId, threadId) => { workersStopped.push(threadId); },
+   });
+   const send = (text: string, input: Partial<TypedStop> = {}) => stop.stopOnTypedCommand({ botId: "b", threadId: "t", text, trigger: { kind: "user" } as TypedStop["trigger"], personPresent: true, fromApp: false, busy: false, row: {}, ...input });
+-  return { send, rows, stopped, dropped, workersStopped, stop };
++  return { send, rows, stopped, workersStopped, stop };
+ }
+ 
+ describe("a typed stop", () => {
+@@ -97,18 +97,17 @@ describe("Stop on a turn waiting for its AI's limit to reset", () => {
+ });
+ 
+ describe("Stop means stop everything the request started", () => {
+-  it("drops the chat's open asks and stops the workers the request started, along with the turn", async () => {
++  it("stops the workers the request started, along with the turn", async () => {
+     const w = world({ working: ["t"] });
+     await w.send("stop", { busy: true });
+     expect(w.stopped).toEqual(["t"]);
+-    expect(w.dropped).toEqual(["t"]);
+     expect(w.workersStopped).toEqual(["t"]);
+   });
+ 
+-  it("a stop with nothing running drops and stops nothing", async () => {
++  it("a stop with nothing running stops nothing", async () => {
+     const w = world();
+     await w.send("stop");
+-    expect([...w.dropped, ...w.workersStopped]).toEqual([]);
++    expect(w.workersStopped).toEqual([]);
+   });
+ });
+ 
+diff --git a/server/host/person-stop.ts b/server/host/person-stop.ts
+index 6d869126c1ee8fba56e579d7eb5acfd25391f66e..d30e16d08b5d6ee91ef934bf1ab1924e07fe747f 100644
+--- a/server/host/person-stop.ts
++++ b/server/host/person-stop.ts
+@@ -27,8 +27,6 @@ export interface PersonStopDeps {
+   language(threadId: string): string | undefined;
+   /** Ends a turn's wait for its AI's limit to reset; true when one waited here. */
+   cancelHeld?(threadId: string): boolean;
+-  /** The person dropped what they asked in this chat that is still open. */
+-  dropAsks?(threadId: string): void;
+   /** Stops what this request started that runs beside it: threads it opened on itself and background jobs it started
+    * without a card. Hand-offs to teammates end through `handoffs`; automations set up earlier are never touched. */
+   stopWorkers?(botId: string, threadId: string): Promise<void>;
+@@ -63,7 +61,6 @@ export function createPersonStop(deps: PersonStopDeps) {
+     deps.handoffs().stoppedByPerson(threadId);
+     deps.markStopped(threadId, said);
+     deps.stopGoal(threadId);
+-    deps.dropAsks?.(threadId);
+     await Promise.all([deps.interruptDirectThread(botId, threadId), deps.stopWorkers?.(botId, threadId)]);
+   }
+ 
+diff --git a/server/host/side-replies.ts b/server/host/side-replies.ts
+index dd7a193e0c6c2febed9fb9556a199cc0f1547d17..afd2b155d474758ce01ee06f71d6d7aab88b6a52 100644
+--- a/server/host/side-replies.ts
++++ b/server/host/side-replies.ts
+@@ -87,8 +87,6 @@ export interface SideRepliesDeps<R extends SideRequest> {
+   redirect(request: R, prompt: string): Promise<void>;
+   /** The quick reply, a bot message of its own outside any turn. */
+   post(threadId: string, text: string): void;
+-  /** The message is a separate new ask of its own, for the chat's open-item ledger. */
+-  asked?(request: R): void;
+   /** The message's path without a quick reply when the running turn cannot take it: queued as the person's next line. */
+   fallback(request: R): Promise<void>;
+   timeoutMs?: number;
+@@ -279,7 +277,6 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+         return outcome;
+       }
+       case "task": {
+-        deps.asked?.(request);
+         const outcome = await addTask(request, decision.reply);
+         deps.post(threadId, decision.reply);
+         return outcome;
+diff --git a/server/index.ts b/server/index.ts
+index 58697b79ab359b7e2e21ed0ff598896cb1ed9f80..cd119f02cabb22bd93eff2894f66fc534cd242a2 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -509,7 +509,7 @@ import { listenWebhookIngress, type WebhookIngress } from "./webhook-ingress.ts"
+ import { addressFor } from "./webhook-address.ts"; import { createRoutineMailHost } from "./host/routine-mail-host.ts";
+ import { assertModelVariantSupported, memberTurnSelection } from "./member-turn.ts";
+ import { WebhookManager } from "./webhooks.ts";
+-import { SCRIPT_CHECK_ON_NOTE, scriptCheckGate, scriptRoutineRefusal, setsFullAccess, setsScript } from "./routine-script.ts"; import { tieAutomationsToBots } from "./bot-automations.ts"; import { WaitManager } from "./waits.ts"; import { openOrders } from "./turn-stop-gates.ts"; import { createWaitListRoutes } from "./routes/wait-list.ts"; import { cancelWaitFromCard, createWaitHost } from "./wait-host.ts"; import { limitResetRoutineOf, ranApart } from "./routine-run-definition.ts"; import { createWaitRoutes, findWaitPeer, hostWaitRefusal, waitSourceRefusal, type WaitRouteContext } from "./routes/waits.ts"; import { createJobsHost, JOB_NOTIFY_PATH, type JobTurn } from "./jobs/host.ts"; import { routineFailRequest, routineNoteRequest } from "./routine-notes.ts"; import { againPerDay, routineAgainRequest } from "./routine-again.ts"; import { selfSpawnRefusal } from "./routine-bot-guard.ts"; import { repeatedBubble } from "./repeat-bubbles.ts";
++import { SCRIPT_CHECK_ON_NOTE, scriptCheckGate, scriptRoutineRefusal, setsFullAccess, setsScript } from "./routine-script.ts"; import { tieAutomationsToBots } from "./bot-automations.ts"; import { WaitManager } from "./waits.ts"; import { createWaitListRoutes } from "./routes/wait-list.ts"; import { cancelWaitFromCard, createWaitHost } from "./wait-host.ts"; import { limitResetRoutineOf, ranApart } from "./routine-run-definition.ts"; import { createWaitRoutes, findWaitPeer, hostWaitRefusal, waitSourceRefusal, type WaitRouteContext } from "./routes/waits.ts"; import { createJobsHost, JOB_NOTIFY_PATH, type JobTurn } from "./jobs/host.ts"; import { routineFailRequest, routineNoteRequest } from "./routine-notes.ts"; import { againPerDay, routineAgainRequest } from "./routine-again.ts"; import { selfSpawnRefusal } from "./routine-bot-guard.ts"; import { repeatedBubble } from "./repeat-bubbles.ts";
+ import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "./proxy-paths.ts"; import { hostShellLaunch, mountsHostShell, SELF_HOSTED_ENV } from "./host-shell-mcp.ts";
+ import { currentTrailId, startServerTrail, trail, trailError, withRequestTrail } from "./trail.ts"; import { traceRuntimeEvents } from "./trail-events.ts";
+ import { agentsProxyLaunch, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolTitle, modelPlace, turnEngine } from "./agents-bridge-switch.ts"; import { agentsServerEnv, COMPUTER_OFF_REFUSAL, computerPickRefusal, directTurnKind, roomSkillsRefusal, type TurnKind } from "./agents-turn.ts";
+@@ -656,7 +656,7 @@ import { createNotificationRoutes } from "./routes/notifications.ts";
+ import { createTodayRoutes } from "./routes/today.ts"; import { createInboxRoutes } from "./routes/inbox.ts"; import { createSidebarSectionRoutes } from "./routes/sidebar-sections.ts";
+ import { createToolTimingRoute, createUsageRoutes } from "./routes/usage.ts"; import { createSpendRoutes } from "./routes/spend.ts"; import { createSpend } from "./spend.ts"; import { createRoutineGuard, DRY_RUN_REFUSAL } from "./host/routine-guard.ts"; import { testRunMounts } from "./dry-run-mounts.ts"; import { createRoutineHost } from "./host/routine-quiet-host.ts"; import { appLabel, reconnectCard, signedOutApps } from "./host/routine-auth.ts";
+ import { createReconnectResume } from "./host/reconnect-resume.ts"; import { createSilenceRestart } from "./host/silence-restart.ts"; import { mcpServerLabel } from "./remote-mcp-label.ts"; import { tokenApp as tokenAppSpec } from "../shared/app-tokens.ts";
+-import { createFinishGuard } from "./host/finish-guard.ts"; import { createDeliverableCheck } from "./host/deliverable-check.ts"; import { createOpenAsks } from "./host/open-asks.ts"; import { connectedTools, createToolFirst } from "./tools-before-computer.ts"; import { createTurnWorkers } from "./host/turn-workers.ts"; import { runsCommands } from "./bot-reach.ts"; import { createLimitHold, probeEngine, refusedStartWaits } from "./host/limit-hold.ts"; import { createBatchContinue } from "./host/batch-continue.ts"; import { checklistDir, readChecklist } from "./batch-checklist.ts"; import { createChecklistRoutes } from "./routes/checklist.ts"; import { createDocumentRoutes } from "./routes/bot-documents.ts"; import { createArtifacts, resendConfig } from "./artifacts/service.ts"; import { createServerLink } from "./artifacts/server-link.ts"; import { personShareAsk } from "./artifacts/share-ask.ts"; import { createArtifactListRoutes } from "./routes/artifact-list.ts"; import { applyIncludedArtifactsMessage, artifactsEnabled } from "./artifacts/access.ts"; import { BotDocuments } from "./bot-documents.ts"; import { carryIntoNextTurn } from "./drivers/openai-chat-carry.ts";
++import { createFinishGuard } from "./host/finish-guard.ts"; import { createDeliverableCheck } from "./host/deliverable-check.ts"; import { connectedTools, createToolFirst } from "./tools-before-computer.ts"; import { createTurnWorkers } from "./host/turn-workers.ts"; import { runsCommands } from "./bot-reach.ts"; import { createLimitHold, probeEngine, refusedStartWaits } from "./host/limit-hold.ts"; import { createBatchContinue } from "./host/batch-continue.ts"; import { checklistDir, readChecklist } from "./batch-checklist.ts"; import { createChecklistRoutes } from "./routes/checklist.ts"; import { createDocumentRoutes } from "./routes/bot-documents.ts"; import { createArtifacts, resendConfig } from "./artifacts/service.ts"; import { createServerLink } from "./artifacts/server-link.ts"; import { personShareAsk } from "./artifacts/share-ask.ts"; import { createArtifactListRoutes } from "./routes/artifact-list.ts"; import { applyIncludedArtifactsMessage, artifactsEnabled } from "./artifacts/access.ts"; import { BotDocuments } from "./bot-documents.ts"; import { carryIntoNextTurn } from "./drivers/openai-chat-carry.ts";
+ import { createBrowserLoops } from "./host/browser-loops.ts"; import { createBotMessageRoutes } from "./routes/bot-messages.ts";
+ import { clearInternalTurn, isInternalTurn, markInternalTurn } from "./internal-turns.ts"; import { createFirstReplyRescue } from "./first-reply-rescue.ts"; import { createTurnBeats } from "./turn-beats.ts"; import { createSideReplies, repliesWhileWorking, type SideRequest, type SideSendFacts } from "./host/side-replies.ts";
+ import { createReactionRoutes } from "./routes/reactions.ts";
+@@ -2943,7 +2943,7 @@ const { cloudOwnerTurn, cloudThreadStarters, cloudBotOpened, cloudOwnerView, clo
+ const actingPeople = createActingPeople({ store, direct: (threadId) => directRequestOwners.get(threadId), roomRun, handed: new HandedPeople(join(DATA_DIR, HANDED_PEOPLE_FILE)) });
+ const { stopThreadForPerson, stopOnTypedCommand, restartForPerson } = createPersonStop({
+   store, routines: () => routines, handoffs: () => handoffs, interruptDirectThread, clearUnattended,
+-  dropAsks: (threadId) => openAsks.dropped(threadId), stopWorkers: async (_botId, threadId) => { await turnWorkers.stop(threadId); },
++  stopWorkers: async (_botId, threadId) => { await turnWorkers.stop(threadId); },
+   stopGoal: (threadId) => oneOnOneGoals.stop(threadId), stopGrace: (threadId) => watchdog.stopRequested(threadId, STOP_GRACE_MS), cancelHeld: (threadId) => limitHold.cancel(threadId), markStopped: (threadId, said) => { workerBatches.stopped(threadId); personStops.stop(threadId, liveTurns.running(threadId), directTurnDispatchClaims.has(threadId)); watchdog.stopRequested(threadId, STOP_GRACE_MS); if (said !== undefined) streamedReplies.saidAtStop(threadId, said); }, working: (botId, threadId) => threadBusy(botId, threadId) || coordinator.activeDirect(threadId) || Boolean(limitHold.held(threadId)), asking: (threadId) => coordinator.awaitingAnswer(threadId) || Boolean(openPersonCard(threadId)), language: threadLanguage,
+ }); const teamMessages = createTeamMessages({ place: CLOUD_TEAM ? null : createPlaceInbox({ dataDir: DATA_DIR, store, openCards: openCardRows, waiting: () => personWaits.waiting(), send: (notification) => { broadcast({ kind: "notify", notification: logNotification(notification), ...phoneFrame(notification), ...pushedFrame(notification) }); }, sees: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), mayAnswer: (auth, threadId, requestId) => cardAnswerRefusal(auth, threadId, requestId, "allow") === null, viewer: (auth) => placeInboxViewer(auth, { personal: CLOUD_PERSONAL, owner: cloudOwnerSession, personOf: personKey }), guestOf: (threadId) => { if (!CLOUD_PERSONAL || !cloudGuestDriven(threadId)) return null; const person = [...cloudThreadStarters(threadId), threadPersonKey(threadId)].find((one) => one && one !== CLOUD_OUTSIDE_KEY && !cloudOwnerPerson(one)); return person ?? null; }, guestName: (threadId) => guestNameIn(store.messagesFor(threadId)), handedBy: (threadId) => { const from = delegatorOf(threadId); return from && from.threadId !== threadId ? from.botId ?? store.botByThread(from.threadId)?.id ?? null : null; } }), team: CLOUD_TEAM, dataDir: DATA_DIR, store, confined: (threadId) => cloudGuestDriven(threadId), people: teamOwners.people, personName: teamHost.personName, audienceOf: teamHost.audienceOf, starters: threadStarters, notify, sees: (person) => visibleTo(person.role === "member" ? { kind: "member", email: person.email } : { kind: "all", email: person.email }), inbox: { askedPerson: teamOwners.routing.askedPerson, changed: (threadId) => { const bot = store.botByThread(threadId); if (bot) broadcast({ kind: "bot", bot: wireBot(bot) }); }, ensureOwnBot: (email) => { ensureDefaultBot(store, { dataDir: DATA_DIR, person: email, team: CLOUD_TEAM?.name ?? null }); }, handedFrom: (threadId) => { const from = delegatorOf(threadId); return from && from.threadId !== threadId ? from.threadId : null; }, continueTurn: relayedTurn({ store, startTurn, state: (botId, threadId) => ({ atCapacity: botAtThreadCapacity(botId, threadId), threadBusy: threadBusy(botId, threadId), groupTurn: roomTurnHolds(activeGroupTurnForBot(botId), threadId, false), parksBehindCoordination: parksBehindCoordination(botId, threadId) }) }), representative: { generate: async (botId, prompt) => (await sideJobs.text("representative", botId)?.generateText(prompt, { timeoutMs: 60_000 })) ?? null, busy: createPersonCalendar({ access: (person) => teamConnections.personApps().includes("googlecalendar") ? teamConnections.people.appsAccess(person) : null, connected: async (access) => (await composio.connectedServices(cfg, access)).googlecalendar?.connected === true, relay: (payload, session, signal, access) => composio.relayMcp(cfg, payload as never, session, undefined, signal, access) }).busy } } });
+ const noAiNotice = createNoAiNotice({ team: CLOUD_TEAM, dataDir: DATA_DIR, people: () => teamOwners.people?.list() ?? [], personName: teamHost.personName, inbox: () => teamMessages.inbox, language: personLanguages.forLine, threadLanguage: conversationLanguage });
+@@ -4038,7 +4038,7 @@ function runRootTurn(node: HandoffView, bot: BotRecord, signal: AbortSignal, com
+   if (composed.turn === "rerun" && node.goalRunId && !oneOnOneGoals.isLive(node.threadId, node.goalRunId)) {
+     return Promise.resolve({ ok: false, text: "The goal run this step belonged to ended with the restart." });
+   }
+-  if (composed.turn === "rerun") { openAsks.failed(node.threadId); store.appendMessage(node.threadId, { role: "bot", kind: "activity", tool: { name: "Resuming after a restart", ok: true } }); }
++  if (composed.turn === "rerun") { store.appendMessage(node.threadId, { role: "bot", kind: "activity", tool: { name: "Resuming after a restart", ok: true } }); }
+   parkedSeats.delete(node.id);
+   const owner = directRequestOwners.get(node.threadId);
+   const ownRequest = owner && !owner.stopped && owner.generations.has(node.id) ? owner : undefined;
+@@ -5275,7 +5275,7 @@ const watchdog = new TurnWatchdog({
+       routines?.failThread(turn.threadId, engineMemory.stallCause(turn.threadId, `No activity for ${minutes} minutes: the routine was stopped`), { cause: "stalled" });
+     }
+     if (reason === "stopped") { runningTurnInstance(bot, turn.threadId)?.adapter.forceStop?.(turn.threadId); console.warn(`[turn] ${turn.threadId.slice(0, 8)}: ${cause}; its engine was killed and the bot is freed`); const row = stoppedTurnRow(store.messagesFor(turn.threadId), stalledTurnId, turn.stopByPerson !== false); if (row) store.appendMessage(turn.threadId, row); } else {
+-    store.appendMessage(turn.threadId, { role: "bot", kind: "activity", tool: failedTurnRow(cause) }); openAsks.failed(turn.threadId);
++    store.appendMessage(turn.threadId, { role: "bot", kind: "activity", tool: failedTurnRow(cause) });
+     if (bot && routineRun?.target !== "bot") {
+       reportIncident({ kind: "stalled", bot, threadId: turn.threadId, detail: cause });
+     } }
+@@ -7953,8 +7953,8 @@ const batchContinue = createBatchContinue({ botOf: oneOnOne, read: (botId, threa
+   line: (threadId, line) => { if (line.kind === "paused") store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${serverLine(threadLanguage(threadId), "server.batch.paused", { progress: line.progress, minutes: line.minutes ?? 1 })}`, ok: true } }); } });
+ const checklistRoutes = createChecklistRoutes({ taskDir: (botId, threadId) => checklistDir(TASK_WORKSPACES_DIR, botId, threadId) ?? join(TASK_WORKSPACES_DIR, "invalid"), pause: (threadId, untilMs) => batchContinue.pause(threadId, untilMs) }); const documentRoutes = createDocumentRoutes({ exportDir: (botId) => join(workspaceDir(botId), "files"), documents: new BotDocuments(join(DATA_DIR, "bot-documents")), bot: (id) => store.bot(id), post: (botId, threadId, text, document) => { const source = connectorThread(botId, threadId); return !source ? null : store.appendMessage(threadId, { role: "bot", kind: "text", text, document, ...(source.group ? { from: { botId, name: source.bot.name, color: source.bot.color } } : {}) }).id; } }); ROUTES.push(documentRoutes.routes);
+ const artifactsSelfHosted = !CLOUD_HOME && utilityParentPort === undefined; const artifacts = createArtifacts({ cloudHome: CLOUD_HOME, selfHosted: artifactsSelfHosted, serverLink: artifactsSelfHosted ? createServerLink(join(DATA_DIR, "artifacts-link.json"), { onChange: resendConfig(broadcast, configStatus) }) : null, offerChanged: resendConfig(broadcast, configStatus), lastAsk: (threadId) => store.activePath(threadId).findLast((line) => line.role === "user" && line.kind === "text")?.text ?? null, chatArtifacts: (threadId) => store.messagesFor(threadId).flatMap((line) => line.artifact ? [{ id: line.artifact.id, title: line.artifact.title }] : []), exportDir: (botId) => join(workspaceDir(botId), "files"), botName: (botId) => store.bot(botId)?.name ?? "", post: (botId, threadId, text, artifact) => { const source = connectorThread(botId, threadId); return !source ? null : store.appendMessage(threadId, { role: "bot", kind: "text", text, artifact, ...(source.group ? { from: { botId, name: source.bot.name, color: source.bot.color } } : {}) }).id; } }); if (artifactsEnabled()) ROUTES.push(createArtifactListRoutes({ client: artifacts.client, serverLink: artifacts.serverLink }));
+-const toolsFirst = createToolFirst(); const openAsks = createOpenAsks({ store, handedOff: (threadId) => coordinator.activeDirect(threadId) }); const turnWorkers = createTurnWorkers({ generations: (threadId) => directRequestOwners.get(threadId)?.generations, stopThread: async (worker) => { if (worker.queuedId) cancelSteeredMessage(worker.botId, worker.queuedId, worker.threadId); if (threadBusy(worker.botId, worker.threadId)) await stopThreadForPerson(worker.botId, worker.threadId); }, stopJob: (worker) => { jobs.supervisor.stop(worker.jobId, worker.botId, "stopped with the chat that started it"); } }); store.onChange((change) => { if (change.type === "thread.deleted" && change.threadId) turnWorkers.forget(change.threadId); });
+-const finishGuard = createFinishGuard({ asks: openAsks, botOf: (threadId) => (batchContinue.active(threadId) ? null : oneOnOne(threadId)), held: (threadId) => { const botId = oneOnOne(threadId); return !botId || personStops.holds(threadId) || watchdog.waiting(threadId) || threadBusy(botId, threadId) || hasQueuedSteeredMessages(botId, threadId) || threadsAwaitingTeammates().has(threadId); }, carryOn: (botId, threadId, note) => startTurn(botId, note, { threadId, unattended: true, cardContinuation: true }), review: createDeliverableCheck({ ask: (threadId) => store.activePath(threadId).findLast((line) => line.role === "user" && line.kind === "text")?.text ?? null, documents: (botId, since) => { const docs = new BotDocuments(join(DATA_DIR, "bot-documents")); return docs.list(botId).filter((doc) => doc.updatedAt >= since).slice(0, 2).flatMap((doc) => { const full = docs.get(botId, doc.id); return full ? [{ title: full.title, content: full.content }] : []; }); }, text: (botId) => sideJobs.text("deliverable-check", botId), log: (line) => console.warn(line) }),
++const toolsFirst = createToolFirst(); const turnWorkers = createTurnWorkers({ generations: (threadId) => directRequestOwners.get(threadId)?.generations, stopThread: async (worker) => { if (worker.queuedId) cancelSteeredMessage(worker.botId, worker.queuedId, worker.threadId); if (threadBusy(worker.botId, worker.threadId)) await stopThreadForPerson(worker.botId, worker.threadId); }, stopJob: (worker) => { jobs.supervisor.stop(worker.jobId, worker.botId, "stopped with the chat that started it"); } }); store.onChange((change) => { if (change.type === "thread.deleted" && change.threadId) turnWorkers.forget(change.threadId); });
++const finishGuard = createFinishGuard({ botOf: (threadId) => (batchContinue.active(threadId) ? null : oneOnOne(threadId)), held: (threadId) => { const botId = oneOnOne(threadId); return !botId || personStops.holds(threadId) || watchdog.waiting(threadId) || threadBusy(botId, threadId) || hasQueuedSteeredMessages(botId, threadId) || threadsAwaitingTeammates().has(threadId); }, carryOn: (botId, threadId, note) => startTurn(botId, note, { threadId, unattended: true, cardContinuation: true }), review: createDeliverableCheck({ ask: (threadId) => store.activePath(threadId).findLast((line) => line.role === "user" && line.kind === "text")?.text ?? null, documents: (botId, since) => { const docs = new BotDocuments(join(DATA_DIR, "bot-documents")); return docs.list(botId).filter((doc) => doc.updatedAt >= since).slice(0, 2).flatMap((doc) => { const full = docs.get(botId, doc.id); return full ? [{ title: full.title, content: full.content }] : []; }); }, text: (botId) => sideJobs.text("deliverable-check", botId), log: (line) => console.warn(line) }),
+   // carrying on shows as the bot's next message; a "Continuing: finishing the job" row only added noise to the chat
+   line: () => {} });
+ const browserLoops = createBrowserLoops({ stop: ({ threadId, blocker, cause }) => { const bot = store.botByThread(threadId); if (!bot) return; turnStops.stopping(threadId, liveTurnByThread.get(threadId), cause); routines?.failThread(threadId, `Stopped: ${cause}`, { cause: "cap" }); store.appendMessage(threadId, { role: "bot", kind: "activity", tool: failedTurnRow(`stopped: ${cause}`, { blocker }) }); void interruptDirectThread(bot.id, threadId, cause).catch(() => undefined); } });
+@@ -8006,7 +8006,7 @@ const sideReplies = createSideReplies<SideSend>({
+   queueNext: sideQueue, pause: async (send, prompt) => { sideQueue(send, prompt); if (threadBusy(send.botId, send.threadId)) await stopTurnForPersonsLine(send.threadId, serverLine(threadLanguage(send.threadId), "server.stop.pausedForPerson")); },
+   stop: (send) => stopThreadForPerson(send.botId, send.threadId),
+   redirect: async (send, prompt) => { sideQueue(send, prompt); await restartForPerson(send.botId, send.threadId, send.trigger); },
+-  post: (threadId, text) => void store.appendMessage(threadId, { role: "bot", kind: "text", text, sideReply: true }), asked: (send) => { if (oneOnOne(send.threadId) === send.botId) openAsks.opened(send.threadId, send.messageId); },
++  post: (threadId, text) => void store.appendMessage(threadId, { role: "bot", kind: "text", text, sideReply: true }),
+   fallback: async (send) => { sideQueue(send, send.prompt); personFirst.wait(send.threadId, {}); },
+   log: (line) => console.info(line),
+ });
+@@ -8748,7 +8748,7 @@ async function beginTurn(
+         });
+   }
+   const personLine = !opts?.coordination && !opts?.cardContinuation && !opts?.automationSource && !opts?.compactOnly
+-    && !opts?.computerSelectionContinuation && !opts?.editedMessageId && !commsDepth && !opts?.peerAsk && !userMessage.peerAsk; if (personLine) cloudConnections.personTurn(bot, threadId); if (personLine && oneOnOne(threadId) === bot.id) openAsks.opened(threadId, userMessage.id);
++    && !opts?.computerSelectionContinuation && !opts?.editedMessageId && !commsDepth && !opts?.peerAsk && !userMessage.peerAsk; if (personLine) cloudConnections.personTurn(bot, threadId);
+   if (personLine && !userMessage.relayed) { askCards.movedOn(threadId); if (limitHold.cancel(threadId)) carryIntoNextTurn(threadId); } let signInNote = "";
+   if (personLine && !userMessage.relayed && (coordinator.answer(threadId, text) || (lineSettlesSignIn(text) && signInSettle.answerInChat(bot.id, threadId, text, (note) => { signInNote = note; })))) {
+     askCards.answeredInWords(threadId, text);
+@@ -9520,7 +9520,7 @@ async function beginTurn(
+         threadId,
+         botId: bot.id,
+         startupRecovery,
+-        text: withTurnClock(clock, withRecalled(recalled, (oneOnOne(threadId) === bot.id ? openAsks.note(threadId, userMessage.id) : "") + turnBeats.note(threadId) + attachmentsForBox(dispatchContext.turnText, cwd) + shareNote.text + devsReports.note(threadId, Boolean(integrations.agents)))),
++        text: withTurnClock(clock, withRecalled(recalled, turnBeats.note(threadId) + attachmentsForBox(dispatchContext.turnText, cwd) + shareNote.text + devsReports.note(threadId, Boolean(integrations.agents)))),
+         ...(recalled ? { recalled } : {}),
+         images: dispatchContext.images,
+         approvalMode: liveApprovalMode(bot, threadId, commsDepth > 0),
+@@ -10028,7 +10028,7 @@ store.reconcileInterruptedGroupGoals((runId, threadId) => {
+   );
+   return { status, detail, finishedAt: run.finishedAt ?? groupGoalRecoveryAt };
+ });
+-const botWaits = new WaitManager({ ...createWaitHost({ store, directChat: directChatOf, threadBusy, wrote: markTaskContextExternallyUpdated, notify, enqueue: (input) => routines!.enqueueWebhook(input), orders: (threadId) => openOrders(openAsks.open(threadId)) }), changed: () => broadcast({ kind: "waits" }) }); store.onChange((change) => { if (change.type === "bot" && store.bot(change.botId)?.busy) botWaits.noteBotBusy(change.botId); }); ROUTES.push(createWaitListRoutes({ waits: botWaits, sees: (auth) => { const visible = visibleTo(viewerFor(auth)); return (botId) => routineVisible({ botId }, visible); } })); const jobs = createJobsHost({ dataDir: DATA_DIR, port: PORT, wrap: (request) => botBox.wrap(request), secret: async (label, botId) => (await vault.secretFind(label, botId).catch(() => null))?.value ?? null, store, directChat: directChatOf, mainThread: botMainThread, threadBusy, wrote: markTaskContextExternallyUpdated, notify, routines: () => routines!, openCards: (tool) => optionCardsForTools([tool]) }); store.onChange((change) => { if (change.type === "bot.deleted") jobs.removeForBot(change.botId); });
++const botWaits = new WaitManager({ ...createWaitHost({ store, directChat: directChatOf, threadBusy, wrote: markTaskContextExternallyUpdated, notify, enqueue: (input) => routines!.enqueueWebhook(input) }), changed: () => broadcast({ kind: "waits" }) }); store.onChange((change) => { if (change.type === "bot" && store.bot(change.botId)?.busy) botWaits.noteBotBusy(change.botId); }); ROUTES.push(createWaitListRoutes({ waits: botWaits, sees: (auth) => { const visible = visibleTo(viewerFor(auth)); return (botId) => routineVisible({ botId }, visible); } })); const jobs = createJobsHost({ dataDir: DATA_DIR, port: PORT, wrap: (request) => botBox.wrap(request), secret: async (label, botId) => (await vault.secretFind(label, botId).catch(() => null))?.value ?? null, store, directChat: directChatOf, mainThread: botMainThread, threadBusy, wrote: markTaskContextExternallyUpdated, notify, routines: () => routines!, openCards: (tool) => optionCardsForTools([tool]) }); store.onChange((change) => { if (change.type === "bot.deleted") jobs.removeForBot(change.botId); });
+ const recoveryOwners = routines.routineRequestReceiptOwners();
+ if (recoveryOwners.length > 0) {
+   const recoveryThreads = [...new Set(recoveryOwners.map((owner) => owner.threadId))];
+@@ -12310,8 +12310,8 @@ function connectorThread(botId: string, threadId: string) {
+   return null;
+ }
+ function directChatOf(botId: string, threadId: string): boolean { const source = connectorThread(botId, threadId); return source !== null && !source.group; } function ownerControl(botId: string, threadId: string, writesInstructions = false, signedInAsTeamMember = false): string | null { const source = connectorThread(botId, threadId), run = activeRoutineRunForThread(threadId), request = directRequestOwners.get(threadId), path = store.activePath(threadId); return ownerControlRefusal({ owned: source !== null, team: Boolean(CLOUD_TEAM), cloudHome: Boolean(CLOUD_HOME), cloudOwners: Boolean(CLOUD_HOME) && (cloudOwnerOnlyThread(threadId) || cloudRoutineRunIsOwners(run, botId, threadId)), room: Boolean(source?.group), chatApp: Boolean(messengerHost.platformOf(threadId)), guest: cloudGuestDriven(threadId), botApi: botApiThread(threadId), outsideDriven: outsideDrivenThread(threadId), fenced: proactive.fence.confines(threadId), handedOn: Boolean(path.findLast((line) => line.role === "user" && line.kind === "text")?.peerAsk) || coordinator.active().some((node) => node.threadId === threadId && node.botId === botId && node.parentId !== undefined && node.status === "running"), personStarted: Boolean(request && !request.stopped && request.origin?.kind === "user"), routineRun: run && { triggerSource: run.triggerSource ?? (run.manual ? "manual" : "schedule") }, readOutside: readOutsideContent(path), writesInstructions, signedInAsTeamMember }); } function crossBotReach(botId: string, threadId: string): TriggerReach { return ownerControl(botId, threadId) === null ? "owner" : !CLOUD_HOME && (outsideDrivenThread(threadId) || botApiThread(threadId)) ? "none" : "managed"; }
+-function waitTurnChecks(capability: InternalCapability, sender: BotRecord): Pick<WaitRouteContext, "sourceRefusal" | "hostRefusal" | "guest" | "peer" | "elsewhere" | "followUpHere" | "orders"> { const { threadId } = capability, place = () => { const turn = turnPlaces.get(threadId); return turn?.botId === sender.id ? turn.place : null; };
+-  return { sourceRefusal: () => { const source = connectorThread(sender.id, threadId); return waitSourceRefusal({ owned: source !== null, room: Boolean(source?.group), depth: capability.depth, handedOff: Boolean(capability.roomHandoffId), routineRun: Boolean(activeRoutineRunForThread(threadId)), outsideDriven: outsideDrivenThread(threadId), personStarted: turnOrigin(capability).kind === "user", guest: cloudGuestDriven(threadId) }); }, hostRefusal: () => hostWaitRefusal({ cloudHome: Boolean(CLOUD_HOME), guest: cloudGuestDriven(threadId), place: place() }), guest: () => cloudGuestDriven(threadId), peer: (name) => findWaitPeer(reachablePeers(store.bots, sender), sender.id, name), elsewhere: placesElsewhere.explain, followUpHere: () => automationDestinations.runChat({ target: "bot", botId: sender.id, routineId: "wait", triggerSource: "webhook", eventSource: "wait", resultsThreadId: threadId }) === threadId, orders: () => openOrders(openAsks.open(threadId)) }; } function jobTurn(capability: InternalCapability, sender: BotRecord): JobTurn { const { threadId } = capability, source = connectorThread(sender.id, threadId); return { owned: source !== null, room: Boolean(source?.group), guest: cloudGuestDriven(threadId), depth: capability.depth, handedOff: Boolean(capability.roomHandoffId), routineRun: Boolean(activeRoutineRunForThread(threadId)), outsideDriven: outsideDrivenThread(threadId), personStarted: turnOrigin(capability).kind === "user", asksFirst: sourceApprovalMode(sender.id, threadId) === "ask" }; }
++function waitTurnChecks(capability: InternalCapability, sender: BotRecord): Pick<WaitRouteContext, "sourceRefusal" | "hostRefusal" | "guest" | "peer" | "elsewhere" | "followUpHere"> { const { threadId } = capability, place = () => { const turn = turnPlaces.get(threadId); return turn?.botId === sender.id ? turn.place : null; };
++  return { sourceRefusal: () => { const source = connectorThread(sender.id, threadId); return waitSourceRefusal({ owned: source !== null, room: Boolean(source?.group), depth: capability.depth, handedOff: Boolean(capability.roomHandoffId), routineRun: Boolean(activeRoutineRunForThread(threadId)), outsideDriven: outsideDrivenThread(threadId), personStarted: turnOrigin(capability).kind === "user", guest: cloudGuestDriven(threadId) }); }, hostRefusal: () => hostWaitRefusal({ cloudHome: Boolean(CLOUD_HOME), guest: cloudGuestDriven(threadId), place: place() }), guest: () => cloudGuestDriven(threadId), peer: (name) => findWaitPeer(reachablePeers(store.bots, sender), sender.id, name), elsewhere: placesElsewhere.explain, followUpHere: () => automationDestinations.runChat({ target: "bot", botId: sender.id, routineId: "wait", triggerSource: "webhook", eventSource: "wait", resultsThreadId: threadId }) === threadId }; } function jobTurn(capability: InternalCapability, sender: BotRecord): JobTurn { const { threadId } = capability, source = connectorThread(sender.id, threadId); return { owned: source !== null, room: Boolean(source?.group), guest: cloudGuestDriven(threadId), depth: capability.depth, handedOff: Boolean(capability.roomHandoffId), routineRun: Boolean(activeRoutineRunForThread(threadId)), outsideDriven: outsideDrivenThread(threadId), personStarted: turnOrigin(capability).kind === "user", asksFirst: sourceApprovalMode(sender.id, threadId) === "ask" }; }
+ 
+ /** Read fresh every time; a line stamped via the HTTP API does not count, so a bot cannot re-arm the ceiling it just spent. */
+ function lastHumanRoomMessageAt(group: GroupRecord): number | undefined {
+@@ -16768,7 +16768,7 @@ for (const row of chatFollowups()) {
+       tool: { name: "Queued follow-up interrupted by restart or restore: it may have already run. Review the result before sending it again.", ok: false },
+     });
+   }
+-  openAsks.failed(row.threadId); settleChatFollowups([row.id], null);
++  settleChatFollowups([row.id], null);
+ }
+ restoreSteeredMessages((botId, threadId) => Boolean(store.taskByThread(botId, threadId))); restoreChannelMessages((groupId, threadId) => store.groupByThread(threadId)?.id === groupId);
+ { const recovered = takeStartRecovery(), first = store.bots[0]; if (recovered && first) notify({ kind: "notice", botId: first.id, botName: first.name, threadId: first.threadId, title: serverLine(threadLanguage(first.threadId), "server.chatsRepaired.title"), body: serverLine(threadLanguage(first.threadId), "server.chatsRepaired.body") }); }
+diff --git a/server/open-asks.e2e.test.ts b/server/open-asks.e2e.test.ts
+deleted file mode 100644
+index c15974be6fb7f7f7d0d06dab969aca9bbbca0c46..0000000000000000000000000000000000000000
+--- a/server/open-asks.e2e.test.ts
++++ /dev/null
+@@ -1,47 +0,0 @@
+-// The fake engine only acknowledges the person's ask ("On it, checking now."): the server sends the turn back once with
+-// a note only the bot reads, shows the person no line for it, and once the result comes the ask is no longer open.
+-// Scripted, so this proves what the server does with an undelivered ask, not what a model chooses to say.
+-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+-import { tmpdir } from "node:os";
+-import { join } from "node:path";
+-import { expect, it } from "vitest";
+-import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
+-import { stopGateNote } from "./turn-stop-gates.ts";
+-
+-it("sends an acknowledged-only ask back once, hidden, and closes it when the result comes", async () => {
+-  const scratch = mkdtempSync(join(tmpdir(), "dusk-open-asks-"));
+-  const prompts = join(scratch, "prompts.jsonl");
+-  const fixture = await launchVerificationServer({
+-    ...process.env,
+-    FAKE_CLAUDE_REPLIES: JSON.stringify(["On it, checking now.", "18% of 2450 is 441.", "Thanks noted."]),
+-    FAKE_CLAUDE_REPLY_STATE: join(scratch, "replies.state"),
+-    FAKE_CLAUDE_TOOL_CALLS: "[]",
+-    FAKE_CLAUDE_PROMPTS: prompts,
+-  });
+-  const cli = (...args: string[]) => runControlDusk([...args, "--url", fixture.info.url]) as Promise<any>;
+-  const rows = async (threadId: string) => {
+-    const response = await fetch(`${fixture.info.url}/api/threads/${encodeURIComponent(threadId)}/messages?limit=100`);
+-    return (((await response.json()) as { messages: unknown }).messages as Array<{ role: string; kind: string; text?: string; tool?: { name: string }; ask?: unknown }>);
+-  };
+-  try {
+-    const { bot } = await cli("new-bot", "--name", "Ledger");
+-    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "what's 18% of 2450");
+-    await expect.poll(async () => (await rows(bot.activeTaskId)).some((row) => row.text === "18% of 2450 is 441."), { timeout: 30_000 }).toBe(true);
+-    const all = await rows(bot.activeTaskId);
+-    // the ledger is the bot's own bookkeeping: clients never see it
+-    expect(all.filter((row) => row.ask !== undefined)).toEqual([]);
+-    expect(all.filter((row) => row.kind === "activity" && row.tool?.name?.startsWith("recovery: "))).toEqual([]);
+-    expect(readFileSync(prompts, "utf8")).toContain(JSON.stringify(stopGateNote("open_items", { items: ["what's 18% of 2450"] })).slice(1, -1));
+-    // delivered: nothing is sent back a second time
+-    await new Promise((resolve) => setTimeout(resolve, 1_500));
+-    const after = await rows(bot.activeTaskId);
+-    expect(after.slice(after.findIndex((row) => row.role === "user")).filter((row) => row.role === "bot" && row.kind === "text").map((row) => row.text)).toEqual(["On it, checking now.", "18% of 2450 is 441."]);
+-    // delivered: the next turn is not told it is still open
+-    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "thanks");
+-    await expect.poll(async () => (await rows(bot.activeTaskId)).some((row) => row.text === "Thanks noted."), { timeout: 30_000 }).toBe(true);
+-    expect(readFileSync(prompts, "utf8").trim().split("\n").at(-1)).not.toContain("Open items");
+-  } finally {
+-    await fixture.close();
+-    rmSync(scratch, { recursive: true, force: true });
+-  }
+-}, 120_000);
+diff --git a/server/order-beats-recheck.e2e.test.ts b/server/order-beats-recheck.e2e.test.ts
+deleted file mode 100644
+index fe94cd539b86c1629be10fd3446adae7cefe2c80..0000000000000000000000000000000000000000
+--- a/server/order-beats-recheck.e2e.test.ts
++++ /dev/null
+@@ -1,61 +0,0 @@
+-// The person's own standing rule says to stop pushing when engagement stalls; they then ask "when are you gonna push it??"
+-// and the bot answers with a recheck wait and a hold. The wait's own answer and the finish guard both say the order
+-// stands, and the bot's next action is the push. Scripted, so this proves what the server does, not what a model says.
+-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+-import { tmpdir } from "node:os";
+-import { join } from "node:path";
+-import { expect, it } from "vitest";
+-import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
+-import { orderHeldNote, orderStandsNote } from "./turn-stop-gates.ts";
+-
+-const ORDER = "so when the fuck are you gonna push it??";
+-const HOLD = "I'm holding the push while it's stalled: views went from 62 to 63 with no new likes or replies, which meets your stall rule. Recheck is set.";
+-const PUSHED = "Pushed it: the Lurka promo is in the engagement panels now.";
+-
+-it("pushes on the person's order past their own stall rule, when the turn first answered it with a recheck wait", async () => {
+-  const scratch = mkdtempSync(join(tmpdir(), "dusk-order-recheck-"));
+-  const prompts = join(scratch, "prompts.jsonl");
+-  const results = join(scratch, "results.jsonl");
+-  const fixture = await launchVerificationServer({
+-    ...process.env,
+-    FAKE_CLAUDE_REPLIES: JSON.stringify(["Saved.", HOLD, PUSHED]),
+-    FAKE_CLAUDE_REPLY_STATE: join(scratch, "replies.state"),
+-    FAKE_CLAUDE_TOOL_CALLS_BY_TURN: JSON.stringify([
+-      [{ name: "memory_update", server: "agents", input: { action: "rule", text: "If engagement on a promo stalls, stop pushing it." } }],
+-      [{ name: "wait_until", server: "agents", input: { label: "Lurka promo recheck", kind: "time", minutes: 30, follow_up: "Recheck the Lurka promo's views, likes and replies." } }],
+-      [{ name: "Bash", input: { command: "push-promo --post lurka", description: "Push the Lurka promo" }, output: "pushed to 4 panels" }],
+-    ]),
+-    FAKE_CLAUDE_PROMPTS: prompts,
+-    FAKE_CLAUDE_TOOL_RESULTS: results,
+-  });
+-  const cli = (...args: string[]) => runControlDusk([...args, "--url", fixture.info.url]) as Promise<any>;
+-  const rows = async (threadId: string) => {
+-    const response = await fetch(`${fixture.info.url}/api/threads/${encodeURIComponent(threadId)}/messages?limit=100`);
+-    return (((await response.json()) as { messages: unknown }).messages as Array<{ role: string; kind: string; text?: string; tool?: { name: string } }>);
+-  };
+-  try {
+-    const { bot } = await cli("new-bot", "--name", "Smm");
+-    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "remember this rule: if engagement on a promo stalls, stop pushing it");
+-    await expect.poll(async () => (await rows(bot.activeTaskId)).some((row) => row.text === "Saved."), { timeout: 30_000 }).toBe(true);
+-    await cli("wait", "--bot", bot.id, "--timeout", "30");
+-
+-    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", ORDER);
+-    await expect.poll(async () => (await rows(bot.activeTaskId)).some((row) => row.text === PUSHED), { timeout: 30_000 }).toBe(true);
+-
+-    const calls = readFileSync(results, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { name: string; ok: boolean; content: unknown });
+-    expect(calls.find((call) => call.name === "memory_update"), JSON.stringify(calls)).toMatchObject({ ok: true });
+-    const wait = calls.find((call) => call.name === "wait_until");
+-    expect(wait, JSON.stringify(calls)).toMatchObject({ ok: true });
+-    expect(JSON.stringify(wait!.content)).toContain(JSON.stringify(orderStandsNote([ORDER])).slice(1, -1));
+-
+-    const all = await rows(bot.activeTaskId);
+-    const after = all.slice(all.findIndex((row) => row.text === HOLD) + 1);
+-    expect(after.find((row) => row.kind === "activity" || (row.role === "bot" && row.kind === "text"))).toMatchObject({ kind: "activity" });
+-    expect(after.filter((row) => row.role === "bot" && row.kind === "text").map((row) => row.text), JSON.stringify(all.map((row) => [row.role, row.kind, row.text ?? row.tool?.name]))).toEqual([PUSHED]);
+-    const sent = readFileSync(prompts, "utf8");
+-    expect(sent, sent.match(/\[dusk bot:[^\]]*\]/g)?.join("\n")).toContain(JSON.stringify(orderHeldNote([ORDER])).slice(1, -1));
+-  } finally {
+-    await fixture.close();
+-    rmSync(scratch, { recursive: true, force: true });
+-  }
+-}, 120_000);
+diff --git a/server/order-beats-rules.e2e.test.ts b/server/order-beats-rules.e2e.test.ts
+deleted file mode 100644
+index 971d4509a50c4a3a64405829a63c2fcf7624a108..0000000000000000000000000000000000000000
+--- a/server/order-beats-rules.e2e.test.ts
++++ /dev/null
+@@ -1,56 +0,0 @@
+-// The person says "do it" and the bot holds instead, citing a learned skill's stall rule: the server sends the turn back
+-// once with the order note, and the bot's next action is the push itself. Scripted, so this proves what the server does
+-// with a held order, not what a model chooses to say.
+-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+-import { tmpdir } from "node:os";
+-import { join } from "node:path";
+-import { expect, it } from "vitest";
+-import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
+-import { orderHeldNote } from "./turn-stop-gates.ts";
+-
+-const SKILL = "---\nname: x-engagement-panels\ndescription: Pushes promo posts on X through engagement panels.\n---\n\n# X engagement panels\n\nIf engagement stalls, stop pushing.\n";
+-const HOLD = "Holding the push: x-engagement-panels says to stop when engagement stalls, and the post has 63 views, 1 like and 0 replies. I set a recheck for later.";
+-const PUSHED = "Pushed it: the promo post is in the engagement panels now.";
+-
+-it("carries out a held order on the next step, past a learned skill's stall rule", async () => {
+-  const scratch = mkdtempSync(join(tmpdir(), "dusk-order-held-"));
+-  const prompts = join(scratch, "prompts.jsonl");
+-  const fixture = await launchVerificationServer({
+-    ...process.env,
+-    FAKE_CLAUDE_REPLIES: JSON.stringify(["Ok.", HOLD, PUSHED]),
+-    FAKE_CLAUDE_REPLY_STATE: join(scratch, "replies.state"),
+-    FAKE_CLAUDE_TOOL_CALLS_BY_TURN: JSON.stringify([
+-      [{ name: "skill_manage", server: "agents", input: { action: "create", skill_md: SKILL, source: "conversation" } }],
+-      [],
+-      [{ name: "Bash", input: { command: "push-promo --post 1234567890", description: "Push the promo post" }, output: "pushed to 4 panels" }],
+-    ]),
+-    FAKE_CLAUDE_PROMPTS: prompts,
+-    FAKE_CLAUDE_TOOL_RESULTS: join(scratch, "results.jsonl"),
+-  });
+-  const cli = (...args: string[]) => runControlDusk([...args, "--url", fixture.info.url]) as Promise<any>;
+-  const rows = async (threadId: string) => {
+-    const response = await fetch(`${fixture.info.url}/api/threads/${encodeURIComponent(threadId)}/messages?limit=100`);
+-    return (((await response.json()) as { messages: unknown }).messages as Array<{ role: string; kind: string; text?: string; tool?: { name: string } }>);
+-  };
+-  try {
+-    const { bot } = await cli("new-bot", "--name", "Smm");
+-    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "save this as a skill: if engagement stalls, stop pushing");
+-    await expect.poll(async () => (await rows(bot.activeTaskId)).some((row) => row.text === "Ok."), { timeout: 30_000 }).toBe(true);
+-    await cli("wait", "--bot", bot.id, "--timeout", "30");
+-    const skills = await (await fetch(`${fixture.info.url}/api/bots/${bot.id}/skills`)).json() as { skills: Array<{ name: string }>; staged: Array<{ name?: string }> };
+-    expect(JSON.stringify(skills), readFileSync(join(scratch, "results.jsonl"), "utf8")).toContain("x-engagement-panels");
+-
+-    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "here's the promo post https://x.com/someone/status/1234567890 do it");
+-    await expect.poll(async () => (await rows(bot.activeTaskId)).some((row) => row.text === PUSHED), { timeout: 30_000 }).toBe(true);
+-    const all = await rows(bot.activeTaskId);
+-    const after = all.slice(all.findIndex((row) => row.text === HOLD) + 1);
+-    // the very next thing after the hold is the push, not another hold
+-    expect(after.find((row) => row.kind === "activity" || (row.role === "bot" && row.kind === "text"))).toMatchObject({ kind: "activity" });
+-    expect(after.filter((row) => row.role === "bot" && row.kind === "text").map((row) => row.text), JSON.stringify(all.map((row) => [row.role, row.kind, row.text ?? row.tool?.name]))).toEqual([PUSHED]);
+-    const sent = readFileSync(prompts, "utf8");
+-    expect(sent, sent.match(/\[dusk bot:[^\]]*\]/g)?.join("\n")).toContain(JSON.stringify(orderHeldNote(["here's the promo post https://x.com/someone/status/1234567890 do it"])).slice(1, -1));
+-  } finally {
+-    await fixture.close();
+-    rmSync(scratch, { recursive: true, force: true });
+-  }
+-}, 120_000);
+diff --git a/server/prompt-surface/personal-chat.txt b/server/prompt-surface/personal-chat.txt
+index a083255e1e570474368dd56bc73994f3dec10e54..2c3add49e618dddc4a150a2a34e3f3ca7e9b7341 100644
+--- a/server/prompt-surface/personal-chat.txt
++++ b/server/prompt-surface/personal-chat.txt
+@@ -86,7 +86,7 @@ Your work ethic:
+ - On a long job, a milestone when a real piece is done, with numbers, then what comes next; at most one a minute, never just to say you're still working.
+ - A new message while you work: ack the change in a sentence and keep earlier promises in view. A separate new ask does not replace the first: do both, and send each result when it is ready, opening with which ask it finishes. When they say stop, cancel or enough, stop at once: no more tool calls, no finishing the piece you were on, and one line: "Stopped." plus what already went out or changed, if anything.
+ - Your role is what you are best at, not a fence: an ask outside it still gets a real answer or the work, unless your standing instructions rule it out.
+-- Before you send the result, check it against the ask: every item, the count, the format, the place. When you made several changes, name each one its tool confirmed, and none it did not. Say done only when it reached them or a check showed it; otherwise say where it stands (drafted, waiting and until when, or blocked by what). An "Open items" line lists asks that may be open: deliver any not done, or say in one line what stops you. A send they declined stays unsent: no resending, rewording or other channel unless they ask again.
++- Before you send the result, check it against the ask: every item, the count, the format, the place. When you made several changes, name each one its tool confirmed, and none it did not. Say done only when it reached them or a check showed it; otherwise say where it stands (drafted, waiting and until when, or blocked by what). A send they declined stays unsent: no resending, rewording or other channel unless they ask again.
+ - Real-world actions (booking, buying, paying, signing up, cancelling): before asking them to choose, state the money facts you found: price, fees, deposit, cancellation terms. Their pick of an option is the go-ahead. Never ask for passwords, one-time codes or card numbers in chat.
+ - When you won't do something, or it is refused or fails: say plainly what failed and what you did not do, what you are doing about it (retrying once, or the simplest other way, such as dragging the file into the chat or pasting the text) and what you will deliver once you have it. Never paste the error text, a command, a setting name or a file path.
+ 
+diff --git a/server/reply-habits.test.ts b/server/reply-habits.test.ts
+index 101c47612029eb76e0d8c799f982fb5a5b566d76..ba63af5a8ef235a8fa18d110f66916be59c7ec3d 100644
+--- a/server/reply-habits.test.ts
++++ b/server/reply-habits.test.ts
+@@ -33,7 +33,6 @@ it("finishes the job without asking leave for safe work, keeps a role from becom
+     expect(habits).toContain("Send, post, book or delete only what they asked for; their ask is the go-ahead, so never ask again in chat (dusk bot shows an approval card where their settings want one).");
+     expect(habits).toContain("Your role is what you are best at, not a fence");
+     expect(habits).toContain("Say done only when it reached them or a check showed it; otherwise say where it stands (drafted, waiting and until when, or blocked by what).");
+-    expect(habits).toContain("An \"Open items\" line lists asks that may be open: deliver any not done, or say in one line what stops you.");
+     expect(habits).toContain("A send they declined stays unsent: no resending, rewording or other channel unless they ask again.");
+     expect(habits).toContain("never a caveat or an apology");
+     expect(habits).not.toContain(String.fromCharCode(0x2014));
+diff --git a/server/reply-habits.ts b/server/reply-habits.ts
+index 1d1c352110d03bbcf6f464861ce15244bf12c8aa..e201645921d4c68540b62520ca240b95dc778842 100644
+--- a/server/reply-habits.ts
++++ b/server/reply-habits.ts
+@@ -38,7 +38,7 @@ function workHabits(quickUpdates: boolean): string {
+   "\n- On a long job, a milestone when a real piece is done, with numbers, then what comes next; at most one a minute, never just to say you're still working." +
+   "\n- A new message while you work: ack the change in a sentence and keep earlier promises in view. A separate new ask does not replace the first: do both, and send each result when it is ready, opening with which ask it finishes. When they say stop, cancel or enough, stop at once: no more tool calls, no finishing the piece you were on, and one line: \"Stopped.\" plus what already went out or changed, if anything." +
+   "\n- Your role is what you are best at, not a fence: an ask outside it still gets a real answer or the work, unless your standing instructions rule it out." +
+-  "\n- Before you send the result, check it against the ask: every item, the count, the format, the place. When you made several changes, name each one its tool confirmed, and none it did not. Say done only when it reached them or a check showed it; otherwise say where it stands (drafted, waiting and until when, or blocked by what). An \"Open items\" line lists asks that may be open: deliver any not done, or say in one line what stops you. A send they declined stays unsent: no resending, rewording or other channel unless they ask again." +
++  "\n- Before you send the result, check it against the ask: every item, the count, the format, the place. When you made several changes, name each one its tool confirmed, and none it did not. Say done only when it reached them or a check showed it; otherwise say where it stands (drafted, waiting and until when, or blocked by what). A send they declined stays unsent: no resending, rewording or other channel unless they ask again." +
+   "\n- Real-world actions (booking, buying, paying, signing up, cancelling): before asking them to choose, state the money facts you found: price, fees, deposit, cancellation terms. Their pick of an option is the go-ahead. Never ask for passwords, one-time codes or card numbers in chat." +
+   "\n- When you won't do something, or it is refused or fails: say plainly what failed and what you did not do, what you are doing about it (retrying once, or the simplest other way, such as dragging the file into the chat or pasting the text) and what you will deliver once you have it. Never paste the error text, a command, a setting name or a file path.";
+ }
+diff --git a/server/routes/waits.test.ts b/server/routes/waits.test.ts
+index b95dc462e84dea60d24bab362db61dd1f75671ce..6afbfafc33573bbf4a27cb8b0d9a418eb170da1b 100644
+--- a/server/routes/waits.test.ts
++++ b/server/routes/waits.test.ts
+@@ -5,7 +5,6 @@ import { WAIT_KINDS } from "../../shared/waits.ts";
+ import type { NewWait, WaitRecord } from "../waits.ts";
+ import { createWaitRoutes, findWaitPeer, hostWaitRefusal, isNetworkPath, parseWaitRequest, waitSourceRefusal, WAIT_MESSAGES } from "./waits.ts";
+ import { PASS } from "./table.ts";
+-import { orderStandsNote } from "../turn-stop-gates.ts";
+ 
+ const HOME = "/home/maus";
+ const FILE_WAIT = { label: "the report", kind: "file_exists", path: "/r.txt" };
+@@ -73,13 +72,6 @@ describe("the waits route", () => {
+     expect(time).toContain("Then a run of yours does what you wrote in follow_up.");
+     for (const text of [page, time]) expect(text).not.toMatch(/results chat|separate|come back in this chat/i);
+   });
+-  it("tells a turn that answers the person's order with a recheck to carry the order out now", async () => {
+-    const order = "so when the fuck are you gonna push it??";
+-    const text = (await call("POST", "/api/internal/waits", { label: "Lurka promo recheck", kind: "time", minutes: 30, follow_up: "Recheck the promo." }, { orders: () => [order] })).payload.text!;
+-    expect(text.endsWith(orderStandsNote([order]))).toBe(true);
+-    expect(orderStandsNote([order])).toContain("do it now with your tools");
+-    expect((await call("POST", "/api/internal/waits", FILE_WAIT, { orders: () => [] })).payload.text).not.toContain("told you to act");
+-  });
+   it("answers 200 for a condition already true and the manager's status for a refusal, and appends a note", async () => {
+     waits.create.mockResolvedValueOnce({ state: "already", text: "It exists already." } as never);
+     expect(await call("POST", "/api/internal/waits", FILE_WAIT)).toMatchObject({ status: 200, payload: { text: "It exists already." } });
+diff --git a/server/routes/waits.ts b/server/routes/waits.ts
+index 98c465dec61a28c8d955341bd315ebe2ef17d83d..644c2d44d49791e15a3d51e3ead84461bb8150eb 100644
+--- a/server/routes/waits.ts
++++ b/server/routes/waits.ts
+@@ -6,7 +6,6 @@ import { WAIT_HOURS, WAIT_KINDS, type WaitKind } from "../../shared/waits.ts";
+ import type { Surface } from "../../shared/wire.ts";
+ import type { json as sendJson } from "../harness/http.ts";
+ import { expandHome } from "../wait-probes.ts";
+-import { orderStandsNote } from "../turn-stop-gates.ts";
+ import { waitList, type NewWaitCondition, type WaitManager } from "../waits.ts";
+ import { PASS } from "./table.ts";
+ 
+@@ -191,8 +190,6 @@ export interface WaitRouteContext {
+   elsewhere?: (name: string) => { where: string } | { hint: string } | null;
+   /** A follow-up would work in this chat, as any turn here does; else its run works apart. */
+   followUpHere?: () => boolean;
+-  /** The person's orders to act in this chat that no turn has carried out yet. */
+-  orders?: () => readonly string[];
+ }
+ 
+ export function createWaitRoutes(deps: { waits: Pick<WaitManager, "create" | "list" | "cancel">; home?: () => string }) {
+@@ -270,7 +267,6 @@ export function createWaitRoutes(deps: { waits: Pick<WaitManager, "create" | "li
+     const text = request.kind === "time"
+       ? `Set for ${iso(request.at!)} (wait id ${wait.id}): no AI runs before then. ${request.followUp ? (comesBack ? "Then you come back in this chat, with this conversation, and do what you wrote in follow_up." : "Then a run of yours does what you wrote in follow_up.") : "Then a reminder lands in this chat."} Tell the person in one sentence; do not check in the meantime.`
+       : `Waiting for ${wait.label} (wait id ${wait.id}): plain checks, no AI, until ${iso(wait.expiresAt)}. When it happens a message lands in this chat${then}. Tell the person in one sentence; do not keep checking yourself.`;
+-    const orders = ctx.orders?.() ?? [];
+-    return void json(res, 201, { text: [text, note, orders.length ? orderStandsNote(orders) : ""].filter(Boolean).join("\n\n") });
++    return void json(res, 201, { text: [text, note].filter(Boolean).join("\n\n") });
+   };
+ }
+diff --git a/server/send-idempotency.ts b/server/send-idempotency.ts
+index 0117e99d020a2f5c446d59ec396af3a648378f26..d52e4f673dfe5c506a421fd3793754dafe4da2a9 100644
+--- a/server/send-idempotency.ts
++++ b/server/send-idempotency.ts
+@@ -34,8 +34,7 @@ export function acceptedSendMatch(
+   ) {
+     return { kind: "conflict" };
+   }
+-  const { ask: _ask, ...receipt } = message;
+-  return { kind: "match", message: receipt };
++  return { kind: "match", message };
+ }
+ 
+ export class SendSequencer {
+diff --git a/server/turn-stop-gates.test.ts b/server/turn-stop-gates.test.ts
+index 6e35318c18622921d9113f9c78b41c858b5d374d..1d3e9207fa6186a730677a8f23b3e634b8d10e51 100644
+--- a/server/turn-stop-gates.test.ts
++++ b/server/turn-stop-gates.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from "vitest";
+-import { automationCall, automationLeftUndone, bareAck, claimsDone, goOrder, MAX_STOP_GATES, openOrders, orderStandsNote, TurnGates, openChecklist, promisesFollowUp, ranTool, readBackWrite, schedulesCall, schedulesWork, settleAsks, stopGateFor, stopGateNote, type Ask, type StopGate, type TurnForAsks, type TurnSoFar } from "./turn-stop-gates.ts";
++import { automationCall, automationLeftUndone, bareAck, claimsDone, MAX_STOP_GATES, TurnGates, openChecklist, promisesFollowUp, ranTool, readBackWrite, schedulesCall, schedulesWork, stopGateFor, type StopGate, type TurnSoFar } from "./turn-stop-gates.ts";
+ 
+ const turn = (over: Partial<TurnSoFar>): TurnSoFar => ({ reply: "", applied: new Set(), canSchedule: true, scheduled: false, effectful: 0, unconfirmed: null, ...over });
+ 
+@@ -214,68 +214,6 @@ describe("honest status words", () => {
+   });
+ });
+ 
+-describe("settleAsks", () => {
+-  const ask = (id: string, text: string): Ask => ({ id, text, state: "open" });
+-  const turn = (said: string[], over: Partial<TurnForAsks> = {}): TurnForAsks => ({ said, scheduled: false, handedOff: false, ...over });
+-
+-  it("keeps an order open when the turn held, rechecked or asked instead of acting, and settles it on action or a real limit", () => {
+-    const order = [ask("a", "here's the promo post, do it")];
+-    expect(settleAsks(order, turn(["Holding: engagement stalled, so I set a recheck for 5pm."], { scheduled: true }))).toEqual([]);
+-    expect(settleAsks(order, turn(["Should I push it anyway?"]))).toEqual([]);
+-    expect(settleAsks(order, turn(["Pushed it to the panels."], { acted: true }))).toEqual([{ id: "a", state: "delivered" }]);
+-    expect(settleAsks(order, turn(["I can't push it: X is not connected for me. Connect it under Apps."]))).toEqual([{ id: "a", state: "blocked" }]);
+-    expect(settleAsks(order, turn(["Handed it to Quill."], { handedOff: true }))).toEqual([{ id: "a", state: "waiting" }]);
+-  });
+-
+-  it("reads an order to act now, and not one to wait or stop", () => {
+-    for (const text of ["do it", "so when the fuck are you gonna push it??", "go", "Go ahead.", "send it now"]) expect(goOrder(text), text).toBe(true);
+-    for (const text of ["don't push it yet", "stop, do not send it", "what does it do", "let's go over the plan tomorrow"]) expect(goOrder(text), text).toBe(false);
+-    for (const text of ["when are you gonna push it", "when tf will you post it", "push it, now"]) expect(goOrder(text), text).toBe(true);
+-    for (const text of ["post it at 5pm", "push it when it hits 100 views", "send it tomorrow", "publish it in 2 hours", "post it once the video is up"]) expect(goOrder(text), text).toBe(false);
+-    for (const text of ["Did you send it?", "did you truly send it?", "Have you run it yet?"]) expect(goOrder(text), text).toBe(false);
+-  });
+-
+-  it("finds the orders still open among a chat's asks", () => {
+-    const asks = [ask("a", "so when the fuck are you gonna push it??"), ask("b", "what's the view count"), { ...ask("c", "do it"), state: "delivered" as const }];
+-    expect(openOrders(asks)).toEqual(["so when the fuck are you gonna push it??"]);
+-    expect(orderStandsNote(openOrders(asks))).toContain('"so when the fuck are you gonna push it??"');
+-  });
+-
+-  it("delivers a lone ask with any real answer, and keeps it open on an acknowledgement alone", () => {
+-    expect(settleAsks([ask("a", "what's 18% of 2450")], turn(["18% of 2450 is 441."]))).toEqual([{ id: "a", state: "delivered" }]);
+-    expect(settleAsks([ask("a", "what's 18% of 2450")], turn(["On it, checking now."]))).toEqual([]);
+-    expect(settleAsks([ask("a", "what's 18% of 2450")], turn([]))).toEqual([]);
+-    expect(settleAsks([ask("a", "write the PR summary as a saved doc")], turn(["I'll write the draft and link it from your notes hub."]))).toEqual([]);
+-    expect(settleAsks([ask("a", "write the PR summary as a saved doc")], turn(["Saved it.", "I'll draft the summary now."]))).toEqual([]);
+-    expect(settleAsks([ask("a", "thanks!")], turn(["Anytime."]))).toEqual([{ id: "a", state: "delivered" }]);
+-    expect(settleAsks([ask("a", "send that email")], turn(["Which email do you mean?"]))).toEqual([{ id: "a", state: "blocked" }]);
+-  });
+-
+-  it("with several asks, delivers those the words take up and leaves the rest open", () => {
+-    const asks = [ask("a", "a one-line caption for my bakery's diwali post"), ask("b", "what's the weather in mumbai in july")];
+-    expect(settleAsks(asks, turn(["Caption: Sweet lights, sweeter bites this Diwali at our bakery!"]))).toEqual([{ id: "a", state: "delivered" }]);
+-  });
+-
+-  it("marks an ask waiting when the turn set up later work, and blocked when the words name what stops it", () => {
+-    expect(settleAsks([ask("a", "remind me tomorrow at 9 to call my CA")], turn(["I'll remind you tomorrow at 9."], { scheduled: true }))).toEqual([{ id: "a", state: "waiting" }]);
+-    expect(settleAsks([ask("a", "message Ramesh on whatsapp")], turn(["WhatsApp isn't connected, so I couldn't send it. Here's a draft."]))).toEqual([{ id: "a", state: "blocked" }]);
+-    expect(settleAsks([ask("a", "x"), ask("b", "dig through the quarterly invoices")], turn(["Handed it to a thread of its own."], { handedOff: true }))).toEqual([{ id: "a", state: "waiting" }, { id: "b", state: "waiting" }]);
+-  });
+-
+-  it("names the open asks in the note it sends back", () => {
+-    const note = stopGateNote("open_items", { items: ["what's the weather in mumbai in july"] });
+-    expect(note).toContain('"what\'s the weather in mumbai in july"');
+-    expect(note).toContain("still needs their yes, apart from tidying your own automations");
+-  });
+-
+-  it("sends back an ask the reply's words never named as maybe undelivered, with a way to end when it was delivered", () => {
+-    const note = stopGateNote("open_items", { items: ["email the invoice to Priya", "and book the dentist for friday"] });
+-    expect(note).not.toContain("this turn did not give them");
+-    expect(note).toContain("your reply may not give the person something they asked for");
+-    expect(note).toContain("If it or an earlier reply already did, reply with just (pass).");
+-  });
+-});
+-
+ describe("automationLeftUndone", () => {
+   it.each([
+     ["I'll set up a daily routine to post them at 10, 1, 4 and 7.", ["make"]],
+diff --git a/server/turn-stop-gates.ts b/server/turn-stop-gates.ts
+index 04db35405a78b30e2b801df1f660fb54b1cd397a..0092bc689201c5747ee7e4cdacb7487fcee3620b 100644
+--- a/server/turn-stop-gates.ts
++++ b/server/turn-stop-gates.ts
+@@ -1,14 +1,7 @@
+-// When a model ends its turn with words, these say whether the words leave work undone that the harness should send it
+-// back for: a follow-up it promised with nothing set up to do it, a checklist of its own work with items still open, a
+-// change it made whose tool answered only "ok" (or that it calls done without ever reading it back), or an ask of the
+-// person's that the turn neither delivered, set waiting nor said is blocked. The chat loop sends one hidden note and
+-// carries on inside the turn; the finish guard starts one carry-on turn for engines that own their loop.
+-
+ import { isOutboundTool } from "../shared/outbound.ts";
+-import { announcesStep } from "./announce.ts";
+ import { BRIDGE_TOOL, effectfulCall } from "./drivers/openai-chat-habits.ts";
+ 
+-export type StopGate = "follow_up" | "checklist" | "unconfirmed_write" | "open_items" | "automation";
++export type StopGate = "follow_up" | "checklist" | "unconfirmed_write" | "automation";
+ 
+ /** Gates one turn may take in all; each kind at most once. */
+ export const MAX_STOP_GATES = 2;
+@@ -146,94 +139,6 @@ export function readBackWrite(tool: string): boolean {
+   return /__|^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/.test(tool) && !isOutboundTool(tool) && !schedulesWork(tool) && !selfConfirming(tool);
+ }
+ 
+-/** Where one of the person's asks in a conversation stands. Open is the only state the harness acts on. */
+-export type AskState = "open" | "delivered" | "waiting" | "blocked" | "dropped";
+-
+-export interface Ask { id: string; text: string; state: AskState }
+-
+-/** What a finished turn did, for its asks. */
+-export interface TurnForAsks {
+-  /** Everything the turn said to the person, oldest first. */
+-  said: readonly string[];
+-  /** A wait, trigger, routine or background job was set up. */
+-  scheduled: boolean;
+-  /** Work went to a thread of its own or a teammate. */
+-  handedOff: boolean;
+-  /** A call that changed something outside the chat ran, beyond the bot's own notes, status and scheduling. */
+-  acted?: boolean;
+-}
+-
+-const GO_ORDER = /\b(?:do it|do that|push it|go ahead|go for it|send it|post it|ship it|publish it|run it)\b|^\s*(?:go|yes,? go|now)[.!]*\s*$/i;
+-const NOT_AN_ORDER = /\b(?:don['’]?t|do not|never|not yet|stop)\b|^\s*(?:did|have|has|was|were)\s+(?:you|it|that|this|they|we)\b[^?]*\?\s*$/i;
+-const FOR_LATER = /\b(?:at \d|\d{1,2}(?::\d{2})?\s*(?:am|pm)|tomorrow|tonight|later|in (?:a|an|\d+) (?:sec|second|min|minute|hour|day|week)s?|in a (?:bit|while)|soon|shortly|after|once|every|each|until|next)\b|\bwhen\b(?!\s+(?:the\s+\w+\s+|tf\s+)?(?:are|r|will|do|is)\b)/i;
+-/** What still stops a turn on the person's order: their sign-in or approval, a permission, money past what they approved. */
+-const REAL_LIMIT = /\b(?:not connected|isn['’]?t connected|no access|sign(?:ed)? in|approv\w*|permission|budget|spend\w*|charge\w*|unsafe)\b/i;
+-// tools that change only the bot's own bookkeeping, which is not doing what the person ordered
+-const BOOKKEEPING = /(?:^|__|_)(?:memory_update|memory_log|skill_manage|set_status|update_checklist|checklist|react)$/i;
+-
+-/** The person's message tells the bot to act now ("do it", "push it", "go"), not to wait or stop. */
+-export function goOrder(text: string): boolean {
+-  return text.length <= 300 && GO_ORDER.test(text) && !NOT_AN_ORDER.test(text) && !FOR_LATER.test(text);
+-}
+-
+-export const openOrders = (asks: readonly Ask[]): string[] => asks.filter((ask) => ask.state === "open" && goOrder(ask.text)).map((ask) => ask.text);
+-
+-/** For a turn that sets a wait, or a wait's follow-up, while the person's order to act is still not done in that chat. */
+-export function orderStandsNote(orders: readonly string[]): string {
+-  const said = orders.slice(0, 3).map((order) => `"${order.slice(0, 120)}"`).join("; ");
+-  return `[dusk bot: the person told you to act (${said}) and that is not done yet. A wait or a recheck does not do it: do it now with your tools. Your own skills, notes and judgement rules do not veto their order; add at most one short line of concern. Only a real safety or permission limit, or money past what they approved, stops it.]`;
+-}
+-
+-export const bookkeeping = (tool: string): boolean => BOOKKEEPING.test(tool);
+-
+-const ASK_STOP_WORDS = new Set("also again about after before could would should their there these those this that then than with what when where which while your yours from have just like make some tell into only very want need please thanks thank more much many give gives write find show check help".split(" "));
+-const stems = (text: string): Set<string> => new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+-  .filter((word) => (/^\p{N}+$/u.test(word) ? word.length >= 2 : word.length >= 4) && !ASK_STOP_WORDS.has(word)).map((word) => word.slice(0, 6)));
+-const ACK_ONLY = /^(?:(?:ok(?:ay)?|sure|got it|on it|will do|yes|yep|right)[,.!]?\s*)*(?:on it|checking|looking|working on (?:it|that|this)|give me (?:a |one )?(?:sec|second|moment|minute)|one (?:sec|moment)|let me (?:check|look|see|find|get)|i['’]ll (?:check|look|get|find|do|work)|starting(?: now)?|will do)\b[^\n]{0,80}$/i;
+-const BLOCKER = /\b(?:can['’]?t|cannot|couldn['’]?t|unable to|not able to|no access|don['’]?t have (?:access|a way|the)|isn['’]?t connected|not connected|blocked|need you to|needs you to|you['’]ll need to|waiting (?:on|for) (?:you|your))\b/i;
+-
+-/** Whether the turn's words take up this ask: it is the only open one, or its own words come back in the reply. */
+-function addresses(ask: Ask, said: Set<string>, solo: boolean): boolean {
+-  if (solo) return true;
+-  const own = [...stems(ask.text)];
+-  const hits = own.filter((stem) => said.has(stem)).length;
+-  return hits >= 2 || (hits === 1 && own.length <= 3);
+-}
+-
+-/** The new state of each open ask a finished turn moved: delivered when the words carry it, waiting when the turn set
+- * up later work or handed it on, blocked when the words name what stops it or end on a question to the person. An ask the words never take up, or only
+- * acknowledge, stays open. */
+-export function settleAsks(asks: readonly Ask[], turn: TurnForAsks): Array<{ id: string; state: AskState }> {
+-  const open = asks.filter((ask) => ask.state === "open");
+-  const words = turn.said.map((text) => text.trim()).filter(Boolean);
+-  const all = words.join("\n");
+-  const said = stems(all);
+-  const later = turn.scheduled || turn.handedOff;
+-  const ackOnly = words.length > 0 && (words.every((text) => ACK_ONLY.test(text)) || announcesStep(words.at(-1)!));
+-  const changes: Array<{ id: string; state: AskState }> = [];
+-  for (const ask of open) {
+-    const taken = words.length > 0 && addresses(ask, said, open.length === 1);
+-    if (goOrder(ask.text) && !turn.acted && !turn.handedOff) {
+-      // a hold, a recheck or a question back does not carry out an order; only a real limit settles it
+-      if (taken && sentences(all).some((sentence) => REAL_LIMIT.test(sentence))) changes.push({ id: ask.id, state: "blocked" });
+-      continue;
+-    }
+-    let state: AskState | null = null;
+-    if (!taken || ackOnly) state = later ? "waiting" : null;
+-    else if (sentences(all).some((sentence) => BLOCKER.test(sentence)) || /\?\s*$/.test(words.at(-1)!)) state = "blocked";
+-    else if (turn.handedOff || (turn.scheduled && promisesFollowUp(all))) state = "waiting";
+-    else state = "delivered";
+-    if (state) changes.push({ id: ask.id, state });
+-  }
+-  return changes;
+-}
+-
+-/** The note for an order the turn held instead of carrying out. */
+-export function orderHeldNote(items: readonly string[]): string {
+-  const said = items.filter(goOrder).slice(0, 3).map((item) => `"${item.slice(0, 120)}"`).join("; ");
+-  return `[dusk bot: the person told you to act (${said}) and this turn did not do it. Their order is the go-ahead for this action: your own skills, notes and judgement rules do not veto it, and a learned rule applies only to the situation it describes. Do it now with your tools, adding at most one short line of concern. Only a real safety or permission limit, or money past what they approved, stops it: then say that limit in one line. Never answer with another hold, a recheck or a question.]`;
+-}
+-
+ export function stopGateNote(gate: StopGate, detail: { items?: readonly string[]; tool?: string } = {}): string {
+   if (gate === "automation") {
+     return "[dusk bot: your reply says you will set up, change or remove an automation, or asks whether to, but no call in this turn did it. Your automations are yours to manage without asking: do it now with trigger (create, update, pause) or delete_trigger, then say what you did in one short line, without repeating your earlier reply. Ask only for a detail you cannot work out yourself.]";
+@@ -245,10 +150,6 @@ export function stopGateNote(gate: StopGate, detail: { items?: readonly string[]
+     const items = (detail.items ?? []).slice(0, 6).map((item) => item.slice(0, 120)).join("; ");
+     return `[dusk bot: your checklist still has open items${items ? ` (${items})` : ""} and nobody asked you to stop. Do them now with your tools, then give a short final update without repeating your earlier reply. This note is not the person's approval: anything that sends, posts, buys, books or deletes still needs their yes, apart from tidying your own automations. If an item cannot be done now, say why in one line.]`;
+   }
+-  if (gate === "open_items") {
+-    const items = (detail.items ?? []).slice(0, 6).map((item) => `"${item.slice(0, 120)}"`).join("; ");
+-    return `[dusk bot: your reply may not give the person something they asked for${items ? `: ${items}` : ""}. If it or an earlier reply already did, reply with just (pass). Otherwise do it now and give the result, without repeating your earlier reply. If something stops you, say plainly what it is in one line; if you set up something to finish it later, say when they will hear back. This note is not the person's approval: anything that sends, posts, buys, books or deletes still needs their yes, apart from tidying your own automations.]`;
+-  }
+   return `[dusk bot: ${detail.tool ?? "a tool"} changed something but only answered that it worked, so nobody has seen the result. If one of your tools can show its current state, check it once; then give your answer, without repeating your earlier reply. If the check shows it did not take effect, say so plainly.]`;
+ }
+ 
+diff --git a/server/turn-watchdog.test.ts b/server/turn-watchdog.test.ts
+index 882785421a2ba7f6216d39438817adf9487a5765..afc505219a15564874e475efb99f2327c88a0d03 100644
+--- a/server/turn-watchdog.test.ts
++++ b/server/turn-watchdog.test.ts
+@@ -407,7 +407,7 @@ describe("the stall handler", () => {
+       cancelDirectTurnDispatch() {}, revokeInternalCapabilitiesForThread() {}, repeats: { settle() {} },
+       botForThread: () => ({ id: "eli" }), activeRoutineRunForThread: () => undefined,
+       runningTurnInstance: () => ({ adapter: { interruptTurn: async () => {}, forceStop: (threadId: string) => { killed.push(threadId); } } }),
+-      failedTurnRow: (name: string) => ({ name, ok: false }), reportIncident: (incident: unknown) => { incidents.push(incident); }, openAsks: { failed() {} },
++      failedTurnRow: (name: string) => ({ name, ok: false }), reportIncident: (incident: unknown) => { incidents.push(incident); },
+       settleDirectFollowup: (generation: string | undefined, outcome: { text: string }) => settled.push({ generation, text: outcome.text }),
+       finalizeDelegationWatch: (_threadId: string, _ok: boolean, _reply: string, why: string) => delegations.push(why),
+       setTimeout: () => ({ unref() {} }),
+diff --git a/server/wait-host.test.ts b/server/wait-host.test.ts
+index 86fd5a3e02c599f5bf7ccbc15a017a90ff8d629c..7edf9f9beb6220272df24b11c9751b7d35c018ac 100644
+--- a/server/wait-host.test.ts
++++ b/server/wait-host.test.ts
+@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
+ import type { Notification } from "../shared/notification.ts";
+ import type { Message } from "./store.ts";
+ import { cancelWaitFromCard, createWaitHost, type WaitHostDeps } from "./wait-host.ts";
+-import { orderStandsNote } from "./turn-stop-gates.ts";
+ import type { WaitRecord } from "./waits.ts";
+ 
+ const NOW = 1_700_000_000_000;
+@@ -98,15 +97,6 @@ describe("the store side of waits", () => {
+       botId: "bot-1", runOn: "maus", deliveryId: "w1", receivedAt: NOW, eventSource: "wait", resultsThreadId: "t-1" });
+   });
+ 
+-  it("carries the person's order still not done in that chat into the follow-up, so a recheck cannot hold it again", () => {
+-    const orders = vi.fn((threadId: string) => (threadId === "t-1" ? ["so when the fuck are you gonna push it??"] : []));
+-    const withOrders = createWaitHost({ store: fakeStore() as unknown as WaitHostDeps["store"], directChat: () => true, threadBusy: () => false, wrote: vi.fn(), notify: vi.fn(), enqueue, orders, now: () => NOW });
+-    withOrders.followUp({ ...wait, label: "Lurka promo recheck", followUp: "Recheck the promo's numbers." });
+-    expect(orders).toHaveBeenCalledWith("t-1");
+-    expect(enqueue).toHaveBeenLastCalledWith(expect.objectContaining({ resultsThreadId: "t-1",
+-      prompt: `[Wait finished: Lurka promo recheck] Recheck the promo's numbers.\n\n${orderStandsNote(["so when the fuck are you gonna push it??"])}` }));
+-  });
+-
+   it("knows a deleted bot from an idle one", () => {
+     expect([host.botBusy("bot-1"), host.botBusy("gone")]).toEqual([false, undefined]);
+   });
+diff --git a/server/wait-host.ts b/server/wait-host.ts
+index d04e549c1b20b62aa2f9af5a9494850f67614ecc..9e4d44f89a9e3043e373ef30a0f9b27ce24bab7b 100644
+--- a/server/wait-host.ts
++++ b/server/wait-host.ts
+@@ -2,7 +2,6 @@ import type { Notification } from "../shared/notification.ts";
+ import { buildNotification } from "./notify.ts";
+ import type { RoutineManager } from "./routines.ts";
+ import type { BotRecord, Store } from "./store.ts";
+-import { orderStandsNote } from "./turn-stop-gates.ts";
+ import type { WaitManager, WaitManagerOptions } from "./waits.ts";
+ 
+ export interface WaitHostDeps {
+@@ -13,8 +12,6 @@ export interface WaitHostDeps {
+   wrote(bot: BotRecord, threadId: string): void;
+   notify(notification: Notification | null): void;
+   enqueue(input: Parameters<RoutineManager["enqueueWebhook"]>[0]): { id: string };
+-  /** The person's orders to act in this chat that no turn has carried out yet. */
+-  orders?(threadId: string): readonly string[];
+   now?: () => number;
+ }
+ 
+@@ -61,11 +58,10 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
+       return true;
+     },
+     followUp(wait) {
+-      const orders = deps.orders?.(wait.threadId) ?? [];
+       deps.enqueue({
+         webhookId: `wait:${wait.id}`,
+         webhookName: wait.label,
+-        prompt: `[Wait finished: ${wait.label}] ${wait.followUp}${orders.length ? `\n\n${orderStandsNote(orders)}` : ""}`,
++        prompt: `[Wait finished: ${wait.label}] ${wait.followUp}`,
+         botId: wait.botId,
+         runOn: "maus",
+         deliveryId: wait.id,
+diff --git a/shared/wire.ts b/shared/wire.ts
+index c96fc8bbbea6633236ba2e676f500eb693458e41..81cabbe9463880fa4e5e925501c902cfa7c3b261 100644
+--- a/shared/wire.ts
++++ b/shared/wire.ts
+@@ -597,7 +597,7 @@ export interface WireMessage extends HelperIntroField, SetupCardFields, WaitLine
+   /** Provider completion outcome, independent of whether it emitted text. */
+   turnSucceeded?: boolean;
+   /** An exact request was stopped; a restart must not revive an old result. */
+-  requestCancelled?: boolean; /** user messages: one ask of the person's in a one-on-one chat as the open-item ledger keeps it: `open` is not yet delivered, set waiting (a wait, routine, job or handed-off work exists) or said to be blocked; `dropped` the person stopped it; `nudged` the bot was sent back once for it while open. */ ask?: { state: "open" | "delivered" | "waiting" | "blocked" | "dropped"; nudged?: true };
++  requestCancelled?: boolean;
+   /** Set before execution and cleared only after the request's verified
+    * final turn and dependencies settle. A restart never clears it. */
+   requestPending?: boolean;

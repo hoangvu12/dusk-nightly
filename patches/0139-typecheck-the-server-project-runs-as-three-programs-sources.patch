@@ -1,0 +1,91 @@
+From ab19d9d10f242cae4eac7b69c21d7606788c84b9 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 03:06:05 +0000
+Subject: [PATCH] Typecheck: the server project runs as three programs
+ (sources, top-level tests, nested and app tests), so each fits its 4 GB heap
+ with room to spare
+
+---
+ scripts/typecheck.mjs             | 8 ++++++--
+ scripts/typecheck.test.mjs        | 2 +-
+ server/tsconfig.sources.json      | 8 ++++++++
+ server/tsconfig.tests-nested.json | 9 +++++++++
+ server/tsconfig.tests-top.json    | 6 ++++++
+ 5 files changed, 30 insertions(+), 3 deletions(-)
+ create mode 100644 server/tsconfig.sources.json
+ create mode 100644 server/tsconfig.tests-nested.json
+ create mode 100644 server/tsconfig.tests-top.json
+
+diff --git a/scripts/typecheck.mjs b/scripts/typecheck.mjs
+index 7265b29b4d99fc36f31007f28a49632b385f9089..19fa00b929b10a67573fa7bf64835d3d54d522a5 100644
+--- a/scripts/typecheck.mjs
++++ b/scripts/typecheck.mjs
+@@ -7,8 +7,12 @@ import { createRequire } from "node:module";
+ import { pathToFileURL } from "node:url";
+ 
+ export const HEAP_MB = 4096;
+-/** The two passes `pnpm typecheck` has always meant: the referenced projects, then the server's own. */
+-export const STEPS = [["-b"], ["-p", "server/tsconfig.json"]];
++export const STEPS = [
++  ["-b"],
++  ["-p", "server/tsconfig.sources.json"],
++  ["-p", "server/tsconfig.tests-top.json"],
++  ["-p", "server/tsconfig.tests-nested.json"],
++];
+ 
+ /** NODE_OPTIONS for the tsc children: `HEAP_MB`, or more when the caller asked for more. */
+ export function nodeOptionsFor(existing = "") {
+diff --git a/scripts/typecheck.test.mjs b/scripts/typecheck.test.mjs
+index 820b08e422fdae8c490147f96d2b189ce4e07213..485c04a98a7ceefd425d146cbb7944b30e5a0410 100644
+--- a/scripts/typecheck.test.mjs
++++ b/scripts/typecheck.test.mjs
+@@ -12,7 +12,7 @@ describe("the typecheck runner", () => {
+     expect(nodeOptionsFor("--max-old-space-size=8192 --inspect")).toBe("--max-old-space-size=8192 --inspect");
+   });
+ 
+-  it("runs both passes, in order, with that heap", () => {
++  it("runs every pass, in order, with that heap", () => {
+     const spawned = [];
+     const status = typecheck({ env: {}, spawn: (file, args, options) => (spawned.push({ file, args, options }), { status: 0 }) });
+     expect(status).toBe(0);
+diff --git a/server/tsconfig.sources.json b/server/tsconfig.sources.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..164dc5d2df952934d4e3b3a93037624d1572fa23
+--- /dev/null
++++ b/server/tsconfig.sources.json
+@@ -0,0 +1,8 @@
++{
++  "extends": "./tsconfig.json",
++  "exclude": [
++    "**/*.test.ts",
++    "../apps/**/*.test.ts",
++    "drivers/pi-mcp-extension.ts"
++  ]
++}
+diff --git a/server/tsconfig.tests-nested.json b/server/tsconfig.tests-nested.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..6a7062d70c8fecd9da2be668c6d441806fcdbfde
+--- /dev/null
++++ b/server/tsconfig.tests-nested.json
+@@ -0,0 +1,9 @@
++{
++  "extends": "./tsconfig.json",
++  "include": [
++    "../apps/dashboard/server/**/*.test.ts",
++    "../apps/cloud-service/**/*.test.ts",
++    "*/**/*.test.ts",
++    "../apps/companion/**/*.test.ts"
++  ]
++}
+diff --git a/server/tsconfig.tests-top.json b/server/tsconfig.tests-top.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..8bc5e83c849d49cf7af48e721cdfa06529987d67
+--- /dev/null
++++ b/server/tsconfig.tests-top.json
+@@ -0,0 +1,6 @@
++{
++  "extends": "./tsconfig.json",
++  "include": [
++    "*.test.ts"
++  ]
++}

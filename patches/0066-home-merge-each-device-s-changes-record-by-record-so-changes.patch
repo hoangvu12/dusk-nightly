@@ -1,4 +1,4 @@
-From 0387c2f487c8c3d33c9bf9eaf5230ef017d945bd Mon Sep 17 00:00:00 2001
+From deadc5ee89eb17c334c5d4bddf520097032a288e Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:21:39 +0700
 Subject: [PATCH] Home: merge each Device's changes record by record, so
@@ -12,14 +12,14 @@ Subject: [PATCH] Home: merge each Device's changes record by record, so
  3 files changed, 91 insertions(+), 40 deletions(-)
 
 diff --git a/server/home.e2e.test.ts b/server/home.e2e.test.ts
-index 40c1bb47e30e457a1f7d56ebf7be5679fef2c906..1a990f087f1ae937272678498779a181684f295e 100644
+index 5adcc94bf48225cb8ded89a1b9e652ae17e96dea..077c10bd26c135f270d39916b2555ef743a4170e 100644
 --- a/server/home.e2e.test.ts
 +++ b/server/home.e2e.test.ts
 @@ -9,9 +9,10 @@ import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./te
  
  const PASSWORD = "plain-password-4f1c9e";
  const NEW_PASSWORD = "while-home-slept-77ab";
-+const LAPTOP_PASSWORD = "on-the-laptop-meanwhile-5c8a";
++const LAPTOP_PASSWORD = "on-the-laptop-c-meanwhile-5c8a";
  const LATER_PASSWORD = "after-the-move-3d0e";
  const SECRET = "vault-secret-value-9b2d";
 -const SECRETS = [PASSWORD, NEW_PASSWORD, LATER_PASSWORD, SECRET];
@@ -45,44 +45,44 @@ index 40c1bb47e30e457a1f7d56ebf7be5679fef2c906..1a990f087f1ae937272678498779a181
 +}
  
  async function allFollow(id: string): Promise<void> {
-   for (const server of [pc, sg, laptop]) {
+   for (const server of [desktopD, serverA, laptopC]) {
 @@ -127,17 +133,21 @@ describe("Home and shared settings", () => {
      expect(before).not.toBe(3);
    }, 30_000);
  
 -  it("works from each copy while Home is stopped, and saves a change made meanwhile on Home when it returns", async () => {
 +  it("works from each copy while Home is stopped, and keeps every Device's changes made meanwhile when it returns", async () => {
-     await sg.stop();
-     expect(await within(() => home(pc), (view) => !view.reachable)).toMatchObject({ home: sg.id, reachable: false });
-+    expect(await within(() => home(laptop), (view) => !view.reachable)).toMatchObject({ home: sg.id, reachable: false });
-     expect(await loginNames(pc)).toEqual(["owner"]);
-     expect(await loginNames(laptop)).toEqual(["owner"]);
-     expect((await addLogin(pc, "while-down", NEW_PASSWORD)).status).toBe(201);
-+    expect((await addLogin(laptop, "laptop-meanwhile", LAPTOP_PASSWORD)).status).toBe(201);
-+    expect(await deleteLogin(laptop, "owner")).toBe(200);
-     expect(await loginNames(pc)).toEqual(["owner", "while-down"]);
-+    expect(await loginNames(laptop)).toEqual(["laptop-meanwhile"]);
+     await serverA.stop();
+     expect(await within(() => home(desktopD), (view) => !view.reachable)).toMatchObject({ home: serverA.id, reachable: false });
++    expect(await within(() => home(laptopC), (view) => !view.reachable)).toMatchObject({ home: serverA.id, reachable: false });
+     expect(await loginNames(desktopD)).toEqual(["owner"]);
+     expect(await loginNames(laptopC)).toEqual(["owner"]);
+     expect((await addLogin(desktopD, "while-down", NEW_PASSWORD)).status).toBe(201);
++    expect((await addLogin(laptopC, "laptop-c-meanwhile", LAPTOP_PASSWORD)).status).toBe(201);
++    expect(await deleteLogin(laptopC, "owner")).toBe(200);
+     expect(await loginNames(desktopD)).toEqual(["owner", "while-down"]);
++    expect(await loginNames(laptopC)).toEqual(["laptop-c-meanwhile"]);
  
-     await sg.start();
--    expect(await within(() => loginNames(laptop), (names) => names.length === 2)).toEqual(["owner", "while-down"]);
--    expect(await within(() => loginNames(sg), (names) => names.length === 2)).toEqual(["owner", "while-down"]);
-+    const merged = ["laptop-meanwhile", "while-down"];
-+    for (const server of [sg, pc, laptop]) expect(await within(() => loginNames(server), (names) => same(names, merged)), server.host).toEqual(merged);
-     expect((await home(pc)).reachable).toBe(true);
+     await serverA.start();
+-    expect(await within(() => loginNames(laptopC), (names) => names.length === 2)).toEqual(["owner", "while-down"]);
+-    expect(await within(() => loginNames(serverA), (names) => names.length === 2)).toEqual(["owner", "while-down"]);
++    const merged = ["laptop-c-meanwhile", "while-down"];
++    for (const server of [serverA, desktopD, laptopC]) expect(await within(() => loginNames(server), (names) => same(names, merged)), server.host).toEqual(merged);
+     expect((await home(desktopD)).reachable).toBe(true);
    }, 120_000);
  
 @@ -148,11 +158,11 @@ describe("Home and shared settings", () => {
  
-     await sg.stop();
-     expect((await addLogin(pc, "after-move", LATER_PASSWORD)).status).toBe(201);
--    expect(await within(() => loginNames(laptop), (names) => names.length === 3)).toEqual(["after-move", "owner", "while-down"]);
-+    expect(await within(() => loginNames(laptop), (names) => names.length === 3)).toEqual(["after-move", "laptop-meanwhile", "while-down"]);
-     expect(await vaultLabels(laptop)).toEqual(["Shop API key"]);
-     expect(await home(pc)).toMatchObject({ home: laptop.id, reachable: true });
-     await sg.start();
--    expect(await within(() => loginNames(sg), (names) => names.length === 3)).toEqual(["after-move", "owner", "while-down"]);
-+    expect(await within(() => loginNames(sg), (names) => names.length === 3)).toEqual(["after-move", "laptop-meanwhile", "while-down"]);
-     expect(await home(sg)).toMatchObject({ home: laptop.id, reachable: true });
+     await serverA.stop();
+     expect((await addLogin(desktopD, "after-move", LATER_PASSWORD)).status).toBe(201);
+-    expect(await within(() => loginNames(laptopC), (names) => names.length === 3)).toEqual(["after-move", "owner", "while-down"]);
++    expect(await within(() => loginNames(laptopC), (names) => names.length === 3)).toEqual(["after-move", "laptop-c-meanwhile", "while-down"]);
+     expect(await vaultLabels(laptopC)).toEqual(["Shop API key"]);
+     expect(await home(desktopD)).toMatchObject({ home: laptopC.id, reachable: true });
+     await serverA.start();
+-    expect(await within(() => loginNames(serverA), (names) => names.length === 3)).toEqual(["after-move", "owner", "while-down"]);
++    expect(await within(() => loginNames(serverA), (names) => names.length === 3)).toEqual(["after-move", "laptop-c-meanwhile", "while-down"]);
+     expect(await home(serverA)).toMatchObject({ home: laptopC.id, reachable: true });
    }, 120_000);
  
 diff --git a/server/home/docs.ts b/server/home/docs.ts

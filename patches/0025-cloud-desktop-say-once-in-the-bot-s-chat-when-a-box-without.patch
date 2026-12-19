@@ -1,4 +1,4 @@
-From f840808e94b80e91725e25e1f072aea014778e1e Mon Sep 17 00:00:00 2001
+From 553c4263c719d62a2e6d14abc532ea8a968528f0 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:58:23 +0000
 Subject: [PATCH] Cloud desktop: say once in the bot's chat when a box without
@@ -115,7 +115,7 @@ index 843c3b30a843583e84d177bfdd1fd30bb55b626c..75d5ffcbb72ad352256644dee89e088b
      ? parseHostAddresses((await run(hostAddressProbeArgs(imageId), 30_000).catch(() => ({ stdout: "" }))).stdout)
      : [];
 diff --git a/server/index.ts b/server/index.ts
-index a741b1e441285e9a72f156728f7bad3d70439261..302bc7aba38c04c22dcdbc42262edc31f1c8dfa1 100644
+index 15390c5a8cc371d5447a4606972939300c7db5d9..0ac6d9207f4656373ce1478772748408f24ca614 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -6536,7 +6536,7 @@ async function mountHostComputer(owner: TurnOwner, botId: string, providerSuppor
@@ -128,10 +128,10 @@ index a741b1e441285e9a72f156728f7bad3d70439261..302bc7aba38c04c22dcdbc42262edc31
  
  async function mountBotVps(
 diff --git a/src/locales/de.json b/src/locales/de.json
-index 8adf51f7b751007a604c3239ecb7d7f8b530a477..cb5d44d1ddd0af6ec9aab6474f31d21bc760e694 100644
+index 895c75346278d206731eb1e0e4ad48224bb1498c..9157c113bedcb1ca34202223d78e7f0f05f4fa0e 100644
 --- a/src/locales/de.json
 +++ b/src/locales/de.json
-@@ -8021,6 +8021,7 @@
+@@ -8016,6 +8016,7 @@
    "vpsLink.progress.paused": "Einrichtung erfordert Aufmerksamkeit",
    "vpsLink.progress.continue": "Einrichtung fortsetzen",
    "server.botDesktop.building": "Der Computer wird eingerichtet. Das dauert ein paar Minuten.",
@@ -140,10 +140,10 @@ index 8adf51f7b751007a604c3239ecb7d7f8b530a477..cb5d44d1ddd0af6ec9aab6474f31d21b
    "server.importNote.lead": "Ich habe übernommen, was du in {apps} hattest:",
    "server.importNote.start": "Verstanden. Ich richte jetzt deine Bots, Erinnerungen und Routinen ein…",
 diff --git a/src/locales/en.json b/src/locales/en.json
-index e5c7188154af9e4563ba083b7f65fca0ebf3ffda..d9c8d896280c1644a400936186cb49becb209fba 100644
+index 5caee4a1c92ff938c5fc0b13c16962aef0fc5b8a..466c1d8ed7d36633a6d8e28bba622e5f534dd12c 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -8400,6 +8400,7 @@
+@@ -8421,6 +8421,7 @@
    "vpsLink.progress.paused": "Setup needs attention",
    "vpsLink.progress.continue": "Continue setup",
    "server.botDesktop.building": "Setting up the computer. This takes a few minutes.",
@@ -152,10 +152,10 @@ index e5c7188154af9e4563ba083b7f65fca0ebf3ffda..d9c8d896280c1644a400936186cb49be
    "server.importNote.lead": "I brought in what you had in {apps}:",
    "server.importNote.start": "Got it. Setting up your bots, memories and routines now…",
 diff --git a/src/locales/es.json b/src/locales/es.json
-index e1b1e0d20dc992e7cc696d95039f146839c83fc7..ff00c873f1503d2a41109ecbcbf6e404a0388058 100644
+index 34e0fdf71e4244267b298b954bec5a31c10e8a8f..0743dcb9bdfcf8ff01a666e1729548b74f9d569d 100644
 --- a/src/locales/es.json
 +++ b/src/locales/es.json
-@@ -7980,6 +7980,7 @@
+@@ -7976,6 +7976,7 @@
    "vpsLink.progress.paused": "La configuración requiere atención",
    "vpsLink.progress.continue": "Continuar configuración",
    "server.botDesktop.building": "Configurando el equipo. Esto tarda unos minutos.",
@@ -164,10 +164,10 @@ index e1b1e0d20dc992e7cc696d95039f146839c83fc7..ff00c873f1503d2a41109ecbcbf6e404
    "server.importNote.lead": "He traído lo que tenías en {apps}:",
    "server.importNote.start": "Entendido. Configurando tus bots, recuerdos y rutinas…",
 diff --git a/src/locales/fr.json b/src/locales/fr.json
-index 27eee45378e3845cd0e562e45d293fd1ebe9d2a0..373dcabefd78f9a78bd8ddcd9f386070f315edf6 100644
+index 76fe677c350472a16add137141114db19165322d..fe78d7f0589c7538dcdb479295f7780106331558 100644
 --- a/src/locales/fr.json
 +++ b/src/locales/fr.json
-@@ -2728,6 +2728,7 @@
+@@ -2724,6 +2724,7 @@
    "settings.vault.nothing": "Rien d’enregistré pour l’instant. Ajoutez un identifiant, ou enregistrez un secret lorsqu’un bot vous le demande.",
    "settings.vault.noneHere": "Rien ici pour l'instant.",
    "server.botDesktop.building": "Configuration de l’ordinateur. Cela prend quelques minutes.",
@@ -176,10 +176,10 @@ index 27eee45378e3845cd0e562e45d293fd1ebe9d2a0..373dcabefd78f9a78bd8ddcd9f386070
    "seal.untrusted": "Ce serveur n'a pas pu prouver qu'il est celui que cette app a associé, donc rien n'a été envoyé. Si tu l'as réinstallé, associe-le à nouveau.",
    "signIn.actionNeeded": "Action requise",
 diff --git a/src/locales/hi.json b/src/locales/hi.json
-index 1760e5120a0e9b02f53c3f4517825965e9d05c14..13e47bd435a7a4a9658e06083f35709fdb5c8723 100644
+index 84a450fc1b27a5db480413c8bde9e21e4458930e..503432d1c5c9e91a43c68639b251a9727a7d4b0a 100644
 --- a/src/locales/hi.json
 +++ b/src/locales/hi.json
-@@ -2726,6 +2726,7 @@
+@@ -2722,6 +2722,7 @@
    "settings.vault.nothing": "अभी कुछ सेव नहीं है। एक लॉगिन जोड़ें, या जब कोई बॉट सीक्रेट मांगे तो उसे सेव करें।",
    "settings.vault.noneHere": "यहाँ अभी कुछ नहीं है।",
    "server.botDesktop.building": "कंप्यूटर सेट अप हो रहा है। इसमें कुछ मिनट लगते हैं।",
@@ -188,10 +188,10 @@ index 1760e5120a0e9b02f53c3f4517825965e9d05c14..13e47bd435a7a4a9658e06083f35709f
    "seal.untrusted": "यह सर्वर साबित नहीं कर सका कि यह वही है जिसे इस ऐप ने लिंक किया था, इसलिए कुछ नहीं भेजा गया। अगर आपने इसे फिर से इंस्टॉल किया है, तो इसे फिर से लिंक करें।",
    "signIn.actionNeeded": "कार्रवाई ज़रूरी",
 diff --git a/src/locales/it.json b/src/locales/it.json
-index adeb0d8aa49c65b34e570925564d3e9bcef62e59..1185faf62280122b73928b8673d7e4751c29e3e8 100644
+index fbea7876e3bd82e40b87af30dc0ebd94c7f3302a..7bb21e564b3a760a71519c4370d27655217bcfce 100644
 --- a/src/locales/it.json
 +++ b/src/locales/it.json
-@@ -5471,6 +5471,7 @@
+@@ -5467,6 +5467,7 @@
    "settings.vault.nothing": "Ancora nessun elemento salvato. Aggiungi un login o salva un segreto quando un bot lo richiede.",
    "settings.vault.noneHere": "Ancora nulla qui.",
    "server.botDesktop.building": "Configurazione del computer in corso. Ci vorrà qualche minuto.",
@@ -200,10 +200,10 @@ index adeb0d8aa49c65b34e570925564d3e9bcef62e59..1185faf62280122b73928b8673d7e475
    "seal.untrusted": "Questo server non ha potuto dimostrare di essere quello collegato da questa app, quindi non è stato inviato nulla. Se l'hai reinstallato, collegalo di nuovo.",
    "routeTraffic.title": "Instrada il traffico tramite questo computer",
 diff --git a/src/locales/ja.json b/src/locales/ja.json
-index 40e4f768a1b52900dfb3837701f1ccba4d0798c0..c66666bebab0a8dd8799a7c30e0a91cb8d4fb504 100644
+index 892ee9500e8612cb42e63c140d1cf9b70e5990de..f26ab87d8d7bc6af30401ed3adfbb9a78fc3b921 100644
 --- a/src/locales/ja.json
 +++ b/src/locales/ja.json
-@@ -5659,6 +5659,7 @@
+@@ -5655,6 +5655,7 @@
    "settings.vault.nothing": "保存されたものはまだありません。ログインを追加するか、ボットに求められたときにシークレットを保存してください。",
    "settings.vault.noneHere": "まだ何もありません。",
    "server.botDesktop.building": "コンピューターを準備しています。数分かかります。",
@@ -212,10 +212,10 @@ index 40e4f768a1b52900dfb3837701f1ccba4d0798c0..c66666bebab0a8dd8799a7c30e0a91cb
    "seal.untrusted": "このサーバーは、このアプリがリンクしたサーバーであることを証明できなかったため、何も送信しませんでした。再インストールした場合は、もう一度リンクしてください。",
    "routeTraffic.title": "このコンピュータ経由で通信する",
 diff --git a/src/locales/ko.json b/src/locales/ko.json
-index a029d4afee7467646003fea551e1f7cd8e2d9095..91c2397f2dd3e80982a093c6d56038a4e340e4db 100644
+index 2ad0d93ba49bbba703ccc51395dce33658aaf276..907e5dd39a03bb8b9ceb7eb0fcae416d35344318 100644
 --- a/src/locales/ko.json
 +++ b/src/locales/ko.json
-@@ -6049,6 +6049,7 @@
+@@ -6045,6 +6045,7 @@
    "settings.vault.nothing": "아직 저장된 항목이 없습니다. 로그인 정보를 추가하거나, 봇이 요청할 때 시크릿을 저장하세요.",
    "settings.vault.noneHere": "아직 아무것도 없어요.",
    "server.botDesktop.building": "컴퓨터를 설정하고 있어요. 몇 분 정도 걸려요.",
@@ -224,10 +224,10 @@ index a029d4afee7467646003fea551e1f7cd8e2d9095..91c2397f2dd3e80982a093c6d56038a4
    "seal.untrusted": "이 서버가 이 앱이 연결한 서버임을 증명하지 못해 아무것도 보내지 않았습니다. 다시 설치했다면 다시 연결하세요.",
    "routeTraffic.title": "이 컴퓨터를 통해 트래픽 전송",
 diff --git a/src/locales/pl.json b/src/locales/pl.json
-index c25b15bdf7035ac1bdaf3b85f586250a4baaa3ed..663f77121f2cf878564ef224520755b05712d49d 100644
+index 8aa9cc65a7b21e03b35d8a9d3fa7db2eefa3050d..fb37c002aab92ce13c8480c8f27743c019353094 100644
 --- a/src/locales/pl.json
 +++ b/src/locales/pl.json
-@@ -5633,6 +5633,7 @@
+@@ -5629,6 +5629,7 @@
    "settings.vault.nothing": "Nic jeszcze nie zapisano. Dodaj dane logowania lub zapisz sekret, gdy bot o niego poprosi.",
    "settings.vault.noneHere": "Na razie nic tu nie ma.",
    "server.botDesktop.building": "Trwa konfigurowanie komputera. Zajmie to kilka minut.",
@@ -236,10 +236,10 @@ index c25b15bdf7035ac1bdaf3b85f586250a4baaa3ed..663f77121f2cf878564ef224520755b0
    "seal.untrusted": "Ten serwer nie udowodnił, że jest tym, który ta aplikacja połączyła, więc nic nie zostało wysłane. Jeśli zainstalowałeś go ponownie, połącz go jeszcze raz.",
    "routeTraffic.title": "Kieruj ruch przez ten komputer",
 diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
-index 4c7b4745b4134cfe59967ded1ec20d56c7d26774..e6fe804a0818e71a766e760986f308fb8a1463bd 100644
+index 4af4d72e5e2f933c0ebc9df601c009ff839a4505..e50eb04e448cc83d82f3d4b0ff61878208a4028a 100644
 --- a/src/locales/pt-br.json
 +++ b/src/locales/pt-br.json
-@@ -5509,6 +5509,7 @@
+@@ -5505,6 +5505,7 @@
    "settings.vault.nothing": "Nada salvo ainda. Adicione um login ou salve um segredo quando um bot pedir.",
    "settings.vault.noneHere": "Nada aqui ainda.",
    "server.botDesktop.building": "Configurando o computador. Isso leva alguns minutos.",
@@ -248,10 +248,10 @@ index 4c7b4745b4134cfe59967ded1ec20d56c7d26774..e6fe804a0818e71a766e760986f308fb
    "seal.untrusted": "Este servidor não conseguiu provar que é o que este app vinculou, então nada foi enviado. Se você o reinstalou, vincule-o de novo.",
    "routeTraffic.title": "Rotear o tráfego por este computador",
 diff --git a/src/locales/ru.json b/src/locales/ru.json
-index f1abbfaf5eaff83432eab4621994501c5939f443..2f42743c758d204e37595ea81c1ea165ab19eb22 100644
+index 3d3fcd353ed6a2329983601116c45dc119af48ad..6118d60f84f188f4ee8f3c188ff95ae751d7ca5b 100644
 --- a/src/locales/ru.json
 +++ b/src/locales/ru.json
-@@ -5640,6 +5640,7 @@
+@@ -5636,6 +5636,7 @@
    "settings.vault.nothing": "Пока ничего не сохранено. Добавьте учётные данные или сохраните секрет, когда бот его запросит.",
    "settings.vault.noneHere": "Здесь пока ничего нет.",
    "server.botDesktop.building": "Настраиваем компьютер. Это займёт несколько минут.",
@@ -260,10 +260,10 @@ index f1abbfaf5eaff83432eab4621994501c5939f443..2f42743c758d204e37595ea81c1ea165
    "seal.untrusted": "Этот сервер не смог доказать, что он тот, который привязало это приложение, поэтому ничего не отправлено. Если вы его переустановили, привяжите его снова.",
    "routeTraffic.title": "Направлять трафик через этот компьютер",
 diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
-index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf224106fe 100644
+index 7089dbee03cea1b851053dad8141bb8fa9a577c6..bb64f21f101288290397c6082d3f7313c443524f 100644
 --- a/src/locales/source-hashes.json
 +++ b/src/locales/source-hashes.json
-@@ -9890,7 +9890,8 @@
+@@ -9885,7 +9885,8 @@
        "server.status.usingGit": "c910b6e410049adfa84bc1f0e72505232505834f6cdff531f406644af8fc7f8e",
        "server.status.runningCommand": "1216a55213e64862106f23afd0324829d15ec37e25f894a00a59c47c61cf1484",
        "server.status.editingFiles": "d868fdd01755f295f90b7740277dbc994ecb847e29a06c2db5d72ef66e898764",
@@ -273,7 +273,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "es": {
        "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
-@@ -19734,7 +19735,8 @@
+@@ -19725,7 +19726,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -283,7 +283,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "fr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -23159,7 +23161,8 @@
+@@ -23146,7 +23148,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -293,7 +293,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "hi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -26582,7 +26585,8 @@
+@@ -26565,7 +26568,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -303,7 +303,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "it": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -32676,7 +32680,8 @@
+@@ -32655,7 +32659,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -313,7 +313,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "ja": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -38956,7 +38961,8 @@
+@@ -38931,7 +38936,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -323,7 +323,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "ko": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -45621,7 +45627,8 @@
+@@ -45592,7 +45598,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -333,7 +333,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "pl": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -51875,7 +51882,8 @@
+@@ -51842,7 +51849,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -343,7 +343,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "pt-br": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -58006,7 +58014,8 @@
+@@ -57969,7 +57977,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -353,7 +353,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "ru": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -64267,7 +64276,8 @@
+@@ -64226,7 +64235,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -363,7 +363,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "tr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -69513,7 +69523,8 @@
+@@ -69468,7 +69478,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -373,7 +373,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "uk": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -73237,7 +73248,8 @@
+@@ -73188,7 +73199,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -383,7 +383,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "vi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -78483,7 +78495,8 @@
+@@ -78430,7 +78442,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -393,7 +393,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "zh": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -86255,7 +86268,8 @@
+@@ -86198,7 +86211,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -403,7 +403,7 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
      },
      "zh-tw": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -92478,7 +92492,8 @@
+@@ -92417,7 +92431,8 @@
        "giveFeedback.history": "08bad757e8d4603334586641fc6e5748a605dde13b0fd5f6ab72a02d0514d69d",
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
@@ -414,10 +414,10 @@ index 9338945d75f8bfa9e560da77fd60d17d6ce82b7b..7ec921fa6169be1e228160508cfa5eaf
    }
  }
 diff --git a/src/locales/tr.json b/src/locales/tr.json
-index e11c64427dcde1337ace0a19f008975c973b31d2..210e3777672e07a29ad46cbff0bd3fd84d02ff4d 100644
+index 9389a65469c2c443f76b0d39293a648e4c90a1b4..46c1389746a6802b808710c09b155aec3173236f 100644
 --- a/src/locales/tr.json
 +++ b/src/locales/tr.json
-@@ -4622,6 +4622,7 @@
+@@ -4618,6 +4618,7 @@
    "settings.vault.nothing": "Henüz kayıtlı bir şey yok. Bir giriş bilgisi ekleyin veya bir bot istediğinde bir gizli bilgiyi kaydedin.",
    "settings.vault.noneHere": "Burada henüz bir şey yok.",
    "server.botDesktop.building": "Bilgisayar hazırlanıyor. Bu işlem birkaç dakika sürer.",
@@ -426,10 +426,10 @@ index e11c64427dcde1337ace0a19f008975c973b31d2..210e3777672e07a29ad46cbff0bd3fd8
    "seal.untrusted": "Bu sunucu, bu uygulamanın bağladığı sunucu olduğunu kanıtlayamadı, bu yüzden hiçbir şey gönderilmedi. Yeniden kurduysan tekrar bağla.",
    "routeTraffic.title": "Trafiği bu bilgisayar üzerinden yönlendir",
 diff --git a/src/locales/uk.json b/src/locales/uk.json
-index 563556913c6460982104d171c7d63386974af342..564ecc9be0312c1106856d6e199c30e07409040b 100644
+index 7338e861b6a04bf9c3ffda3d70fcf3d724a3c593..2754f7e502085b020c5d85f0f36bcf35f6c3d050 100644
 --- a/src/locales/uk.json
 +++ b/src/locales/uk.json
-@@ -3027,6 +3027,7 @@
+@@ -3023,6 +3023,7 @@
    "settings.vault.nothing": "Ще нічого не збережено. Додайте обліковий запис або збережіть секрет, коли бот його попросить.",
    "settings.vault.noneHere": "Тут поки нічого немає.",
    "server.botDesktop.building": "Налаштовуємо комп’ютер. Це займе кілька хвилин.",
@@ -438,10 +438,10 @@ index 563556913c6460982104d171c7d63386974af342..564ecc9be0312c1106856d6e199c30e0
    "seal.untrusted": "Цей сервер не зміг довести, що він той, який підключив цей застосунок, тому нічого не надіслано. Якщо ви його перевстановили, підключіть його знову.",
    "signIn.actionNeeded": "Потрібна дія",
 diff --git a/src/locales/vi.json b/src/locales/vi.json
-index cfe7891e82637532859ba692feddf134d0dfd872..2140416423e4344ee581780a3d4cfbbfc96b2fc7 100644
+index afcce6a773f87b99f3f7997652dac24697186c80..7b0b94991b04b741d77510a3e18247a59039188c 100644
 --- a/src/locales/vi.json
 +++ b/src/locales/vi.json
-@@ -4622,6 +4622,7 @@
+@@ -4618,6 +4618,7 @@
    "settings.vault.nothing": "Chưa lưu gì. Thêm thông tin đăng nhập, hoặc lưu bí mật khi bot yêu cầu.",
    "settings.vault.noneHere": "Chưa có gì ở đây.",
    "server.botDesktop.building": "Đang thiết lập máy tính. Việc này mất vài phút.",
@@ -450,10 +450,10 @@ index cfe7891e82637532859ba692feddf134d0dfd872..2140416423e4344ee581780a3d4cfbbf
    "seal.untrusted": "Máy chủ này không chứng minh được nó là máy chủ mà ứng dụng này đã liên kết, nên không có gì được gửi. Nếu bạn đã cài lại, hãy liên kết lại.",
    "routeTraffic.title": "Định tuyến lưu lượng qua máy tính này",
 diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
-index 5ffe96376e43a2299cb14479bdc37cc1087f13f6..de7095c7d1377be9008796f106348659bbe65a52 100644
+index 3df370c9aa7a42701954aedee360df189c24a78d..523bbe5d2957b5bbbf5938a12da32cc486dabb60 100644
 --- a/src/locales/zh-tw.json
 +++ b/src/locales/zh-tw.json
-@@ -5231,6 +5231,7 @@
+@@ -5227,6 +5227,7 @@
    "settings.vault.noneHere": "這裡還沒有內容。",
    "settings.vault.needsCheck": "需要檢查",
    "server.botDesktop.building": "正在設定電腦。這需要幾分鐘。",
@@ -462,10 +462,10 @@ index 5ffe96376e43a2299cb14479bdc37cc1087f13f6..de7095c7d1377be9008796f106348659
    "routeTraffic.title": "透過這台電腦傳送流量",
    "routeTraffic.titleWeb": "透過你的電腦傳送流量",
 diff --git a/src/locales/zh.json b/src/locales/zh.json
-index 7a84fa403c9d8849ef97984793f55d776f3d0e01..688bd0ab5b6b8a1519a8158da67fe6e9516ebe43 100644
+index 8e7c47e1c9594c779d3214b308a2ed4be940e941..1c46d9d8f5c5c081168ee44f1cd6add127346f36 100644
 --- a/src/locales/zh.json
 +++ b/src/locales/zh.json
-@@ -6780,6 +6780,7 @@
+@@ -6776,6 +6776,7 @@
    "settings.vault.noneHere": "这里还没有内容。",
    "settings.vault.needsCheck": "需要检查",
    "server.botDesktop.building": "正在设置电脑，需要几分钟。",

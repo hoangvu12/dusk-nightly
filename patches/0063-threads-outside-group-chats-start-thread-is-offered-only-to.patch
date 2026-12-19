@@ -1,4 +1,4 @@
-From 9aa25ab01d3bd3e13064b9a8def7c3891a3dd697 Mon Sep 17 00:00:00 2001
+From 46d4b13835131393784cfd8d69cb6d5e9e620735 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:29:19 +0700
 Subject: [PATCH] Threads: outside group chats, start_thread is offered only to

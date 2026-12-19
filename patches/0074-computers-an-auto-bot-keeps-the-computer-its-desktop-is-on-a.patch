@@ -1,4 +1,4 @@
-From bcf7366b9f99957201cba66a690dc9cfd0d899b2 Mon Sep 17 00:00:00 2001
+From 7cbde81f6c2e586b256e56199bd67c44da79454e Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 15:47:00 +0700
 Subject: [PATCH] Computers: an Auto bot keeps the computer its Desktop is on,
@@ -340,10 +340,10 @@ index 42948eb44b57903dc69547225f7adc7fe8537d90..c7e191e4d44f1d6ddd6993bcb27dc67a
      forgetting ??= e2b.forgetBots(usesSandboxOf, e2bIds(list))
        .catch((error: unknown) => console.warn(`computers: ${(error as Error).message}`))
 diff --git a/src/locales/de.json b/src/locales/de.json
-index 91e2f82b420b3fcdbab8377a16e29444dd942217..1ddfa3ec2165c20d16ab9b539e6ab036f45e8b0b 100644
+index f6b6e13882583ebd63dc6b1aa9d32ad036caa248..ae0709348ec287b52a719221e23c072c0dffcf87 100644
 --- a/src/locales/de.json
 +++ b/src/locales/de.json
-@@ -8028,6 +8028,7 @@
+@@ -8023,6 +8023,7 @@
    "server.botDesktop.strict": "Diese Box hat weder gVisor noch User-Namespace-Remapping, daher läuft der Computer im strengen Modus: kein sudo, und nur sein Home-Ordner kann sich ändern.",
    "server.computers.removed": "{name} wurde aus den Computern entfernt, daher steht dieser Bot wieder auf „Automatisch“.",
    "server.computers.autoUnreachable": "{box} ist nicht erreichbar, daher läuft der Desktop dieses Bots stattdessen auf {e2b}.",
@@ -352,10 +352,10 @@ index 91e2f82b420b3fcdbab8377a16e29444dd942217..1ddfa3ec2165c20d16ab9b539e6ab036
    "server.computers.autoFull": "{box} hat keinen Platz für einen weiteren Desktop, daher läuft der Desktop dieses Bots stattdessen auf {e2b}.",
    "server.removedPlaces.vm": "Dieser Bot arbeitete auf „Privater Desktop“, den diese Version von dusk bot nicht enthält, deshalb steht er jetzt auf „Automatisch“.",
 diff --git a/src/locales/en.json b/src/locales/en.json
-index b12673b3fa75398240cd5c2bb1adcd52ab672d66..4d648443678ad986637d6829f4b31cbee303f7fa 100644
+index d140b8cca6c6ce507b5757857acdac362cf3ed7a..5ea77f1901a83450185b066029cb9b2f92c555b9 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -8444,6 +8444,7 @@
+@@ -8465,6 +8465,7 @@
    "server.removedPlaces.browser": "This bot worked in the built-in browser, which this version of dusk bot doesn't include, so it's now set to auto.",
    "server.computers.removed": "{name} was removed from your computers, so this bot is back on auto.",
    "server.computers.autoUnreachable": "{box} can't be reached, so this bot's desktop runs on {e2b} instead.",
@@ -364,10 +364,10 @@ index b12673b3fa75398240cd5c2bb1adcd52ab672d66..4d648443678ad986637d6829f4b31cbe
    "server.computers.autoFull": "{box} has no room for another desktop, so this bot's desktop runs on {e2b} instead.",
    "server.intro.hello": "Hi, I'm {name}. Tell me what you'd like to start with and I'll take it from there.",
 diff --git a/src/locales/es.json b/src/locales/es.json
-index d65fb15e05537956c37a4d6241f86b376703782a..31b8eab6b018adb1712d9114c5b278f5fe9a7329 100644
+index 96d9808cbc15b01466bc77f397d6f976a43fa974..abe5ec4af22e0c8b1e2d7d6bbcbdf3da355d2ecb 100644
 --- a/src/locales/es.json
 +++ b/src/locales/es.json
-@@ -7987,6 +7987,7 @@
+@@ -7983,6 +7983,7 @@
    "server.botDesktop.strict": "Esta máquina no tiene gVisor ni reasignación de espacios de nombres de usuario, así que el ordenador funciona en modo estricto: sin sudo, y solo puede cambiar su carpeta personal.",
    "server.computers.removed": "{name} se quitó de los ordenadores, así que este bot vuelve a «Automático».",
    "server.computers.autoUnreachable": "No se puede acceder a {box}, así que el escritorio de este bot funciona en {e2b}.",
@@ -376,10 +376,10 @@ index d65fb15e05537956c37a4d6241f86b376703782a..31b8eab6b018adb1712d9114c5b278f5
    "server.computers.autoFull": "{box} no tiene espacio para otro escritorio, así que el escritorio de este bot funciona en {e2b}.",
    "server.removedPlaces.vm": "Este bot trabajaba en «Escritorio privado», que esta versión de dusk bot no incluye, así que ahora está en «Automático».",
 diff --git a/src/locales/fr.json b/src/locales/fr.json
-index 34d38eed8354996b9d7bc19876f2e683828c5c7d..4d3bad39a14df281bb14de2be542e748990795cb 100644
+index 4e0505921a663a7368ca24ce8fc732b7655e6ccb..ff6661b09c47454106f5cbb8ad53443584438973 100644
 --- a/src/locales/fr.json
 +++ b/src/locales/fr.json
-@@ -2735,6 +2735,7 @@
+@@ -2731,6 +2731,7 @@
    "server.botDesktop.strict": "Cette machine n'a ni gVisor ni remappage des espaces de noms utilisateur, donc l'ordinateur fonctionne en mode strict : pas de sudo, et seul son dossier personnel peut changer.",
    "server.computers.removed": "{name} a été retiré des ordinateurs, ce bot est donc revenu sur « Auto ».",
    "server.computers.autoUnreachable": "{box} est injoignable, le bureau de ce bot tourne donc sur {e2b}.",
@@ -388,10 +388,10 @@ index 34d38eed8354996b9d7bc19876f2e683828c5c7d..4d3bad39a14df281bb14de2be542e748
    "server.computers.autoFull": "{box} n'a plus de place pour un autre bureau, le bureau de ce bot tourne donc sur {e2b}.",
    "server.removedPlaces.vm": "Ce bot travaillait sur « Bureau privé », que cette version de dusk bot n'inclut pas, il est donc maintenant sur « Auto ».",
 diff --git a/src/locales/hi.json b/src/locales/hi.json
-index 0557e8c5f9e310946d24155fd353280f540c585d..467807c79675f24fe812707d683c891d7850a5d4 100644
+index 3e7431614c562bea77f2ac0093df0bc9ba715ccc..c24256b6ef8e5b60443f0c356c1f619169abf75b 100644
 --- a/src/locales/hi.json
 +++ b/src/locales/hi.json
-@@ -2733,6 +2733,7 @@
+@@ -2729,6 +2729,7 @@
    "server.botDesktop.strict": "इस मशीन में न gVisor है और न ही यूज़र नेमस्पेस रीमैपिंग, इसलिए कंप्यूटर सख़्त मोड में चलता है: sudo नहीं, और सिर्फ़ उसका होम फ़ोल्डर बदल सकता है।",
    "server.computers.removed": "{name} को कंप्यूटर सूची से हटा दिया गया, इसलिए यह बॉट फिर से “ऑटो” पर है।",
    "server.computers.autoUnreachable": "{box} तक पहुँचा नहीं जा सका, इसलिए इस बॉट का डेस्कटॉप {e2b} पर चल रहा है।",
@@ -400,10 +400,10 @@ index 0557e8c5f9e310946d24155fd353280f540c585d..467807c79675f24fe812707d683c891d
    "server.computers.autoFull": "{box} में एक और डेस्कटॉप के लिए जगह नहीं है, इसलिए इस बॉट का डेस्कटॉप {e2b} पर चल रहा है।",
    "server.removedPlaces.vm": "यह बॉट “निजी डेस्कटॉप” पर काम करता था, जो dusk bot के इस संस्करण में शामिल नहीं है, इसलिए अब यह “ऑटो” पर है।",
 diff --git a/src/locales/it.json b/src/locales/it.json
-index 581229f532dd7aa43eb91ad4a2af1f756fc542c1..7f5b1f69bae936a134c27561a011ac87308b9b3b 100644
+index 89db62cb3d6f6531f3f61ece0342c37445a450f8..139a7f1f87570b645d8512b67cbb706fd4bee972 100644
 --- a/src/locales/it.json
 +++ b/src/locales/it.json
-@@ -5478,6 +5478,7 @@
+@@ -5474,6 +5474,7 @@
    "server.botDesktop.strict": "Questa macchina non ha gVisor né il remapping dei namespace utente, quindi il computer funziona in modalità rigida: niente sudo, e può cambiare solo la sua cartella home.",
    "server.computers.removed": "{name} è stato rimosso dai computer, quindi questo bot torna su «Automatico».",
    "server.computers.autoUnreachable": "{box} non è raggiungibile, quindi il desktop di questo bot gira su {e2b}.",
@@ -412,10 +412,10 @@ index 581229f532dd7aa43eb91ad4a2af1f756fc542c1..7f5b1f69bae936a134c27561a011ac87
    "server.computers.autoFull": "{box} non ha spazio per un altro desktop, quindi il desktop di questo bot gira su {e2b}.",
    "server.removedPlaces.vm": "Questo bot lavorava su «Desktop privato», che questa versione di dusk bot non include, quindi ora è su «Automatico».",
 diff --git a/src/locales/ja.json b/src/locales/ja.json
-index 41147763829b8d7c22d4a224c94c622a3d32ee29..786e6c6bbe3cf8086a1e6e3292cfeb3b13eef4bb 100644
+index 9c8886f1e828031c5b739d46285deb1a2a93a7fc..e10a5a455b06f0b87f4c9afb9f14591f7e2ac799 100644
 --- a/src/locales/ja.json
 +++ b/src/locales/ja.json
-@@ -5666,6 +5666,7 @@
+@@ -5662,6 +5662,7 @@
    "server.botDesktop.strict": "このマシンには gVisor もユーザー名前空間のリマップもないため、コンピューターは厳格モードで動作します。sudo は使えず、変更できるのはホームフォルダーだけです。",
    "server.computers.removed": "{name} がコンピューターから削除されたため、このボットは「自動」に戻りました。",
    "server.computers.autoUnreachable": "{box} に接続できないため、このボットのデスクトップは {e2b} で動いています。",
@@ -424,10 +424,10 @@ index 41147763829b8d7c22d4a224c94c622a3d32ee29..786e6c6bbe3cf8086a1e6e3292cfeb3b
    "server.computers.autoFull": "{box} にはもうデスクトップを置く余裕がないため、このボットのデスクトップは {e2b} で動いています。",
    "server.removedPlaces.vm": "このボットの作業先は「専用デスクトップ」でしたが、このバージョンの dusk bot には含まれていないため、「自動」になりました。",
 diff --git a/src/locales/ko.json b/src/locales/ko.json
-index 62c7dd32e04c19b29f0d410ec56b09cb63fe0a0b..c161929c2d70fdada25980897d95583f2daf6725 100644
+index 8b121db9da1a46e4b15cbe46b26164a5c0591701..3ad6d803ec7ddd2490e62be214805f45ba0d7fef 100644
 --- a/src/locales/ko.json
 +++ b/src/locales/ko.json
-@@ -6056,6 +6056,7 @@
+@@ -6052,6 +6052,7 @@
    "server.botDesktop.strict": "이 서버에는 gVisor나 사용자 네임스페이스 리매핑이 없어서 컴퓨터가 엄격 모드로 실행됩니다. sudo를 쓸 수 없고 홈 폴더만 바꿀 수 있습니다.",
    "server.computers.removed": "{name}이(가) 컴퓨터 목록에서 삭제되어 이 봇은 다시 '자동'으로 설정되었습니다.",
    "server.computers.autoUnreachable": "{box}에 연결할 수 없어 이 봇의 데스크톱은 {e2b}에서 실행됩니다.",
@@ -436,10 +436,10 @@ index 62c7dd32e04c19b29f0d410ec56b09cb63fe0a0b..c161929c2d70fdada25980897d95583f
    "server.computers.autoFull": "{box}에 데스크톱을 하나 더 둘 공간이 없어 이 봇의 데스크톱은 {e2b}에서 실행됩니다.",
    "server.removedPlaces.vm": "이 봇의 작업 위치는 '비공개 데스크톱'이었지만 이 버전의 dusk bot에는 포함되어 있지 않아 이제 '자동'입니다.",
 diff --git a/src/locales/pl.json b/src/locales/pl.json
-index a91c4887f3801178a335aa38ad0d393db3ed4a00..b7b3b35ded89aa39a3dc2a1f06672f31c0476773 100644
+index 47df0a96716101ebd231f63c4f4b44d805e37360..824e886fbb60f7300e503e1ff04eff847117b0dc 100644
 --- a/src/locales/pl.json
 +++ b/src/locales/pl.json
-@@ -5640,6 +5640,7 @@
+@@ -5636,6 +5636,7 @@
    "server.botDesktop.strict": "Ta maszyna nie ma gVisor ani remapowania przestrzeni nazw użytkownika, więc komputer działa w trybie ścisłym: bez sudo, a zmieniać może się tylko jego folder domowy.",
    "server.computers.removed": "{name} usunięto z listy komputerów, więc ten bot wraca do ustawienia „Automatycznie”.",
    "server.computers.autoUnreachable": "Nie można połączyć się z {box}, więc pulpit tego bota działa na {e2b}.",
@@ -448,10 +448,10 @@ index a91c4887f3801178a335aa38ad0d393db3ed4a00..b7b3b35ded89aa39a3dc2a1f06672f31
    "server.computers.autoFull": "{box} nie ma miejsca na kolejny pulpit, więc pulpit tego bota działa na {e2b}.",
    "server.removedPlaces.vm": "Ten bot działał na „Prywatny pulpit”, którego ta wersja dusk bot nie zawiera, więc teraz ma ustawione „Automatycznie”.",
 diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
-index d2e1d9a844c4d71af799ed7beb076b75db1e0622..ae7b7ca4c3ab16e4b34ba1b1213798cadd398c97 100644
+index 5ad1f8059973b6f0bfd14e7344c74e0d1b64ae04..7a262b1b5963d361d23e111d30455c2f4e2e712d 100644
 --- a/src/locales/pt-br.json
 +++ b/src/locales/pt-br.json
-@@ -5516,6 +5516,7 @@
+@@ -5512,6 +5512,7 @@
    "server.botDesktop.strict": "Esta máquina não tem gVisor nem remapeamento de namespaces de usuário, então o computador roda no modo estrito: sem sudo, e só a pasta pessoal dele pode mudar.",
    "server.computers.removed": "{name} foi removido dos computadores, então este bot voltou para “Automático”.",
    "server.computers.autoUnreachable": "Não foi possível acessar {box}, então a área de trabalho deste bot roda em {e2b}.",
@@ -460,10 +460,10 @@ index d2e1d9a844c4d71af799ed7beb076b75db1e0622..ae7b7ca4c3ab16e4b34ba1b1213798ca
    "server.computers.autoFull": "{box} não tem espaço para outra área de trabalho, então a área de trabalho deste bot roda em {e2b}.",
    "server.removedPlaces.vm": "Este bot trabalhava em “Desktop privado”, que esta versão do dusk bot não inclui, então agora está em “Automático”.",
 diff --git a/src/locales/ru.json b/src/locales/ru.json
-index 88e3cbe83493a3379bf9d7637f488e3a72173612..0c870f42441ebd5d9837919e3d993d5bc6992fc4 100644
+index 9f0440d837893838c13871b74dcc0c1a6a549b81..ad126c776dfa7bba226ebd590b752efea872e46e 100644
 --- a/src/locales/ru.json
 +++ b/src/locales/ru.json
-@@ -5647,6 +5647,7 @@
+@@ -5643,6 +5643,7 @@
    "server.botDesktop.strict": "На этом сервере нет ни gVisor, ни переназначения пользовательских пространств имён, поэтому компьютер работает в строгом режиме: без sudo, и меняться может только его домашняя папка.",
    "server.computers.removed": "{name} удалён из списка компьютеров, поэтому этот бот снова на «Авто».",
    "server.computers.autoUnreachable": "{box} недоступен, поэтому рабочий стол этого бота работает на {e2b}.",
@@ -472,10 +472,10 @@ index 88e3cbe83493a3379bf9d7637f488e3a72173612..0c870f42441ebd5d9837919e3d993d5b
    "server.computers.autoFull": "На {box} нет места для ещё одного рабочего стола, поэтому рабочий стол этого бота работает на {e2b}.",
    "server.removedPlaces.vm": "Этот бот работал на «Личный рабочий стол», которого нет в этой версии dusk bot, поэтому теперь выбрано «Авто».",
 diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
-index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36 100644
+index 3d94ce72a8aba47ac671c2a099c0472d2c44f71d..ae426ed6f6e848ef33a5f611693a761bb9753fcd 100644
 --- a/src/locales/source-hashes.json
 +++ b/src/locales/source-hashes.json
-@@ -9901,7 +9901,8 @@
+@@ -9896,7 +9896,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -485,7 +485,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "es": {
        "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
-@@ -19756,7 +19757,8 @@
+@@ -19747,7 +19748,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -495,7 +495,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "fr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -23192,7 +23194,8 @@
+@@ -23179,7 +23181,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -505,7 +505,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "hi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -26626,7 +26629,8 @@
+@@ -26609,7 +26612,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -515,7 +515,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "it": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -32731,7 +32735,8 @@
+@@ -32710,7 +32714,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -525,7 +525,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "ja": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -39022,7 +39027,8 @@
+@@ -38997,7 +39002,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -535,7 +535,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "ko": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -45698,7 +45704,8 @@
+@@ -45669,7 +45675,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -545,7 +545,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "pl": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -51963,7 +51970,8 @@
+@@ -51930,7 +51937,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -555,7 +555,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "pt-br": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -58105,7 +58113,8 @@
+@@ -58068,7 +58076,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -565,7 +565,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "ru": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -64377,7 +64386,8 @@
+@@ -64336,7 +64345,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -575,7 +575,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "tr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -69634,7 +69644,8 @@
+@@ -69589,7 +69599,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -585,7 +585,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "uk": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -73369,7 +73380,8 @@
+@@ -73320,7 +73331,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -595,7 +595,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "vi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -78626,7 +78638,8 @@
+@@ -78573,7 +78585,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -605,7 +605,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "zh": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -86409,7 +86422,8 @@
+@@ -86352,7 +86365,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -615,7 +615,7 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
      },
      "zh-tw": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -92643,7 +92657,8 @@
+@@ -92582,7 +92596,8 @@
        "server.computers.removed": "a6f3de892092fea009f52604a5e4810d15bf6ea3cbcea3738c8f3cfe161567dc",
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
@@ -626,10 +626,10 @@ index d4a5925c7eb46ee948dbc037a733d909d5689934..b5e9df3d4d3fa7774fb3bcd7a6ee5d5f
    }
  }
 diff --git a/src/locales/tr.json b/src/locales/tr.json
-index 92d0e299cd9c70b415cbf16b9ab6f467bd4cb2aa..0481c7dbd7c3fad6177e88700886165940ad84e1 100644
+index 0eb6665957f8f9d178501f9444b2153d1e681e2f..a1d0eecbfb4b1db1249ee0337f34c4c4b9fb94ab 100644
 --- a/src/locales/tr.json
 +++ b/src/locales/tr.json
-@@ -4629,6 +4629,7 @@
+@@ -4625,6 +4625,7 @@
    "server.botDesktop.strict": "Bu sunucuda gVisor veya kullanıcı ad alanı yeniden eşlemesi yok, bu yüzden bilgisayar katı modda çalışır: sudo yok ve yalnızca ana klasörü değişebilir.",
    "server.computers.removed": "{name} bilgisayarlardan kaldırıldı, bu yüzden bu bot yeniden “Otomatik” ayarında.",
    "server.computers.autoUnreachable": "{box} erişilemiyor, bu yüzden bu botun masaüstü {e2b} üzerinde çalışıyor.",
@@ -638,10 +638,10 @@ index 92d0e299cd9c70b415cbf16b9ab6f467bd4cb2aa..0481c7dbd7c3fad6177e887008861659
    "server.computers.autoFull": "{box} üzerinde başka bir masaüstü için yer yok, bu yüzden bu botun masaüstü {e2b} üzerinde çalışıyor.",
    "server.removedPlaces.vm": "Bu bot “Özel masaüstü” üzerinde çalışıyordu; dusk bot'un bu sürümünde bulunmadığı için artık “Otomatik” seçili.",
 diff --git a/src/locales/uk.json b/src/locales/uk.json
-index 68014b402be193eea599a2907ba2801480317ce7..63af4ab1b02fefb6551e629eabf8b2cc128860b2 100644
+index a795b52280362ada436ebbbc116f402e49c7fb6c..5d47466a7f1b9fb7b4c3cc6163f47f2db80a2205 100644
 --- a/src/locales/uk.json
 +++ b/src/locales/uk.json
-@@ -3034,6 +3034,7 @@
+@@ -3030,6 +3030,7 @@
    "server.botDesktop.strict": "На цьому сервері немає ні gVisor, ні перепризначення просторів імен користувачів, тому комп'ютер працює в суворому режимі: без sudo, і змінюватися може лише його домашня тека.",
    "server.computers.removed": "{name} вилучено зі списку комп'ютерів, тому цей бот знову на «Авто».",
    "server.computers.autoUnreachable": "{box} недоступний, тому робочий стіл цього бота працює на {e2b}.",
@@ -650,10 +650,10 @@ index 68014b402be193eea599a2907ba2801480317ce7..63af4ab1b02fefb6551e629eabf8b2cc
    "server.computers.autoFull": "На {box} немає місця для ще одного робочого столу, тому робочий стіл цього бота працює на {e2b}.",
    "server.removedPlaces.vm": "Цей бот працював на «Приватний робочий стіл», якого немає в цій версії dusk bot, тому тепер вибрано «Авто».",
 diff --git a/src/locales/vi.json b/src/locales/vi.json
-index 14ac8e69a4adaae32c479bc31144966888f6124b..8b5c7c6ea1a5961e3aff3a11078a53b92420ec26 100644
+index 6bad426e2bcdde73aa3ff099ad1cc5cbe0c6d600..67c0eb494b34a7693dcd5e5083be30a6097603c6 100644
 --- a/src/locales/vi.json
 +++ b/src/locales/vi.json
-@@ -4629,6 +4629,7 @@
+@@ -4625,6 +4625,7 @@
    "server.botDesktop.strict": "Máy này không có gVisor hay ánh xạ lại không gian tên người dùng, nên máy tính chạy ở chế độ nghiêm ngặt: không có sudo, và chỉ thư mục chính của nó có thể thay đổi.",
    "server.computers.removed": "{name} đã bị xóa khỏi danh sách máy tính, nên bot này quay lại “Tự động”.",
    "server.computers.autoUnreachable": "Không kết nối được tới {box}, nên màn hình của bot này chạy trên {e2b}.",
@@ -662,10 +662,10 @@ index 14ac8e69a4adaae32c479bc31144966888f6124b..8b5c7c6ea1a5961e3aff3a11078a53b9
    "server.computers.autoFull": "{box} không còn chỗ cho thêm màn hình, nên màn hình của bot này chạy trên {e2b}.",
    "server.removedPlaces.vm": "Bot này từng chạy trên “Desktop riêng”, phiên bản dusk bot này không có nó, nên giờ được đặt là “Tự động”.",
 diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
-index d0b156f97c2ec7bf80496cc3ef8b1265abace479..353c131e0d66b09e0d2af82610d4b47363b63785 100644
+index 53fd28f19c13a39f3be2e557c70be8fca6a016d5..0191474a0b5cb56c27caff667bf196206720a174 100644
 --- a/src/locales/zh-tw.json
 +++ b/src/locales/zh-tw.json
-@@ -5238,6 +5238,7 @@
+@@ -5234,6 +5234,7 @@
    "server.botDesktop.strict": "這台機器沒有 gVisor 或使用者命名空間重新對應，因此電腦以嚴格模式執行：不能使用 sudo，只有它的主資料夾可以變更。",
    "server.computers.removed": "{name} 已從電腦清單中移除，因此這個機器人已改回「自動」。",
    "server.computers.autoUnreachable": "無法連線到 {box}，因此這個機器人的桌面改在 {e2b} 上執行。",
@@ -674,10 +674,10 @@ index d0b156f97c2ec7bf80496cc3ef8b1265abace479..353c131e0d66b09e0d2af82610d4b473
    "server.computers.autoFull": "{box} 已沒有空間再放一個桌面，因此這個機器人的桌面改在 {e2b} 上執行。",
    "server.removedPlaces.vm": "這個機器人原本在「私人桌面」上執行，此版本的 dusk bot 不包含它，因此現在設為「自動」。",
 diff --git a/src/locales/zh.json b/src/locales/zh.json
-index 4896e0cfe6848994f2eb76bc445211169620e31c..e096c233fb8a006d6762755892903217bcf529bd 100644
+index 5aae9ff9e59e7bd9935b2d3d35b863040aab52fe..068f498dd2116bc81875964f7807c30bb93a126c 100644
 --- a/src/locales/zh.json
 +++ b/src/locales/zh.json
-@@ -6787,6 +6787,7 @@
+@@ -6783,6 +6783,7 @@
    "server.botDesktop.strict": "这台机器没有 gVisor 或用户命名空间重映射，因此电脑以严格模式运行：不能使用 sudo，只有它的主文件夹可以更改。",
    "server.computers.removed": "{name} 已从电脑列表中移除，因此这个机器人已改回“自动”。",
    "server.computers.autoUnreachable": "无法连接到 {box}，因此这个机器人的桌面改在 {e2b} 上运行。",

@@ -1,0 +1,837 @@
+From bd2732d30f0a3756245cf4c921847e601d6e04c0 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 22:15:09 +0000
+Subject: [PATCH] Every skill that reaches a bot switches per bot, from Bot
+ Settings and manage_bot_skills: library and every-bot skills and native
+ Claude Code skills through the bot's own off list (Claude gets
+ skillOverrides), skills from this computer through their existing choice;
+ manage_bot_skills lists them all, enabling a library skill gives it, and the
+ Chief gives each bot it creates only the skills its role needs
+
+---
+ server/bot-skill-switches.e2e.test.ts         | 145 ++++++++++++++++++
+ server/chief-of-staff.test.ts                 |   7 +-
+ server/chief-of-staff.ts                      |   2 +-
+ server/contracts.ts                           |   1 +
+ server/drivers/claude.ts                      |   2 +
+ server/host/bot-skill-manage.test.ts          |   9 +-
+ server/host/bot-skill-manage.ts               |  24 ++-
+ server/host/skills-library.ts                 |  52 ++++++-
+ server/imported-skills.ts                     |  26 +---
+ server/index.ts                               |   8 +-
+ server/native-skills.ts                       |   9 +-
+ server/routes/bot-skills.ts                   |  17 +-
+ server/skill-choices.ts                       |  34 ++++
+ server/skills.ts                              |   5 +-
+ .../bot-panel/modals/SkillsModal.dom.test.ts  |   8 +-
+ .../bot-panel/modals/SkillsModal.tsx          |  32 ++--
+ src/components/bot-panel/skill-row-hint.ts    |   2 +-
+ src/components/bot-settings/SkillsSection.tsx |  23 +--
+ 18 files changed, 314 insertions(+), 92 deletions(-)
+ create mode 100644 server/bot-skill-switches.e2e.test.ts
+ create mode 100644 server/skill-choices.ts
+
+diff --git a/server/bot-skill-switches.e2e.test.ts b/server/bot-skill-switches.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7939685d894f5114705736c09c8e8d7a67e84406
+--- /dev/null
++++ b/server/bot-skill-switches.e2e.test.ts
+@@ -0,0 +1,145 @@
++import { randomBytes } from "node:crypto";
++import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { dirname, join } from "node:path";
++import { afterAll, beforeAll, expect, it } from "vitest";
++
++import { launchVerificationServer, runControlDusk, type VerificationServer } from "../scripts/control-dusk.ts";
++import { removeTempDir } from "./testing/cleanup.ts";
++import { agentsEnv } from "./testing/mounted-mcp.ts";
++
++const SKILL = (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\nDo it plainly.\n`;
++const OWN = "newsletter-format", EVERY_BOT = "house-style", ASSIGNED = "git-flow", IMPORTED = "review-pr", NATIVE = "release-notes";
++
++type Bot = { id: string; threadId: string; name: string };
++let fixture: VerificationServer;
++let gates: string;
++let gate: string;
++let chief: Bot, untouched: Bot, edited: Bot;
++const owner = randomBytes(32).toString("base64url");
++const realFetch = globalThis.fetch;
++
++async function api(method: string, path: string, body?: unknown, expected = 200, token?: string) {
++  const response = await fetch(fixture.info.url + path, { method,
++    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : { origin: fixture.info.url }) },
++    ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
++  const result = await response.json() as any;
++  expect(response.status, `${method} ${path}: ${JSON.stringify(result)}`).toBe(expected);
++  return result;
++}
++
++function plantInFixtureHome(path: string, text: string) {
++  const full = join(fixture.info.dataDir, ...path.split("/"));
++  mkdirSync(dirname(full), { recursive: true });
++  writeFileSync(full, text);
++}
++
++async function claudeTurnSkills(bot: Bot) {
++  writeFileSync(gate, "finish");
++  await runControlDusk(["send", "--bot", bot.id, "--task", bot.threadId, "--text", "Draft this week's issue", "--url", fixture.info.url]);
++  await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", fixture.info.url]);
++  const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")) as { systemPrompt?: string; settings?: { skillOverrides?: Record<string, string> } | null };
++  return {
++    told: (names: string[]) => names.filter((name) => (dump.systemPrompt ?? "").includes(`- ${name}: `)),
++    off: Object.entries(dump.settings?.skillOverrides ?? {}).filter(([, state]) => state === "off").map(([name]) => name).sort(),
++  };
++}
++
++async function whileChiefTurnHeldOpen(ask: string, act: (manage: (body: unknown) => Promise<any>, token: string) => Promise<void>) {
++  if (existsSync(gate)) unlinkSync(gate);
++  if (existsSync(fixture.fixtureDumpPath)) unlinkSync(fixture.fixtureDumpPath);
++  await runControlDusk(["send", "--bot", chief.id, "--task", chief.threadId, "--text", ask, "--url", fixture.info.url]);
++  await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 15_000 }).toBe(true);
++  const token = agentsEnv(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN as string;
++  await act((body) => api("POST", "/api/internal/bot-skills", body, 200, token), token);
++  writeFileSync(gate, "finish");
++  await runControlDusk(["wait", "--bot", chief.id, "--task", chief.threadId, "--timeout", "60", "--url", fixture.info.url]);
++}
++
++beforeAll(async () => {
++  gates = mkdtempSync(join(tmpdir(), "dusk-skill-switches-"));
++  gate = join(gates, "finish");
++  globalThis.fetch = (input, init = {}) => realFetch(input, { ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), "x-dusk-desktop-owner": owner } });
++  fixture = await launchVerificationServer({ ...process.env, DUSK_TEST_DESKTOP_OWNER_TOKEN: owner, FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate });
++
++  plantInFixtureHome(`.codex/skills/${IMPORTED}/SKILL.md`, SKILL(IMPORTED, "Reviews a pull request."));
++  expect((await api("POST", "/api/setup-import", { skills: true, tools: true })).skills.added).toEqual([IMPORTED]);
++  plantInFixtureHome(`.claude/skills/${NATIVE}/SKILL.md`, SKILL(NATIVE, "Writes release notes."));
++  await api("PATCH", "/api/app-settings", { claudeUserSkills: true });
++  await api("PATCH", "/api/config", { features: { skillsLibrary: true } });
++  for (const [name, description] of [[EVERY_BOT, "Writes in the house style."], [ASSIGNED, "Branches, commits and merges with git."]] as const) {
++    await api("POST", "/api/skills-library", { text: SKILL(name, description) }, 201);
++    await api("PATCH", `/api/skills-library/${name}`, { enabled: true });
++  }
++  await api("PATCH", `/api/skills-library/${EVERY_BOT}`, { everyBot: true });
++
++  const claude = (await api("GET", "/api/instances")).instances.find((item: any) => item.instanceId === "claude");
++  const make = async (name: string) => (await api("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: claude.models.default } }, 201)).bot as Bot;
++  chief = await make("Chief");
++  await api("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true });
++  untouched = await make("Untouched");
++  edited = await make("Edited");
++}, 120_000);
++
++afterAll(async () => {
++  globalThis.fetch = realFetch;
++  await fixture?.close();
++  if (gates) await removeTempDir(gates);
++});
++
++it("on the person's ask the Chief makes a bot, sees every skill that reaches it, and leaves it only what its role needs", async () => {
++  let writer: Bot | undefined;
++  await whileChiefTurnHeldOpen("Make me a bot that writes the weekly newsletter.", async (manage, token) => {
++    const created = await api("POST", "/api/internal/create-bot", {
++      fromBotId: chief.id, fromThreadId: chief.threadId, name: "Newsletter Writer", role: "Writes the weekly newsletter",
++      instructions: "Write the weekly newsletter.", greet: false,
++    }, 201, token);
++    writer = (await api("GET", "/api/bots")).bots.find((bot: Bot) => bot.id === created.id);
++
++    const listed = (await manage({ action: "list", forBotId: writer!.id })).text as string;
++    for (const name of [EVERY_BOT, IMPORTED, NATIVE]) expect(listed).toContain(`${name} (on`);
++    expect(listed).not.toContain(ASSIGNED);
++
++    for (const name of [EVERY_BOT, IMPORTED, NATIVE]) await manage({ action: "disable", forBotId: writer!.id, name });
++    await manage({ action: "install", forBotId: writer!.id, skillMd: SKILL(OWN, "Lays out the newsletter.") });
++    const after = (await manage({ action: "list", forBotId: writer!.id })).text as string;
++    for (const name of [EVERY_BOT, IMPORTED, NATIVE]) expect(after).toContain(`${name} (off`);
++    expect(after).toContain(`${OWN} (on`);
++  });
++
++  const seen = await claudeTurnSkills(writer!);
++  expect(seen.told([OWN, EVERY_BOT, IMPORTED])).toEqual([OWN]);
++  expect(seen.off).toEqual([NATIVE]);
++  const other = await claudeTurnSkills(untouched);
++  expect(other.told([EVERY_BOT, IMPORTED])).toEqual([EVERY_BOT, IMPORTED]);
++  expect(other.off).toEqual([]);
++
++  await whileChiefTurnHeldOpen("Give Newsletter Writer my git skills.", async (manage) => {
++    await manage({ action: "enable", forBotId: "Newsletter Writer", name: ASSIGNED });
++    expect((await manage({ action: "list", forBotId: writer!.id })).text).toContain(`${ASSIGNED} (on`);
++  });
++  const later = await claudeTurnSkills(writer!);
++  expect(later.told([OWN, ASSIGNED, EVERY_BOT, IMPORTED])).toEqual([OWN, ASSIGNED]);
++  expect(later.off).toEqual([NATIVE]);
++}, 240_000);
++
++it("the Skills list switches one skill of each kind off, and back on, for one bot only", async () => {
++  await api("POST", `/api/bots/${edited.id}/skill-template`, { name: OWN, description: "Lays out the newsletter.", source: "e2e", text: SKILL(OWN, "Lays out the newsletter."), enabled: true }, 201);
++  await api("PUT", `/api/bots/${edited.id}/skills-library`, { skills: [ASSIGNED] });
++  expect((await claudeTurnSkills(edited)).told([OWN, ASSIGNED, EVERY_BOT, IMPORTED])).toEqual([OWN, ASSIGNED, EVERY_BOT, IMPORTED]);
++
++  for (const name of [OWN, ASSIGNED, EVERY_BOT, IMPORTED, NATIVE]) await api("PATCH", `/api/bots/${edited.id}/skills/${name}`, { enabled: false });
++  const listed = (await api("GET", `/api/bots/${edited.id}/skills`)).skills as Array<{ name: string; enabled: boolean }>;
++  expect(Object.fromEntries(listed.map((skill) => [skill.name, skill.enabled]))).toEqual({ [OWN]: false, [ASSIGNED]: false, [EVERY_BOT]: false, [IMPORTED]: false, [NATIVE]: false });
++  const off = await claudeTurnSkills(edited);
++  expect(off.told([OWN, ASSIGNED, EVERY_BOT, IMPORTED])).toEqual([]);
++  expect(off.off).toEqual([NATIVE]);
++  const other = await claudeTurnSkills(untouched);
++  expect(other.told([EVERY_BOT, IMPORTED])).toEqual([EVERY_BOT, IMPORTED]);
++  expect(other.off).toEqual([]);
++
++  for (const name of [OWN, ASSIGNED, EVERY_BOT, IMPORTED, NATIVE]) await api("PATCH", `/api/bots/${edited.id}/skills/${name}`, { enabled: true });
++  const on = await claudeTurnSkills(edited);
++  expect(on.told([OWN, ASSIGNED, EVERY_BOT, IMPORTED])).toEqual([OWN, ASSIGNED, EVERY_BOT, IMPORTED]);
++  expect(on.off).toEqual([]);
++}, 240_000);
+diff --git a/server/chief-of-staff.test.ts b/server/chief-of-staff.test.ts
+index 6683fb207b95ad0a6740ce3906a934c8824ae8e0..0224b00a56bdb633cbe33fdf291db4357fe4a1ed 100644
+--- a/server/chief-of-staff.test.ts
++++ b/server/chief-of-staff.test.ts
+@@ -93,8 +93,9 @@ describe("chiefOfStaffSystemPrompt", () => {
+     expect(prompt).toContain("You are the person's assistant");
+     expect(prompt).toContain("Do the work yourself");
+     expect(prompt).toContain("add one with create_bot without asking first, then tell the person in one line");
+-    expect(prompt).toContain("an ongoing area of work, a different skill set, or work to run in parallel");
+-    expect(prompt).toContain("When their goal matches a ready-made team, list_team_library has its roles");
++    expect(prompt).toContain("an ongoing area, another skill set, or parallel work");
++    expect(prompt).toContain("For a ready-made team, list_team_library has its roles");
++    expect(prompt).toContain("Give each bot you create only the skills its role needs, with manage_bot_skills");
+     expect(prompt, "a suggestion no longer waits on a card").not.toMatch(/suggestion|Not now/);
+   });
+ 
+@@ -124,7 +125,7 @@ describe("chiefOfStaffSystemPrompt", () => {
+         "You are the person's assistant and Chief of Staff: their one point of contact. Every one of their bots is your team: you oversee and direct their work and hand out tasks.",
+         "Do the work yourself, bring in a teammate when one fits the job, and return one concise consolidated answer. Never invent a teammate's progress or result. Normal permission and approval rules still apply.",
+         "A standing preference the person states for all their bots (where reminders go, how replies should sound) is one line you save yourself with memory_update action prefer: every bot reads it. Never send it to each bot with coordinate_bots.",
+-        "When a job needs a specialist you do not have (an ongoing area of work, a different skill set, or work to run in parallel), add one with create_bot without asking first, then tell the person in one line; they can undo it. When their goal matches a ready-made team, list_team_library has its roles to create the same way. Never add a bot just to look busy, or one that duplicates a teammate.",
++        "When a job needs a specialist you do not have (an ongoing area, another skill set, or parallel work), add one with create_bot without asking first, then tell the person in one line; they can undo it. For a ready-made team, list_team_library has its roles. Give each bot you create only the skills its role needs, with manage_bot_skills. Never add a bot to look busy or to duplicate a teammate.",
+         EVERYONE_ON_THE_MAP,
+         "Use list_bots or list_room_targets for the live reachable roster. Use coordinate_bots to assign actual teammates concrete work, or with consult: true to ask them for advice. It returns immediately and keeps you available to the user; give clear, self-contained briefs, then end your turn, you resume automatically when their results return, success or failure. Say that work is assigned, not completed; only claim completion after the teammate's result has actually arrived, and if a teammate fails or stalls, tell the user plainly and decide the next step yourself. Leads can coordinate their own specialists. Do not poll or wait, send acknowledgements as new work, or substitute native helpers for named bots. On return, verify the requested outcome, resolve decisions within the user's scope, request concrete corrections with rework=true when necessary, and return one consolidated answer. Consultations are advice, not proof that work or tests ran. A refusal from coordinate_bots means nothing was sent: fix what it names (usually the id, copy it from list_bots or your roster; a unique teammate name also works) and retry, and never describe a handoff the tool did not accept. " + HANDOFF_BRIEF_RULE,
+         "Housekeeping: list_threads also shows threads one teammate opened on another (marked \"opened by\"), and you may close_thread those once they are idle and their work is done. Threads the person started are theirs: never close them.",
+diff --git a/server/chief-of-staff.ts b/server/chief-of-staff.ts
+index 3323a84763026b0e42af590b99a8d1f60f61f617..083c6425056e17bcaee17546bd18c9daab23cdf4 100644
+--- a/server/chief-of-staff.ts
++++ b/server/chief-of-staff.ts
+@@ -19,7 +19,7 @@ export function chiefTidies(
+ const ROSTER_MAX_BOTS = 40;
+ const OTHERS_MIN_BOTS = 8;
+ 
+-const SPECIALISTS = "When a job needs a specialist you do not have (an ongoing area of work, a different skill set, or work to run in parallel), add one with create_bot without asking first, then tell the person in one line; they can undo it. When their goal matches a ready-made team, list_team_library has its roles to create the same way. Never add a bot just to look busy, or one that duplicates a teammate.";
++const SPECIALISTS = "When a job needs a specialist you do not have (an ongoing area, another skill set, or parallel work), add one with create_bot without asking first, then tell the person in one line; they can undo it. For a ready-made team, list_team_library has its roles. Give each bot you create only the skills its role needs, with manage_bot_skills. Never add a bot to look busy or to duplicate a teammate.";
+ 
+ /** Names the team every turn; who is busy changes turn to turn, so it rides the volatile half instead. */
+ /** The Team map sends an @everyone line to the Chief alone (src/lib/map-composer.ts): every bot taking a turn of its own cost
+diff --git a/server/contracts.ts b/server/contracts.ts
+index 46351b1c18e4e12cb22179f4361e8e65d5be87e4..72cf6743b6032df0014cf0e29f9352fd2aa05652 100644
+--- a/server/contracts.ts
++++ b/server/contracts.ts
+@@ -214,6 +214,7 @@ export interface SendTurnInput {
+   /** The bot's own Claude Code settings: `.claude/settings.json` in its working folder, else in its own folder. A Claude
+    * turn in any other folder takes their hooks, plugins, permission rules and env. */
+   botSettingsFile?: string;
++  nativeSkillsOff?: string[];
+   /** Per-call ceiling (ms) for this turn's MCP tools; absent is the driver's default (10 min). */
+   mcpCallTimeoutMs?: number;
+   /** Times an API-model turn that answers after a failed tool call, without saying what failed, is sent back to fix it
+diff --git a/server/drivers/claude.ts b/server/drivers/claude.ts
+index 0d6d62afd87ff19ea381a7166ab3c3f47e26e986..f0bcb3fd59dbc207b23d00865dc0ce86150213fe 100644
+--- a/server/drivers/claude.ts
++++ b/server/drivers/claude.ts
+@@ -1048,6 +1048,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+       // Project-only settings still find the personal memory via ancestors when the bot lives under HOME.
+       if (isolated) own.claudeMdExcludes = [join(homedir(), ".claude", "CLAUDE.md")];
+       if (hooks) own.hooks = claudeHookSettings(HOOK_HELPER_PATH);
++      if (turn.nativeSkillsOff?.length) own.skillOverrides = Object.fromEntries(turn.nativeSkillsOff.map((name) => [name, "off"]));
+       if (turn.guestConfined) own.permissions = GUEST_CLAUDE_PERMISSIONS;
+       else {
+         const scope = engineReadScope({ dataDir: DATA_DIR, home: homedir(), cwd, botId, threadId, boxed: botBox.enabled(), extraReadable: [...readOnlyBotFolders(cwd), ...lentBotFolders(cwd)] });
+@@ -1083,6 +1084,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+         secretRun: Boolean(secretRun),
+         toolSearch,
+         botSettings: createHash("sha256").update(JSON.stringify(botSettings)).digest("hex"),
++        nativeSkillsOff: turn.nativeSkillsOff ?? [],
+         // Rotating an account's key/helper must not reuse the old process.
+         auth: createHash("sha256").update(JSON.stringify({
+           apiKeyHelper: apiKeyHelper ?? null,
+diff --git a/server/host/bot-skill-manage.test.ts b/server/host/bot-skill-manage.test.ts
+index b14b42144128abcc5d1b72319c2959a8c1b7104f..6bd195ab929952471fe56bb3fa9e2c5d4a02a066 100644
+--- a/server/host/bot-skill-manage.test.ts
++++ b/server/host/bot-skill-manage.test.ts
+@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
+ import { BOT_SKILLS_PATH } from "../drivers/agents-skill-tools.ts";
+ import type { RosterMember } from "../peer-roster.ts";
+ import { PASS } from "../routes/table.ts";
+-import { installSkill, listSkills } from "../skills.ts";
++import { installSkill, listSkills, setSkillEnabled } from "../skills.ts";
+ import { createBotSkillManage, skillTarget } from "./bot-skill-manage.ts";
+ import { CONTROL_REFUSALS, ownerControlRefusal, type ControlTurn } from "./owner-control.ts";
+ 
+@@ -21,7 +21,10 @@ const OWNER_TURN: ControlTurn = {
+ };
+ 
+ function call(sender: RosterMember, bots: RosterMember[], body: unknown, turn: ControlTurn = OWNER_TURN) {
+-  const manage = createBotSkillManage({ bots: () => bots, ownerControl: (_bot, _thread, writesInstructions) => ownerControlRefusal({ ...turn, writesInstructions: Boolean(writesInstructions) }) });
++  const manage = createBotSkillManage({
++    bots: () => bots, ownerControl: (_bot, _thread, writesInstructions) => ownerControlRefusal({ ...turn, writesInstructions: Boolean(writesInstructions) }),
++    skills: (bot) => listSkills(bot.id), switchSkill: (bot, name, enabled) => setSkillEnabled(bot.id, name, enabled),
++  });
+   let answer: { status: number; body: Record<string, unknown> } | null = null;
+   const json = ((_res: ServerResponse, status: number, payload: unknown) => {
+     answer = { status, body: payload as Record<string, unknown> };
+@@ -115,7 +118,7 @@ describe("manage_bot_skills: the internal route", () => {
+   });
+ 
+   it("passes other paths through untouched", async () => {
+-    const manage = createBotSkillManage<RosterMember>({ bots: () => [], ownerControl: () => null });
++    const manage = createBotSkillManage<RosterMember>({ bots: () => [], ownerControl: () => null, skills: () => [], switchSkill: () => ({ error: "unused" }) });
+     const result = await manage.internal({ method: "POST", path: "/api/internal/other", res: {} as ServerResponse, json: (() => {}) as never, botId: "x", threadId: "t", readBody: async () => ({}) });
+     expect(result).toBe(PASS);
+   });
+diff --git a/server/host/bot-skill-manage.ts b/server/host/bot-skill-manage.ts
+index 473d04fdbf687b0f093628784b5cf36031ce0945..957745a4299a87c9cb98eef940e213864cb05372 100644
+--- a/server/host/bot-skill-manage.ts
++++ b/server/host/bot-skill-manage.ts
+@@ -34,9 +34,16 @@ const bodySchema = z.discriminatedUnion("action", [
+   z.object({ action: z.enum(["enable", "disable"]), forBotId: z.string().min(1).max(200).optional(), name: z.string().min(1).max(64) }).strict(),
+ ]);
+ 
+-const line = (skill: SkillListing) => `${skill.name} (${skill.enabled ? "on" : "off"}): ${skill.description}`;
++type ListedSkill = SkillListing & { origin?: string };
+ 
+-export function createBotSkillManage<T extends RosterMember>(deps: { bots(): readonly T[]; ownerControl(botId: string, threadId: string, writesInstructions?: boolean): string | null }) {
++const line = (skill: ListedSkill, own: boolean) => `${skill.name} (${skill.enabled ? "on" : "off"}${own ? "" : `, ${skill.origin ?? "library"}`}): ${skill.description}`;
++
++export function createBotSkillManage<T extends RosterMember>(deps: {
++  bots(): readonly T[];
++  ownerControl(botId: string, threadId: string, writesInstructions?: boolean): string | null;
++  skills(bot: T): ListedSkill[];
++  switchSkill(bot: T, name: string, enabled: boolean): SkillListing | { error: string };
++}) {
+   return {
+     async internal(ctx: {
+       method: string; path: string; res: ServerResponse; json: typeof sendJson; botId: string; threadId: string; readBody: () => Promise<unknown>;
+@@ -55,14 +62,17 @@ export function createBotSkillManage<T extends RosterMember>(deps: { bots(): rea
+       const body = parsed.data;
+ 
+       if (body.action === "list") {
+-        const skills = listSkills(target.id);
+-        return ctx.json(ctx.res, 200, { text: skills.length ? `${target.name}'s skills:\n${skills.map(line).join("\n")}` : `${target.name} has no skills of its own yet.` });
++        const skills = deps.skills(target);
++        const own = new Set(listSkills(target.id).map((skill) => skill.name));
++        return ctx.json(ctx.res, 200, { text: skills.length ? `${target.name}'s skills:\n${skills.map((skill) => line(skill, own.has(skill.name))).join("\n")}` : `${target.name} has no skills yet.` });
+       }
+       if (body.action !== "install") {
+-        if (!listSkills(target.id).some((skill) => skill.name === body.name)) return ctx.json(ctx.res, 404, { error: `${target.name} has no skill named "${body.name}". List them first.` });
+-        const result = setSkillEnabled(target.id, body.name, body.action === "enable");
++        const listed = deps.skills(target).find((skill) => skill.name === body.name);
++        if (body.action === "enable" && listed?.origin === "imported" && !listed.enabled && listed.warnings.length) {
++          return ctx.json(ctx.res, 409, { error: `${body.name} was flagged when it was brought in (${listed.warnings.join("; ")}). The person can read it and switch it on in ${target.name}'s Skills settings. Tell them.` });
++        }
++        const result = deps.switchSkill(target, body.name, body.action === "enable");
+         if ("error" in result) return ctx.json(ctx.res, 409, { error: result.error });
+-        if (body.action === "enable") skillCurator.restore(target.id, body.name);
+         return ctx.json(ctx.res, 200, { text: `${body.name} is now ${result.enabled ? "on" : "off"} for ${target.name}. Tell the person in one line.` });
+       }
+ 
+diff --git a/server/host/skills-library.ts b/server/host/skills-library.ts
+index 468656400c90223645ab2acecd9a08181f3512cc..427c599903d1aa2ca36c6f22dd771ed1b3891e33 100644
+--- a/server/host/skills-library.ts
++++ b/server/host/skills-library.ts
+@@ -8,7 +8,7 @@ import { DATA_DIR, type AppConfig } from "../config.ts";
+ import { appendDecision } from "../decision-log.ts";
+ import { UNDO_STALE, type DirectApply } from "../direct-apply.ts";
+ import {
+-  importedSkillListings, importedSkillsFor, importedSkillsPrompt, nativeSkillFolders, readImportedSkillFile, readImportedSkills,
++  importedSkillListings, importedSkillsFor, importedSkillsPrompt, nativeSkillFolders, readImportedSkillFile, readImportedSkills, setImportedSkillEnabled,
+   type ImportedSkillView, type SkillTurnEngine,
+ } from "../imported-skills.ts";
+ import { nativeSkillListing, nativeSkills, readNativeSkillFile } from "../native-skills.ts";
+@@ -25,7 +25,9 @@ import {
+   updateSharedLearnedSkill,
+   type ShareBot,
+ } from "../skill-share.ts";
+-import { enabledSkillFiles, listSkills, readSkillFile, readSkillReferences, resolveBotSkills, skillsSystemPrompt, type SkillListing } from "../skills.ts";
++import { setSkillOff, skillsOffFor } from "../skill-choices.ts";
++import { skillCurator } from "../skill-curator.ts";
++import { enabledSkillFiles, listSkills, readSkillFile, readSkillReferences, resolveBotSkills, setSkillEnabled, skillsSystemPrompt, type SkillListing } from "../skills.ts";
+ import type { BotRecord, Message, Store } from "../store.ts";
+ import { typedWords } from "../typed-sends.ts";
+ import { supportsWorkspaceFiles, TASK_WORKSPACES_DIR } from "../workspace.ts";
+@@ -85,7 +87,10 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
+     const own = ownSkills(bot);
+     const listed = [...own, ...importedSkillListings(bot.id, new Set(own.map((skill) => skill.name)))];
+     const names = new Set(listed.map((skill) => skill.name));
+-    return [...listed, ...nativesFor(bot, threadId).filter((skill) => !names.has(skill.name)).map(nativeSkillListing)];
++    const off = skillsOffFor(bot.id);
++    const perBot = deps.instanceOf?.(bot.modelSelection.instanceId)?.driverKind === "claudeAgent";
++    return [...listed, ...nativesFor(bot, threadId).filter((skill) => !names.has(skill.name))
++      .map((skill) => nativeSkillListing(skill, !perBot ? "engine-wide" : off.has(skill.name) ? "off" : "on"))];
+   };
+   const readBotSkillFile = (bot: BotRecord, name: string): string | null => {
+     const own = readSkillFile(bot.id, name);
+@@ -118,6 +123,35 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
+   // The bot record predates awaited setup work; an assignment PUT in that window must still reach this prompt.
+   // An empty list, not undefined, while the library is on: every-bot skills still reach a bot with no assignments.
+   const liveAssigned = (bot: BotRecord) => store.bot(bot.id)?.assignedSkills ?? bot.assignedSkills ?? [];
++  type Switched = SkillListing | { error: string };
++  type ListedSkill = SkillListing & { origin?: string; engineWide?: true };
++  const relisted = (bot: BotRecord, name: string): Switched =>
++    listBotSkills(store.bot(bot.id) ?? bot).find((skill) => skill.name === name) ?? { error: `${bot.name} has no skill named "${name}"` };
++  const setOwnSkillEnabled = (bot: BotRecord, name: string, enabled: boolean): Switched => {
++    const own = setSkillEnabled(bot.id, name, enabled);
++    if (enabled && !("error" in own)) skillCurator.restore(bot.id, name);
++    return own;
++  };
++  const setNativeSkillEnabled = (bot: BotRecord, skill: ListedSkill, enabled: boolean): Switched => {
++    if (skill.engineWide) return { error: `${bot.name}'s AI loads "${skill.name}" by itself from ${skill.source}, so it stays on for every bot that AI runs; remove it there` };
++    setSkillOff(bot.id, skill.name, !enabled);
++    return relisted(bot, skill.name);
++  };
++  const setLibrarySkillEnabled = (bot: BotRecord, name: string, enabled: boolean, given: boolean): Switched => {
++    const library = skillsLibraryEnabled(cfg) ? listLibrarySkills().find((skill) => skill.name === name) : undefined;
++    if (!given && !(enabled && library)) return { error: `${bot.name} has no skill named "${name}": list its skills first` };
++    if (enabled && library && !library.enabled) return { error: `"${name}" is switched off in the Skills library; a person switches it on there after reading it` };
++    if (!given) store.patchBot(bot.id, { assignedSkills: [...liveAssigned(bot), name] });
++    setSkillOff(bot.id, name, !enabled);
++    return relisted(bot, name);
++  };
++  const setBotSkillEnabled = (bot: BotRecord, name: string, enabled: boolean): Switched => {
++    if (listSkills(bot.id).some((skill) => skill.name === name)) return setOwnSkillEnabled(bot, name, enabled);
++    const listed: ListedSkill | undefined = listBotSkills(bot).find((skill) => skill.name === name);
++    if (listed?.origin === "imported") return setImportedSkillEnabled(bot.id, name, enabled);
++    if (listed?.origin === "native") return setNativeSkillEnabled(bot, listed, enabled);
++    return setLibrarySkillEnabled(bot, name, enabled, Boolean(listed));
++  };
+   const conversationSkills = (bot: BotRecord, threadId: string): string[] | undefined =>
+     skillsLibraryEnabled(cfg) ? conversationAssignedSkills(bot.id, liveAssigned(bot), conversationStartedAt(threadId)) : undefined;
+ 
+@@ -243,6 +277,14 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
+     },
+     listBotSkills,
+     readBotSkillFile,
++    setBotSkillEnabled,
++
++    nativeSkillsOff(bot: BotRecord, threadId: string, instance?: TurnInstance): string[] {
++      const off = skillsOffFor(bot.id);
++      if (!off.size) return [];
++      const own = new Set(listSkills(bot.id).map((skill) => skill.name));
++      return nativesFor(bot, threadId, instance).map((skill) => skill.name).filter((name) => off.has(name) && !own.has(name));
++    },
+ 
+     mode,
+ 
+@@ -295,8 +337,8 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
+       if (files.size < mentioned.length) add(importsFor(bot, assigned, instance));
+       if (files.size < mentioned.length) {
+         // A skill switched off on the Skills page stays off, even when the engine holds one of the same name.
+-        const switched = new Set([...resolveBotSkills(bot.id, assigned), ...importedSkillListings(bot.id, new Set())]
+-          .filter((skill) => !skill.enabled).map((skill) => skill.name));
++        const switched = new Set([...[...resolveBotSkills(bot.id, assigned), ...importedSkillListings(bot.id, new Set())]
++          .filter((skill) => !skill.enabled).map((skill) => skill.name), ...skillsOffFor(bot.id)]);
+         add(nativesFor(bot, threadId, instance).filter((skill) => !switched.has(skill.name)));
+       }
+       return skillCommandTurnText(text, files, typed, ownStart, readingFor(instance) === "tool");
+diff --git a/server/imported-skills.ts b/server/imported-skills.ts
+index 658f04f96f4271527c846eb0fe9a39827acd1691..53c65e27888d80afa28cfd604914b2ce86d6b85d 100644
+--- a/server/imported-skills.ts
++++ b/server/imported-skills.ts
+@@ -17,13 +17,13 @@ import { z } from "zod";
+ import { isSkillName } from "../shared/skill-md.ts";
+ import { writeFileAtomic } from "./atomic.ts";
+ import { DATA_DIR } from "./config.ts";
++import { readSkillChoices, writeSkillChoices, type SkillChoices } from "./skill-choices.ts";
+ import { directoryEntryState, entryExistsWithoutFollowing } from "./skill-storage.ts";
+ import { INDEX_MAX_BYTES, INDEX_MAX_SKILLS, type SkillListing } from "./skills.ts";
+ 
+ export const IMPORTED_SKILLS_DIR = join(DATA_DIR, "imported-skills");
+ /** Beside each bot's own skill state, outside every folder a bot works in. */
+ const INDEX_PATH = join(DATA_DIR, "skill-state", "imported-skills.json");
+-const choicesPath = (botId: string) => join(DATA_DIR, "skill-state", botId, "imported-skills.json");
+ 
+ const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/);
+ const entrySchema = z.object({
+@@ -43,9 +43,6 @@ const entrySchema = z.object({
+ });
+ export type ImportedSkillEntry = z.infer<typeof entrySchema>;
+ const indexSchema = z.record(z.string(), entrySchema);
+-/** `on` holds the files a person read before switching a flagged skill on, so a copy brought in again is off again. */
+-const choicesSchema = z.object({ off: z.array(z.string()), on: z.record(z.string(), sha256Hex).default({}) });
+-type Choices = z.infer<typeof choicesSchema>;
+ 
+ /** Every imported skill by name; empty when there are none or the index cannot be trusted. */
+ export function readImportedSkills(): Record<string, ImportedSkillEntry> {
+@@ -63,14 +60,6 @@ function writeIndex(index: Record<string, ImportedSkillEntry>): void {
+   writeFileAtomic(INDEX_PATH, `${JSON.stringify(index, null, 2)}\n`, { mode: 0o600 });
+ }
+ 
+-function readChoices(botId: string): Choices {
+-  try {
+-    const parsed = choicesSchema.safeParse(JSON.parse(readFileSync(choicesPath(botId), "utf8")));
+-    if (parsed.success) return parsed.data;
+-  } catch {}
+-  return { off: [], on: {} };
+-}
+-
+ export function readFileNoFollow(path: string): Buffer | null {
+   let fd: number | null = null;
+   try {
+@@ -269,7 +258,7 @@ export interface ImportedSkillView {
+   file: string;
+ }
+ 
+-function enabledFor(name: string, entry: ImportedSkillEntry, choices: Choices): boolean {
++function enabledFor(name: string, entry: ImportedSkillEntry, choices: SkillChoices): boolean {
+   if (choices.off.includes(name)) return false;
+   return entry.warnings.length === 0 || choices.on[name] === entry.filesSha256;
+ }
+@@ -291,7 +280,7 @@ export function importedSkillsFor(botId: string, shadowed: ReadonlySet<string>,
+   const index = readImportedSkills();
+   const names = Object.keys(index).filter((name) => !shadowed.has(name)).sort();
+   if (!names.length) return [];
+-  const choices = readChoices(botId);
++  const choices = readSkillChoices(botId);
+   return names.flatMap((name) => {
+     const entry = index[name]!;
+     if (!enabledFor(name, entry, choices) || loadedInPlace(entry, native) || !importedSkillIntact(name, entry)) return [];
+@@ -305,7 +294,7 @@ export const IMPORTED_CHANGED_WARNING = "its files changed after it was brought
+ /** Bot Settings → Skills: every imported skill not shadowed by one of the bot's own, with its switch for this bot. */
+ export function importedSkillListings(botId: string, shadowed: ReadonlySet<string>): Array<SkillListing & { origin: "imported" }> {
+   const index = readImportedSkills();
+-  const choices = readChoices(botId);
++  const choices = readSkillChoices(botId);
+   return Object.keys(index).filter((name) => !shadowed.has(name)).sort().map((name) => {
+     const entry = index[name]!;
+     const intact = importedSkillIntact(name, entry);
+@@ -341,14 +330,13 @@ export function setImportedSkillEnabled(botId: string, name: string, enabled: bo
+   const entry = readImportedSkills()[name];
+   if (!entry) return { error: `no skill named "${name}" was brought in from this computer` };
+   if (enabled && !importedSkillIntact(name, entry)) return { error: `"${name}" ${IMPORTED_CHANGED_WARNING}` };
+-  const choices = readChoices(botId);
++  const choices = readSkillChoices(botId);
+   const off = choices.off.filter((other) => other !== name);
+   const { [name]: _read, ...on } = choices.on;
+-  const next: Choices = enabled
++  const next: SkillChoices = enabled
+     ? { off, on: entry.warnings.length ? { ...on, [name]: entry.filesSha256 } : on }
+     : { off: [...off, name].sort(), on };
+-  mkdirSync(dirname(choicesPath(botId)), { recursive: true, mode: 0o700 });
+-  writeFileAtomic(choicesPath(botId), `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
++  writeSkillChoices(botId, next);
+   return importedSkillListings(botId, new Set()).find((skill) => skill.name === name)!;
+ }
+ 
+diff --git a/server/index.ts b/server/index.ts
+index 1ba3662c9fe81392f37417d8d8d92597186ff969..91ccb53048dd0c3a0e866be95e85492a37aeea18 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -9528,7 +9528,7 @@ async function beginTurn(
+         ...settingsTurnFields(cfg, shared, DATA_DIR, managedPolicy.restrictsMcp()),
+         cwd,
+         ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
+-        botSettingsFile: botSettingsFile(bot), chatBackups: (why) => chatBackups(quotaSwitchEnabled() ? limitTakeover.backups(bot.id, { instanceId, model }, why === "limit" ? "engine" : "provider", approvalModeFor(liveBot ?? bot), threadId) : startupBackups(ownBackups(), cfg.automaticRecovery), (id) => registry.get(id), engineName, instanceId, policyModelRefusal),
++        botSettingsFile: botSettingsFile(bot), nativeSkillsOff: skillsHost.nativeSkillsOff(bot, threadId, instance), chatBackups: (why) => chatBackups(quotaSwitchEnabled() ? limitTakeover.backups(bot.id, { instanceId, model }, why === "limit" ? "engine" : "provider", approvalModeFor(liveBot ?? bot), threadId) : startupBackups(ownBackups(), cfg.automaticRecovery), (id) => registry.get(id), engineName, instanceId, policyModelRefusal),
+       }, route.quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined)), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
+         await (runningTurnEngines.get(threadId) ?? instance).adapter.interruptTurn(threadId).catch(() => {});
+       });
+@@ -11474,7 +11474,7 @@ async function runClaimedGroupMemberTurn(
+         integrations,
+         ...(integrations.browser && browserIsThePlace(roomPlan) ? { preloadBrowserTools: true } : {}),
+         ...settingsTurnFields(cfg, shared, DATA_DIR, managedPolicy.restrictsMcp()),
+-        botSettingsFile: botSettingsFile(readyBot),
++        botSettingsFile: botSettingsFile(readyBot), nativeSkillsOff: skillsHost.nativeSkillsOff(readyBot, threadId, instance),
+         ...(instance.instanceId === readyBot.modelSelection.instanceId
+           ? memberTurnSelection(readyBot.modelSelection)
+           : { model: instance.models.default }),
+@@ -13368,7 +13368,7 @@ ROUTES.push(createBotLifecycleRoutes({
+   store, routines: () => routines, interruptAllDirectThreads, cancelDirectTurnDispatch, revokeInternalCapabilitiesForThread,
+   activeGroupTurnForBot, cancelGroupTurnOperations, runningTurnInstance, closeOpenApprovals, deleteBotWithLifecycle,
+ }));
+-ROUTES.push(createBotSkillsRoutes({ store, cfg, listBotSkills, readBotSkillFile, stagedSkillListing, readAppSettings: () => homeSettings.read() }));
++ROUTES.push(createBotSkillsRoutes({ store, cfg, listBotSkills, readBotSkillFile, setBotSkillEnabled: skillsHost.setBotSkillEnabled, stagedSkillListing, readAppSettings: () => homeSettings.read() }));
+ ROUTES.push(createEmailRoutes({ service: emailService }), slackHost.routes, messengerHost.routes);
+ ROUTES.push(phones.routes);
+ ROUTES.push(createSkillShareRoutes({ enabled: () => skillsHost.mode() !== "off", botExists: (id) => Boolean(store.bot(id)),
+@@ -13650,7 +13650,7 @@ const duskActions = createDuskActions({ refusal: ownerControl, workspaceMoving:
+     if (kind === "device") return deviceLink.devices().find((device) => device.id === id)?.name;
+     return registry.get(id)?.displayName;
+   },
+-  decided: ({ asked, ...row }) => appendDecision(DATA_DIR, { ...row, decision: asked === "allow" ? "user-approved" : "auto-approved", source: asked === "allow" ? "user" : asked === "allowed-by-full-access" ? "full-access" : "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, ownerControl });
++  decided: ({ asked, ...row }) => appendDecision(DATA_DIR, { ...row, decision: asked === "allow" ? "user-approved" : "auto-approved", source: asked === "allow" ? "user" : asked === "allowed-by-full-access" ? "full-access" : "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, ownerControl, skills: (bot) => listBotSkills(bot), switchSkill: skillsHost.setBotSkillEnabled });
+ // after the save's own reload of cfg, which the same tick finishes
+ onConfigSaved(() => { setImmediate(() => settingsSync.touch()); });
+ onAccountChoice(() => settingsSync.touch());
+diff --git a/server/native-skills.ts b/server/native-skills.ts
+index ce5e26d8f42f02ee337bd07561ec160219b6eb3b..c1bc8afe532579318d622a1a25c6f5be0855358f 100644
+--- a/server/native-skills.ts
++++ b/server/native-skills.ts
+@@ -114,12 +114,15 @@ export function nativeSkills(
+   });
+ }
+ 
+-/** Bot Settings → Skills and the `/` menu: always on, and changed only where it lives. */
+-export function nativeSkillListing(skill: NativeSkill): SkillListing & { origin: "native" } {
++/** One bot's switch for a skill its engine loads by itself, or "engine-wide" when the engine cannot leave it out for one bot. */
++export type NativeSwitch = "on" | "off" | "engine-wide";
++
++export function nativeSkillListing(skill: NativeSkill, state: NativeSwitch): SkillListing & { origin: "native"; engineWide?: true } {
+   return {
+     name: skill.name,
+     description: skill.description,
+-    enabled: true,
++    enabled: state !== "off",
++    ...(state === "engine-wide" ? { engineWide: true as const } : {}),
+     editable: false,
+     source: skill.source,
+     sha256: skill.sha256,
+diff --git a/server/routes/bot-skills.ts b/server/routes/bot-skills.ts
+index 6ec5d473f8aedd02afb5bc424728b11e44cc5fcd..e876e1a662a9f093acfd0145234b143863934fa6 100644
+--- a/server/routes/bot-skills.ts
++++ b/server/routes/bot-skills.ts
+@@ -4,7 +4,7 @@ import type { SkillsLibrarySkillWire } from "../../shared/wire.ts";
+ import type { AppConfig } from "../config.ts";
+ import { readImportedSkills, setImportedSkillEnabled } from "../imported-skills.ts";
+ import { botSkillTemplateSchema } from "../new-bot-defaults.ts";
+-import { skillCurator } from "../skill-curator.ts";
++import { skillsOffFor } from "../skill-choices.ts";
+ import { fetchSkillFromSource } from "../skill-fetch.ts";
+ import { installLibrarySkill, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillEveryBot, setLibrarySkillReviewState, skillsLibraryEnabled } from "../skill-library.ts";
+ import {
+@@ -18,6 +18,7 @@ export interface BotSkillsRouteDeps {
+   store: Store;
+   cfg: AppConfig;
+   listBotSkills(bot: BotRecord, threadId?: string): SkillListing[];
++  setBotSkillEnabled(bot: BotRecord, name: string, enabled: boolean): SkillListing | { error: string };
+   readBotSkillFile(bot: BotRecord, name: string): string | null;
+   stagedSkillListing(staged: StagedSkillWrite): Omit<StagedSkillWrite, "files" | "baseSha256" | "baseAppliedStageId">;
+   readAppSettings(): Promise<unknown>;
+@@ -103,15 +104,9 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
+       const parsed = z.object({ enabled: z.boolean() }).safeParse(await readBody(req));
+       if (!parsed.success) return json(res, 400, { error: "enabled must be true or false" });
+       const bot = store.bot(m[1]);
+-      // A skill from this computer that none of the bot's own or library skills shadows: this bot's switch for it.
+-      if (bot && listBotSkills(bot).some((skill) => skill.name === m![2] && (skill as { origin?: string }).origin === "imported")) {
+-        const result = setImportedSkillEnabled(bot.id, m[2]!, parsed.data.enabled);
+-        if ("error" in result) return json(res, 409, { error: result.error });
+-        return json(res, 200, { skill: result });
+-      }
+-      const result = setSkillEnabled(m[1]!, m[2]!, parsed.data.enabled);
+-      if ("error" in result) return json(res, 404, { error: result.error });
+-      if (parsed.data.enabled) skillCurator.restore(m[1]!, m[2]!);
++      if (!bot) return json(res, 404, { error: "no such bot" });
++      const result = deps.setBotSkillEnabled(bot, m[2]!, parsed.data.enabled);
++      if ("error" in result) return json(res, 409, { error: result.error });
+       return json(res, 200, { skill: result });
+     }
+     if (m && method === "DELETE") {
+@@ -138,7 +133,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
+           ...(listing.compatibility ? { compatibility: listing.compatibility } : {}),
+           warnings: listing.warnings,
+           assignedBots: store.bots
+-            .filter((bot) => index[listing.name]?.everyBot === true || bot.assignedSkills?.includes(listing.name))
++            .filter((bot) => (index[listing.name]?.everyBot === true || bot.assignedSkills?.includes(listing.name)) && !skillsOffFor(bot.id).has(listing.name))
+             .map((bot) => ({ id: bot.id, name: bot.name })),
+         }))
+         .sort((a, b) => a.name.localeCompare(b.name));
+diff --git a/server/skill-choices.ts b/server/skill-choices.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..9abb8a749bcf99b535d72a2c6c73ff1d20c51e17
+--- /dev/null
++++ b/server/skill-choices.ts
+@@ -0,0 +1,34 @@
++import { mkdirSync, readFileSync } from "node:fs";
++import { dirname, join } from "node:path";
++import { z } from "zod";
++
++import { writeFileAtomic } from "./atomic.ts";
++import { DATA_DIR } from "./config.ts";
++
++const choicesPath = (botId: string) => join(DATA_DIR, "skill-state", botId, "imported-skills.json");
++
++const choicesSchema = z.object({ off: z.array(z.string()), on: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)).default({}) });
++export type SkillChoices = z.infer<typeof choicesSchema>;
++
++export function readSkillChoices(botId: string): SkillChoices {
++  try {
++    const parsed = choicesSchema.safeParse(JSON.parse(readFileSync(choicesPath(botId), "utf8")));
++    if (parsed.success) return parsed.data;
++  } catch {}
++  return { off: [], on: {} };
++}
++
++export function writeSkillChoices(botId: string, choices: SkillChoices): void {
++  mkdirSync(dirname(choicesPath(botId)), { recursive: true, mode: 0o700 });
++  writeFileAtomic(choicesPath(botId), `${JSON.stringify(choices, null, 2)}\n`, { mode: 0o600 });
++}
++
++export function skillsOffFor(botId: string): ReadonlySet<string> {
++  return new Set(readSkillChoices(botId).off);
++}
++
++export function setSkillOff(botId: string, name: string, off: boolean): void {
++  const choices = readSkillChoices(botId);
++  const others = choices.off.filter((other) => other !== name);
++  writeSkillChoices(botId, { ...choices, off: off ? [...others, name].sort() : others });
++}
+diff --git a/server/skills.ts b/server/skills.ts
+index d68ef44e61dcaa77d9545f5a793134b78e9cd2d2..ee981b7b307420c6ba2e8d01e7ca52a20bad58a7 100644
+--- a/server/skills.ts
++++ b/server/skills.ts
+@@ -26,6 +26,7 @@ import { DATA_DIR } from "./config.ts";
+ import { redactSecretsInText } from "./redact.ts";
+ import { skillCurator, withUsage, type ListedUsage } from "./skill-curator.ts"; import { skillReadingHow, type SkillReading } from "../shared/skill-command.ts";
+ import { LEARN_SOURCE_PREFIX } from "./skill-learn.ts";
++import { skillsOffFor } from "./skill-choices.ts";
+ import { libraryDescriptionsAt, librarySkillFilePath, listLibrarySkills, type LibrarySkillListing } from "./skill-library.ts";
+ import { readManagedLinks, writeManagedLinks } from "./skill-link-registry.ts";
+ import { FOLDER_SKILL_SOURCE, folderSkills } from "./skill-folder.ts";
+@@ -1314,7 +1315,9 @@ export function resolveBotSkills(botId: string, assignedLibrary: readonly string
+   if (assignedLibrary === undefined) return own; // the library is off: no every-bot skills either
+   const ownNames = new Set(own.map((skill) => skill.name));
+   const assigned = new Set(assignedLibrary);
+-  return [...own, ...listLibrarySkills().filter((skill) => (skill.everyBot || assigned.has(skill.name)) && !ownNames.has(skill.name))];
++  const off = skillsOffFor(botId);
++  return [...own, ...listLibrarySkills().filter((skill) => (skill.everyBot || assigned.has(skill.name)) && !ownNames.has(skill.name))
++    .map((skill) => (off.has(skill.name) ? { ...skill, enabled: false } : skill))];
+ }
+ 
+ export interface BotSkillWithOrigin extends SkillListing {
+diff --git a/src/components/bot-panel/modals/SkillsModal.dom.test.ts b/src/components/bot-panel/modals/SkillsModal.dom.test.ts
+index e627c72139e920e698bab31a88ea106e6019eb3c..b0b1dd079292f4cebfc0d36fb77c9fceeb5124b7 100644
+--- a/src/components/bot-panel/modals/SkillsModal.dom.test.ts
++++ b/src/components/bot-panel/modals/SkillsModal.dom.test.ts
+@@ -59,9 +59,10 @@ describe("a bot's skills that did not load", () => {
+ });
+ 
+ describe("skills the bot's engine loads from a folder of its own", () => {
+-  it("say so and can be neither switched off nor removed here", async () => {
++  it("say so and are never removed here; one its engine can leave out for this bot has its switch", async () => {
+     fixture.request.mockResolvedValue({ skills: [
+-      { name: "lead-research", description: "Research a lead", source: "/home/me/.pi/agent/skills", enabled: true, editable: false, warnings: [], origin: "native" },
++      { name: "lead-research", description: "Research a lead", source: "/home/me/.pi/agent/skills", enabled: true, editable: false, warnings: [], origin: "native", engineWide: true },
++      { name: "release-notes", description: "Write release notes", source: "/home/me/.claude/skills", enabled: true, editable: false, warnings: [], origin: "native" },
+       { name: "invoice-chaser", description: "Chase unpaid invoices", source: "local", enabled: true, warnings: [] },
+     ] });
+     await act(async () => { root.render(createElement(SkillsModal, { bot: pepper, onClose: () => {} })); });
+@@ -72,6 +73,9 @@ describe("skills the bot's engine loads from a folder of its own", () => {
+     expect(row("lead-research").textContent).toContain("AI");
+     expect(row("lead-research").querySelector('[data-modal-action^="remove-skill"]')).toBeNull();
+     expect(row("lead-research").querySelector('[role="switch"]')).toBeNull();
++    expect(row("lead-research").textContent).toContain("Edit or remove it there");
++    expect(row("release-notes").querySelector('[data-modal-action^="remove-skill"]')).toBeNull();
++    expect(row("release-notes").querySelector('[role="switch"]')).not.toBeNull();
+     expect(row("invoice-chaser").querySelector('[data-modal-action^="remove-skill"]')).not.toBeNull();
+     expect(row("invoice-chaser").querySelector('[role="switch"]')).not.toBeNull();
+   });
+diff --git a/src/components/bot-panel/modals/SkillsModal.tsx b/src/components/bot-panel/modals/SkillsModal.tsx
+index 21fd8993361c3c2bfabfb41e31593fcc9171c2fa..788d2e132126bf7ae5880ec93b5f7664e49da18a 100644
+--- a/src/components/bot-panel/modals/SkillsModal.tsx
++++ b/src/components/bot-panel/modals/SkillsModal.tsx
+@@ -68,22 +68,22 @@ function SkillRows({ bot }: { bot: Bot }) {
+                       </span>
+                     )}
+                     {skill.origin !== "native" && (
+-                      <>
+-                        <RowIconButton
+-                          reveal
+-                          icon="trash"
+-                          data-modal-action={`remove-skill:${skill.name}`}
+-                          label={t("botPanel.skills.remove", { name: skill.name })}
+-                          disabled={busy}
+-                          onClick={() => void remove(skill)}
+-                        />
+-                        <Toggle
+-                          checked={skill.enabled}
+-                          disabled={busy}
+-                          aria-label={t("botPanel.ui.botSettingsSimpleSkillToggle", { name: skill.name })}
+-                          onClick={() => void skills.toggle(skill)}
+-                        />
+-                      </>
++                      <RowIconButton
++                        reveal
++                        icon="trash"
++                        data-modal-action={`remove-skill:${skill.name}`}
++                        label={t("botPanel.skills.remove", { name: skill.name })}
++                        disabled={busy}
++                        onClick={() => void remove(skill)}
++                      />
++                    )}
++                    {!skill.engineWide && (
++                      <Toggle
++                        checked={skill.enabled}
++                        disabled={busy}
++                        aria-label={t("botPanel.ui.botSettingsSimpleSkillToggle", { name: skill.name })}
++                        onClick={() => void skills.toggle(skill)}
++                      />
+                     )}
+                   </div>
+                 ))}
+diff --git a/src/components/bot-panel/skill-row-hint.ts b/src/components/bot-panel/skill-row-hint.ts
+index 1e8ecde3d2ba7e5062d7b49f6584de069c022469..1097852a66a70aafc4f8535c99da23a754ddf14a 100644
+--- a/src/components/bot-panel/skill-row-hint.ts
++++ b/src/components/bot-panel/skill-row-hint.ts
+@@ -1,7 +1,7 @@
+ import { t } from "@/lib/i18n";
+ import type { ManagedSkill } from "../bot-settings/SkillsSection";
+ 
+-/** A skill the scan held back says so; any other shows what it does. */
+ export function skillRowHint(skill: ManagedSkill): string {
++  if (skill.engineWide) return t("skills.origin.nativeHint");
+   return !skill.enabled && skill.warnings.length ? t("botPanel.skills.heldBack") : skill.description || skill.source;
+ }
+diff --git a/src/components/bot-settings/SkillsSection.tsx b/src/components/bot-settings/SkillsSection.tsx
+index 447092e5a91054192eaf13e32a697299e931d576..194d1e5d7f767fff46566241c7954311ab5ad828 100644
+--- a/src/components/bot-settings/SkillsSection.tsx
++++ b/src/components/bot-settings/SkillsSection.tsx
+@@ -23,9 +23,8 @@ export interface ManagedSkill {
+   enabled: boolean;
+   source: string;
+   warnings: string[];
+-  /** "imported": one copy brought in from this computer for every bot, switched per bot and never removed from one.
+-   * "native": loaded by the bot's engine from a skills folder of its own; changed only there. */
+   origin?: "private" | "library" | "imported" | "native";
++  engineWide?: true;
+   /** Switched off for going unused; switching it on brings it back. */
+   archived?: boolean;
+ }
+@@ -125,14 +124,6 @@ export function useManagedSkills(bot: Bot) {
+     setWorking(skill.name);
+     setError("");
+     try {
+-      if (skill.origin === "library" && skill.enabled) {
+-        await api(`/api/skills-library/${encodeURIComponent(skill.name)}`, {
+-          method: "PATCH",
+-          body: JSON.stringify({ enabled: !skill.enabled }),
+-        });
+-        await refresh();
+-        return;
+-      }
+       if (!skill.enabled) {
+         // Security: a disabled import has not necessarily been reviewed; its integrity-checked bytes need one explicit
+         // review before they reach the prompt.
+@@ -159,10 +150,10 @@ export function useManagedSkills(bot: Bot) {
+     setWorking(skill.name);
+     setError("");
+     try {
+-      await api(skill.origin === "library" ? `/api/skills-library/${encodeURIComponent(skill.name)}` : `/api/bots/${bot.id}/skills/${encodeURIComponent(skill.name)}`, {
+-        method: "PATCH",
+-        body: JSON.stringify({ enabled: true }),
+-      });
++      if (skill.origin === "library") {
++        await api(`/api/skills-library/${encodeURIComponent(skill.name)}`, { method: "PATCH", body: JSON.stringify({ enabled: true }) });
++      }
++      await api(`/api/bots/${bot.id}/skills/${encodeURIComponent(skill.name)}`, { method: "PATCH", body: JSON.stringify({ enabled: true }) });
+       setReviewing(null);
+       await refresh();
+     } catch (cause) {
+@@ -586,10 +577,10 @@ export function SkillsSection({ bot }: { bot: Bot }) {
+                     )}
+                     <div className="mt-0.5 line-clamp-2 text-[12px] text-ink-secondary">{skill.description}</div>
+                     <div className="mt-0.5 text-[11px] text-ink-secondary">
+-                      {skill.archived ? t("skills.archived.hint") : t("skills.used.hint")}
++                      {skill.engineWide ? t("skills.origin.nativeHint") : skill.archived ? t("skills.archived.hint") : t("skills.used.hint")}
+                     </div>
+                   </button>
+-                  {skill.origin !== "native" && (
++                  {!skill.engineWide && (
+                     <Switch
+                       checked={skill.enabled}
+                       aria-label={`${skill.enabled ? "Disable" : "Enable"} ${skill.name}`}

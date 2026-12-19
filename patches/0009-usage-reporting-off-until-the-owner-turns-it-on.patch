@@ -1,4 +1,4 @@
-From 5c5ab77f849231da72408fe2f5009f2defe040ac Mon Sep 17 00:00:00 2001
+From 2e05c35a6cb43c7d011c7c371675754486d908b1 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:04:14 +0000
 Subject: [PATCH] Usage reporting: off until the owner turns it on
@@ -94,7 +94,7 @@ index 4d9a479374b4d89313b6641c452e317c26327dcf..32cf0f8f10848633aea5796ab9076bd3
    prefs.setAnalytics(false);
    assert.equal(prefs.errorReports(), false);
 diff --git a/electron/main.mjs b/electron/main.mjs
-index 942a6f62526a400586d6eea72e0709dd0488b95d..04b1bd5263fc0cad77af2e3f4152276a1fadedf3 100644
+index caa862cd133d019f3543935dd865b90cf453565e..6fd2de86bbdc4de08a83fc743ff9170f78d8a322 100644
 --- a/electron/main.mjs
 +++ b/electron/main.mjs
 @@ -3024,8 +3024,7 @@ installCloudPlanIpc({ ipcMain, pageSender: cloudPageSender, account: () => cloud

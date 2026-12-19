@@ -1,0 +1,1331 @@
+From a46d3f23d24d780522cc47350888c6e2eaca351c Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 14:42:24 +0000
+Subject: [PATCH] Work handed to a bot on another Device is read from that
+ Device: assignment_status says queued and what it waits behind, or running
+ with when it started and its latest step, and unreachable with when it was
+ last heard and when the Device was last seen; after repeated failed checks
+ the hand-off is recorded unreachable; list_threads lists the threads a bot
+ opened on teammates on other Devices with their state and last activity, says
+ last known as of when a Device is offline and stops writing states back on
+ every read; read_thread reads those threads from their Device with message
+ times; a caller that reads results itself is told to read again, not that it
+ wakes
+
+---
+ server/device-link/link.ts                    |  15 +-
+ server/drivers/agents-call.test.ts            |   7 +
+ server/drivers/agents-call.ts                 |  16 +-
+ .../full.tools-list.json                      |   2 +-
+ .../agents-catalog-goldens/profiles.json      |  72 ++++-----
+ server/drivers/agents-remote-threads.ts       |  20 ++-
+ server/drivers/agents-thread-messages.ts      |   2 +-
+ server/host/teammate-prompts.test.ts          |   8 +
+ server/host/teammate-prompts.ts               |   5 +-
+ server/index.ts                               |  23 +--
+ server/remote-threads.e2e.test.ts             |  16 +-
+ server/remote-threads/link-routes.ts          |   2 +-
+ server/remote-threads/remote-threads.ts       |  50 ++++--
+ server/remote-threads/worker-threads.ts       |  20 ++-
+ server/routes/device-tools.ts                 |   3 +-
+ server/routes/internal-threads.test.ts        |   2 +-
+ server/routes/internal-threads.ts             |  11 +-
+ server/teammate-work-status.e2e.test.ts       | 142 ++++++++++++++++++
+ server/teammates/teammates.test.ts            |  49 ++++++
+ server/teammates/teammates.ts                 | 106 ++++++++++++-
+ shared/device-link.ts                         |  14 ++
+ 21 files changed, 464 insertions(+), 121 deletions(-)
+ create mode 100644 server/teammate-work-status.e2e.test.ts
+ create mode 100644 server/teammates/teammates.test.ts
+
+diff --git a/server/device-link/link.ts b/server/device-link/link.ts
+index 89baad2126a5e3a43d362323771d677c4ca3cce1..410e7c8c39ab9bfc38df93245aedaf12a4799bae 100644
+--- a/server/device-link/link.ts
++++ b/server/device-link/link.ts
+@@ -4,7 +4,7 @@ import { hostname } from "node:os";
+ import { join } from "node:path";
+ import { z } from "zod";
+ 
+-import type { DeviceSettings, DevicesView, WireDevice } from "../../shared/device-link.ts";
++import { isoSecond, lastSeen, type DeviceSettings, type DevicesView, type WireDevice } from "../../shared/device-link.ts";
+ import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
+ import { json, readBody } from "../harness/http.ts";
+ import { PASS, type RouteHandler } from "../routes/table.ts";
+@@ -56,17 +56,6 @@ export function onlineDevice(link: Pick<DeviceLink, "devices">, wanted: string)
+   return device;
+ }
+ 
+-function ago(seconds: number): string {
+-  if (seconds < 60) return "just now";
+-  if (seconds < 3_600) return `${Math.floor(seconds / 60)} min ago`;
+-  if (seconds < 86_400) return `${Math.floor(seconds / 3_600)} h ago`;
+-  return seconds < 172_800 ? "1 day ago" : `${Math.floor(seconds / 86_400)} days ago`;
+-}
+-
+-export function lastSeen(lastSeenAt: string, now = Date.now()): string {
+-  return `last seen ${lastSeenAt}, ${ago(Math.max(0, Math.floor((now - Date.parse(lastSeenAt)) / 1_000)))}`;
+-}
+-
+ export function whyNotOnline(device: Pick<WireDevice, "name" | "unreachablePort" | "lastSeenAt">): string {
+   return device.unreachablePort === undefined ? `${device.name} is offline${device.lastSeenAt ? ` (${lastSeen(device.lastSeenAt)})` : ""}.`
+     : `${device.name} is on, but dusk there can't be reached on port ${device.unreachablePort}; its firewall may be blocking it.`;
+@@ -97,7 +86,7 @@ export function startDeviceLink(deps: { dataDir: string; id: string; headless: b
+   let online = new Set<string>();
+   let unreachable = new Set<string>();
+   const seenAt = new Map<string, string>();
+-  const seenNow = (peerId: string) => seenAt.set(peerId, new Date().toISOString().replace(/\.\d+Z$/, "Z"));
++  const seenNow = (peerId: string) => seenAt.set(peerId, isoSecond(Date.now()));
+ 
+   const listener = tailnetListener("device link", port, (req, res) => void serve(req, res));
+   const save = () => writeFileAtomicIfChanged(file, `${JSON.stringify(saved, null, 2)}\n`);
+diff --git a/server/drivers/agents-call.test.ts b/server/drivers/agents-call.test.ts
+index d65881c661b1d3689d97b4a5e6c3cbd8a3b0fac3..05ae32746df091b2741408b8077b9256f7007fda 100644
+--- a/server/drivers/agents-call.test.ts
++++ b/server/drivers/agents-call.test.ts
+@@ -473,6 +473,13 @@ describe("assignment_status", () => {
+     expect(ended.text.split("\n")[0]).toBe("Assignment as_7f3k → @Scout: failed (sent 3 h ago; started 3 h ago; ended 2 min ago)");
+   });
+ 
++  it("tells a caller that reads results itself to read again, and every other caller that the end wakes it", async () => {
++    const polled = await status({ botName: "Scout", status: "running", result: "", reply: "poll" });
++    expect(polled.text.split("\n").at(-1)).toBe("Read it again with wait_ms to wait for its end.");
++    const resumed = await status({ botName: "Scout", status: "running", result: "", reply: "resume" });
++    expect(resumed.text.split("\n").at(-1)).toBe("Its end wakes you; do not wait on it or poll it.");
++  });
++
+   it("shows a question that waits on the person as theirs", async () => {
+     const result = await status({ botName: "Scout", status: "needs_input", question: "Which of your accounts?", result: "" });
+     expect(result.text).toContain("as_7f3k → @Scout: waiting on the person");
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index 4dea94a9257d059b17d8b33b60d34d319c427675..ceec00db1c52f04c6e999f549ec482a2bee25e3a 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -51,7 +51,7 @@ import { STATUS_TOOL } from "../../shared/turn-progress.ts";
+ import { callStatusTool } from "./agents-status-tool.ts";
+ import { callSendMessageTool, SEND_MESSAGE_TOOL } from "./agents-send-message-tool.ts";
+ import { recallLink } from "./recall-link.ts"; import { callEngineList } from "./agents-thread-tools.ts";
+-import { callRemoteThread, coordinateRemoteBots, remoteThreadLines } from "./agents-remote-threads.ts"; import { callMessageThread, callWorkerThread, MESSAGE_THREAD_TOOL, READ_THREAD_TOOL, STOP_THREAD_TOOL } from "./agents-thread-messages.ts";
++import { awayThreadLines, callRemoteThread, coordinateRemoteBots, remoteThreadLines, threadState } from "./agents-remote-threads.ts"; import { callMessageThread, callWorkerThread, MESSAGE_THREAD_TOOL, READ_THREAD_TOOL, STOP_THREAD_TOOL } from "./agents-thread-messages.ts";
+ 
+ /** What a turn with no computer still does: most "use your computer" asks are reads a page fetch answers. */
+ export const NO_COMPUTER_NOTE = "\nNo computer is available here, but reading pages and searching the web need none: do every part of the task you can with those and your other tools, and say in one line only what setup would let you do the rest.";
+@@ -124,7 +124,8 @@ function assignmentLine(a: Json): string {
+   const outcome = typeof a.outcome === "string" && a.outcome && a.outcome !== "done" && a.outcome !== status ? ` (${a.outcome})` : "";
+   const detail = typeof a.outcomeDetail === "string" && a.outcomeDetail.trim() ? `: ${a.outcomeDetail.trim()}`
+     : typeof a.waiting === "string" && a.waiting ? `: ${a.waiting}` : "";
+-  const words = status === "needs_input" && a.asksYou === true ? "waiting on your answer to its question" : STATUS_WORDS[status] ?? status;
++  const words = typeof a.unreachable === "string" ? `unreachable: ${a.unreachable}`
++    : status === "needs_input" && a.asksYou === true ? "waiting on your answer to its question" : STATUS_WORDS[status] ?? status;
+   return `${id} → ${who}: ${words}${outcome}${detail}${timing(a)}`;
+ }
+ 
+@@ -154,7 +155,7 @@ function renderAssignmentStatus(r: Json, id: string): string {
+   if (Object.hasOwn(a, "output")) lines.push(`Output: ${JSON.stringify(a.output)}`);
+   const children = Array.isArray(r.children) ? r.children.filter(jsonRecord) : [];
+   if (children.length) lines.push("Its own hand-offs:", ...children.map((child) => `- ${assignmentLine(child)}`));
+-  if (state !== "result_available") lines.push("Its end wakes you; do not wait on it or poll it.");
++  if (state !== "result_available") lines.push(a.reply === "poll" ? "Read it again with wait_ms to wait for its end." : "Its end wakes you; do not wait on it or poll it.");
+   return lines.join("\n");
+ }
+ 
+@@ -349,7 +350,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+     const outstanding = Array.isArray(r.outstanding) ? r.outstanding.filter(jsonRecord) : [];
+     if (!outstanding.length) return { text: "Nothing outstanding: no assignment of this conversation is still open." };
+     return {
+-      text: `Outstanding assignments of this conversation (${outstanding.length}):\n${outstanding.map((a) => `- ${assignmentLine(a)}`).join("\n")}\nEach wakes you when it ends; do not wait on them or poll them.`,
++      text: `Outstanding assignments of this conversation (${outstanding.length}):\n${outstanding.map((a) => `- ${assignmentLine(a)}`).join("\n")}\n${outstanding.some((a) => a.reply === "poll") ? "Read one with its id and wait_ms to wait for its end." : "Each wakes you when it ends; do not wait on them or poll them."}`,
+     };
+   }
+   if (name === "list_bots") {
+@@ -426,13 +427,12 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+     const r = await api(`/api/internal/threads?${query.toString()}`);
+     if (r.error) return { text: `Couldn't list threads: ${String(r.error)}`, isError: true };
+     const threads = Array.isArray(r.threads) ? r.threads.filter(jsonRecord) : [];
+-    const remote = await remoteThreadLines(context);
+-    const elsewhere = remote.length ? `\n\nThreads you started on other devices, newest first:\n${remote.join("\n")}` : "";
++    const remote = await remoteThreadLines(context), away = awayThreadLines(Array.isArray(r.away) ? r.away.filter(jsonRecord) : []);
++    const elsewhere = `${remote.length ? `\n\nThreads you started on other devices, newest first:\n${remote.join("\n")}` : ""}${away.length ? `\n\nThreads you opened on teammates on other devices:\n${away.join("\n")}` : ""}${typeof r.incomplete === "string" ? `\nincomplete: ${r.incomplete}` : ""}`;
+     if (!threads.length) return { text: elsewhere.trim() || "No threads yet: you have none of your own beyond this one, and you have not opened any on a teammate." };
+-    const stateWord: Record<string, string> = { running: "running", "waiting-on-you": "waiting on the person", queued: "queued", idle: "idle" };
+     const lines = threads.map((thread) => {
+       const where = thread.own === true ? "yours" : `on @${String(thread.botName)}${typeof thread.openedBy === "string" && thread.openedBy ? `, opened by @${thread.openedBy}` : ""}`;
+-      const state = stateWord[String(thread.state)] ?? String(thread.state);
++      const state = threadState(thread);
+       const unread = thread.unread === true ? ", unread for the person" : "";
+       const handoff = typeof thread.delegationId === "string" && thread.delegationId ? ` [delegation id: ${thread.delegationId}]` : "";
+       const waiting = typeof thread.waiting === "string" && thread.waiting ? `: ${thread.waiting}` : "";
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index 128f3d98f13cae42a011d6f0a54b080cdbb6db5c..de83c50a57fe9a52aa2a112fdb9fbe31872bc291 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -754,7 +754,7 @@
+     },
+     {
+       "name": "read_thread",
+-      "description": "See what a worker thread you started (or one those started) has done so far, on any device: its replies and tool steps, oldest first, at most 16,000 characters a page. Never answer from earlier messages or your prompt.",
++      "description": "Read a thread you started (or one those started), or opened on a teammate on another device: its replies and steps with times, oldest first, 16,000 characters a page. Never answer from earlier messages or your prompt.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index 2d81545af93018f3afc9387f3a8736d9706f1b34..e2678e340db31abf27b62b253d52fa2b13d139cf 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 90107,
+-    "sha256": "4ce5bcfbef0a73ecf1481b008da6dc1130efc1ff0d14cba685d1faa13bfe166c",
++    "bytes": 90106,
++    "sha256": "939e210065ee9a1e06eb1618e8f30254b81eee89a17ca0a1c64f5996887effc7",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -78,8 +78,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 90885,
+-    "sha256": "24c3bf28979c0cb1cb715dda1e3c9e870636cdee8cd71b83a5c913a97415dad7",
++    "bytes": 90884,
++    "sha256": "c41e27b5814c75bb31b2eba666fc7e061f6146e8e7cdc4c87ad3721604fc8aa8",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -157,8 +157,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 93343,
+-    "sha256": "ddddacf3a3fca09ac20d3a94cc7502d561246df78507daba11b8492e8efbbd0a",
++    "bytes": 93342,
++    "sha256": "505da53aa04fc3376ade20510d8b0e4c9478ab64253efcbb8a126aacaf03d233",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -237,8 +237,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 94121,
+-    "sha256": "54bb3a5eb95c832367b214ac2265158e28552bb55a910e536a3741fc9002ce84",
++    "bytes": 94120,
++    "sha256": "6d0cccd9e870a27ccec1b87dd65196a6d6f746648bfc439b651418496bbcad34",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -318,8 +318,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 81826,
+-    "sha256": "4f9f4199185997e53ff3981eb3aa3dd85ae4603b7de51ac04ab94f5dc526c8d0",
++    "bytes": 81825,
++    "sha256": "defa5b5f36e8722820a6601c1f1c5c321f677fc60ede34ee203923d25e243e2a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -391,8 +391,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 82604,
+-    "sha256": "6a06723ca3579919276a4c3b27600502bec95d4fea4ce1cafcb9cf04b4d4f625",
++    "bytes": 82603,
++    "sha256": "0fe878f55d79feeb1a61da1345b80d49d78841550d153d8d461bfcc222c47000",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -465,8 +465,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 85062,
+-    "sha256": "5fd2cc1f273f4920f0d1caaf02727021332d78fd4ca580a122094fc6430d781c",
++    "bytes": 85061,
++    "sha256": "46139665a5775d40cb40a3698e261d34b7cda8ae6842452f0436ce1a6c966a91",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -540,8 +540,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 85840,
+-    "sha256": "fa9886e5d468d8fbff6b79518ab46fac9d42b47086686fd76a6ce03de5bd4cca",
++    "bytes": 85839,
++    "sha256": "a2f0760cca6d0a6144098112222fc3780e96d5e24dfbbaf26ee4cdf764df0d07",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -616,8 +616,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 93013,
+-    "sha256": "daa6cb143b65229f2627bfff55e1109779c88206ad7bab24104f9616cc1e8688",
++    "bytes": 93012,
++    "sha256": "544e3dd2dd9cbbf6a7a584ebdb08f903d531fe34dff762d0be07b00e1f905955",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -696,8 +696,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 84732,
+-    "sha256": "ded92f30bc9bd30775ef154e3fe33d0368f0ad50492eba1cb7a19a4ba1dcc976",
++    "bytes": 84731,
++    "sha256": "aedc9d8d3b88a8253bee36c8f4baacc02a2c30f0041f614765e8af3eaa0b385c",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -771,8 +771,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 102990,
+-    "sha256": "ae6a089a44637295e19e2b69f55285b687da6f880e3209aaa051c8aeabf0517d",
++    "bytes": 102989,
++    "sha256": "4e9ccd805b7c2c372e883c766cb173359093196373c993c96422721917f64339",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -861,8 +861,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 102990,
+-    "sha256": "ae6a089a44637295e19e2b69f55285b687da6f880e3209aaa051c8aeabf0517d",
++    "bytes": 102989,
++    "sha256": "4e9ccd805b7c2c372e883c766cb173359093196373c993c96422721917f64339",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -951,8 +951,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 90107,
+-    "sha256": "4ce5bcfbef0a73ecf1481b008da6dc1130efc1ff0d14cba685d1faa13bfe166c",
++    "bytes": 90106,
++    "sha256": "939e210065ee9a1e06eb1618e8f30254b81eee89a17ca0a1c64f5996887effc7",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1029,8 +1029,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 90758,
+-    "sha256": "fad5d3451286183641c0376a693093410f39595c0175f7bc27823063056a97a1",
++    "bytes": 90757,
++    "sha256": "d26467607f59912fb0322b4c02e2a484bb6b028dbe636aa2d7005ace472cf4f5",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1109,8 +1109,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 94772,
+-    "sha256": "52516e0cace7b93ebe3f0d4f19f2da04e906dca544d6d359ff61bc84c85d47a7",
++    "bytes": 94771,
++    "sha256": "6703d18091bc2d5b4416f66fb74f6666bb50c333e6085054ed685d7b155c5a85",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1192,8 +1192,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 88666,
+-    "sha256": "b3853d9ef35b5c49e3e8a52b9ccd94cf687020eb4f5f29f76edc028ed3c860fa",
++    "bytes": 88665,
++    "sha256": "6b3e3910a144582732a0b7e3f2d3f18e5e6e8765bfbe5ebb311a6c29a56b4d83",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1269,8 +1269,8 @@
+     ]
+   },
+   "default+room": {
+-    "bytes": 73640,
+-    "sha256": "2e4a047d0a42058ada74ab42755969b0f066f96d94cca0353ac6373703567cd4",
++    "bytes": 73639,
++    "sha256": "213887ce134282d6f57d40e51ec0b6651a5312fd93765f7e9b95418f27b1141c",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1333,8 +1333,8 @@
+     ]
+   },
+   "non-chief+room": {
+-    "bytes": 65359,
+-    "sha256": "a863a0127105377f2a2cede594ab667e68da063f4b0595f68da136510d16319a",
++    "bytes": 65358,
++    "sha256": "19a905a512ce37dc9fbb573cddc8d1b4c89ddd91c6f07a16c5e48da87132bcf8",
+     "tools": [
+       "set_status",
+       "send_message",
+diff --git a/server/drivers/agents-remote-threads.ts b/server/drivers/agents-remote-threads.ts
+index bcc4d24c2021bccf0a6e6d153d4f4c161414565b..09b3a19a29bbf21c66d114e885e8b88d7c1acb5a 100644
+--- a/server/drivers/agents-remote-threads.ts
++++ b/server/drivers/agents-remote-threads.ts
+@@ -1,3 +1,4 @@
++import { ago, isoSecond, lastSeen } from "../../shared/device-link.ts";
+ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
+ import type { CatalogProfile } from "./agents-catalog-profile.ts";
+ 
+@@ -53,14 +54,23 @@ export async function callRemoteThread(
+   return { text: `${opened}${timing} Its result wakes you here when it ends. Do not wait on it or poll it; continue other work, and end your turn when none is left.${warning}` };
+ }
+ 
+-const STATE_WORDS: Record<string, string> = { running: "running", queued: "queued", "waiting-on-you": "waiting on the person", done: "done", failed: "failed" };
++const STATE_WORDS: Record<string, string> = { running: "running", queued: "queued", "waiting-on-you": "waiting on the person", done: "done", failed: "failed", idle: "idle", closed: "closed" };
++
++export function threadState(row: Record<string, unknown>): string {
++  const state = STATE_WORDS[String(row.state)] ?? String(row.state);
++  const at = (key: string) => (typeof row[key] === "number" ? row[key] : undefined);
++  const knownAt = at("knownAt"), since = at("since"), last = at("lastActivityAt");
++  if (knownAt !== undefined) return `last known ${state} ${lastSeen(isoSecond(knownAt), Date.now(), "as of")}${typeof row.offline === "string" ? `; ${row.offline}` : ""}`;
++  return `${state}${since !== undefined ? ` since ${ago(since)}` : ""}${last !== undefined ? `, last activity ${ago(last)}` : ""}`;
++}
+ 
+ export async function remoteThreadLines(context: ToolCallContext): Promise<string[]> {
+   const { ok, body } = await context.client.apiResponse(PATH);
+   if (!ok) return [`(Couldn't read the threads you started on other devices: ${String(body.error ?? "unknown reason")})`];
+   if (!Array.isArray(body.threads)) return [];
+-  return body.threads.map((row: Record<string, unknown>) => {
+-    const offline = row.online === false ? `, last known while ${String(row.device)} is offline` : "";
+-    return `- #${String(row.title)} (on device ${String(row.device)}, ${STATE_WORDS[String(row.state)] ?? String(row.state)}${offline}) [thread id: ${String(row.threadId)}]`;
+-  });
++  return body.threads.map((row: Record<string, unknown>) => `- #${String(row.title)} (on device ${String(row.device)}, ${threadState(row)}) [thread id: ${String(row.threadId)}]`);
++}
++
++export function awayThreadLines(rows: readonly Record<string, unknown>[]): string[] {
++  return rows.map((row) => `- #${String(row.title)} (on @${String(row.botName)} on ${String(row.device)}, ${threadState(row)}) [thread id: ${String(row.threadId)}]`);
+ }
+diff --git a/server/drivers/agents-thread-messages.ts b/server/drivers/agents-thread-messages.ts
+index 28505de1fa5403bc206d0fdd38ff0f30c6278a8c..31d1efc0c25f5cbd04b65812b975b51da7bff492 100644
+--- a/server/drivers/agents-thread-messages.ts
++++ b/server/drivers/agents-thread-messages.ts
+@@ -21,7 +21,7 @@ const WORKER_THREAD_TOOLS = [
+   },
+   {
+     name: READ_THREAD_TOOL,
+-    description: "See what a worker thread you started (or one those started) has done so far, on any device: its replies and tool steps, oldest first, at most 16,000 characters a page. Never answer from earlier messages or your prompt.",
++    description: "Read a thread you started (or one those started), or opened on a teammate on another device: its replies and steps with times, oldest first, 16,000 characters a page. Never answer from earlier messages or your prompt.",
+     inputSchema: {
+       type: "object",
+       additionalProperties: false,
+diff --git a/server/host/teammate-prompts.test.ts b/server/host/teammate-prompts.test.ts
+index 523b3b075b87f1c5641883493fed527efe8d6a3e..be69f8b4e20c6d917e4c49208939331f0559977c 100644
+--- a/server/host/teammate-prompts.test.ts
++++ b/server/host/teammate-prompts.test.ts
+@@ -57,6 +57,14 @@ describe("what a Chief is told about its teammates' questions", () => {
+     }
+   });
+ 
++  it("an outstanding hand-off whose Device stopped answering says so, never that the teammate is working on it", () => {
++    const running = { id: "h-1", botId: "mira", threadId: "t-mira", text: "Count the ledger.", status: "running" };
++    const told = createTeammatePrompts({ store: { bots: [teammate], bot: () => teammate }, outstandingDirect: () => [running], openPersonCard: () => undefined,
++      unreachable: () => "last heard 2026-12-18T10:05:00Z, 2 min ago; device-b is offline (last seen 2026-12-18T10:05:00Z, 2 min ago)." } as unknown as TeammatePromptDeps).outstanding("own");
++    expect(told).toContain('"status":"unreachable: last heard 2026-12-18T10:05:00Z, 2 min ago; device-b is offline (last seen 2026-12-18T10:05:00Z, 2 min ago)."');
++    expect(told).not.toContain("working on it now");
++  });
++
+   it("a teammate's words stay in the JSON list, never loose in the sentence that tells the Chief what to do", () => {
+     const told = questions(true, NOW - 2 * LONG_WAIT_MS);
+     expect(told.split("Keep the old page?")).toHaveLength(2);
+diff --git a/server/host/teammate-prompts.ts b/server/host/teammate-prompts.ts
+index b48c153ff5a09a41f0b4804c2e35e97a3ff75675..a87746e634868243c9d4bbd8ab04ab606a2d2077 100644
+--- a/server/host/teammate-prompts.ts
++++ b/server/host/teammate-prompts.ts
+@@ -15,6 +15,7 @@ export interface TeammatePromptDeps {
+   outstandingDirect(threadId: string): readonly HandoffView[];
+   openPersonCard(threadId: string): Pick<PersonWait, "kind" | "label"> | undefined;
+   queuedStatus(node: HandoffView): string;
++  unreachable(node: HandoffView): string | undefined;
+   isUnattended(botId: string, threadId: string): boolean;
+   fullAccess(botId: string, threadId: string): boolean;
+   /** The work in this thread was started by an outside event. */
+@@ -33,9 +34,9 @@ export function createTeammatePrompts(deps: TeammatePromptDeps) {
+     const pending = deps.outstandingDirect(threadId);
+     if (!pending.length) return "";
+     const listed = pending.map((node) => {
+-      const card = node.status === "queued" ? undefined : deps.openPersonCard(node.threadId);
++      const card = node.status === "queued" ? undefined : deps.openPersonCard(node.threadId), unreachable = node.status === "queued" ? undefined : deps.unreachable(node);
+       return { requestId: node.id, bot: store.bot(node.botId)?.name ?? "Teammate", threadId: node.threadId, assignment: node.text.slice(0, 1_000),
+-        status: node.status === "queued" ? deps.queuedStatus(node)
++        status: node.status === "queued" ? deps.queuedStatus(node) : unreachable ? `unreachable: ${unreachable}`
+           : card?.kind === "question" ? "stopped on its question in that teammate's thread; once you have the answer, send it there with coordinate_bots, or tell the person to open it"
+           : card ? "stopped on a card waiting for the person in that teammate's thread; tell the person to open it" : "working on it now",
+         ...(card?.kind === "question" && card.label ? { question: escapeNotes(card.label).slice(0, 400) } : {}) };
+diff --git a/server/index.ts b/server/index.ts
+index 029bcc1223ebda98c16f34a78a76ea3f572c5647..d45e6fb190ad531144dfa04fd4161ab385469dcf 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -3953,7 +3953,7 @@ const threadReadableFrom = (threadId: string) => (other: string): boolean => !pr
+ const queuedDeps = { botName: (id: string) => store.bot(id)?.name, threadBusy, groupTurn: (id: string) => Boolean(activeGroupTurnForBot(id)), behindPerson: queuedBehindPerson,
+   waitsForComputer: (node: HandoffView) => { const seat = parkedSeats.get(node.id); return Boolean(seat && !turnResources.free(seat)); },
+   slots: (id: string) => ({ busy: store.tasks(id).filter((task) => threadBusy(id, task.threadId)).map(({ threadId, title }) => ({ threadId, title })), limit: maxConcurrentChildThreads(cfg, botThreadsHost(cloudPlanTier.starter())) }) }; const queuedStatus = createQueuedReason(queuedDeps), queuedNotes = createQueuedNotes({ ...queuedDeps, now: Date.now, language: (threadId) => threadLanguage(threadId), parent: (node) => node.parentId ? coordinator.node(node.parentId) : undefined, live: (id) => coordinator.node(id)?.status === "queued", post: (parent, node, line) => { const bot = store.bot(node.botId), title = store.taskByThread(node.botId, node.threadId)?.title; store.appendMessage(parent.threadId, { role: "bot", kind: "activity", ...(bot ? { from: { botId: bot.id, name: bot.name, color: bot.color } } : {}), tool: { name: line, ok: true }, ...(title ? { threadRef: { botId: node.botId, threadId: node.threadId, title } } : {}) }); } });
+-const teammatePrompts = createTeammatePrompts({ store, outstandingDirect: (threadId) => coordinator.outstandingDirect(threadId), openPersonCard, queuedStatus, isUnattended, fullAccess: fullAccessForSource, startedOutside, guestDriven: cloudGuestDriven, confined: (threadId) => proactive.fence.confines(threadId), readableFrom: threadReadableFrom, waitingForPerson: (chief, teammates, readable) => questionRouting.waitingForPerson(chief, teammates, readable) });
++const teammatePrompts = createTeammatePrompts({ store, outstandingDirect: (threadId) => coordinator.outstandingDirect(threadId), openPersonCard, unreachable: (node) => { const away = teammateAway(node.botId); return away && teammates.unreachable(away, node.id); }, queuedStatus, isUnattended, fullAccess: fullAccessForSource, startedOutside, guestDriven: cloudGuestDriven, confined: (threadId) => proactive.fence.confines(threadId), readableFrom: threadReadableFrom, waitingForPerson: (chief, teammates, readable) => questionRouting.waitingForPerson(chief, teammates, readable) });
+ 
+ function queuedBehindPerson(node: HandoffView): { threadId: string; kind: PersonWaitKind; title: string } | undefined {
+   if (node.groupId || node.status !== "queued") return undefined;
+@@ -4093,6 +4093,7 @@ const assignmentControl = createAssignmentControl({ node: (id) => coordinator.no
+   cancel: (id, reason, byItsRequester) => coordinator.cancelAssignment(id, reason, byItsRequester), told: (node, sender, reason) => void store.appendMessage(node.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(node.threadId), "server.teammates.cancelledBy", { bot: `@${sender.name}` }), ok: false, ...(reason ? { output: reason.slice(0, 400) } : {}) } }) });
+ const teammateAway = (botId: string): Teammate | undefined => teammates.row(botId);
+ const teammateWho = (botId: string) => store.bot(botId) ?? teammateAway(botId);
++const handedAway = (botId: string) => coordinator.all().flatMap((node) => { const away = node.parentId && coordinator.node(node.parentId)?.botId === botId ? teammateAway(node.botId) : undefined; return away ? [{ node, away }] : []; });
+ function teammateAwayProblem(away: Teammate, node: HandoffView, parent?: HandoffView): string | undefined {
+   if (away.hidden) return "The addressed agent no longer exists";
+   if (node.groupId) return `${away.name} lives on ${away.device}, so it is not in a room here`;
+@@ -13295,7 +13296,7 @@ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
+ const workerThreadHost = createWorkerThreadHost({ store, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), busy: threadBusy, openAsk: (threadId, requestId) => askMessageByRequest.has(`${threadId}:${requestId}`), answerAsk: async (botId, threadId, requestId, text) => await answerRequest(threadId, botForThread(botId, threadId)?.modelSelection.instanceId ?? "", requestId, "answer", text) === "answered", canSteer: canSteerThread, steer: steerThread, startQueuedTurns: drainQueuedSends, stop: (botId, threadId) => stopThreadForPerson(botId, threadId), workerStopped: (threadId) => workerBatches.stopped(threadId), remoteWorkerLive: (threadId) => remoteThreads.workerLive(threadId) });
+ const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED, onTailnetAddress: (address) => webhookIngress?.tailnet.follow(address) }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR, autoChoice: (id) => computers.autoChoice(id), keepAutoChoice: (id, choice) => computers.keepAutoChoice(id, choice) }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const runsHere = botRunsHere(store, deviceLink.id); const botsHere = () => store.bots.filter((bot) => runsHere(bot.id)); const deviceBots = startDeviceBots({ link: deviceLink, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: runsHere, store, chosenHome: () => home?.home() ?? null,
+-  hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; } }); ROUTES.unshift(deviceBots.routes); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: workerThreadHost.workers, results: { deliver: (threadId, ok, queue) => workerBatches.deliver(threadId, ok, queue) } }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
++  hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; } }); ROUTES.unshift(deviceBots.routes); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: { ...workerThreadHost.workers, openedOn: (botId, threadId) => handedAway(botId).find(({ node }) => node.threadId === threadId)?.away.owner }, results: { deliver: (threadId, ok, queue) => workerBatches.deliver(threadId, ok, queue) } }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
+ const threadDepthHere = (threadId: string) => threadDepth(threadId, (id) => { const owner = store.botByThread(id); const task = owner && store.taskByThread(owner.id, id); return task?.parent?.threadId ?? task?.openedBy?.threadId; }, remoteThreads.hostedDepth);
+ const threadResults = createThreadResults({ store, busy: threadBusy, awaitsAnswerOrHandOff: (threadId) => coordinator.awaitingAnswer(threadId) || coordinator.outstandingDirect(threadId).length > 0, deliver: (bot, task, parentThreadId, { ok, result }, origin) => {
+   const text = `#${task.title} ${ok ? "finished" : "failed"} [thread id: ${task.threadId}]:\n\n${result}`;
+@@ -13307,7 +13308,7 @@ const workerBatches = createWorkerBatches({ startQueuedTurns: drainQueuedSends,
+ const teammates = createTeammates({ dataDir: DATA_DIR, link: deviceLink, rows: deviceBots.botsElsewhere, store,
+   answered: (nodeId, answer, deviceId) => { const node = coordinator.node(nodeId); return node?.status === "waiting" && teammateAway(node.botId)?.owner === deviceId && coordinator.answerNode(nodeId, answer); },
+   start: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, false, origin, () => {}, asker), stop: (botId, threadId) => stopThreadForPerson(botId, threadId),
+-  canStart: canAdmitDirectTurn, unsettled: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) || coordinator.awaitingAnswer(threadId) || coordinator.awaitingTeammateThreads().has(threadId) || coordinator.outstandingFor(threadId).length > 0 });
++  canStart: canAdmitDirectTurn, busy: threadBusy, threadState: workerThreadHost.workers.state, unsettled: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) || coordinator.awaitingAnswer(threadId) || coordinator.awaitingTeammateThreads().has(threadId) || coordinator.outstandingFor(threadId).length > 0 });
+ setInterval(() => void retireDuskBotOffHome({ store, self: deviceLink.id, chosenHome: () => home?.home() ?? null, index: deviceBots.index, keepUnder: remoteThreads.keepUnder, moveTo: deviceMoves.moveDuskTo, holdsForHome: () => home?.holdsForHome() ?? true, handOver: vault.handOverBot }), 2_000).unref();
+ // `routines` is assigned at boot, so it is read per request.
+ serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
+@@ -14555,7 +14556,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         store, coordinator, from: internalSender, fromThreadId: internalCapability.threadId,
+         ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)),
+         shown: (id) => !proactive.fence.confines(id) && !botApiThread(id) && (CLOUD_TEAM ? teamHost.readableFrom(internalCapability.threadId)(id) : cloudOwnerView(internalCapability) ? cloudOwnerOnlyThread(id) : true),
+-        threadBusy, queuedThreadPosition, queuedReason: queuedStatus,
++        threadBusy, queuedThreadPosition, queuedReason: queuedStatus, away: () => teammates.threads(internalSender, handedAway(internalSender.id)),
+       }), createToolTimingRoute(usageTrace, internalCapability.threadId), createAssignmentControlRoute({ from: internalSender, fromThreadId: internalCapability.threadId, ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), readBody: readInternalBody, handle: assignmentControl.handle }), createDeviceToolRoutes({ link: deviceLink, home: () => home?.home() ?? null, ask: askPerson }), engineListRoutes({ link: deviceLink, engines: deviceEngines, context: selectionContext }), remoteThreads.internalRoutes({ from: internalSender, fromThreadId: internalCapability.threadId, origin: () => turnOrigin(internalCapability), ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), startRefusal: () => outsideWorkStaysHere(internalCapability.threadId) ? OUTSIDE_STAYS_HERE : threadDepthHere(internalCapability.threadId) >= MAX_THREAD_DEPTH ? THREAD_DEPTH_REFUSAL : null, ask: askPerson, workerStarted: (threadId) => workerBatches.started(internalCapability.threadId, internalCapability.generation, threadId) })], { req, res, url, path, method, auth, json, readBody })) return;
+       if (method === "POST" && path === "/api/internal/attach-file") {
+         const from = internalSender;
+@@ -15195,14 +15196,14 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+           ...(EXTERNAL && sent ? { rootId: generation } : {}) } };
+       };
+       type Row = NonNullable<ReturnType<Coordinator["status"]>>["assignment"];
+-      const lastStepOf = (a: Row) => { const step = a.status === "running" ? sideReplies.latestStep(a.assignee.destination.threadId) : undefined; return step ? { lastStep: step } : {}; };
++      const lastStepOf = async (a: Row) => { const away = a.status === "running" ? teammateAway(a.assignee.botId) : undefined; if (away) return teammates.live(away, a.id); const step = a.status === "running" ? sideReplies.latestStep(a.assignee.destination.threadId) : undefined; return step ? { lastStep: step } : {}; };
+       const queuedWaiting = (id: string) => { const node = coordinator.node(id); return node?.status === "queued" ? { waiting: queuedStatus(node) } : {}; };
+-      const shape = (a: Row) => ({
+-        id: a.id, botId: a.assignee.botId, botName: store.bot(a.assignee.botId)?.name ?? a.assignee.botId, status: a.status,
++      const shape = async (a: Row) => ({
++        id: a.id, botId: a.assignee.botId, botName: teammateWho(a.assignee.botId)?.name ?? a.assignee.botId, status: a.status,
+         ...(a.outcome !== undefined ? { outcome: a.outcome } : {}), ...(a.outcomeDetail !== undefined ? { outcomeDetail: a.outcomeDetail } : {}),
+         result: a.result, ...(a.output !== undefined ? { output: a.output } : {}), ...(a.question !== undefined ? { question: a.question } : {}), ...(a.decide ? { asksYou: true } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
+         ...worktreeField(store.taskByThread(a.assignee.botId, a.assignee.destination.threadId)?.cwd, DATA_DIR), createdAt: a.createdAt, ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}), ...(a.finishedAt !== undefined ? { finishedAt: a.finishedAt } : {}),
+-        ...(a.restarts ? { restarts: a.restarts } : {}), ...lastStepOf(a),
++        ...(a.restarts ? { restarts: a.restarts } : {}), ...await lastStepOf(a),
+       });
+       if (method === "GET" && path === "/api/internal/assignment-status") {
+         const id = url.searchParams.get("id")?.trim() ?? "";
+@@ -15212,7 +15213,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         const owned = (a: Row) => [a.rootId, a.parentId].some(id => id !== undefined && coordinator.node(id)?.threadId === fromThreadId);
+         const reachable = (a: Row) => { const target = store.bot(a.assignee.botId); return !target || target.id === internalSender.id || canReach(internalSender, target); };
+         if (!id) {
+-          const outstanding = coordinator.outstandingFor(fromThreadId).flatMap(n => { const row = coordinator.status(n.id)?.assignment; return row && reachable(row) ? [shape(row)] : []; });
++          const outstanding = await Promise.all(coordinator.outstandingFor(fromThreadId).flatMap(n => { const row = coordinator.status(n.id)?.assignment; return row && reachable(row) ? [shape(row)] : []; }));
+           return json(res, 200, { outstanding });
+         }
+         const waitMs = Math.min(Math.max(Number(url.searchParams.get("wait_ms")) || 0, 0), 240_000);
+@@ -15239,7 +15240,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+             }
+             const current = coordinator.status(id) ?? status;
+             const report = EXTERNAL ? undefined : coordinator.takeReport(id);
+-            return json(res, 200, { assignment: shape(current.assignment), children: current.children.map(shape), inbox: current.inbox, ...(report ? { report } : {}) });
++            return json(res, 200, { assignment: await shape(current.assignment), children: await Promise.all(current.children.map(shape)), inbox: current.inbox, ...(report ? { report } : {}) });
+           }
+           await new Promise((wake) => setTimeout(wake, 500));
+         }
+@@ -15273,7 +15274,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         if (waitIds.length) {
+           const waited = await waitForHelpers(waitIds, (id) => { requireActiveInternalCapability(); return coordinator.status(id)?.assignment; });
+           if (waited.finished) { coordinator.deliveredInTurn(waitIds); result.body.message = ALL_DELIVERED; delete result.body.next; }
+-          Object.assign(result.body, { results: waited.rows.map(shape), waitTimedOut: waited.timedOut });
++          Object.assign(result.body, { results: await Promise.all(waited.rows.map(shape)), waitTimedOut: waited.timedOut });
+         }
+         return json(res, result.status, result.body);
+       }
+diff --git a/server/remote-threads.e2e.test.ts b/server/remote-threads.e2e.test.ts
+index 5b00693561c1e03457ebb55aab0d12449ca300ee..14669004487b43dbf367d6d9f8edfa18dde776a3 100644
+--- a/server/remote-threads.e2e.test.ts
++++ b/server/remote-threads.e2e.test.ts
+@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+ import type { DevicesView } from "../shared/device-link.ts";
+ import { runControlDusk } from "../scripts/control-dusk.ts";
+ import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
+-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ 
+ const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
+ const CHOSEN = { instanceId: "reviewer", model: "claude-opus-5" };
+@@ -131,7 +131,7 @@ describe("threads on another device", () => {
+     expect(dump.argv[dump.argv.indexOf("--model") + 1]).toBe(CHOSEN.model);
+     await expect.poll(async () => (await messages(serverA, desktopDBot, threadId).catch(() => [])).filter((message) => message.role === "user").map((message) => message.text), { timeout: 10_000 }).toEqual(["Do Count files."]);
+ 
+-    expect((await desktopDTurn([{ tool: "list_threads" }]))[0]).toContain(`#Count files (on device server-a, running) [thread id: ${threadId}]`);
++    expect((await desktopDTurn([{ tool: "list_threads" }]))[0]).toMatch(new RegExp(`#Count files \\(on device server-a, running, last activity just now\\) \\[thread id: ${threadId}\\]`));
+ 
+     writeFileSync(files().release, "");
+     const main = (await bots(desktopD)).find((bot) => bot.id === desktopDBot)!.threadId;
+@@ -139,7 +139,7 @@ describe("threads on another device", () => {
+     await expect.poll(() => readdirSync(files().desktopDDumps).map((name) => JSON.stringify((JSON.parse(readFileSync(join(files().desktopDDumps, name), "utf8")) as { prompt: unknown }).prompt))
+       .some((prompt) => prompt.includes(`#Count files on server-a finished [thread id: ${threadId}]:\\n\\nreleased`)), { timeout: 30_000 }).toBe(true);
+     await runControlDusk(["wait", "--bot", desktopDBot, "--task", main, "--timeout", "60", "--url", desktopD.url]);
+-    expect((await desktopDTurn([{ tool: "list_threads" }]))[0]).toContain(`#Count files (on device server-a, done) [thread id: ${threadId}]`);
++    expect((await desktopDTurn([{ tool: "list_threads" }]))[0]).toMatch(new RegExp(`#Count files \\(on device server-a, done, last activity just now\\) \\[thread id: ${threadId}\\]`));
+   }, 180_000);
+ 
+   it("runs 16 of 20 threads on one Device at once and queues 4, which start as the others finish", async () => {
+@@ -153,9 +153,9 @@ describe("threads on another device", () => {
+     const batch = async () => (await serverATasks()).filter((task) => ids.includes(task.threadId));
+     await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 15_000 }).toBe(16);
+     const listed = (await desktopDTurn([{ tool: "list_threads" }]))[0]!;
+-    expect(listed.match(/#Batch \d+ \(on device server-a, running\)/g)).toHaveLength(16);
+-    expect(listed.match(/#Batch \d+ \(on device server-a, queued\)/g)).toHaveLength(4);
+-    const queued = titles.filter((title) => listed.includes(`#${title} (on device server-a, queued)`));
++    expect(listed.match(/#Batch \d+ \(on device server-a, running, last activity just now\)/g)).toHaveLength(16);
++    expect(listed.match(/#Batch \d+ \(on device server-a, queued, last activity just now\)/g)).toHaveLength(4);
++    const queued = titles.filter((title) => listed.includes(`#${title} (on device server-a, queued, last activity just now)`));
+ 
+     writeFileSync(files().release, "");
+     for (const title of queued) {
+@@ -163,7 +163,7 @@ describe("threads on another device", () => {
+       await expect.poll(async () => (await messages(serverA, desktopDBot, task.threadId)).some((message) => message.role === "bot" && message.text === "released"), { timeout: 60_000 }).toBe(true);
+     }
+     await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 60_000 }).toBe(0);
+-    await expect.poll(async () => ((await desktopDTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device server-a, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
++    await expect.poll(async () => ((await desktopDTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device server-a, done, last activity just now\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
+   }, 300_000);
+ 
+   it("gives each of two bots 16 slots on the same device", async () => {
+@@ -223,6 +223,6 @@ describe("threads on another device", () => {
+     await serverA.stop();
+     await expect.poll(async () => ((await (await fetch(`${desktopD.url}/api/devices`)).json()) as DevicesView).devices.find((device) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
+     const [refused] = await desktopDTurn([startOnServerA("While away")]);
+-    expect(refused).toBe("Couldn't start that thread: server-a is offline. Online now: desktop-d (this device).");
++    expect(refused).toMatch(recentlyOfflineError("server-a", ". Online now: desktop-d (this device)."));
+   }, 120_000);
+ });
+diff --git a/server/remote-threads/link-routes.ts b/server/remote-threads/link-routes.ts
+index 92c3140791c979aaa866fc57cf328c06a705875c..e0dedb68b40a05db3c2f9d861c95e9d18e652e53 100644
+--- a/server/remote-threads/link-routes.ts
++++ b/server/remote-threads/link-routes.ts
+@@ -37,4 +37,4 @@ export const reportRemoteThread = linkRoute("remote-thread-report",
+ 
+ export const remoteThreadStates = linkRoute("remote-thread-states",
+   z.object({ threadIds: z.array(z.string().min(1)).max(500) }),
+-  z.object({ states: z.record(z.string(), remoteThreadState) }));
++  z.object({ states: z.record(z.string(), remoteThreadState), lastActivityAt: z.record(z.string(), z.number()).optional() }));
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index 846f7ec3fe01644667f0128da7e6d6f9fd607fe5..4709a0148d898448ec43109db877a0f723941900 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -10,7 +10,7 @@ import { soulHash } from "../bot-folder.ts";
+ import { rotationColor } from "../bot-look.ts";
+ import { botMoveRefusal } from "../bot-moves.ts";
+ import { newId } from "../contracts.ts";
+-import { onlineDevice, type DeviceLink } from "../device-link/link.ts";
++import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+ import type { DefaultSelectionContext } from "../default-model-selection.ts";
+ import { signInWarning, threadEngine, type DeviceEngine } from "../device-engines.ts";
+@@ -38,6 +38,7 @@ const startedSchema = z.object({
+   origin: workOriginSchema,
+   startedAt: z.number(),
+   state: remoteThreadState,
++  heardAt: z.number().optional(),
+ });
+ 
+ const taskSchema = z.custom<TaskRecord>((value) => typeof value === "object" && value !== null && typeof (value as TaskRecord).threadId === "string");
+@@ -70,9 +71,11 @@ interface RemoteThreadRow {
+   threadId: string;
+   title: string;
+   device: string;
+-  online: boolean;
+   state: RemoteThreadState;
+   startedAt: number;
++  lastActivityAt?: number;
++  knownAt?: number;
++  offline?: string;
+ }
+ 
+ type Opened = { state: "running" } | { state: "queued"; position: number } | { state: "failed"; error: string };
+@@ -94,7 +97,7 @@ export interface RemoteThreadsDeps {
+   awaitingAnswer(threadId: string): boolean;
+   drainQueue(): void;
+   roomReply(groupId: string, threadId: string, botId: string, text: string): boolean;
+-  workers: Pick<WorkerThreadsDeps, "state" | "answerableQuestion" | "answer" | "steer" | "queue" | "stop" | "workerStopped">;
++  workers: Pick<WorkerThreadsDeps, "state" | "answerableQuestion" | "answer" | "steer" | "queue" | "stop" | "workerStopped" | "openedOn">;
+   results: Pick<WorkerBatches, "deliver">;
+ }
+ 
+@@ -292,6 +295,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     const parent = store.bot(record.parent.botId);
+     const moved = botMoveRefusal(parent);
+     record.state = input.ok && !moved ? "done" : "failed";
++    record.heardAt = Date.now();
+     save();
+     if (moved) throw new DeviceLinkError(409, moved);
+     const room = store.groupByThread(record.parent.threadId);
+@@ -311,11 +315,14 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+   });
+ 
+   link.handle(remoteThreadStates, async ({ threadIds }, caller) => {
+-    const states: Record<string, RemoteThreadState> = {};
++    const states: Record<string, RemoteThreadState> = {}, lastActivityAt: Record<string, number> = {};
+     for (const record of saved.hosted) {
+-      if (record.parentDeviceId === caller.id && threadIds.includes(record.threadId)) states[record.threadId] = hostedState(record);
++      if (record.parentDeviceId !== caller.id || !threadIds.includes(record.threadId)) continue;
++      states[record.threadId] = hostedState(record);
++      const task = store.taskByThread(record.bot.botId, record.threadId);
++      if (task) lastActivityAt[record.threadId] = task.updatedAt ?? task.createdAt;
+     }
+-    return { states };
++    return { states, lastActivityAt };
+   });
+ 
+   async function start(from: BotRecord, fromThreadId: string, origin: WorkOrigin, body: Record<string, unknown>, ask?: (request: AskFirstRequest) => Promise<AskFirstOutcome>): Promise<{ status: number; body: Record<string, unknown> }> {
+@@ -344,7 +351,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;
+       return { status: error.status === 400 || error.status === 409 ? error.status : 502, body: { error: text } };
+     }
+-    saved.started.push({ threadId: opened.threadId, deviceId: device.id, title: opened.title, parent, origin, startedAt: Date.now(), state: opened.state });
++    saved.started.push({ threadId: opened.threadId, deviceId: device.id, title: opened.title, parent, origin, startedAt: Date.now(), state: opened.state, heardAt: Date.now() });
+     save();
+     store.appendMessage(fromThreadId, {
+       role: "bot", kind: "activity",
+@@ -355,22 +362,33 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     return { status: 201, body: { ...opened, device: device.name } };
+   }
+ 
++  const heard = new Map<string, { state: RemoteThreadState; at: number }>();
+   async function list(from: BotRecord): Promise<RemoteThreadRow[]> {
+     const mine = saved.started.filter((record) => record.parent.botId === from.id);
+-    const online = new Set(link.devices().filter((device) => device.online).map((device) => device.id));
+-    await Promise.all([...new Set(mine.map((record) => record.deviceId))].filter((id) => online.has(id)).map(async (deviceId) => {
++    const live = new Map<string, { state: RemoteThreadState; lastActivityAt?: number }>(), offline = new Map<string, string>();
++    await Promise.all([...new Set(mine.map((record) => record.deviceId))].map(async (deviceId) => {
++      const device = link.devices().find((one) => one.id === deviceId) ?? { name: deviceId, online: false };
++      if (!device.online) return void offline.set(deviceId, whyNotOnline(device));
+       const records = mine.filter((record) => record.deviceId === deviceId);
+       try {
+-        const { states } = await link.call(deviceId, remoteThreadStates, { threadIds: records.map((record) => record.threadId) }, { timeoutMs: STATES_TIMEOUT_MS });
+-        for (const record of records) record.state = states[record.threadId] ?? record.state;
++        const answer = await link.call(deviceId, remoteThreadStates, { threadIds: records.map((record) => record.threadId) }, { timeoutMs: STATES_TIMEOUT_MS });
++        for (const [threadId, state] of Object.entries(answer.states)) {
++          live.set(threadId, { state, lastActivityAt: answer.lastActivityAt?.[threadId] });
++          heard.set(threadId, { state, at: Date.now() });
++        }
+       } catch {
+-        online.delete(deviceId);
++        offline.set(deviceId, `${device.name} didn't answer in ${STATES_TIMEOUT_MS / 1_000} s.`);
+       }
+     }));
+-    save();
+-    return mine.sort((a, b) => b.startedAt - a.startedAt).map((record) => ({
+-      threadId: record.threadId, title: deps.indexedTitle(record.threadId) ?? record.title, device: deviceName(record.deviceId), online: online.has(record.deviceId), state: record.state, startedAt: record.startedAt,
+-    }));
++    return mine.sort((a, b) => b.startedAt - a.startedAt).map((record) => {
++      const now = live.get(record.threadId), heardHere = heard.get(record.threadId), away = offline.get(record.deviceId);
++      const known = heardHere && heardHere.at > (record.heardAt ?? 0) ? heardHere : { state: record.state, at: record.heardAt ?? record.startedAt };
++      return {
++        threadId: record.threadId, title: deps.indexedTitle(record.threadId) ?? record.title, device: deviceName(record.deviceId), startedAt: record.startedAt,
++        ...(now ? { state: now.state, ...(now.lastActivityAt ? { lastActivityAt: now.lastActivityAt } : {}) }
++          : { state: known.state, knownAt: known.at, ...(away ? { offline: away } : {}) }),
++      };
++    });
+   }
+ 
+   const messages = createThreadMessages({ ...deps, families: saved });
+diff --git a/server/remote-threads/worker-threads.ts b/server/remote-threads/worker-threads.ts
+index 97b5b853b0168b8ac07ac1367e5051ab039aaeec..6f2c8351ac845f186dceaba4b3d873ffce98bb87 100644
+--- a/server/remote-threads/worker-threads.ts
++++ b/server/remote-threads/worker-threads.ts
+@@ -1,5 +1,6 @@
+ import { z } from "zod";
+ 
++import { isoSecond } from "../../shared/device-link.ts";
+ import type { DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
+ import { workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
+@@ -44,6 +45,7 @@ export interface WorkerThreadsDeps {
+   queue(botId: string, threadId: string, text: string, options: { peerAsk: { botId: string; name: string }; origin?: WorkOrigin; prompt: string }): void;
+   stop(botId: string, threadId: string): Promise<void>;
+   workerStopped(threadId: string): void;
++  openedOn(botId: string, threadId: string): string | undefined;
+ }
+ 
+ const notYours = (threadId: string) =>
+@@ -57,17 +59,17 @@ const STATE_WORDS = { running: "running", queued: "queued", "waiting-on-you": "w
+ const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
+ 
+ function rowLine(row: Message): string | null {
+-  const said = row.text?.trim() ?? "";
+-  if (row.kind === "text" && row.role === "user") return `[${row.id}] ${row.peerAsk ? `@${row.peerAsk.name}` : "person"}: ${said}`;
+-  if (row.kind === "text") return `[${row.id}] reply: ${said}`;
++  const said = row.text?.trim() ?? "", tag = `[${row.id} · ${isoSecond(row.at)}]`;
++  if (row.kind === "text" && row.role === "user") return `${tag} ${row.peerAsk ? `@${row.peerAsk.name}` : "person"}: ${said}`;
++  if (row.kind === "text") return `${tag} reply: ${said}`;
+   if (row.kind === "activity" && row.tool) {
+     const output = row.tool.output?.trim();
+-    return `[${row.id}] step: ${row.tool.name}${row.tool.ok === false ? " (failed)" : ""}${output ? `\n${output}` : ""}`;
++    return `${tag} step: ${row.tool.name}${row.tool.ok === false ? " (failed)" : ""}${output ? `\n${output}` : ""}`;
+   }
+   if (row.card) {
+     const asked = [row.card.title, row.card.subtitle].filter(Boolean).join(": ");
+     const outcome = row.card.answeredText !== undefined ? `answered: ${row.card.answeredText}` : row.card.answered ? String(row.card.answered) : "waiting";
+-    return `[${row.id}] card: ${asked} (${outcome})`;
++    return `${tag} card: ${asked} (${outcome})`;
+   }
+   return null;
+ }
+@@ -119,6 +121,8 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
+     const under = startedUnder(asker);
+     const exact = under.find((record) => record.threadId === input.threadId);
+     if (exact) return onDevice(exact.deviceId, { ...input, botId: exact.parent.botId });
++    const opened = !asker.deviceId && input.action === "read" ? deps.openedOn(asker.botId, input.threadId) : undefined;
++    if (opened) return onDevice(opened, input);
+     const online = new Set(link.devices().filter((device) => device.online && !device.self).map((device) => device.id));
+     for (const record of under) {
+       if (!online.has(record.deviceId)) continue;
+@@ -184,8 +188,10 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
+   }
+ 
+   async function route(input: Request, asker: Asker): Promise<Done> {
+-    if (owned(input.threadId)) {
+-      if (!inTree(input.threadId, asker)) throw new DeviceLinkError(403, notYours(input.threadId));
++    const local = owned(input.threadId);
++    if (local) {
++      const openedByAsker = input.action === "read" && asker.deviceId !== undefined && local.task.openedBy?.botId === asker.botId;
++      if (!openedByAsker && !inTree(input.threadId, asker)) throw new DeviceLinkError(403, notYours(input.threadId));
+       return here(input);
+     }
+     const found = await elsewhere(input, asker);
+diff --git a/server/routes/device-tools.ts b/server/routes/device-tools.ts
+index e1d97dd0ebc32d0c0db24ea3af952ae1158073bb..3c4470dc9f9aace40bd43e6d73b0253c4e6d1db6 100644
+--- a/server/routes/device-tools.ts
++++ b/server/routes/device-tools.ts
+@@ -4,7 +4,8 @@ import { RUN_COMMAND_TOOL } from "../../shared/ask-first.ts";
+ import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
+ import { runCommandRoute } from "../device-commands.ts";
+ import type { WireDevice } from "../../shared/device-link.ts";
+-import { lastSeen, onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
++import { lastSeen } from "../../shared/device-link.ts";
++import { onlineDevice, whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError } from "../device-link/route.ts";
+ import { RUN_COMMAND_DEFAULT_SECONDS, RUN_COMMAND_MAX_SECONDS } from "../drivers/agents-device-tools.ts";
+ import { PASS, type RouteHandler } from "./table.ts";
+diff --git a/server/routes/internal-threads.test.ts b/server/routes/internal-threads.test.ts
+index ee9eabc044fade6a6e9e52b6d654ba540353a9b6..ed2d4f394eb9dc138762fed596b01eeb810ecb94 100644
+--- a/server/routes/internal-threads.test.ts
++++ b/server/routes/internal-threads.test.ts
+@@ -19,7 +19,7 @@ async function listThreads(from: BotRecord) {
+     coordinator: { awaitingAnswer: () => false, parkedDirect: () => undefined, activeDirect: (threadId: string) => threadId === "t-ops-new" ? handoff : undefined, active: () => [handoff] } as never,
+     from, fromThreadId: "t-own", ownsThread: () => true, shown: () => true,
+     threadBusy: (_bot, threadId) => threadId === "t-ops-busy", queuedThreadPosition: () => null,
+-    queuedReason: (node, showTitle) => `${node.id} waits${showTitle ? " (titles)" : ""}`,
++    queuedReason: (node, showTitle) => `${node.id} waits${showTitle ? " (titles)" : ""}`, away: async () => ({ threads: [] }),
+   });
+   let body: { threads: Array<Record<string, unknown>> } | undefined;
+   await route({ res: {}, path: "/api/internal/threads", method: "GET", json: (_res: unknown, _status: number, value: never) => { body = value; } } as never);
+diff --git a/server/routes/internal-threads.ts b/server/routes/internal-threads.ts
+index 9ec65bd4e3a673a226c5c6de9ad25de36781f29a..9d1613a4e5ce2b9bdb1c0ab469d70e47db96d0ab 100644
+--- a/server/routes/internal-threads.ts
++++ b/server/routes/internal-threads.ts
+@@ -2,6 +2,7 @@ import { chiefTidies } from "../chief-of-staff.ts";
+ import type { Coordinator, HandoffView } from "../coordinator.ts";
+ import { reachablePeers } from "../peer-roster.ts";
+ import type { BotRecord, Store, TaskRecord } from "../store.ts";
++import type { AwayThread } from "../teammates/teammates.ts";
+ import { PASS, type RouteHandler } from "./table.ts";
+ import { conversationLanguage, serverLine } from "../server-lines.ts";
+ 
+@@ -10,7 +11,7 @@ type ThreadState = "running" | "waiting-on-you" | "queued" | "idle" | "closed";
+ interface ThreadRow {
+   threadId: string; botId: string; botName: string; title: string;
+   state: ThreadState;
+-  unread: boolean; openedAt: number; delegationId?: string; own: boolean;
++  unread: boolean; openedAt: number; lastActivityAt: number; delegationId?: string; own: boolean;
+   /** Why a queued handoff hasn't started (host/queued-reason.ts). */
+   waiting?: string;
+   openedBy?: string;
+@@ -29,6 +30,7 @@ export function createInternalThreadRoutes(deps: {
+   queuedThreadPosition(botId: string, threadId: string): number | null;
+   /** `showTitle`: the caller is the receiver, so its own busy threads it may see can be named. */
+   queuedReason(node: HandoffView, showTitle?: (threadId: string) => boolean): string;
++  away(): Promise<{ threads: AwayThread[]; incomplete?: string }>;
+ }): RouteHandler {
+   const { store, coordinator, from, fromThreadId } = deps;
+   return async ({ res, path, method, json }) => {
+@@ -57,7 +59,7 @@ export function createInternalThreadRoutes(deps: {
+         const state = stateOf(from, task);
+         rows.push({
+           threadId: task.threadId, botId: from.id, botName: from.name, title: task.title,
+-          state, unread: task.unread === true, openedAt: task.openedBy?.at ?? task.createdAt,
++          state, unread: task.unread === true, openedAt: task.openedBy?.at ?? task.createdAt, lastActivityAt: task.updatedAt ?? task.createdAt,
+           delegationId: task.openedBy?.delegationId, own: true, ...queued(from, task, state),
+         });
+       }
+@@ -70,14 +72,15 @@ export function createInternalThreadRoutes(deps: {
+           const state = stateOf(peer, task);
+           rows.push({
+             threadId: task.threadId, botId: peer.id, botName: peer.name, title: task.title,
+-            state, unread: task.unread === true, openedAt: opener.at,
++            state, unread: task.unread === true, openedAt: opener.at, lastActivityAt: task.updatedAt ?? opener.at,
+             delegationId: opener.delegationId, own: false, ...queued(peer, task, state),
+             ...(mine ? {} : { openedBy: opener.name }),
+           });
+         }
+       }
+       rows.sort((a, b) => b.openedAt - a.openedAt);
+-      return json(res, 200, { threads: rows.slice(0, 100) });
++      const { threads: away, incomplete } = await deps.away();
++      return json(res, 200, { threads: rows.slice(0, 100), away, ...(incomplete ? { incomplete } : {}) });
+     }
+     // close_thread folds a thread, never deletes it (a person's confirmed action), and never while it runs.
+     const closeMatch = method === "POST" ? path.match(/^\/api\/internal\/threads\/([\w-]+)\/close$/) : null;
+diff --git a/server/teammate-work-status.e2e.test.ts b/server/teammate-work-status.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..baaedf98325900f03b866b0906b486582aeb74a6
+--- /dev/null
++++ b/server/teammate-work-status.e2e.test.ts
+@@ -0,0 +1,142 @@
++import { existsSync, readFileSync, writeFileSync } from "node:fs";
++import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
++
++import type { DevicesView } from "../shared/device-link.ts";
++import { runControlDusk } from "../scripts/control-dusk.ts";
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++
++const POLL = { timeout: 30_000, interval: 250 };
++const ISO = "\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ";
++const AGE = "(just now|\\d+ min ago)";
++
++type Turn = { botId: string; threadId: string; planKey?: string; evidence: Array<{ step?: unknown; response?: { result?: { content: Array<{ text: string }> } } }> };
++type Bot = { id: string; threadId: string; name: string };
++type Entry = { key: string; match: string[]; repeat?: boolean; steps?: unknown[]; reply?: string; gateFile?: string; streamTools?: boolean };
++type Row = { id: string; role: string; kind: string; tool?: { name: string } };
++
++let linked: LinkedServers;
++let serverA: LinkedServer;
++let serverB: LinkedServer;
++let planner: Bot;
++let archivist: Bot;
++const plans = new Map<LinkedServer, Record<string, { script: Entry[] }>>();
++const handed: Record<string, { requestId: string; threadId: string }> = {};
++
++async function api(server: LinkedServer, method: string, path: string, body?: unknown): Promise<any> {
++  const res = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
++  return { status: res.status, ...(await res.json().catch(() => ({})) as object) };
++}
++const listed = async (server: LinkedServer, id: string): Promise<(Bot & { deviceOffline?: boolean }) | undefined> => ((await api(server, "GET", "/api/bots?messages=0")).bots as Bot[]).find((one) => one.id === id);
++async function newBot(server: LinkedServer, name: string): Promise<Bot> {
++  const { id } = (await runControlDusk(["new-bot", "--name", name, "--url", server.url]) as { bot: { id: string } }).bot;
++  return (await listed(server, id))!;
++}
++
++function script(server: LinkedServer, bot: Bot, ...entries: Entry[]): void {
++  const plan = plans.get(server) ?? {};
++  plans.set(server, plan);
++  (plan[bot.id] ??= { script: [{ key: "anything-else", match: [], repeat: true, reply: "Noted." }] }).script.unshift(...entries);
++  writeFileSync(server.planPath, JSON.stringify(plan));
++}
++const turns = (server: LinkedServer): Turn[] => existsSync(`${server.planPath}.evidence.jsonl`)
++  ? readFileSync(`${server.planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Turn) : [];
++const turn = (server: LinkedServer, key: string) => turns(server).find((one) => one.planKey === key);
++const gate = (name: string) => `${serverB.planPath}.${name}`;
++const threadRows = async (server: LinkedServer, threadId: string) => (await api(server, "GET", `/api/threads/${threadId}/messages?limit=200`)).messages as Row[];
++
++async function plannerSays(key: string, steps: unknown[]): Promise<Turn> {
++  await runControlDusk(["wait", "--bot", planner.id, "--task", planner.threadId, "--for", "turn", "--timeout", "60", "--url", serverA.url]);
++  const text = `Planner step ${key} ${Math.random().toString(36).slice(2, 8)}`;
++  script(serverA, planner, { key, match: [text], steps, reply: "Done." });
++  expect((await api(serverA, "POST", `/api/bots/${planner.id}/messages`, { text })).status).toBeLessThan(300);
++  await vi.waitFor(() => { if (!turn(serverA, key)) throw new Error(`the Planner has not taken the ${key} turn`); }, POLL);
++  return turn(serverA, key)!;
++}
++const said = (one: Turn) => one.evidence.flatMap((entry) => entry.step && entry.response?.result ? [entry.response.result.content.map((part) => part.text).join("\n")] : []);
++const firstLine = async (key: string, steps: unknown[]) => said(await plannerSays(key, steps))[0]!.split("\n")[0]!;
++
++async function handOver(key: string, message: string, title: string): Promise<{ requestId: string; threadId: string }> {
++  const receipt = JSON.parse(said(await plannerSays(key, [{ arguments: { bot_ids: [archivist.id], message, thread: "new", title } }]))[0]!) as { receipts: Array<{ requestId: string; threadId: string }> };
++  return handed[key] = receipt.receipts[0]!;
++}
++async function startedThere(threadId: string, step = true): Promise<void> {
++  await vi.waitFor(async () => {
++    const rows = await threadRows(serverB, threadId), asked = rows.findIndex((row) => row.role === "user");
++    if (asked < 0 || (step && !rows.slice(asked).some((row) => row.kind === "activity" && row.tool))) throw new Error("the work has not started on server-b yet");
++  }, POLL);
++}
++
++beforeAll(async () => {
++  linked = await launchLinkedServers(["server-a", "server-b"], { scripted: true });
++  [serverA, serverB] = linked.servers as [LinkedServer, LinkedServer];
++  expect((await api(serverA, "PUT", "/api/home", { home: serverA.id })).status).toBe(200);
++  expect((await api(serverB, "PATCH", "/api/config", { threads: { maxConcurrentPerBot: 1 } })).status).toBeLessThan(300);
++  planner = await newBot(serverA, "Planner");
++  archivist = await newBot(serverB, "Archivist");
++  await vi.waitFor(async () => { if ((await listed(serverA, archivist.id))?.deviceOffline !== false) throw new Error("server-a does not list the Archivist yet"); }, POLL);
++}, 180_000);
++
++afterAll(async () => {
++  await linked?.close();
++}, 60_000);
++
++describe("work handed to a bot on another Device", () => {
++  it("reads as queued behind what holds it there, then running with its latest step, then completed, each with its times", async () => {
++    script(serverB, archivist,
++      { key: "shelves", match: ["Sort the shelves 1a1a."], gateFile: gate("shelves"), reply: "Shelves sorted 1a1b." },
++      { key: "boxes", match: ["Label the boxes 2b2b."], streamTools: true, steps: [{ tool: "list_bots", arguments: {} }], gateFile: gate("boxes"), reply: "Boxes labelled 2b2c." });
++    const shelves = await handOver("hand-shelves", "Sort the shelves 1a1a.", "Shelves");
++    await startedThere(shelves.threadId, false);
++    const { requestId } = await handOver("hand-boxes", "Label the boxes 2b2b.", "Boxes");
++    const status = { tool: "assignment_status", arguments: { id: requestId } };
++
++    expect(await firstLine("status-queued", [status])).toMatch(new RegExp(`^Assignment ${requestId} → @Archivist: queued, not started yet: waits for a free thread slot there, number 1 in line \\(sent ${AGE}\\)$`));
++
++    writeFileSync(gate("shelves"), "");
++    await startedThere(handed["hand-boxes"]!.threadId);
++    expect(await firstLine("status-running", [status])).toMatch(new RegExp(`^Assignment ${requestId} → @Archivist: running \\(sent ${AGE}; started ${AGE}; last step: .+, ${AGE}\\)$`));
++
++    writeFileSync(gate("boxes"), "");
++    await vi.waitFor(async () => {
++      const rows = (await api(serverA, "GET", `/api/threads/${planner.threadId}/messages?limit=300`)).messages as Array<{ roomRequest?: { id: string; phase: string } }>;
++      if (!rows.some((row) => row.roomRequest?.id === requestId && row.roomRequest.phase === "result")) throw new Error("the result is not back on server-a yet");
++    }, POLL);
++    expect(await firstLine("status-done", [status])).toMatch(new RegExp(`^Assignment ${requestId} → @Archivist: completed \\(sent ${AGE}; started ${AGE}; ended just now\\)$`));
++  }, 240_000);
++
++  it("lists the threads it opened there with their state and last activity, and reads one from server-b with its message times", async () => {
++    const { threadId } = handed["hand-boxes"]!;
++    const [threads] = said(await plannerSays("threads", [{ tool: "list_threads", arguments: {} }]));
++    expect(threads).toContain("Threads you opened on teammates on other devices:");
++    expect(threads).toMatch(new RegExp(`- #Boxes \\(on @Archivist on server-b, idle, last activity ${AGE}\\) \\[thread id: ${threadId}\\]`));
++    expect(threads).toMatch(new RegExp(`- #Shelves \\(on @Archivist on server-b, idle, last activity ${AGE}\\) \\[thread id: ${handed["hand-shelves"]!.threadId}\\]`));
++    expect(threads).not.toContain("incomplete:");
++
++    const [read] = said(await plannerSays("read", [{ tool: "read_thread", arguments: { thread_id: threadId } }]));
++    expect(read.split("\n")[0]).toBe(`#Boxes on server-b [thread id: ${threadId}], not running.`);
++    expect(read).toMatch(new RegExp(`\\[[\\w-]+ · ${ISO}\\] @Planner: [\\s\\S]*?Label the boxes 2b2b\\.`));
++    expect(read).toMatch(new RegExp(`\\[[\\w-]+ · ${ISO}\\] reply: Boxes labelled 2b2c\\.`));
++  }, 120_000);
++
++  it("with server-b gone mid-run, says the work is unreachable with when it was last heard and when server-b was last seen, never running", async () => {
++    script(serverB, archivist, { key: "index", match: ["Rebuild the index 3c3c."], streamTools: true, steps: [{ tool: "list_bots", arguments: {} }], gateFile: gate("index-never"), reply: "Never." });
++    const { requestId, threadId } = await handOver("hand-index", "Rebuild the index 3c3c.", "Index");
++    await startedThere(threadId);
++    await serverB.stop();
++    await vi.waitFor(async () => {
++      const view = (await (await fetch(`${serverA.url}/api/devices`)).json()) as DevicesView;
++      if (view.devices.find((device) => device.id === serverB.id)?.online !== false) throw new Error("server-a still lists server-b online");
++    }, { timeout: 60_000, interval: 500 });
++    const offline = `server-b is offline \\(last seen ${ISO}, ${AGE}\\)\\.`;
++
++    expect(await firstLine("status-gone", [{ tool: "assignment_status", arguments: { id: requestId } }]))
++      .toMatch(new RegExp(`^Assignment ${requestId} → @Archivist: unreachable: last heard ${ISO}, ${AGE}; ${offline} \\(sent`));
++
++    const [threads] = said(await plannerSays("threads-gone", [{ tool: "list_threads", arguments: {} }]));
++    expect(threads).toMatch(new RegExp(`- #Index \\(on @Archivist on server-b, last known running as of ${ISO}, ${AGE}; ${offline}\\) \\[thread id: ${threadId}\\]`));
++    expect(threads).toMatch(/\nincomplete: server-b did not answer/);
++
++    const read = await plannerSays("read-gone", [{ tool: "read_thread", arguments: { thread_id: threadId }, expectError: true }]);
++    expect(said(read)[0]).toMatch(new RegExp(`^Couldn't read that thread: ${offline}$`));
++  }, 180_000);
++});
+diff --git a/server/teammates/teammates.test.ts b/server/teammates/teammates.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c521f9378a6f166becdbccd635fb124117dc4eec
+--- /dev/null
++++ b/server/teammates/teammates.test.ts
+@@ -0,0 +1,49 @@
++import { mkdtempSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++
++import type { DeviceLink } from "../device-link/link.ts";
++import { DeviceLinkError } from "../device-link/route.ts";
++import type { BotRecord } from "../store.ts";
++import { createTeammates, type Teammate, type TeammatesDeps } from "./teammates.ts";
++
++const LAST_SEEN = "2026-12-18T10:00:00Z";
++const archivist = { id: "archivist", name: "Archivist", owner: "device-b-id", device: "device-b", online: false } as Teammate;
++const planner = { id: "planner", name: "Planner" } as BotRecord;
++
++let dataDir: string;
++beforeEach(() => {
++  dataDir = mkdtempSync(join(tmpdir(), "dusk-teammates-"));
++  vi.useFakeTimers({ now: Date.parse("2026-12-18T10:05:00Z") });
++});
++afterEach(() => {
++  vi.useRealTimers();
++  rmSync(dataDir, { recursive: true, force: true });
++});
++
++function teammates(stateAnswer: () => Promise<unknown>) {
++  const link = {
++    name: "device-a",
++    handle: () => {},
++    devices: () => [{ id: "device-b-id", name: "device-b", online: false, lastSeenAt: LAST_SEEN, alwaysOn: false, self: false }],
++    call: async (_device: string, route: { name: string }) => (route.name === "teammate-state" ? stateAnswer() : {}),
++  } as unknown as DeviceLink;
++  return createTeammates({ dataDir, link, rows: () => [], store: { onChange: () => () => {} } } as unknown as TeammatesDeps);
++}
++
++describe("work on another Device whose Device stops answering", () => {
++  it("is recorded unreachable after repeated failed checks, with when it was last heard and when the Device was last seen", async () => {
++    const work = teammates(() => Promise.reject(new DeviceLinkError(504, "device-b is offline.")));
++    const stop = new AbortController();
++    const ran = work.run(archivist, { id: "node-1", threadId: "thread-1" }, planner, "planner-thread", "Rebuild the index.", { kind: "user" } as never, stop.signal);
++
++    await vi.advanceTimersByTimeAsync(2_000);
++    expect(work.unreachable(archivist, "node-1")).toBeUndefined();
++    await vi.advanceTimersByTimeAsync(1_000);
++    expect(work.unreachable(archivist, "node-1")).toBe("last heard 2026-12-18T10:05:00Z, just now; device-b is offline (last seen 2026-12-18T10:00:00Z, 5 min ago).");
++
++    stop.abort();
++    await expect(ran).resolves.toEqual({ ok: false, text: "Coordinated work was stopped" });
++  });
++});
+diff --git a/server/teammates/teammates.ts b/server/teammates/teammates.ts
+index 600c87afd2ff44e39ff5d768c88d26ff8b4274fc..0c1472e3ade542bee44d60a286cd18e911b3b455 100644
+--- a/server/teammates/teammates.ts
++++ b/server/teammates/teammates.ts
+@@ -5,6 +5,8 @@ import { APPROVAL_MODES, approvalModeFor, type ApprovalMode } from "../../shared
+ import type { DefaultBotFields } from "../../shared/default-bot.ts";
+ import type { BotActivity } from "../../shared/wire.ts";
+ import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
++import type { HandoffView } from "../coordinator.ts";
++import { isoSecond, lastSeen } from "../../shared/device-link.ts";
+ import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
+ import { DeviceLinkError, linkRoute } from "../device-link/route.ts";
+ import type { BotRow } from "../home-index/rows.ts";
+@@ -13,10 +15,13 @@ import { workThreadFor } from "../host/work-thread.ts";
+ import { reachRefusal, type RosterMember } from "../peer-roster.ts";
+ import { workOriginSchema, type WorkOrigin } from "../peer-provenance.ts";
+ import { lastOutcome } from "../remote-threads/remote-threads.ts";
+-import type { BotRecord, Store } from "../store.ts";
++import { queuedThreadPosition } from "../steer-queue.ts";
++import type { BotRecord, Message, Store } from "../store.ts";
+ 
+ const POLL_MS = 1_000;
+ const STATE_TIMEOUT_MS = 5_000;
++const THREADS_TIMEOUT_MS = 3_000;
++const UNREACHABLE_AFTER = 3;
+ const KEEP_DONE_MS = 24 * 60 * 60_000;
+ 
+ const asker = z.object({ botId: z.string().min(1), name: z.string(), threadId: z.string().min(1), peers: z.array(z.string()).optional(), visibility: z.unknown().optional() });
+@@ -34,9 +39,17 @@ export const teammateOpen = linkRoute("teammate-open",
+ export const teammateRun = linkRoute("teammate-run",
+   z.object({ nodeId: z.string().min(1), botId: z.string().min(1), threadId: z.string().min(1), from: asker, text: z.string().min(1), answer: z.string().optional(), origin: workOriginSchema, carried: carried.optional() }),
+   z.object({}));
++const step = z.object({ step: z.string(), at: z.number() });
+ export const teammateState = linkRoute("teammate-state",
+   z.object({ nodeId: z.string().min(1) }),
+-  z.union([z.object({ state: z.literal("running") }), outcome.extend({ state: z.literal("done") })]));
++  z.union([
++    z.object({ state: z.literal("running"), startedAt: z.number().optional(), lastStep: step.optional() }),
++    z.object({ state: z.literal("queued"), behind: z.string() }),
++    outcome.extend({ state: z.literal("done"), endedAt: z.number().optional() }),
++  ]));
++const THREAD_STATES = ["running", "queued", "waiting-on-you", "idle", "closed"] as const;
++const openedThread = z.object({ threadId: z.string(), botName: z.string(), title: z.string(), state: z.enum(THREAD_STATES), since: z.number().optional(), lastActivityAt: z.number().optional() });
++export const teammateThreads = linkRoute("teammate-threads", z.object({ botId: z.string().min(1) }), z.object({ threads: z.array(openedThread) }));
+ export const teammateStop = linkRoute("teammate-stop", z.object({ nodeId: z.string().min(1) }), z.object({}));
+ export const teammateAnswered = linkRoute("teammate-answered", z.object({ nodeId: z.string().min(1), answer: z.string() }), z.object({}));
+ export const teammateClose = linkRoute("teammate-close", z.object({ nodeId: z.string().min(1), by: z.object({ botId: z.string().min(1), name: z.string() }) }), z.object({}));
+@@ -56,14 +69,22 @@ export interface Teammate extends RosterMember {
+ }
+ 
+ type Opened = { state: "running" } | { state: "queued"; position: number } | { state: "failed"; error: string };
++type ThreadState = typeof THREAD_STATES[number];
++
++export type AwayThread = z.infer<typeof openedThread> & { device: string; knownAt?: number; offline?: string };
++export type LiveWork = { status?: "queued"; waiting?: string; startedAt?: number; lastStep?: z.infer<typeof step>; unreachable?: string };
++
++const NODE_STATES: Partial<Record<HandoffView["status"], ThreadState>> = { queued: "queued", running: "running", waiting: "running", resume: "running" };
+ 
+ export interface TeammatesDeps {
+   dataDir: string;
+   link: DeviceLink;
+   rows(): BotRow[];
+-  store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage" | "onChange" | "setTaskClosedBy">;
++  store: Pick<Store, "bots" | "ownBot" | "tasks" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage" | "onChange" | "setTaskClosedBy">;
+   start(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
+   unsettled(botId: string, threadId: string): boolean;
++  busy(botId: string, threadId: string): boolean;
++  threadState(botId: string, threadId: string): Exclude<ThreadState, "closed">;
+   canStart(botId: string, threadId: string): boolean;
+   stop(botId: string, threadId: string): Promise<void>;
+   answered(nodeId: string, answer: string, deviceId: string): boolean;
+@@ -81,6 +102,7 @@ export function createTeammates(deps: TeammatesDeps) {
+     writeFileAtomicIfChanged(file, `${JSON.stringify(kept, null, 2)}\n`);
+   };
+   const levels = new Map<string, ApprovalMode>();
++  const heard = new Map<string, { at?: number; failures: number }>();
+ 
+   const deviceOf = (id: string) => link.devices().find((device) => device.id === id);
+ 
+@@ -112,9 +134,17 @@ export function createTeammates(deps: TeammatesDeps) {
+     }
+   }
+ 
++  const answered = (nodeId: string) => heard.set(nodeId, { at: Date.now(), failures: 0 });
++  const unanswered = (to: Teammate, nodeId: string) => {
++    const at = heard.get(nodeId)?.at, device = deviceOf(to.owner);
++    const why = device?.online ? `${to.device} didn't answer in ${STATE_TIMEOUT_MS / 1_000} s.` : whyNotOnline(device ?? { name: to.device });
++    return `${at ? `${lastSeen(isoSecond(at), Date.now(), "last heard")}; ` : ""}${why}`;
++  };
++
+   async function run(to: Teammate, node: { id: string; threadId: string; answer?: string }, from: BotRecord, fromThreadId: string, brief: string, origin: WorkOrigin, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
+     try {
+       await link.call(to.owner, teammateRun, { nodeId: node.id, botId: to.id, threadId: node.threadId, from: askerOf(from, fromThreadId), text: brief, ...(node.answer !== undefined ? { answer: node.answer } : {}), origin, carried: NOTHING_CARRIED });
++      answered(node.id);
+     } catch (error) {
+       return { ok: false, text: failure(to, error).message };
+     }
+@@ -129,13 +159,56 @@ export function createTeammates(deps: TeammatesDeps) {
+       }
+       try {
+         const state = await link.call(to.owner, teammateState, { nodeId: node.id }, { timeoutMs: STATE_TIMEOUT_MS });
++        answered(node.id);
+         if (state.state === "done") return { ok: state.ok, text: state.result };
+       } catch (error) {
+         if (error instanceof DeviceLinkError && error.status === 404) return { ok: false, text: `${to.device} no longer has this work: ${error.message}` };
++        const last = heard.get(node.id);
++        heard.set(node.id, { ...last, failures: (last?.failures ?? 0) + 1 });
+       }
+     }
+   }
+ 
++  function unreachable(to: Teammate, nodeId: string): string | undefined {
++    return (heard.get(nodeId)?.failures ?? 0) >= UNREACHABLE_AFTER ? unanswered(to, nodeId) : undefined;
++  }
++
++  async function live(to: Teammate, nodeId: string): Promise<LiveWork> {
++    try {
++      const state = await link.call(to.owner, teammateState, { nodeId }, { timeoutMs: STATE_TIMEOUT_MS });
++      answered(nodeId);
++      if (state.state === "queued") return { status: "queued", waiting: state.behind, startedAt: undefined };
++      return state.state === "running" ? { ...(state.startedAt ? { startedAt: state.startedAt } : {}), ...(state.lastStep ? { lastStep: state.lastStep } : {}) } : {};
++    } catch (error) {
++      return error instanceof DeviceLinkError && error.status < 500 ? {} : { unreachable: unanswered(to, nodeId) };
++    }
++  }
++
++  async function threads(asker: BotRecord, handed: ReadonlyArray<{ node: HandoffView; away: Teammate }>): Promise<{ threads: AwayThread[]; incomplete?: string }> {
++    const owners = new Set([...elsewhere().map((one) => one.owner), ...handed.map(({ away }) => away.owner)]);
++    const missed: string[] = [];
++    const rows = await Promise.all([...owners].map(async (owner): Promise<AwayThread[]> => {
++      const device = deviceOf(owner), name = device?.name ?? owner;
++      let offline = device?.online ? undefined : whyNotOnline(device ?? { name });
++      if (!offline) {
++        try {
++          return (await link.call(owner, teammateThreads, { botId: asker.id }, { timeoutMs: THREADS_TIMEOUT_MS })).threads.map((one) => ({ ...one, device: name }));
++        } catch {
++          offline = `${name} didn't answer in ${THREADS_TIMEOUT_MS / 1_000} s.`;
++        }
++      }
++      missed.push(name);
++      const latest = new Map<string, { node: HandoffView; away: Teammate }>();
++      for (const one of handed) if (one.away.owner === owner && (latest.get(one.node.threadId)?.node.createdAt ?? -1) < one.node.createdAt) latest.set(one.node.threadId, one);
++      return [...latest.values()].map(({ node, away }) => ({
++        threadId: node.threadId, botName: away.name, device: name, offline, state: NODE_STATES[node.status] ?? "idle",
++        title: deps.rows().find((row) => row.id === away.id)?.tasks?.find((task) => task.threadId === node.threadId)?.title ?? "untitled",
++        knownAt: Math.max(heard.get(node.id)?.at ?? 0, node.lastProgressAt ?? node.createdAt),
++      }));
++    }));
++    return { threads: rows.flat(), ...(missed.length ? { incomplete: `${missed.join(", ")} did not answer, so its threads show as last known and any it holds that this device never heard of are missing.` } : {}) };
++  }
++
+   const ownTarget = (botId: string, from: z.output<typeof asker>) => {
+     const target = store.ownBot(botId);
+     if (!target || target.hidden) throw new DeviceLinkError(404, `That bot is no longer on ${link.name}.`);
+@@ -188,12 +261,25 @@ export function createTeammates(deps: TeammatesDeps) {
+     return record;
+   };
+ 
++  const behind = (record: Run) => {
++    if (deps.busy(record.botId, record.threadId)) return "waits for the work still going in its thread there";
++    const position = queuedThreadPosition(record.botId, record.threadId);
++    return position === null ? "about to start there" : `waits for a free thread slot there, number ${position} in line`;
++  };
++  const stepOf = (messages: readonly Message[]) => {
++    const row = messages.findLast((message) => message.kind === "activity" && message.tool);
++    return row ? { lastStep: { step: row.tool!.name, at: row.at } } : {};
++  };
++
+   link.handle(teammateState, async ({ nodeId }, caller) => {
+     const record = handedBy(nodeId, caller.id);
+     if (!record.done) {
+-      if (deps.unsettled(record.botId, record.threadId)) return { state: "running" as const };
+       const path = store.activePath(record.threadId);
+       const after = record.since ? path.slice(path.findIndex((message) => message.id === record.since) + 1) : path;
++      if (deps.unsettled(record.botId, record.threadId)) {
++        const started = after.findIndex((message) => message.role === "user");
++        return started < 0 ? { state: "queued" as const, behind: behind(record) } : { state: "running" as const, startedAt: after[started]!.at, ...stepOf(after.slice(started)) };
++      }
+       const asked = openQuestion(after);
+       const ended = lastOutcome(after);
+       record.asked = asked?.id;
+@@ -202,9 +288,17 @@ export function createTeammates(deps: TeammatesDeps) {
+       record.at = Date.now();
+       save();
+     }
+-    return { state: "done" as const, ...record.done };
++    return { state: "done" as const, ...record.done, endedAt: record.at };
+   });
+ 
++  link.handle(teammateThreads, async ({ botId }) => ({
++    threads: store.bots.filter((bot) => store.ownBot(bot.id) && !bot.hidden).flatMap((bot) => store.tasks(bot.id).flatMap((task) => {
++      if (task.openedBy?.botId !== botId) return [];
++      const now = deps.threadState(bot.id, task.threadId), state = now === "idle" && task.closedBy ? "closed" as const : now;
++      return [{ threadId: task.threadId, botName: bot.name, title: task.title, state, ...(state === "running" && task.turnStartedAt ? { since: task.turnStartedAt } : {}), lastActivityAt: task.updatedAt ?? task.createdAt }];
++    })).slice(0, 100),
++  }));
++
+   link.handle(teammateStop, async ({ nodeId }, caller) => {
+     const record = handedBy(nodeId, caller.id);
+     if (!record.done && deps.unsettled(record.botId, record.threadId)) await deps.stop(record.botId, record.threadId);
+@@ -240,7 +334,7 @@ export function createTeammates(deps: TeammatesDeps) {
+ 
+   const close = (to: Teammate, nodeId: string, by: BotRecord) => link.call(to.owner, teammateClose, { nodeId, by: { botId: by.id, name: by.name } });
+ 
+-  return { elsewhere, row, offline, open, run, close, level: (threadId: string) => levels.get(threadId) };
++  return { elsewhere, row, offline, open, run, live, unreachable, threads, close, level: (threadId: string) => levels.get(threadId) };
+ }
+ 
+ export type Teammates = ReturnType<typeof createTeammates>;
+diff --git a/shared/device-link.ts b/shared/device-link.ts
+index e0a9403d06f467cd511d452dea4b8ecd71ba6cc8..3f400cb8d7a17f37bb2b4f5151b6407a67b863a8 100644
+--- a/shared/device-link.ts
++++ b/shared/device-link.ts
+@@ -34,3 +34,17 @@ export interface DeviceSettings {
+ 
+ export const ON_DEVICE_PARAM = "onDevice";
+ export const UPLOAD_THREAD_PARAM = "threadId";
++
++export const isoSecond = (at: number) => new Date(at).toISOString().replace(/\.\d+Z$/, "Z");
++
++export function ago(at: number, now = Date.now()): string {
++  const seconds = Math.max(0, Math.floor((now - at) / 1_000));
++  if (seconds < 60) return "just now";
++  if (seconds < 3_600) return `${Math.floor(seconds / 60)} min ago`;
++  if (seconds < 86_400) return `${Math.floor(seconds / 3_600)} h ago`;
++  return seconds < 172_800 ? "1 day ago" : `${Math.floor(seconds / 86_400)} days ago`;
++}
++
++export function lastSeen(lastSeenAt: string, now = Date.now(), what = "last seen"): string {
++  return `${what} ${lastSeenAt}, ${ago(Date.parse(lastSeenAt), now)}`;
++}

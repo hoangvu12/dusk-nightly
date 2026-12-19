@@ -1,4 +1,4 @@
-From 24510705577b79a760c9c6640a4734d17db34a06 Mon Sep 17 00:00:00 2001
+From d41b1cd0b702013d8e60650fadb656d158258634 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 06:05:58 +0700
 Subject: [PATCH] Sidebar: mark a bot whose Device is offline
@@ -102,10 +102,10 @@ index f4977d97348ae6ff1a69836982371b902f94a80e..4d49d6b5fad91490d0da71468a483e90
 +  return <span data-testid="offline-mark" title={t("sidebar.bot.offline")} className="absolute inset-0 rounded-full bg-[var(--row,var(--color-panel))] opacity-60" />;
 +}
 diff --git a/src/locales/en.json b/src/locales/en.json
-index aa00dcf232ba9f33ab15c765f38e8d64d74bf311..2712ba7a46bbf0636adee20d091242e8221b41be 100644
+index 030c1dcfe66828920ded453d36697c4c7ab722ee..b6c8500eba66c38b601dac26c39c9ca19cfd8d04 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -1933,6 +1933,7 @@
+@@ -1930,6 +1930,7 @@
    "sidebar.newChannel.more": "{count} more",
    "sidebar.bot.pin": "Pin",
    "sidebar.bot.unpin": "Unpin",
@@ -114,10 +114,10 @@ index aa00dcf232ba9f33ab15c765f38e8d64d74bf311..2712ba7a46bbf0636adee20d091242e8
    "sidebar.bot.removeChief": "Remove chief of staff",
    "sidebar.bot.chiefNeedsEngine": "Choose Claude or an ACP model provider first",
 diff --git a/src/state/store.tsx b/src/state/store.tsx
-index 68f4ae2b0444ddf1cfc78a5dd13a65f223c8cc81..8587c63240c72df79f25f5eeb1deffc21832b058 100644
+index 1b015fcfc2fe1f7e40c56bc43ddc0fcffe6c23e2..c407b46654a780e0e59ca3a425cd83e1014c7aea 100644
 --- a/src/state/store.tsx
 +++ b/src/state/store.tsx
-@@ -315,6 +315,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
+@@ -316,6 +316,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
    avatarFocusX?: number;
    avatarFocusY?: number;
    unread: boolean;

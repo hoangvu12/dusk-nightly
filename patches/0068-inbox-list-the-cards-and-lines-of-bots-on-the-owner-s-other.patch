@@ -1,4 +1,4 @@
-From cd0d999f5a859ca8ea186777af3562c084518092 Mon Sep 17 00:00:00 2001
+From 8b8376adb9b2aa87d7ae29a2ceb649ef3446f719 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:38:19 +0700
 Subject: [PATCH] Inbox: list the cards and lines of bots on the owner's other
@@ -10,22 +10,22 @@ Subject: [PATCH] Inbox: list the cards and lines of bots on the owner's other
  2 files changed, 31 insertions(+)
 
 diff --git a/server/device-bots.e2e.test.ts b/server/device-bots.e2e.test.ts
-index 5c7dcccbe8d39b25a68c31c67d7886d5ca0e6ca9..42b3d57b749de128a2a5b3d19fb778ecbe2d45ff 100644
+index 98d7da93f693ea7d5427e289a26c977500e1ce0b..2cc721fe34cecac525a7a625cd334e5faa0d3640 100644
 --- a/server/device-bots.e2e.test.ts
 +++ b/server/device-bots.e2e.test.ts
 @@ -90,6 +90,12 @@ describe("one bot list across Devices", () => {
-       await expect.poll(async () => (await bot(pc, scout.id))?.tasks?.find((task) => task.threadId === scout.threadId)?.activity, POLL).toBe("waiting-on-you");
-       const shown = (await messages(pc, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId);
+       await expect.poll(async () => (await bot(desktopD, scout.id))?.tasks?.find((task) => task.threadId === scout.threadId)?.activity, POLL).toBe("waiting-on-you");
+       const shown = (await messages(desktopD, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId);
        expect(shown.card.answered).toBeFalsy();
 +      const inboxRow = async (server: RestartableServer) => ((await api(server, "GET", "/api/inbox")).rows as Array<{ id: string; unread: boolean; card?: { requestId: string } }>)
 +        .find((row) => row.card?.requestId === card.message.card.requestId);
-+      const line = await inboxRow(pc);
++      const line = await inboxRow(desktopD);
 +      expect(line).toMatchObject({ unread: true });
-+      expect((await api(pc, "POST", `/api/inbox/${line!.id}/read`)).status).toBe(200);
-+      expect(await inboxRow(sg)).toMatchObject({ unread: false });
++      expect((await api(desktopD, "POST", `/api/inbox/${line!.id}/read`)).status).toBe(200);
++      expect(await inboxRow(serverA)).toMatchObject({ unread: false });
  
-       expect((await api(pc, "POST", `/api/threads/${scout.threadId}/respond`, { requestId: card.message.card.requestId, behavior: "allow" })).status).toBe(200);
-       await expect.poll(async () => (await messages(sg, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId)?.card.answered, POLL).toBeTruthy();
+       expect((await api(desktopD, "POST", `/api/threads/${scout.threadId}/respond`, { requestId: card.message.card.requestId, behavior: "allow" })).status).toBe(200);
+       await expect.poll(async () => (await messages(serverA, scout.threadId)).find((message) => message.card?.requestId === card.message.card.requestId)?.card.answered, POLL).toBeTruthy();
 diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
 index 378d69d473fc210209b35a413c489acbef155ce3..38dae4a31f7b2039a2abaa3b3907c0bd9de6ca5f 100644
 --- a/server/device-bots/routes.ts

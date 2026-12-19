@@ -1,0 +1,119 @@
+From 9a6c3af9e47aee957376aedbc676241c7f1a1c3b Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 10:48:52 +0000
+Subject: [PATCH] A thread on another Device that starts a thread on a third
+ keeps the bot's own Device as its owner, so the third reads the bot's persona
+ and memory from there and the result still comes back to the thread that
+ started it
+
+---
+ server/remote-thread-hops.e2e.test.ts   | 64 +++++++++++++++++++++++++
+ server/remote-threads/link-routes.ts    |  1 +
+ server/remote-threads/remote-threads.ts |  4 +-
+ 3 files changed, 67 insertions(+), 2 deletions(-)
+ create mode 100644 server/remote-thread-hops.e2e.test.ts
+
+diff --git a/server/remote-thread-hops.e2e.test.ts b/server/remote-thread-hops.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..186d0c10c5c6ce055649ab7cbc264ce3b551e9b9
+--- /dev/null
++++ b/server/remote-thread-hops.e2e.test.ts
+@@ -0,0 +1,64 @@
++import { existsSync, readFileSync, writeFileSync } from "node:fs";
++import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
++
++import type { DevicesView } from "../shared/device-link.ts";
++import { runControlDusk } from "../scripts/control-dusk.ts";
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++
++const SOUL = "Sign every reply as the gardener of Desk D.";
++
++let linked: LinkedServers;
++let desktopD: LinkedServer;
++let serverA: LinkedServer;
++let laptopC: LinkedServer;
++let bot: { id: string; threadId: string };
++
++type Turn = { botId: string; threadId?: string; planKey?: string; unplanned?: boolean; system?: string; evidence: Array<{ step?: { tool?: string; arguments?: { title?: string } }; response?: { result?: { isError?: boolean; content?: Array<{ text: string }> } } }> };
++
++const turns = (server: LinkedServer): Turn[] => existsSync(`${server.planPath}.evidence.jsonl`)
++  ? readFileSync(`${server.planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Turn) : [];
++const turn = (server: LinkedServer, key: string) => turns(server).find((one) => one.planKey === key);
++const started = (server: LinkedServer, key: string, title: string) => (turn(server, key)?.evidence.find((entry) => entry.step?.tool === "start_thread" && entry.step.arguments?.title === title)?.response?.result?.content ?? [])
++  .map((part) => part.text).join("\n");
++const lines = async (server: LinkedServer, threadId: string): Promise<Array<{ role: string; text?: string }>> =>
++  ((await runControlDusk(["messages", "--bot", bot.id, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: Array<{ role: string; text?: string }> }).messages;
++const open = (title: string, device: string) => ({ tool: "start_thread", arguments: { title, message: `Research ${title}.`, device } });
++const back = { key: "back", match: ["finished [thread id:"], repeat: true, reply: "Read a thread's result." };
++const plan = (server: LinkedServer, script: unknown[]) => writeFileSync(server.planPath, JSON.stringify({ [bot.id]: { script } }));
++
++beforeAll(async () => {
++  linked = await launchLinkedServers(["desktop-d", "server-a", "laptop-c"], { scripted: true });
++  [desktopD, serverA, laptopC] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++  await vi.waitFor(async () => {
++    const views = await Promise.all(linked.servers.map(async (server) => (await (await fetch(`${server.url}/api/devices`)).json()) as DevicesView));
++    expect(views.every((view) => view.devices.length === 3 && view.devices.every((device) => device.online))).toBe(true);
++  }, { timeout: 30_000, interval: 250 });
++  const first = ((await (await fetch(`${desktopD.url}/api/bots?messages=0`)).json()) as { bots: Array<{ id: string; threadId: string }> }).bots[0]!;
++  bot = { id: first.id, threadId: first.threadId };
++  expect((await fetch(`${desktopD.url}/api/bots/${bot.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ soul: SOUL }) })).status).toBe(200);
++}, 180_000);
++
++afterAll(async () => {
++  await linked?.close();
++}, 60_000);
++
++describe("a thread on another Device that starts a thread on a third", () => {
++  it("runs there as the bot with its persona from its own Device, and the result comes back to the thread that started it", async () => {
++    plan(desktopD, [{ key: "hop-a", match: ["HOPS"], steps: [open("Hop B", "server-a")], reply: "Started Hop B." }, back]);
++    plan(serverA, [{ key: "hop-b", match: ["Research Hop B"], steps: [open("Hop C", "laptop-c")], reply: "Started Hop C." }, back]);
++    plan(laptopC, [{ key: "hop-c", match: ["Research Hop C"], reply: "Hop C done." }]);
++    await runControlDusk(["send", "--bot", bot.id, "--task", bot.threadId, "--text", "HOPS: research this two Devices away", "--url", desktopD.url]);
++
++    await expect.poll(() => started(serverA, "hop-b", "Hop C"), { timeout: 60_000 }).toMatch(/^Started thread #Hop C on laptop-c /);
++    await expect.poll(() => turn(laptopC, "hop-c"), { timeout: 60_000 }).toBeDefined();
++    const ran = turn(laptopC, "hop-c")!;
++    expect(ran.botId).toBe(bot.id);
++    expect(ran.system).toContain(SOUL);
++
++    const hopB = turn(serverA, "hop-b")!.threadId!;
++    const hopC = /thread id: ([\w-]+)/.exec(started(serverA, "hop-b", "Hop C"))![1]!;
++    await expect.poll(async () => (await lines(serverA, hopB)).some((line) => line.role === "user" && line.text === `#Hop C on laptop-c finished [thread id: ${hopC}]:\n\nHop C done.`), { timeout: 60_000 }).toBe(true);
++    await expect.poll(() => turns(serverA).some((one) => one.planKey === "back" && one.threadId === hopB), { timeout: 60_000 }).toBe(true);
++    expect([...turns(desktopD), ...turns(serverA), ...turns(laptopC)].some((one) => one.unplanned)).toBe(false);
++  }, 240_000);
++});
+diff --git a/server/remote-threads/link-routes.ts b/server/remote-threads/link-routes.ts
+index af95a380987e63cff23eafbcab1e7c714130e26d..f56fe6c2ee63ce1360b3836b48c2f8b8f40c4331 100644
+--- a/server/remote-threads/link-routes.ts
++++ b/server/remote-threads/link-routes.ts
+@@ -20,6 +20,7 @@ export const startRemoteThread = linkRoute("remote-thread-start",
+     modelSelection,
+     origin: workOriginSchema,
+     botId: z.string().min(1),
++    ownerDeviceId: z.string().min(1).optional(),
+     botName: z.string(),
+     plain: z.boolean(),
+     approvalMode: z.enum(APPROVAL_MODES),
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index 675b1b6a8daf5e5a5f49414ab63459b0a90eaf27..3aba6511c0066e975bd262dcff567aa54eb2bcfc 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -243,7 +243,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+   link.handle(startRemoteThread, async (input, caller) => {
+     const picked = deps.checkModel(input.modelSelection);
+     if (!picked.ok) throw new DeviceLinkError(400, picked.error);
+-    const bot = { ownerDeviceId: caller.id, botId: input.botId };
++    const bot = { ownerDeviceId: input.ownerDeviceId ?? caller.id, botId: input.botId };
+     const createdAt = Date.now();
+     const task: TaskRecord = {
+       threadId: newId(), title: threadTitleFrom(input.title), createdAt, updatedAt: createdAt, resumeCursors: {}, modelSelection: picked.selection,
+@@ -321,7 +321,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+       const threadId = worker === from ? fromThreadId : worker.threadId;
+       const threadMode = deps.sourceApprovalMode(worker.id, threadId), botMode = approvalModeFor(worker);
+       const approvalMode = approvalModeWidens(botMode, threadMode) ? botMode : threadMode;
+-      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, computerAllowed: worker.computer !== "off", depth: deps.threadDepth(fromThreadId) + 1, botId: worker.id, botName: worker.name, plain: body.plain === true, modelSelection: (body.modelSelection as { instanceId: string; model: string } | undefined) ?? { instanceId: worker.modelSelection.instanceId, model: worker.modelSelection.model } });
++      opened = await link.call(device.id, startRemoteThread, { parent, title, message, origin: sentOrigin, approvalMode, toolScope: toolScope(threadId) ?? worker.toolScope, computerAllowed: worker.computer !== "off", depth: deps.threadDepth(fromThreadId) + 1, botId: worker.id, ownerDeviceId: hosted.get(threadId)?.bot.ownerDeviceId, botName: worker.name, plain: body.plain === true, modelSelection: (body.modelSelection as { instanceId: string; model: string } | undefined) ?? { instanceId: worker.modelSelection.instanceId, model: worker.modelSelection.model } });
+     } catch (error) {
+       if (!(error instanceof DeviceLinkError)) throw error;
+       const text = error.status === 504 ? error.message : `${device.name} refused it: ${error.message}`;

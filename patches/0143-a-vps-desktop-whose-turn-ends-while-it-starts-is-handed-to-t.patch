@@ -1,0 +1,26 @@
+From 581a7f6572fabb34fd61e04489809f37c3b8bd2b Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 03:05:08 +0000
+Subject: [PATCH] A VPS desktop whose turn ends while it starts is handed to
+ the chosen-computer wake, so it is tracked and idles out
+
+---
+ server/index.ts | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/server/index.ts b/server/index.ts
+index f4d614204b23857715377f612dc3d0595236a2cc..7f4c670efd18ce077c0cf44525b4936e4b2b7b55 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -6593,7 +6593,10 @@ async function mountBotVps(
+   const wake = () => prepareVpsTurn(owner, bot.id, alias, async () => {
+     vpsThreadStarted(bot.id, owner.threadId);
+     const remote = await provision();
+-    if (!current()) throw new DirectTurnSetupCancelled("This turn ended while its computer was starting");
++    if (!current()) {
++      wakeChosenVps(bot);
++      throw new DirectTurnSetupCancelled("This turn ended while its computer was starting");
++    }
+     if (!remote.ready || !remote.sshAlias) throw new Error(remote.problem ?? "the VPS computer could not be started");
+     return (await attach(remote, remote.sshAlias, true)).bridge;
+   }).catch((error: unknown) => { if (turnVpsTargets.get(owner.threadId)?.generation !== owner.generation) vpsThreadEnded(bot.id, owner.threadId); throw error; });

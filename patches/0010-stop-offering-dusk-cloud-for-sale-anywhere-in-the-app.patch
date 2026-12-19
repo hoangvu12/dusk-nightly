@@ -1,4 +1,4 @@
-From db4c7d105a2910d01b1ca633043763ac92c6e55d Mon Sep 17 00:00:00 2001
+From c2197afee77450e34c4b95ac4290af6d6a048f0e Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:00:02 +0000
 Subject: [PATCH] Stop offering dusk cloud for sale anywhere in the app
@@ -65,7 +65,7 @@ index e257b9c1bc29c8cbbd96eec31faff1a6df36faa6..4079f5346d9dd358a14497cf2fba57ca
    assert.match(main, /const accountApp = \(\) => \(app\.isPackaged \|\| cloudTarget\(process\.env\)\.custom\) && !desktopRemoteAccess;/);
  });
 diff --git a/electron/main.mjs b/electron/main.mjs
-index 04b1bd5263fc0cad77af2e3f4152276a1fadedf3..8ecfe0850bff59e74b525acdbe5f7fdc5c08648a 100644
+index 6fd2de86bbdc4de08a83fc743ff9170f78d8a322..feba948d0bb3fa62dad7fbea88019cc3e0cf1119 100644
 --- a/electron/main.mjs
 +++ b/electron/main.mjs
 @@ -978,7 +978,7 @@ function cloudTrialNotices() {
@@ -312,7 +312,7 @@ index 9cafd4f4f15dcfd49e3f9d5f6650223a4a8c2145..2dfca14c970df05f253b22b74b175b82
      [ASLEEP_NOTICE]: moving ? false : moving === null ? null : cloudCardDue(slept),
      [CLOUD_INTRO]: moving ? false : moving === null ? null : introDue(),
 diff --git a/src/components/BotSettingsDialog.simple.test.ts b/src/components/BotSettingsDialog.simple.test.ts
-index af616348fae075cbe0d1da55f8c8c29ccfd7bb3a..3b7ed98a35bcf1516b3bbf1e479cb272d8cd947f 100644
+index 0a9775fec1053cb78cac2308395a53380a90b6a3..2f65795ef4750c78a2ff502d2e1f2b0b2a3dadae 100644
 --- a/src/components/BotSettingsDialog.simple.test.ts
 +++ b/src/components/BotSettingsDialog.simple.test.ts
 @@ -752,32 +752,26 @@ describe("the Computer tab", () => {
@@ -366,8 +366,8 @@ index af616348fae075cbe0d1da55f8c8c29ccfd7bb3a..3b7ed98a35bcf1516b3bbf1e479cb272
    });
  
    it("on dusk cloud a bot with no computer keeps the screen that adds one", () => {
-@@ -802,24 +795,15 @@ describe("the Computer tab", () => {
-     expect(rendered.nodes.some((node) => node.type === LocalBrowserSection)).toBe(false);
+@@ -813,24 +806,15 @@ describe("the Computer tab", () => {
+     expect(own.nodes.some((node) => node.props.inline === true)).toBe(true);
    });
  
 -  it("on this computer drops the screen choice and preview, and offers dusk cloud through checkout", () => {
@@ -394,7 +394,7 @@ index af616348fae075cbe0d1da55f8c8c29ccfd7bb3a..3b7ed98a35bcf1516b3bbf1e479cb272
    });
  
    it("in the store phone app shows this computer's bot its browser, never a blank tab or the dusk cloud offer", () => {
-@@ -837,14 +821,13 @@ describe("the Computer tab", () => {
+@@ -848,14 +832,13 @@ describe("the Computer tab", () => {
      }
    });
  
@@ -411,7 +411,7 @@ index af616348fae075cbe0d1da55f8c8c29ccfd7bb3a..3b7ed98a35bcf1516b3bbf1e479cb272
      expect(has(rendered, "data-local-browser-first")).toBe(false);
    });
  
-@@ -919,8 +902,8 @@ describe("the Computer tab with a dusk cloud already", () => {
+@@ -930,8 +913,8 @@ describe("the Computer tab with a dusk cloud already", () => {
      shell.duskDesktop = { platform: "darwin", macPermissions };
      try {
        const rendered = computer(bot);
@@ -422,7 +422,7 @@ index af616348fae075cbe0d1da55f8c8c29ccfd7bb3a..3b7ed98a35bcf1516b3bbf1e479cb272
      } finally {
        fixture.cloudDesktop = undefined;
        fixture.capabilities = undefined;
-@@ -928,13 +911,13 @@ describe("the Computer tab with a dusk cloud already", () => {
+@@ -939,13 +922,13 @@ describe("the Computer tab with a dusk cloud already", () => {
      }
    };
  
@@ -1040,7 +1040,7 @@ index 8d793c8ce6af119ee64ee4fbda8d4bf66df04851..f26f161eb9127b4290701297e4163b0c
  
    it("with a Cloud the bots were kept away from: one tap moves all of them", async () => {
 diff --git a/src/components/bot-panel/ComputerTab.tsx b/src/components/bot-panel/ComputerTab.tsx
-index d738d05e086fe594564bcf8b8d8042e7eedc4eb0..88df1f0872781520371cf87d14175b609a8a72d2 100644
+index 18f1b20bfd2c22c864a793e251b35e01aca5e0f0..2e762e6d599d03db658fba135cfaf5bcc1f29cb4 100644
 --- a/src/components/bot-panel/ComputerTab.tsx
 +++ b/src/components/bot-panel/ComputerTab.tsx
 @@ -4,6 +4,7 @@ import { phoneApp, storeApp } from "@/lib/store-app";
@@ -1066,7 +1066,7 @@ index d738d05e086fe594564bcf8b8d8042e7eedc4eb0..88df1f0872781520371cf87d14175b60
    // a bot leads with its browser on this computer, and on a server when its computer is that browser; the dusk cloud card follows it
 -  const cloudOffer = local && cloudBots.length > 0 && !storeApp() && <CloudCtaCard bot={cloudBots[0]!} group={cloudBots} stage={stage} cloudDesktop={cloudDesktop} />;
 +  const cloudOffer = sellsDuskCloud() && local && cloudBots.length > 0 && !storeApp() && <CloudCtaCard bot={cloudBots[0]!} group={cloudBots} stage={stage} cloudDesktop={cloudDesktop} />;
-   const ownScreen = current === "vm" || liveSurface === "vm" || (!local && current !== "browser");
+   const ownScreen = current === "vm" || liveSurface === "vm" || ownsCloudDesktop(bot, state.config) || (!local && current !== "browser");
    const signInBrowser = state.signInFocus?.botId === bot.id && !state.signInFocus.consumed && state.signInFocus.place === "browser";
    const helpBrowser = state.computerControl[bot.id]?.help?.place === "browser";
 diff --git a/src/components/vps-link/TransferSettings.tsx b/src/components/vps-link/TransferSettings.tsx

@@ -1,4 +1,4 @@
-From b9d3d27a8d3f11da2299dee163ba4a6bd1b61e64 Mon Sep 17 00:00:00 2001
+From b27edf12d4b9858c602a06b6135dae253fa56e91 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 15:47:05 +0700
 Subject: [PATCH] Computers: a bot set off E2B or moved to another Device has
@@ -131,7 +131,7 @@ index 3acfebb9286e7d1696fd4e8333cc98f07838ecf2..0b01333cc84405faf8f1a10aa97f1a9b
      },
      async remove(computerId: string): Promise<void> {
 diff --git a/server/e2b-removal.e2e.test.ts b/server/e2b-removal.e2e.test.ts
-index bdd80033f4f9a71d500473d9a74d7d03c221a3db..96b9cddbc2efa9a1a8e8898b37e17c2b11732ea4 100644
+index feab0a0fa0f5deef4f741ad5fa7a4e5a386edd57..38d0465e83861afae652a0abea49242d11f5442b 100644
 --- a/server/e2b-removal.e2e.test.ts
 +++ b/server/e2b-removal.e2e.test.ts
 @@ -36,12 +36,13 @@ async function within<T>(read: () => Promise<T>, done: (value: T) => boolean): P
@@ -155,25 +155,25 @@ index bdd80033f4f9a71d500473d9a74d7d03c221a3db..96b9cddbc2efa9a1a8e8898b37e17c2b
    }, 180_000);
 +
 +  it("pauses a bot's sandbox when the bot moves to another Device, where the bot resumes that same sandbox", async () => {
-+    const added = await api<{ computer: WireComputer }>(pc, "/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B again", address: "", secret: KEY } });
++    const added = await api<{ computer: WireComputer }>(desktopD, "/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B again", address: "", secret: KEY } });
 +    expect(added.status, JSON.stringify(added.body)).toBe(201);
 +    const computer = added.body.computer;
-+    expect(await within(() => api<{ computers: WireComputer[] }>(laptop, "/api/computers").then((answer) => answer.body.computers), (list) => list[0]?.id === computer.id)).toEqual([computer]);
-+    const bot = await sandboxFor(pc, computer, "Moves");
++    expect(await within(() => api<{ computers: WireComputer[] }>(laptopC, "/api/computers").then((answer) => answer.body.computers), (list) => list[0]?.id === computer.id)).toEqual([computer]);
++    const bot = await sandboxFor(desktopD, computer, "Moves");
 +    const [sandbox] = [...fake.sandboxes.values()];
-+    const keyOnPc = sandbox!.files.get("/home/user/.ssh/authorized_keys")?.content;
++    const keyOnDesktopD = sandbox!.files.get("/home/user/.ssh/authorized_keys")?.content;
 +
-+    expect((await api(pc, `/api/device-moves/${bot.id}`, { method: "POST", body: { deviceId: laptop.id } })).status).toBe(202);
-+    const moved = await within(() => api<{ move: { state: string } | null }>(pc, `/api/device-moves/${bot.id}`).then((answer) => answer.body.move), (move) => move?.state !== "moving");
++    expect((await api(desktopD, `/api/device-moves/${bot.id}`, { method: "POST", body: { deviceId: laptopC.id } })).status).toBe(202);
++    const moved = await within(() => api<{ move: { state: string } | null }>(desktopD, `/api/device-moves/${bot.id}`).then((answer) => answer.body.move), (move) => move?.state !== "moving");
 +    expect(moved).toMatchObject({ state: "moved" });
 +    expect(await within(async () => sandbox!.state, (state) => state === "paused")).toBe("paused");
 +
 +    const connections = fake.sshdConnections();
-+    await api(laptop, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
-+    expect(fake.sshdConnections(), "the laptop's Desktop commands reach the sandbox").toBeGreaterThan(connections);
++    await api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++    expect(fake.sshdConnections(), "Laptop C's Desktop commands reach the sandbox").toBeGreaterThan(connections);
 +    expect([...fake.sandboxes.values()], "no second sandbox").toEqual([sandbox]);
 +    expect(sandbox!.state).toBe("running");
-+    expect(sandbox!.files.get("/home/user/.ssh/authorized_keys")?.content, "the laptop's own key reaches it").not.toBe(keyOnPc);
++    expect(sandbox!.files.get("/home/user/.ssh/authorized_keys")?.content, "Laptop C's own key reaches it").not.toBe(keyOnDesktopD);
 +  }, 180_000);
  });
 diff --git a/server/e2b-sandboxes.ts b/server/e2b-sandboxes.ts

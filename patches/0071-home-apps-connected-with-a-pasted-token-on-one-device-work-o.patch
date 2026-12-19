@@ -1,4 +1,4 @@
-From fb42db81885341c8b15528ce83f3c226952558ff Mon Sep 17 00:00:00 2001
+From 87957229d86b6c99a4a99e1359be1d404fb8b0e7 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:52:17 +0700
 Subject: [PATCH] Home: apps connected with a pasted token on one Device work
@@ -38,7 +38,7 @@ index b2e3ebfd92158972827557428ff1f8056ab0f597..1b2f788815fa5d49c62f826ed5d56f10
  
  export type TokenApps = ReturnType<typeof createTokenApps>;
 diff --git a/server/home.e2e.test.ts b/server/home.e2e.test.ts
-index 8850af13408f3c06549a3410c289be2f7e6fe636..e957de683ba18dbba7d322224cc0c50bb9b1452b 100644
+index 6364a4f3c30a70146d5bf00664826b4a252fc334..bb5d1acfd29aea5d3d74dbb3ea3ca68ca42c51a1 100644
 --- a/server/home.e2e.test.ts
 +++ b/server/home.e2e.test.ts
 @@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
@@ -49,7 +49,7 @@ index 8850af13408f3c06549a3410c289be2f7e6fe636..e957de683ba18dbba7d322224cc0c50b
  import { createSealer } from "./home/seal.ts";
  import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
  
-@@ -13,6 +14,7 @@ const LAPTOP_PASSWORD = "on-the-laptop-meanwhile-5c8a";
+@@ -13,6 +14,7 @@ const LAPTOP_PASSWORD = "on-the-laptop-c-meanwhile-5c8a";
  const LATER_PASSWORD = "after-the-move-3d0e";
  const SECRET = "vault-secret-value-9b2d";
  const COMPOSIO_KEY = "ak_composio-test-6e1f";
@@ -68,27 +68,27 @@ index 8850af13408f3c06549a3410c289be2f7e6fe636..e957de683ba18dbba7d322224cc0c50b
  const addLogin = (server: LinkedServer, username: string, password: string) =>
    api(server, "/api/logins", { method: "POST", body: { site: "example.com", username, password, bots: "all" } });
 @@ -139,6 +142,21 @@ describe("Home and shared settings", () => {
-     for (const server of [laptop, sg]) expect(await within(() => composioMode(server), (mode) => mode !== "self-hosted"), server.host).not.toBe("self-hosted");
+     for (const server of [laptopC, serverA]) expect(await within(() => composioMode(server), (mode) => mode !== "self-hosted"), server.host).not.toBe("self-hosted");
    }, 90_000);
  
 +  it("uses an app connected with a pasted token on one Device on every other, never in plain text there, until removed", async () => {
-+    await pc.stop();
-+    new TokenStore(pc.dataDir).put({ id: "a1b2c3d4e5f60718", app: "notion", label: "Owner's notes", server: "notion", fields: { token: APP_TOKEN },
++    await desktopD.stop();
++    new TokenStore(desktopD.dataDir).put({ id: "a1b2c3d4e5f60718", app: "notion", label: "Owner's notes", server: "notion", fields: { token: APP_TOKEN },
 +      mcpKey: "f".repeat(64), via: "token", connectedAt: Date.now() });
-+    await pc.start();
-+    expect(await within(() => appLabels(laptop), (labels) => labels.length > 0)).toEqual(["Owner's notes"]);
-+    expect(await mcpServers(laptop)).toContain("notion");
-+    for (const path of [laptop, sg].flatMap((server) => [...filesUnder(dirname(server.dataDir)), server.logPath])) {
++    await desktopD.start();
++    expect(await within(() => appLabels(laptopC), (labels) => labels.length > 0)).toEqual(["Owner's notes"]);
++    expect(await mcpServers(laptopC)).toContain("notion");
++    for (const path of [laptopC, serverA].flatMap((server) => [...filesUnder(dirname(server.dataDir)), server.logPath])) {
 +      expect(readFileSync(path).toString("latin1").includes(APP_TOKEN), path).toBe(false);
 +    }
 +
-+    expect((await api(laptop, "/api/app-tokens/accounts/a1b2c3d4e5f60718", { method: "DELETE" })).status).toBe(200);
-+    expect(await within(() => appLabels(pc), (labels) => !labels.length)).toEqual([]);
++    expect((await api(laptopC, "/api/app-tokens/accounts/a1b2c3d4e5f60718", { method: "DELETE" })).status).toBe(200);
++    expect(await within(() => appLabels(desktopD), (labels) => !labels.length)).toEqual([]);
 +  }, 90_000);
 +
    it("keeps a per-Device setting on its own Device", async () => {
-     const before = await threadLimit(laptop);
-     expect((await api(pc, "/api/config", { method: "PATCH", body: { threads: { maxConcurrentPerBot: 3 } } })).status).toBe(200);
+     const before = await threadLimit(laptopC);
+     expect((await api(desktopD, "/api/config", { method: "PATCH", body: { threads: { maxConcurrentPerBot: 3 } } })).status).toBe(200);
 diff --git a/server/home/docs.ts b/server/home/docs.ts
 index 0b1eee4a32eca15083b09b01e8eb3bba25ab71ec..6d02ff0cda94931d9b23482b4c56d74859489cba 100644
 --- a/server/home/docs.ts
@@ -133,10 +133,10 @@ index 0b1eee4a32eca15083b09b01e8eb3bba25ab71ec..6d02ff0cda94931d9b23482b4c56d748
 +  return [vault, logins, sections, connectors, sidebar, appTokens];
  }
 diff --git a/server/index.ts b/server/index.ts
-index e0c4cdd88db0159aaed065cf600473e17520dd5c..385b8c07ae2c6733b463e817b2d8c07176a42dc9 100644
+index 5f1c8f9d38d69f0d8181fe9738871899921aa48d..115dc0905cdef6586beb37e6873fb0ba10e1d04c 100644
 --- a/server/index.ts
 +++ b/server/index.ts
-@@ -13629,7 +13629,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+@@ -13631,7 +13631,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
    place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
    // the desktop brings the person's other places level at once
    changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });

@@ -1,0 +1,218 @@
+From 2ec3698020993fd62ba97c707cb8664ce0e0d421 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:25:56 +0000
+Subject: [PATCH] A Composio key cleared on another Device stays cleared on a
+ desktop: the Device remembers which key it last had in step with Home, so the
+ copy its keychain hands the server at launch is dropped instead of shared
+ again, and the desktop app is told to remove it from the keychain
+
+---
+ electron/credential-patch.mjs    |  6 ++++
+ electron/main.mjs                |  4 +--
+ server/home/composio-key.test.ts | 59 ++++++++++++++++++++++++++++++++
+ server/home/composio-key.ts      | 35 +++++++++++++++----
+ server/index.ts                  |  4 +--
+ 5 files changed, 98 insertions(+), 10 deletions(-)
+ create mode 100644 server/home/composio-key.test.ts
+
+diff --git a/electron/credential-patch.mjs b/electron/credential-patch.mjs
+index 8e239bc66cc066b5054a845c415b8b10d6eb9781..47d14c944fd69104a1afc3c435c5c3d59ab84c5e 100644
+--- a/electron/credential-patch.mjs
++++ b/electron/credential-patch.mjs
+@@ -19,6 +19,12 @@ export const CREDENTIAL_PATCH = {
+   tregApiKey: (value) => ({ treg: { key: value } }),
+ };
+ 
++export function receiveComposioKeyCleared(message, clear) {
++  if (message?.type !== "duskbot:composio-key-cleared") return false;
++  void clear();
++  return true;
++}
++
+ /** Electron 43's ipcMain.handle sends a thrown error to the page as its toString(), so a key the provider refused travels as its name. */
+ export function credentialSaveError(status, body) {
+   const error = new Error(body?.error || `Could not save credential (HTTP ${status})`);
+diff --git a/electron/main.mjs b/electron/main.mjs
+index fe9cf461796c2f6051adee7506da61d6400c8749..b75ac200724310805a160c712edf7758cb3ec7b5 100644
+--- a/electron/main.mjs
++++ b/electron/main.mjs
+@@ -544,7 +544,7 @@ import {
+ import { autoStartCompanion } from "./companion-autostart.mjs";
+ import { createCompanionWakeHold } from "./companion-wake.mjs";
+ import { createRoutineWakeHold, rememberRoutineWake, routineWakePatch, routineWakeSettings } from "./routine-wake.mjs"; import { createSystemAwake } from "./system-awake.mjs";
+-import { CREDENTIAL_PATCH, credentialSaveError } from "./credential-patch.mjs";
++import { CREDENTIAL_PATCH, credentialSaveError, receiveComposioKeyCleared } from "./credential-patch.mjs";
+ import { createCappedLog } from "./capped-log.mjs";
+ import { TRAIL_CAP_BYTES, configureTrail, createTrailWriter, trail } from "./trail.mjs";
+ import { installTrailMain } from "./trail-main.mjs";
+@@ -1318,7 +1318,7 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
+       if (browsersFlush.receive(message)) return;
+       if (managedDesktopRelay.receive(proc, message)) return;
+       if (orgLibrary?.receive(message)) return;
+-      if (settingsSyncMain?.receive(message) || receivePhoneSecretSave(proc, message) || receiveCompanionEndpoints(proc, message) || answerHarnessProxy(proc, message, session) || includedArtifacts.receive(message) || oneHome.receive(proc, message)) return;
++      if (settingsSyncMain?.receive(message) || receiveComposioKeyCleared(message, () => saveWorkspaceCredential("composioApiKey", "").catch((error) => slog(`composio key: ${error?.message ?? error}`))) || receivePhoneSecretSave(proc, message) || receiveCompanionEndpoints(proc, message) || answerHarnessProxy(proc, message, session) || includedArtifacts.receive(message) || oneHome.receive(proc, message)) return;
+     } catch (error) {
+       slog(`desktop private sync rejected: ${error?.message ?? error}`);
+     }
+diff --git a/server/home/composio-key.test.ts b/server/home/composio-key.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0ed79d4f36c94dd12af6c028105c9a109c5be535
+--- /dev/null
++++ b/server/home/composio-key.test.ts
+@@ -0,0 +1,59 @@
++import { mkdtempSync } from "node:fs";
++import { homedir } from "node:os";
++import { join } from "node:path";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++
++import type { AppConfig } from "../config.ts";
++import { shareComposioKey } from "./composio-key.ts";
++import { SYNC_MS } from "./home.ts";
++
++type Deps = Parameters<typeof shareComposioKey>[0];
++
++function homeVaultWith(key: string | null) {
++  let saved = key === null ? null : { id: "s1", value: key };
++  const vault = {
++    secretFind: async () => saved,
++    secretAdopt: async ({ value }: { value: string }) => { saved = { id: "s2", value }; return saved; },
++    secretRemove: async () => { saved = null; return true; },
++  };
++  return { vault: vault as unknown as Deps["vault"], held: () => saved?.value ?? null, clear: () => { saved = null; } };
++}
++
++function startDevice(dataDir: string, home: ReturnType<typeof homeVaultWith>, keyHere: string) {
++  const cfg: AppConfig = { composio: { apiKey: keyHere } };
++  const forgetHere = vi.fn();
++  shareComposioKey({ vault: home.vault, cfg, dataDir, forgetHere });
++  return { cfg, forgetHere };
++}
++
++beforeEach(() => { vi.useFakeTimers(); });
++afterEach(() => {
++  vi.useRealTimers();
++  delete process.env.COMPOSIO_API_KEY;
++});
++
++it("drops a key Home cleared while this Device was off, and tells the desktop to forget its copy", async () => {
++  const dataDir = mkdtempSync(join(homedir(), "composio-key-"));
++  const home = homeVaultWith("ak_shared");
++  startDevice(dataDir, home, "ak_shared");
++  await vi.advanceTimersByTimeAsync(SYNC_MS);
++  vi.clearAllTimers();
++
++  home.clear();
++  const restarted = startDevice(dataDir, home, "ak_shared");
++  await vi.advanceTimersByTimeAsync(SYNC_MS * 2);
++
++  expect(home.held()).toBeNull();
++  expect(restarted.cfg.composio?.apiKey).toBe("");
++  expect(restarted.forgetHere).toHaveBeenCalledTimes(1);
++});
++
++it("still shares a key this Device had before Home held one", async () => {
++  const dataDir = mkdtempSync(join(homedir(), "composio-key-"));
++  const home = homeVaultWith(null);
++  const device = startDevice(dataDir, home, "ak_typed_here");
++  await vi.advanceTimersByTimeAsync(SYNC_MS * 2);
++
++  expect(home.held()).toBe("ak_typed_here");
++  expect(device.forgetHere).not.toHaveBeenCalled();
++});
+diff --git a/server/home/composio-key.ts b/server/home/composio-key.ts
+index 08c0a12fd0ec51a12afb3b58a6faba08d4ed2768..853cdcc885de63707b256cc4909bc7ae53e2eb59 100644
+--- a/server/home/composio-key.ts
++++ b/server/home/composio-key.ts
+@@ -1,3 +1,8 @@
++import { createHash } from "node:crypto";
++import { join } from "node:path";
++import { z } from "zod";
++
++import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
+ import { type AppConfig, loadConfig, saveConfig, syncCredentialEnv } from "../config.ts";
+ import { SavedSecretsUnavailable } from "../saved-secrets.ts";
+ import type { VaultOps } from "../vault-ops.ts";
+@@ -6,14 +11,29 @@ import { HomeOffline, type Vault } from "./vault.ts";
+ 
+ const LABEL = "Composio key";
+ const OWNER = "composio";
++const followedSchema = z.object({ digest: z.string().nullable().default(null) });
++const digestOf = (key: string | null) => key === null ? null : createHash("sha256").update(key).digest("hex");
+ 
+-export function shareComposioKey(deps: { vault: Pick<Vault<VaultOps>, "secretAdopt" | "secretFind" | "secretRemove">; cfg: AppConfig }): void {
++export function shareComposioKey(deps: {
++  vault: Pick<Vault<VaultOps>, "secretAdopt" | "secretFind" | "secretRemove">;
++  cfg: AppConfig;
++  dataDir: string;
++  forgetHere(): void;
++}): void {
++  const followedFile = join(deps.dataDir, "composio-key-followed.json");
+   const use = (key: string) => {
+     syncCredentialEnv({ composio: { apiKey: key } });
+-    if (!key) saveConfig({ composio: { apiKey: "", sessionId: "" } });
++    if (!key) {
++      saveConfig({ composio: { apiKey: "", sessionId: "" } });
++      deps.forgetHere();
++    }
+     Object.assign(deps.cfg, loadConfig());
+   };
+   let followed: string | null | undefined;
++  const follow = (key: string | null) => {
++    followed = key;
++    writeFileAtomicIfChanged(followedFile, `${JSON.stringify({ digest: digestOf(key) })}\n`);
++  };
+   let homeOffline = false;
+ 
+   const tick = async () => {
+@@ -31,22 +51,25 @@ export function shareComposioKey(deps: { vault: Pick<Vault<VaultOps>, "secretAdo
+     if (homeOffline && followed !== undefined) {
+       homeOffline = false;
+       use(there ?? "");
+-      followed = there;
++      follow(there);
+       return;
+     }
+     homeOffline = false;
+     const own = deps.cfg.composio?.apiKey?.trim() || null;
+-    if (followed === undefined) followed = there === null ? null : own;
++    if (followed === undefined) {
++      const clearedOnHome = there === null && own !== null && readSavedStateOrEmpty(followedFile, followedSchema, { digest: null }).digest === digestOf(own);
++      follow(there === null && !clearedOnHome ? null : own);
++    }
+     if (own !== followed) {
+       if (own) await deps.vault.secretAdopt({ label: LABEL, bots: [OWNER], value: own });
+       else if (there !== null) {
+         const saved = await deps.vault.secretFind(LABEL, OWNER);
+         if (saved) await deps.vault.secretRemove(saved.id);
+       }
+-      followed = own;
++      follow(own);
+     } else if (there !== followed) {
+       use(there ?? "");
+-      followed = there;
++      follow(there);
+     }
+   };
+   let ticking = false;
+diff --git a/server/index.ts b/server/index.ts
+index a854c0e10bb8e53289bf6d30ac9cad9919d3c8d8..de7fca7ff8b6b405a351863d45cfdf48483c20fb 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -1383,7 +1383,7 @@ type UtilityParentPort = {
+ };
+ // Only Electron's utility process supplies parentPort, private to the desktop main process; plain Node leaves it absent.
+ const utilityParentPort = (process as NodeJS.Process & { parentPort?: UtilityParentPort }).parentPort;
+-type DesktopPrivateMessage = BrowserCleanupWireRequest | BrowsersFlushReply | CompanionEndpointsRequest | import("./login-handoff.ts").LoginHandoffResult | { type: "duskbot:settings-changed" } | {
++type DesktopPrivateMessage = BrowserCleanupWireRequest | BrowsersFlushReply | CompanionEndpointsRequest | import("./login-handoff.ts").LoginHandoffResult | { type: "duskbot:settings-changed" } | { type: "duskbot:composio-key-cleared" } | {
+   type: "duskbot:browser-control";
+   botId: string;
+   held: true;
+@@ -13647,7 +13647,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+   place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
+   // the desktop brings the person's other places level at once
+   changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
+-settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, homeStore: savedSecrets, home: homeVaults, store, language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); home = startHome({ dataDir: DATA_DIR, link: deviceLink, tookOver: (previous) => homeSettings.takeOver(previous), docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, connectors: connectorSync, tokenApps }), computers.doc] }); homeVaults.serve(deviceLink, home.state); const homeSettings = startAppSettings({ dataDir: DATA_DIR, link: deviceLink, home: home.home }); const sidebarOnHome = startSidebarOnHome({ link: deviceLink, home: homeVaults, state: home.state, store, teamComputers, settings: settingsSync, indexedSections: () => deviceBots.index.lastRead()?.sections ?? null }); ROUTES.push(computers.routes, home.routes, homeSettings.routes, createSidebarSectionRoutes({ store, teamComputers, onHome: sidebarOnHome, maxBots: MAX_WORKSPACE_BOTS, assertTeamComputerChangeIdle: prepareTeamComputerChange, wireBot })); serveIndexOnHome({ dataDir: DATA_DIR, link: deviceLink, isHome: () => indexHome(deviceLink, home!.home()) === deviceLink.id, homeChosenAt: () => home!.chosenAt(), store }); shareComposioKey({ vault, cfg });
++settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, homeStore: savedSecrets, home: homeVaults, store, language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); home = startHome({ dataDir: DATA_DIR, link: deviceLink, tookOver: (previous) => homeSettings.takeOver(previous), docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, connectors: connectorSync, tokenApps }), computers.doc] }); homeVaults.serve(deviceLink, home.state); const homeSettings = startAppSettings({ dataDir: DATA_DIR, link: deviceLink, home: home.home }); const sidebarOnHome = startSidebarOnHome({ link: deviceLink, home: homeVaults, state: home.state, store, teamComputers, settings: settingsSync, indexedSections: () => deviceBots.index.lastRead()?.sections ?? null }); ROUTES.push(computers.routes, home.routes, homeSettings.routes, createSidebarSectionRoutes({ store, teamComputers, onHome: sidebarOnHome, maxBots: MAX_WORKSPACE_BOTS, assertTeamComputerChangeIdle: prepareTeamComputerChange, wireBot })); serveIndexOnHome({ dataDir: DATA_DIR, link: deviceLink, isHome: () => indexHome(deviceLink, home!.home()) === deviceLink.id, homeChosenAt: () => home!.chosenAt(), store }); shareComposioKey({ vault, cfg, dataDir: DATA_DIR, forgetHere: () => postDesktopPrivateMessage({ type: "duskbot:composio-key-cleared" }) });
+ const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
+   refusal: ownerControl }); const answerAs = createAnswerAs(PORT); const duskManage = createDuskManage({ bot: (id) => store.bot(id) ?? undefined, bots: () => store.bots, botsElsewhere: () => deviceBots.botsElsewhere(), readAsOwner: (path) => answerAs.answer(OWNER, { method: "GET", path }), config: () => cfg as unknown as Record<string, unknown>,
+     engines: async () => selectableInstances(await registry.describe()) });

@@ -1,4 +1,4 @@
-From 98480cb68201a0f4c64600b9c5e33c1a4accb0d1 Mon Sep 17 00:00:00 2001
+From 5f32f06add26beebc2e8ceca0914e384c1ab7251 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 03:06:28 +0000
 Subject: [PATCH] Computer tab: say when a bot has no computer here and offer
@@ -14,7 +14,7 @@ Subject: [PATCH] Computer tab: say when a bot has no computer here and offer
  create mode 100644 src/components/bot-panel/no-computer.dom.test.ts
 
 diff --git a/src/components/bot-panel/ComputerTab.tsx b/src/components/bot-panel/ComputerTab.tsx
-index 88db85fd6193c7fa542a9971cc378a4758b3b23f..326691ee6e3aadd53843e8313a0199d8d5d9a87d 100644
+index 34823d1b7104cd8b5eb854f107311aeedcbd4535..184a62aaaf42a0e002e411fb2f2842d4599c7643 100644
 --- a/src/components/bot-panel/ComputerTab.tsx
 +++ b/src/components/bot-panel/ComputerTab.tsx
 @@ -31,6 +31,7 @@ import { queueComputerWake } from "./computer-wake-queue";
@@ -143,10 +143,10 @@ index 0000000000000000000000000000000000000000..5be14fd5eecb6ebd990245dd02a0fcd9
 +  });
 +});
 diff --git a/src/locales/en.json b/src/locales/en.json
-index ba7cee856134b151e6b7a19f29d150a835bc72e9..dc225e9e042dd58dfeb5c5b18e7f884ccf2ff790 100644
+index d464837361a0119dcd172cb043a68d3a50afd38f..f4c2d0988bd3247ebc66646c6fcfed1180bb6666 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -9860,6 +9860,8 @@
+@@ -9890,6 +9890,8 @@
    "botPanel.ui.sheetRowsFindMore": "Find more",
    "botPanel.ui.sheetRowsConnectApps": "Connect apps",
    "botPanel.ui.computerSimpleUsingNow": "Right now: {place}",

@@ -1,0 +1,763 @@
+From 97dbeef7e89b285234e9120b48e833baabc32b0e Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 08:06:24 +0000
+Subject: [PATCH] Templates > Import takes one link: GitHub as before, or a
+ Grok Bot marketplace page or grokbot:// link, previewed with its creator,
+ memories, routine times to change, plugins not connected and Grok-only tools;
+ Add switches on the bot's scan-clean skills and opens its chat with its
+ starting skill
+
+---
+ src/components/GrokImportDetails.tsx | 82 ++++++++++++++++++++++++++
+ src/components/TeamImportDetails.tsx |  6 +-
+ src/components/TeamLibraryPanel.tsx  | 87 +++++++++++++++++++---------
+ src/lib/team-import.test.ts          | 34 ++++++++++-
+ src/lib/team-import.ts               | 31 ++++++++++
+ src/lib/template-add.ts              | 17 +++++-
+ src/locales/brand-case.ts            |  3 +-
+ src/locales/de.json                  |  4 --
+ src/locales/en.json                  | 30 ++++++++--
+ src/locales/es.json                  |  4 --
+ src/locales/it.json                  |  3 -
+ src/locales/ja.json                  |  4 --
+ src/locales/ko.json                  |  4 --
+ src/locales/pl.json                  |  4 --
+ src/locales/pt-br.json               |  4 --
+ src/locales/ru.json                  |  4 --
+ src/locales/source-hashes.json       | 35 -----------
+ src/locales/zh.json                  |  4 --
+ 18 files changed, 251 insertions(+), 109 deletions(-)
+ create mode 100644 src/components/GrokImportDetails.tsx
+
+diff --git a/src/components/GrokImportDetails.tsx b/src/components/GrokImportDetails.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..e26c7192cbf7a2624e7b61bbf16e03d93318c73e
+--- /dev/null
++++ b/src/components/GrokImportDetails.tsx
+@@ -0,0 +1,82 @@
++import { CalendarClock, ExternalLink, NotebookPen, Plug, Sparkles } from "../icons";
++
++import { t } from "@/lib/i18n";
++import { scheduleLabel } from "@/lib/schedule-label";
++import { routineTime, type PendingTeamImport } from "@/lib/team-import";
++import type { GrokReview } from "../../shared/grok-marketplace";
++import type { PackageDocument } from "../../shared/package-format";
++
++const SECTION = "mt-4 rounded-xl border border-transparent px-4 py-3 text-[13px] text-ink-secondary";
++
++export function GrokImportDetails({ pending, grok, retimed, onTime, onOpen }: {
++  pending: PendingTeamImport;
++  grok: GrokReview;
++  retimed: ReadonlySet<string>;
++  onTime: (key: string, time: string) => void;
++  onOpen: (url: string) => void;
++}) {
++  const routines = (pending.manifest as PackageDocument).package.routines ?? [];
++  return (
++    <>
++      <div className="mt-4 flex flex-wrap items-center gap-2 text-[13px] text-ink-secondary">
++        <span>{t("grokImport.madeBy", { name: grok.creator })}</span>
++        <button type="button" onClick={() => onOpen(grok.pageUrl)} className="flex items-center gap-1 text-accent hover:underline">
++          {t("grokImport.marketplacePage")}<ExternalLink size={12} />
++        </button>
++      </div>
++      <div className={SECTION}>
++        <div className="flex items-center gap-1.5 font-medium text-ink"><NotebookPen size={13} />{t("grokImport.memories", { profile: grok.memories.profile, log: grok.memories.log })}</div>
++        <p className="mt-1">{t("grokImport.avatarShape", { shape: grok.avatarShape })}</p>
++      </div>
++      {grok.startingSkill && (
++        <div className={SECTION}>
++          <div className="flex items-center gap-1.5 font-medium text-ink"><Sparkles size={13} />{t("grokImport.startingSkill", { skill: grok.startingSkill })}</div>
++          {grok.flaggedSkills.length > 0 && <p className="mt-1">{t("grokImport.flaggedSkills", { names: grok.flaggedSkills.join(", ") })}</p>}
++        </div>
++      )}
++      {routines.length > 0 && (
++        <div className={SECTION}>
++          <div className="flex items-center gap-1.5 font-medium text-ink"><CalendarClock size={13} />{t("grokImport.routines")}</div>
++          <ul className="mt-2 flex flex-col gap-2">
++            {routines.map((routine) => {
++              const read = grok.routines.find((entry) => entry.key === routine.key);
++              const noTime = read?.timing === "none" && !retimed.has(routine.key);
++              return (
++                <li key={routine.key} className="flex flex-wrap items-center gap-x-3 gap-y-1">
++                  <span className="font-medium text-ink">{routine.name}</span>
++                  <span>{noTime ? t("grokImport.noTime") : scheduleLabel(routine.schedule)}</span>
++                  {read?.timing === "words" && !retimed.has(routine.key) && <span>· {t("grokImport.readFromWords")}</span>}
++                  {read?.shipsDisabled && <span>· {t("grokImport.shipsDisabled")}</span>}
++                  <input
++                    type="time"
++                    value={noTime ? "" : routineTime(pending, routine.key)}
++                    onChange={(event) => event.target.value && onTime(routine.key, event.target.value)}
++                    aria-label={t("grokImport.routineTime", { name: routine.name })}
++                    className="rounded-lg bg-raised/80 px-2 py-1 text-[13px] text-ink focus:outline-none"
++                  />
++                </li>
++              );
++            })}
++          </ul>
++        </div>
++      )}
++      {grok.plugins.length > 0 && (
++        <div className={SECTION}>
++          <div className="flex items-center gap-1.5 font-medium text-ink"><Plug size={13} />{t("grokImport.plugins", { names: grok.plugins.join(", ") })}</div>
++        </div>
++      )}
++      {grok.toolMentions.length > 0 && (
++        <div className={SECTION}>
++          <div className="font-medium text-ink">{t("grokImport.tools")}</div>
++          <ul className="mt-1">
++            {grok.toolMentions.map((mention) => (
++              <li key={`${mention.kind}-${mention.name}`}>
++                {t(mention.kind === "skill" ? "grokImport.toolSkill" : "grokImport.toolMemory", { name: mention.name, tools: mention.tools.join(", ") })}
++              </li>
++            ))}
++          </ul>
++        </div>
++      )}
++    </>
++  );
++}
+diff --git a/src/components/TeamImportDetails.tsx b/src/components/TeamImportDetails.tsx
+index c79468fbe029dbebef619200ad9ecf518a0de587..c53862c86d82ea4368cf6adaa0863a6458bc7352 100644
+--- a/src/components/TeamImportDetails.tsx
++++ b/src/components/TeamImportDetails.tsx
+@@ -47,9 +47,9 @@ export function TeamImportDetails({ pending, importedNames, org = false }: {
+       )}
+       {Boolean(pending.skills?.length) && (
+         <div className="mt-4 rounded-xl border border-transparent px-4 py-3 text-[13px] text-ink-secondary">
+-          <div className="font-medium text-ink">{org ? t("orgLibrary.skillsOn") : pending.version === 2 ? t("teamImport.skillsOff") : t("templates.skillsDisabled")}</div>
++          <div className="font-medium text-ink">{org ? t("orgLibrary.skillsOn") : pending.grok ? t("grokImport.skillsOn") : pending.version === 2 ? t("teamImport.skillsOff") : t("templates.skillsDisabled")}</div>
+           <p className="mt-1 break-words">{pending.skills?.join(", ")}</p>
+-          {!org && <p className="mt-1">{pending.version === 2 ? t("teamImport.skillsReview") : t("templates.skillsReview")}</p>}
++          {!org && !pending.grok && <p className="mt-1">{pending.version === 2 ? t("teamImport.skillsReview") : t("templates.skillsReview")}</p>}
+         </div>
+       )}
+       {pending.library && Boolean(pending.presets?.length) && (
+@@ -102,6 +102,8 @@ export function TeamImportDetails({ pending, importedNames, org = false }: {
+             ? pending.members.length ? t("orgLibrary.teamSafety") : t("orgLibrary.librarySafety")
+             : pending.library
+             ? t("teamImport.librarySafety")
++            : pending.grok
++            ? t("grokImport.safety")
+             : pending.version === 2
+             ? t("teamImport.sharedTeamSafety")
+             : pending.kind === "package"
+diff --git a/src/components/TeamLibraryPanel.tsx b/src/components/TeamLibraryPanel.tsx
+index 9c9de8940d3d5369ae2379ce8d86524ab844621d..3cbef0146234c98551b266b6a599d256fd2ada5f 100644
+--- a/src/components/TeamLibraryPanel.tsx
++++ b/src/components/TeamLibraryPanel.tsx
+@@ -1,18 +1,21 @@
+ import { track } from "@/lib/analytics";
+ import { cn } from "@/lib/cn";
+ import { t } from "@/lib/i18n";
+-import { teamImportPreview, type PendingTeamImport } from "@/lib/team-import";
++import { grokImportPreview, grokOpening, teamImportPreview, withRoutineTime, type PendingTeamImport } from "@/lib/team-import";
+ import { addTemplate } from "@/lib/template-add";
+ import { orgCardAction, orgPackagePreview, type OrgLibraryListing, type OrgLibraryPackage } from "@/lib/org-library";
+ import type { PackageDocument } from "../../shared/package-format";
++import { isGrokAddress, type GrokImportReply, type GrokMarketplaceErrorCode } from "../../shared/grok-marketplace";
++import type { LocaleKey } from "@/locales";
+ import type { Routine } from "@/lib/routines";
+-import { api, useStore, type Bot, type Group } from "@/state/store";
+-import { ArrowLeft, Check, Compass, ExternalLink, FolderOpen, Github, Loader2, Search, UploadCloud, X } from "../icons";
++import { api, ApiError, useStore, type Bot, type Group } from "@/state/store";
++import { ArrowLeft, Check, Compass, ExternalLink, FolderOpen, Link, Loader2, Search, UploadCloud, X } from "../icons";
+ import { useCallback, useEffect, useRef, useState } from "react";
+ import { createPortal } from "react-dom";
+ import "../styles/settings.css";
+ 
+ import { TEAM_GLYPHS, TeamImportDetails } from "./TeamImportDetails";
++import { GrokImportDetails } from "./GrokImportDetails";
+ import { ReadyBotGallery } from "./ReadyBotGallery";
+ import { OrgLibraryTab } from "./TeamLibraryPanelOrg";
+ import { MAX_TEAM_BACKUP_BYTES } from "../../shared/team-backup";
+@@ -31,7 +34,20 @@ export interface TeamImportResult {
+   connections?: number;
+ }
+ 
+-type ImportSource = "library" | "file" | "github";
++type ImportSource = "library" | "file" | "github" | "grok";
++
++const GROK_ERRORS: Record<GrokMarketplaceErrorCode, LocaleKey> = {
++  bad_link: "grokImport.error.badLink",
++  not_listed: "grokImport.error.notListed",
++  changed: "grokImport.error.changed",
++  too_large: "grokImport.error.tooLarge",
++  unavailable: "grokImport.error.unavailable",
++};
++
++function linkError(cause: unknown): string {
++  const code = cause instanceof ApiError ? cause.body?.code : undefined;
++  return typeof code === "string" && Object.hasOwn(GROK_ERRORS, code) ? t(GROK_ERRORS[code as GrokMarketplaceErrorCode]) : friendlyError(cause);
++}
+ type TeamTab = "org" | "explore" | "import" | "scout";
+ 
+ interface ScoutResult {
+@@ -87,9 +103,10 @@ export function TeamLibraryPanel({
+   // the page slides in once, on arrival from Connect apps; a page swapped in later (a preview, back to the list) stays still
+   const [slideIn, setSlideIn] = useState(handoff);
+   const [pending, setPending] = useState<PendingTeamImport | null>(null);
++  const [retimedRoutines, setRetimedRoutines] = useState<ReadonlySet<string>>(new Set());
+   const [source, setSource] = useState<ImportSource>("file");
+-  const [githubUrl, setGithubUrl] = useState("");
+-  const [githubLoading, setGithubLoading] = useState(false);
++  const [linkUrl, setLinkUrl] = useState("");
++  const [linkLoading, setLinkLoading] = useState(false);
+   const [importing, setImporting] = useState(false);
+   const [dragging, setDragging] = useState(false);
+   const [search, setSearch] = useState("");
+@@ -184,6 +201,7 @@ export function TeamLibraryPanel({
+ 
+   const previewManifest = (preview: PendingTeamImport, nextSource: ImportSource) => {
+     setPending(preview);
++    setRetimedRoutines(new Set());
+     setSource(nextSource);
+     setError("");
+   };
+@@ -203,24 +221,25 @@ export function TeamLibraryPanel({
+     previewManifest(teamImportPreview(manifest), "file");
+   };
+ 
+-  const loadGithubTeam = async () => {
+-    await loadGithubUrl(githubUrl);
+-  };
+-
+-  const loadGithubUrl = async (requestedUrl: string) => {
++  const loadLink = async (requestedUrl: string) => {
+     if (!requestedUrl.trim()) return;
+-    setGithubLoading(true);
++    setLinkLoading(true);
+     setError("");
+     try {
++      if (isGrokAddress(requestedUrl)) {
++        const loaded = (await api("/api/team-library/grok", { method: "POST", body: JSON.stringify({ url: requestedUrl.trim() }) })) as GrokImportReply;
++        previewManifest(grokImportPreview(loaded.document, loaded.grok), "grok");
++        return;
++      }
+       const manifest = await api("/api/team-library/github", {
+         method: "POST",
+         body: JSON.stringify({ url: requestedUrl.trim() }),
+       });
+       previewManifest(teamImportPreview(manifest), "github");
+     } catch (cause) {
+-      setError(friendlyError(cause));
++      setError(linkError(cause));
+     } finally {
+-      setGithubLoading(false);
++      setLinkLoading(false);
+     }
+   };
+ 
+@@ -228,8 +247,8 @@ export function TeamLibraryPanel({
+     if (!initialUrl) return;
+     tabChosen.current = true;
+     setTab("import");
+-    setGithubUrl(initialUrl);
+-    void loadGithubUrl(initialUrl);
++    setLinkUrl(initialUrl);
++    void loadLink(initialUrl);
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [initialUrl]);
+ 
+@@ -238,7 +257,7 @@ export function TeamLibraryPanel({
+     setImporting(true);
+     setError("");
+     try {
+-      const response = await addTemplate(pending.manifest, dispatch);
++      const response = await addTemplate(pending.manifest, dispatch, grokOpening(pending));
+       track("team_imported", { members: response.bots.length, source, mode: "add", format: pending.kind });
+       onImported({
+         name: pending.name,
+@@ -478,6 +497,18 @@ export function TeamLibraryPanel({
+           <>
+             <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-6 sm:px-8">
+               <TeamImportDetails pending={pending} importedNames={importedNames} org={pendingOrg !== null} />
++              {pending.grok && (
++                <GrokImportDetails
++                  pending={pending}
++                  grok={pending.grok}
++                  retimed={retimedRoutines}
++                  onTime={(key, time) => {
++                    setPending(withRoutineTime(pending, key, time));
++                    setRetimedRoutines(new Set([...retimedRoutines, key]));
++                  }}
++                  onOpen={(url) => void openExternal(url)}
++                />
++              )}
+               {error && <div role="alert" className="mt-4 text-[13px] text-danger">{error}</div>}
+             </div>
+ 
+@@ -659,24 +690,24 @@ export function TeamLibraryPanel({
+                     </button>
+ 
+                     <div className="flex min-h-56 flex-col justify-center px-6">
+-                      <Github size={25} className="text-ink-secondary" />
+-                      <h3 className="mt-3 text-[14px] font-medium text-ink">{t("templates.loadGithub")}</h3>
+-                      <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">{t("templates.githubHint")}</p>
++                      <Link size={25} className="text-ink-secondary" />
++                      <h3 className="mt-3 text-[14px] font-medium text-ink">{t("templates.loadLink")}</h3>
++                      <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">{t("templates.linkHint")}</p>
+                       <div className="mt-4 flex gap-2">
+                         <input
+-                          value={githubUrl}
+-                          onChange={(event) => setGithubUrl(event.target.value)}
+-                          onKeyDown={(event) => event.key === "Enter" && void loadGithubTeam()}
+-                          placeholder={t("templates.githubPlaceholder")}
+-                          aria-label={t("templates.githubUrl")}
++                          value={linkUrl}
++                          onChange={(event) => setLinkUrl(event.target.value)}
++                          onKeyDown={(event) => event.key === "Enter" && void loadLink(linkUrl)}
++                          placeholder={t("templates.linkPlaceholder")}
++                          aria-label={t("templates.linkUrl")}
+                           className="min-w-0 flex-1 rounded-xl bg-raised/80 px-3 py-2.5 text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none"
+                         />
+                         <button
+-                          onClick={() => void loadGithubTeam()}
+-                          disabled={!githubUrl.trim() || githubLoading}
++                          onClick={() => void loadLink(linkUrl)}
++                          disabled={!linkUrl.trim() || linkLoading}
+                           className="flex items-center gap-1.5 rounded-full bg-ink px-4 py-2.5 text-[13px] font-medium text-app hover:bg-ink/85 disabled:opacity-40"
+                         >
+-                          {githubLoading && <Loader2 size={13} className="animate-spin" />}
++                          {linkLoading && <Loader2 size={13} className="animate-spin" />}
+                           {t("templates.load")}
+                         </button>
+                       </div>
+diff --git a/src/lib/team-import.test.ts b/src/lib/team-import.test.ts
+index 7dcc784ee718172088714e5b9dffbaa09ee3c87f..885e098a323cecd1898401db09de16d0ccbc4516 100644
+--- a/src/lib/team-import.test.ts
++++ b/src/lib/team-import.test.ts
+@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { describe, expect, it } from "vitest";
+ 
+-import { teamImportPreview } from "./team-import";
++import { grokImportPreview, grokOpening, routineTime, teamImportPreview, withRoutineTime } from "./team-import";
++import { grokMarketplacePackage, grokRecipeSchema } from "../../shared/grok-marketplace";
+ import { takeImportName } from "../../shared/import-name";
+-import { NEWER_PACKAGE_MESSAGE } from "../../shared/package-format";
++import { NEWER_PACKAGE_MESSAGE, type PackageDocument } from "../../shared/package-format";
+ 
+ const fixture = (name: string) =>
+   JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "shared", "package-fixtures", name), "utf8"));
+@@ -174,3 +175,32 @@ Create the team.`);
+     expect(() => teamImportPreview(broken)).toThrow("Room desk references unknown agent: ghost");
+   });
+ });
++
++describe("a Grok Bot marketplace preview", () => {
++  const source = grokRecipeSchema.parse(JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "server", "fixtures", "grok-marketplace", "bot-builder.json"), "utf8")));
++  const built = grokMarketplacePackage(source, { slug: "bot-builder", name: "bot builder", shareId: "SyntheticShareId00002", creator: { name: "Example Creator" } }, {
++    timeZone: "Asia/Tokyo", cronByRoutineIndex: [{ expression: "44 8 * * 1-5", timing: "text" }, null],
++  });
++
++  it("moves a routine to the time the person picks, keeping its days, in the document Add sends", () => {
++    const pending = grokImportPreview(built.document, built.review);
++    expect(routineTime(pending, "transcript-check")).toBe("08:44");
++    const changed = withRoutineTime(withRoutineTime(pending, "transcript-check", "07:05"), "routine-check", "18:30");
++    const routines = (changed.manifest as PackageDocument).package.routines!;
++    expect(routines.map((routine) => routine.schedule)).toEqual([
++      { type: "cron", expression: "5 7 * * 1-5", timeZone: "Asia/Tokyo" },
++      { type: "cron", expression: "30 18 * * *", timeZone: "Asia/Tokyo" },
++    ]);
++    expect((pending.manifest as PackageDocument).package.routines![0]!.schedule).toMatchObject({ expression: "44 8 * * 1-5" });
++  });
++
++  it("switches on the bot's own skills the scan passed and opens with its starting skill, unless the scan flagged it", () => {
++    const pending = grokImportPreview(built.document, built.review);
++    expect(grokOpening(pending)).toEqual({
++      skills: ["design-a-bot", "routine-check"], startingSkill: "design-a-bot",
++    });
++    expect(grokOpening({ ...pending, grok: { ...built.review, flaggedSkills: ["design-a-bot", "quick-setup"] } }))
++      .toEqual({ skills: ["routine-check"] });
++    expect(grokOpening(teamImportPreview(built.document))).toBeUndefined();
++  });
++});
+diff --git a/src/lib/team-import.ts b/src/lib/team-import.ts
+index 3ef69aa0dcc489d5d56105eb689f74698cf62382..f21beabe6b026a9389c7cf47b06371014974f12e 100644
+--- a/src/lib/team-import.ts
++++ b/src/lib/team-import.ts
+@@ -1,6 +1,8 @@
+ import { parse as parseYaml } from "yaml";
+ import { parseTeamBackup, TEAM_BACKUP_CONTENTS } from "../../shared/team-backup";
++import type { GrokReview } from "../../shared/grok-marketplace";
+ import { NEWER_PACKAGE_MESSAGE, PACKAGE_VERSION, parsePackageDocument, type PackageDocument } from "../../shared/package-format";
++import type { TemplateOpening } from "@/lib/template-add";
+ import { withCurrentFormat } from "../../electron/legacy-names.mjs";
+ 
+ export interface PendingTeamImport {
+@@ -27,6 +29,7 @@ export interface PendingTeamImport {
+   notes?: number;
+   presets?: string[];
+   library?: boolean;
++  grok?: GrokReview;
+ }
+ 
+ /** Client-side preview only; the server remains the trust boundary. */
+@@ -209,3 +212,31 @@ function packagePreview(root: Record<string, unknown>, manifest: unknown): Pendi
+     }) : [],
+   };
+ }
++
++export function grokImportPreview(document: unknown, grok: GrokReview): PendingTeamImport {
++  return { ...teamImportPreview(document), grok };
++}
++
++export function withRoutineTime(pending: PendingTeamImport, key: string, time: string): PendingTeamImport {
++  const [hour, minute] = time.split(":").map(Number);
++  const document = structuredClone(pending.manifest) as PackageDocument;
++  const routine = document.package.routines?.find((candidate) => candidate.key === key);
++  if (!routine || routine.schedule.type !== "cron" || !Number.isInteger(hour) || !Number.isInteger(minute)) return pending;
++  const days = routine.schedule.expression.trim().split(/\s+/).slice(2);
++  routine.schedule = { ...routine.schedule, expression: [minute, hour, ...days].join(" ") };
++  return { ...pending, manifest: document };
++}
++
++export function routineTime(pending: PendingTeamImport, key: string): string {
++  const routine = (pending.manifest as PackageDocument).package.routines?.find((candidate) => candidate.key === key);
++  const [minute, hour] = routine?.schedule.type === "cron" ? routine.schedule.expression.trim().split(/\s+/) : [];
++  return /^\d+$/.test(minute ?? "") && /^\d+$/.test(hour ?? "") ? `${hour!.padStart(2, "0")}:${minute!.padStart(2, "0")}` : "";
++}
++
++export function grokOpening(pending: PendingTeamImport): TemplateOpening | undefined {
++  if (!pending.grok) return undefined;
++  const flagged = new Set(pending.grok.flaggedSkills);
++  const skills = (pending.manifest as PackageDocument).package.agents.flatMap((agent) => agent.skills ?? []).filter((skill) => !flagged.has(skill));
++  const startingSkill = pending.grok.startingSkill && skills.includes(pending.grok.startingSkill) ? pending.grok.startingSkill : undefined;
++  return { skills, ...(startingSkill ? { startingSkill } : {}) };
++}
+diff --git a/src/lib/template-add.ts b/src/lib/template-add.ts
+index dde5aa6d2e09419ecd50661221d3b35315cc612a..a7922e846c124721837fd6586ebc3b7e9a2f73ff 100644
+--- a/src/lib/template-add.ts
++++ b/src/lib/template-add.ts
+@@ -13,9 +13,22 @@ export interface AddedTemplate {
+   alreadyAdded?: boolean;
+ }
+ 
++export interface TemplateOpening {
++  skills: readonly string[];
++  startingSkill?: string;
++}
++
++async function openChat(botId: string, opening?: TemplateOpening): Promise<void> {
++  for (const skill of opening?.skills ?? []) {
++    await api(`/api/bots/${botId}/skills/${encodeURIComponent(skill)}`, { method: "PATCH", body: JSON.stringify({ enabled: true }) }).catch(() => {});
++  }
++  const skill = opening?.startingSkill;
++  await api(`/api/bots/${botId}/intro`, { method: "POST", body: JSON.stringify({ origin: "import", ...(skill ? { skill } : {}) }) }).catch(() => {});
++}
++
+ /** Adds a previewed template alongside everything already here, and selects its first bot. The server keeps the rules:
+  * new records only, skills off, routines paused. */
+-export async function addTemplate(manifest: unknown, dispatch: (action: Action) => void): Promise<AddedTemplate> {
++export async function addTemplate(manifest: unknown, dispatch: (action: Action) => void, opening?: TemplateOpening): Promise<AddedTemplate> {
+   // SAFETY: this endpoint is owned by the app and returns the imported records.
+   const response = (await api("/api/teams/import?mode=add", { method: "POST", body: JSON.stringify(manifest) })) as AddedTemplate;
+   if (response.alreadyAdded) return { bots: [], alreadyAdded: true };
+@@ -25,7 +38,7 @@ export async function addTemplate(manifest: unknown, dispatch: (action: Action)
+   const first = response.bots.find((bot) => !bot.hidden);
+   if (first) {
+     dispatch({ type: "select", id: first.id });
+-    void api(`/api/bots/${first.id}/intro`, { method: "POST", body: JSON.stringify({ origin: "import" }) }).catch(() => {});
++    void openChat(first.id, opening);
+   }
+   return { ...response, ...(first ? { first } : {}) };
+ }
+diff --git a/src/locales/brand-case.ts b/src/locales/brand-case.ts
+index 7780b1a4f252ae41d4b73361a84a79791b819893..699a9f1db154957a8287ce8210f882ec47bae7d5 100644
+--- a/src/locales/brand-case.ts
++++ b/src/locales/brand-case.ts
+@@ -24,7 +24,7 @@ export const KEEP_PHRASES: readonly string[] = [
+   "Authorization: Bearer", "Authorization, with Bearer", "Gmail, Calendar",
+   "Home Screen", "App Store", "Google Play", "Apple Pay", "Google Pay", "G Pay", "Mac mini",
+   "Dusk Bot", "Claude Code", "Hermes Agent", "Kimi Code", "Fish Audio", "LM Studio", "Google AI Studio", "Hacker News", "Vercel AI Gateway",
+-  "Cloudflare Workers AI", "OpenCode Zen, Go", "OpenCode Zen and Go", "DeepSeek Harness", "Grok Imagine", "Muse Wonder", "Wispr Flow",
++  "Cloudflare Workers AI", "OpenCode Zen, Go", "OpenCode Zen and Go", "DeepSeek Harness", "Grok Imagine", "Grok Bot", "Muse Wonder", "Wispr Flow",
+   "Cua Driver", "VS Code", "Node.js", "Wi-Fi", "Gmail, Calendar or Drive", "Outlook, Calendar or OneDrive", "Google Drive",
+   "1Password", "AirPods Pro", "Google Calendar", "Google Sheets", "Google Docs", "Google Meet", "Microsoft Teams", "X Developer",
+   "Settings › Phone", "Settings › Voice", "Settings › Transfer", "Scan a QR code", "New code", "Chime A",
+@@ -87,6 +87,7 @@ const FRAGMENT_KEYS = new RegExp(`^(${[
+   "automations\\.(time|source|skip)\\.\\w+", "automations\\.app\\.(from|about|labeled|mentioning|in)", "cloudSetup\\.ready\\.(today|tomorrow)",
+   "connectApps\\.account\\.fallback", "settings\\.updates\\.thisServer", "automations\\.does\\.default", "cloudBuy\\.big\\.perMonth(Trial)?",
+   "server\\.(runs\\.state|incidents\\.where|reports\\.(when|why))\\.\\w+",
++  "grokImport\\.(readFromWords|shipsDisabled)",
+   "server\\.(connect\\.thisApp|rooms\\.sameName\\.chief|teammates\\.(room|handedWork)|mcp\\.card\\.(newKey|newClientSecret))",
+ ].join("|")})$`);
+ 
+diff --git a/src/locales/de.json b/src/locales/de.json
+index 56ebf4cb669892a502472c3f3973d6cfee2aacb4..ba3a2dcf591a6f18ce1253d04bba4d2f02dd380c 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -6900,10 +6900,6 @@
+   "templates.bringYourOwn": "Eigenes Team mitbringen",
+   "templates.chooseFile": "Sicherung oder Teamdatei auswählen",
+   "templates.dropFile": "Lege hier eine Team-Datei, ein älteres Backup oder eine BotMRR-.md ab. Du siehst eine Vorschau, bevor etwas hinzugefügt wird.",
+-  "templates.loadGithub": "Von GitHub laden",
+-  "templates.githubHint": "Füge ein öffentliches Repo oder einen direkten Link zu einer Team-JSON ein.",
+-  "templates.githubPlaceholder": "github.com/owner/repo",
+-  "templates.githubUrl": "GitHub-Team-URL",
+   "templates.startFolder": "Mit einem Projektordner beginnen",
+   "templates.scoutHint": "Richte den Scout auf einen Ordner. Er liest, was darin ist (README, Abhängigkeiten, Aufbau), und schlägt ein Team dafür vor. Nichts wird erstellt, bis du es sagst.",
+   "templates.projectFolder": "Zu erkundender Projektordner",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 89829b66342bc4001ee46f42fd5211d057596538..886c65f80d4d1b331f1e5e68be5a24b58a004b26 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -7300,10 +7300,32 @@
+   "templates.bringYourOwn": "Bring your own team",
+   "templates.chooseFile": "Choose a backup or team file",
+   "templates.dropFile": "Drop a team file, an older backup or a BotMRR .md here. You’ll preview it before anything is added.",
+-  "templates.loadGithub": "Load from GitHub",
+-  "templates.githubHint": "Paste a public repo or a direct team JSON link.",
+-  "templates.githubPlaceholder": "github.com/owner/repo",
+-  "templates.githubUrl": "GitHub team URL",
++  "templates.loadLink": "Load from a link",
++  "templates.linkHint": "Paste a GitHub repo or playbook link, a Grok Bot marketplace page, or a grokbot:// share link.",
++  "templates.linkPlaceholder": "github.com/owner/repo or grok.com/marketplace/bots/…",
++  "templates.linkUrl": "Template link",
++  "grokImport.madeBy": "Made by {name}",
++  "grokImport.marketplacePage": "Open its Grok Bot marketplace page",
++  "grokImport.memories": "Memories: {profile} go into its memory, {log} into one imported log note",
++  "grokImport.avatarShape": "Grok Bot's “{shape}” picture shape has no match here, so the bot gets the standard look.",
++  "grokImport.skillsOn": "Included skills (switched on when you add it)",
++  "grokImport.flaggedSkills": "Left off because the safety scan flagged them: {names}",
++  "grokImport.startingSkill": "Its chat opens with its {skill} skill, as in Grok Bot.",
++  "grokImport.routines": "Routines arrive paused. Change a time here, and switch them on when you're ready.",
++  "grokImport.noTime": "No time yet",
++  "grokImport.readFromWords": "read from its description",
++  "grokImport.shipsDisabled": "off by default in Grok Bot",
++  "grokImport.routineTime": "Time for {name}",
++  "grokImport.plugins": "{names}: not connected. Connect your own apps after you add the bot.",
++  "grokImport.tools": "Grok Bot tools are kept as written. They appear in:",
++  "grokImport.toolSkill": "Skill {name}: {tools}",
++  "grokImport.toolMemory": "Memory {name}: {tools}",
++  "grokImport.safety": "The bot, its skills, starter notes and routines are added. Skills the safety scan passed are switched on, routines arrive paused, and apps stay unconnected. Nothing signs in to Grok.",
++  "grokImport.error.badLink": "That Grok Bot link is not a marketplace page or a grokbot:// share link.",
++  "grokImport.error.notListed": "No public marketplace recipe found. This bot needs a Grok account.",
++  "grokImport.error.changed": "The Grok Bot marketplace sent something dusk bot can't read. It may have changed.",
++  "grokImport.error.tooLarge": "This Grok Bot recipe is too large to import.",
++  "grokImport.error.unavailable": "The Grok Bot marketplace could not be reached. Try again in a moment.",
+   "templates.startFolder": "Start from a project folder",
+   "templates.scoutHint": "Point the scout at a folder. It reads what’s in there (README, dependencies, layout) and suggests a team for it. Nothing is created until you say so.",
+   "templates.projectFolder": "Project folder to scout",
+diff --git a/src/locales/es.json b/src/locales/es.json
+index 266d9beed13644e8cebe28554621a112fbe8b84b..7f36a9de75f075b7371f3a0ed4b63fb80fe6ab54 100644
+--- a/src/locales/es.json
++++ b/src/locales/es.json
+@@ -6849,10 +6849,6 @@
+   "templates.bringYourOwn": "Trae tu propio equipo",
+   "templates.chooseFile": "Elige una copia de seguridad o un archivo de equipo",
+   "templates.dropFile": "Suelta aquí un archivo de equipo, una copia de seguridad antigua o un .md de BotMRR. Verás una vista previa antes de que se añada nada.",
+-  "templates.loadGithub": "Cargar desde GitHub",
+-  "templates.githubHint": "Pega un repositorio público o un enlace directo al JSON del equipo.",
+-  "templates.githubPlaceholder": "github.com/owner/repo",
+-  "templates.githubUrl": "URL del equipo en GitHub",
+   "templates.startFolder": "Empezar desde una carpeta de proyecto",
+   "templates.scoutHint": "Indica una carpeta al explorador. Lee lo que contiene (README, dependencias, estructura) y sugiere un equipo para ella. No se crea nada hasta que tú lo digas.",
+   "templates.projectFolder": "Carpeta de proyecto que explorar",
+diff --git a/src/locales/it.json b/src/locales/it.json
+index 731529b7dfc29c31c3096c8951fef9ea4bc8ef5c..056fcfc05c7d2fbf641174e838d25846f1b4f887 100644
+--- a/src/locales/it.json
++++ b/src/locales/it.json
+@@ -4878,9 +4878,6 @@
+   "templates.bringYourOwn": "Porta il tuo team",
+   "templates.chooseFile": "Scegli un file di backup o di team",
+   "templates.dropFile": "Trascina qui un file del team, un backup precedente o un .md BotMRR. Vedrai l'anteprima prima che si aggiunga qualcosa.",
+-  "templates.loadGithub": "Carica da GitHub",
+-  "templates.githubHint": "Incolla un repository pubblico o un link diretto al JSON del team.",
+-  "templates.githubUrl": "URL del team su GitHub",
+   "templates.startFolder": "Parti da una cartella di progetto",
+   "templates.scoutHint": "Punta l'esploratore su una cartella. Legge quello che trova — README, dipendenze, struttura — e propone un team. Non si crea nulla finché non lo dici tu.",
+   "templates.projectFolder": "Cartella di progetto da esplorare",
+diff --git a/src/locales/ja.json b/src/locales/ja.json
+index 24dee139d85feb91fde5064760aeb97c200464fc..df51fa86d4378502cbca830264a73df66f711232 100644
+--- a/src/locales/ja.json
++++ b/src/locales/ja.json
+@@ -5095,10 +5095,6 @@
+   "templates.bringYourOwn": "自分のチームを取り込む",
+   "templates.chooseFile": "バックアップまたはチームファイルを選択",
+   "templates.dropFile": "チームファイル、以前のバックアップ、またはBotMRRの.mdをここにドロップしてください。何かが追加される前に、プレビューを確認できます。",
+-  "templates.loadGithub": "GitHubから読み込む",
+-  "templates.githubHint": "公開リポジトリ、またはチームのJSONへの直接リンクを貼り付けてください。",
+-  "templates.githubPlaceholder": "github.com/owner/repo",
+-  "templates.githubUrl": "GitHubのチームURL",
+   "templates.startFolder": "プロジェクトフォルダから始める",
+   "templates.scoutHint": "スカウトにフォルダを指定します。README、依存関係、構成などの内容を読み取り、それに合ったチームを提案します。指示するまで、何も作成されません。",
+   "templates.projectFolder": "スカウトするプロジェクトフォルダ",
+diff --git a/src/locales/ko.json b/src/locales/ko.json
+index 9929b6e89462ac7317655cc650ea3eeb2012b44f..028fd4911a7bec399c4d4bbf716304a96a6aa5f7 100644
+--- a/src/locales/ko.json
++++ b/src/locales/ko.json
+@@ -5460,10 +5460,6 @@
+   "templates.bringYourOwn": "내 팀 가져오기",
+   "templates.chooseFile": "백업 또는 팀 파일 선택",
+   "templates.dropFile": "팀 파일, 이전 백업 또는 BotMRR .md를 여기에 끌어다 놓으세요. 추가하기 전에 미리 볼 수 있어요.",
+-  "templates.loadGithub": "GitHub에서 불러오기",
+-  "templates.githubHint": "공개 저장소나 팀 JSON 직접 링크를 붙여 넣으세요.",
+-  "templates.githubPlaceholder": "github.com/owner/repo",
+-  "templates.githubUrl": "GitHub 팀 URL",
+   "templates.startFolder": "프로젝트 폴더에서 시작",
+   "templates.scoutHint": "스카우트에게 폴더를 알려 주세요. README, 의존성, 구조 등 안의 내용을 읽고 알맞은 팀을 제안해요. 내가 결정하기 전에는 아무것도 만들지 않아요.",
+   "templates.projectFolder": "살펴볼 프로젝트 폴더",
+diff --git a/src/locales/pl.json b/src/locales/pl.json
+index cd490af95f552bee758baf4bae86a775ccb7142a..f71a1886debf60d5979b7e4299e272b391743d7a 100644
+--- a/src/locales/pl.json
++++ b/src/locales/pl.json
+@@ -5030,10 +5030,6 @@
+   "templates.bringYourOwn": "Dodaj własny zespół",
+   "templates.chooseFile": "Wybierz plik kopii zapasowej lub zespołu",
+   "templates.dropFile": "Przeciągnij tutaj plik zespołu, starszą kopię zapasową lub BotMRR .md. Zobaczysz podgląd, zanim cokolwiek zostanie dodane.",
+-  "templates.loadGithub": "Wczytaj z GitHub",
+-  "templates.githubHint": "Wklej publiczne repozytorium lub bezpośredni link do JSON zespołu.",
+-  "templates.githubPlaceholder": "github.com/owner/repo",
+-  "templates.githubUrl": "URL zespołu na GitHub",
+   "templates.startFolder": "Zacznij od folderu projektu",
+   "templates.scoutHint": "Wskaż folder do przeskanowania. Odczytuje jego zawartość — README, zależności, układ — i proponuje dla niego zespół. Nic nie zostanie utworzone, dopóki nie dasz znaku.",
+   "templates.projectFolder": "Folder projektu do przeskanowania",
+diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
+index 61b65dfb903d6c075fd735f274fe4d8d9bc5007e..df5f5f7089aba4cd118f2422e9042bea8cf47413 100644
+--- a/src/locales/pt-br.json
++++ b/src/locales/pt-br.json
+@@ -4858,10 +4858,6 @@
+   "templates.bringYourOwn": "Traga sua própria equipe",
+   "templates.chooseFile": "Escolha um arquivo de backup ou de equipe",
+   "templates.dropFile": "Solte aqui um arquivo de equipe, um backup antigo ou um BotMRR .md. Você verá uma prévia antes de qualquer coisa ser adicionada.",
+-  "templates.loadGithub": "Carregar do GitHub",
+-  "templates.githubHint": "Cole um repositório público ou um link direto para o JSON da equipe.",
+-  "templates.githubPlaceholder": "github.com/dono/repositorio",
+-  "templates.githubUrl": "URL da equipe no GitHub",
+   "templates.startFolder": "Começar por uma pasta de projeto",
+   "templates.scoutHint": "Aponte o explorador para uma pasta. Ele lê o README, as dependências e a estrutura e sugere uma equipe. Nada é criado até você confirmar.",
+   "templates.projectFolder": "Pasta do projeto a explorar",
+diff --git a/src/locales/ru.json b/src/locales/ru.json
+index 787ca0ed559ef2db5ec5c0506738ca74e4c39f1d..7719d4ca56b357634dd740601ae2d1675d316ab2 100644
+--- a/src/locales/ru.json
++++ b/src/locales/ru.json
+@@ -5065,10 +5065,6 @@
+   "templates.bringYourOwn": "Добавьте свою команду",
+   "templates.chooseFile": "Выберите файл резервной копии или команды",
+   "templates.dropFile": "Перетащите сюда файл команды, старую резервную копию или BotMRR .md. Перед добавлением вы сможете просмотреть содержимое.",
+-  "templates.loadGithub": "Загрузить с GitHub",
+-  "templates.githubHint": "Вставьте ссылку на публичный репозиторий или прямой путь к JSON команды.",
+-  "templates.githubPlaceholder": "github.com/owner/repo",
+-  "templates.githubUrl": "Ссылка на команду GitHub",
+   "templates.startFolder": "Начать с папки проекта",
+   "templates.scoutHint": "Укажите скауту на папку. Он изучит её содержимое — README, зависимости, структуру — и предложит для неё команду. Ничего не создаётся, пока вы не подтвердите.",
+   "templates.projectFolder": "Папка проекта для анализа",
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index 382f88923ce7e0f784c496b61dcb3e887c46673e..85f97d02f657aeb7e677e2437cabf2401de99ed6 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -6733,10 +6733,6 @@
+       "templates.bringYourOwn": "c267b71fb43348d77b35d2081bd0664376e37b90d4984f9bc1383458027e62ab",
+       "templates.chooseFile": "230499a6ecb806c708f69b55a147eb38ef371cdaf1327affa091a7f62af6b3b6",
+       "templates.dropFile": "3affea6c93d588c15fae4f419955b288cf00785c3d556f6de7fac8789ec0bc68",
+-      "templates.loadGithub": "addc09bbf25fdaab4ebaf2862efbe5c67a3079ea418530dd4075fd857b4adc45",
+-      "templates.githubHint": "e947ce7a350c2f775c932448b5f6422299e937697ce14938569c27895836d206",
+-      "templates.githubPlaceholder": "620c3a937ce854b7477cb2104a95692bbb64e64a90184e0d37d48ddfc20ec6f8",
+-      "templates.githubUrl": "a147815f7d751181154876acb0ca7b02efac684aaf0118a004f4f96fd7987628",
+       "templates.startFolder": "2776816e6852c0028ff6d8fd312ee08af9eac19bd0bade2b16971ca56744ef40",
+       "templates.scoutHint": "e58e18074fc50aca518354bf86647ff5a54ecd98e0e46c63277f765ef6d73185",
+       "templates.projectFolder": "aa0b0bf3f4259e1527b1b58c3c64484aae575909b8304a5acf7b6a0daabcfc3e",
+@@ -16654,10 +16650,6 @@
+       "templates.bringYourOwn": "c267b71fb43348d77b35d2081bd0664376e37b90d4984f9bc1383458027e62ab",
+       "templates.chooseFile": "230499a6ecb806c708f69b55a147eb38ef371cdaf1327affa091a7f62af6b3b6",
+       "templates.dropFile": "3affea6c93d588c15fae4f419955b288cf00785c3d556f6de7fac8789ec0bc68",
+-      "templates.loadGithub": "addc09bbf25fdaab4ebaf2862efbe5c67a3079ea418530dd4075fd857b4adc45",
+-      "templates.githubHint": "e947ce7a350c2f775c932448b5f6422299e937697ce14938569c27895836d206",
+-      "templates.githubPlaceholder": "620c3a937ce854b7477cb2104a95692bbb64e64a90184e0d37d48ddfc20ec6f8",
+-      "templates.githubUrl": "a147815f7d751181154876acb0ca7b02efac684aaf0118a004f4f96fd7987628",
+       "templates.startFolder": "2776816e6852c0028ff6d8fd312ee08af9eac19bd0bade2b16971ca56744ef40",
+       "templates.scoutHint": "e58e18074fc50aca518354bf86647ff5a54ecd98e0e46c63277f765ef6d73185",
+       "templates.projectFolder": "aa0b0bf3f4259e1527b1b58c3c64484aae575909b8304a5acf7b6a0daabcfc3e",
+@@ -30926,9 +30918,6 @@
+       "templates.bringYourOwn": "c267b71fb43348d77b35d2081bd0664376e37b90d4984f9bc1383458027e62ab",
+       "templates.chooseFile": "230499a6ecb806c708f69b55a147eb38ef371cdaf1327affa091a7f62af6b3b6",
+       "templates.dropFile": "3affea6c93d588c15fae4f419955b288cf00785c3d556f6de7fac8789ec0bc68",
+-      "templates.loadGithub": "addc09bbf25fdaab4ebaf2862efbe5c67a3079ea418530dd4075fd857b4adc45",
+-      "templates.githubHint": "e947ce7a350c2f775c932448b5f6422299e937697ce14938569c27895836d206",
+-      "templates.githubUrl": "a147815f7d751181154876acb0ca7b02efac684aaf0118a004f4f96fd7987628",
+       "templates.startFolder": "2776816e6852c0028ff6d8fd312ee08af9eac19bd0bade2b16971ca56744ef40",
+       "templates.scoutHint": "e58e18074fc50aca518354bf86647ff5a54ecd98e0e46c63277f765ef6d73185",
+       "templates.projectFolder": "aa0b0bf3f4259e1527b1b58c3c64484aae575909b8304a5acf7b6a0daabcfc3e",
+@@ -37137,10 +37126,6 @@
+       "templates.bringYourOwn": "c267b71fb43348d77b35d2081bd0664376e37b90d4984f9bc1383458027e62ab",
+       "templates.chooseFile": "230499a6ecb806c708f69b55a147eb38ef371cdaf1327affa091a7f62af6b3b6",
+       "templates.dropFile": "3affea6c93d588c15fae4f419955b288cf00785c3d556f6de7fac8789ec0bc68",
+-      "templates.loadGithub": "addc09bbf25fdaab4ebaf2862efbe5c67a3079ea418530dd4075fd857b4adc45",
+-      "templates.githubHint": "e947ce7a350c2f775c932448b5f6422299e937697ce14938569c27895836d206",
+-      "templates.githubPlaceholder": "620c3a937ce854b7477cb2104a95692bbb64e64a90184e0d37d48ddfc20ec6f8",
+-      "templates.githubUrl": "a147815f7d751181154876acb0ca7b02efac684aaf0118a004f4f96fd7987628",
+       "templates.startFolder": "2776816e6852c0028ff6d8fd312ee08af9eac19bd0bade2b16971ca56744ef40",
+       "templates.scoutHint": "e58e18074fc50aca518354bf86647ff5a54ecd98e0e46c63277f765ef6d73185",
+       "templates.projectFolder": "aa0b0bf3f4259e1527b1b58c3c64484aae575909b8304a5acf7b6a0daabcfc3e",
+@@ -43963,10 +43948,6 @@
+       "templates.bringYourOwn": "c267b71fb43348d77b35d2081bd0664376e37b90d4984f9bc1383458027e62ab",
+       "templates.chooseFile": "230499a6ecb806c708f69b55a147eb38ef371cdaf1327affa091a7f62af6b3b6",
+       "templates.dropFile": "3affea6c93d588c15fae4f419955b288cf00785c3d556f6de7fac8789ec0bc68",
+-      "templates.loadGithub": "addc09bbf25fdaab4ebaf2862efbe5c67a3079ea418530dd4075fd857b4adc45",
+-      "templates.githubHint": "e947ce7a350c2f775c932448b5f6422299e937697ce14938569c27895836d206",
+-      "templates.githubPlaceholder": "620c3a937ce854b7477cb2104a95692bbb64e64a90184e0d37d48ddfc20ec6f8",
+-      "templates.githubUrl": "a147815f7d751181154876acb0ca7b02efac684aaf0118a004f4f96fd7987628",
+       "templates.startFolder": "2776816e6852c0028ff6d8fd312ee08af9eac19bd0bade2b16971ca56744ef40",
+       "templates.scoutHint": "e58e18074fc50aca518354bf86647ff5a54ecd98e0e46c63277f765ef6d73185",
+       "templates.projectFolder": "aa0b0bf3f4259e1527b1b58c3c64484aae575909b8304a5acf7b6a0daabcfc3e",
+@@ -50088,10 +50069,6 @@
+       "templates.bringYourOwn": "c267b71fb43348d77b35d2081bd0664376e37b90d4984f9bc1383458027e62ab",
+       "templates.chooseFile": "230499a6ecb806c708f69b55a147eb38ef371cdaf1327affa091a7f62af6b3b6",
+       "templates.dropFile": "3affea6c93d588c15fae4f419955b288cf00785c3d556f6de7fac8789ec0bc68",
+-      "templates.loadGithub": "addc09bbf25fdaab4ebaf2862efbe5c67a3079ea418530dd4075fd857b4adc45",
+-      "templates.githubHint": "e947ce7a350c2f775c932448b5f6422299e937697ce14938569c27895836d206",
+-      "templates.githubPlaceholder": "620c3a937ce854b7477cb2104a95692bbb64e64a90184e0d37d48ddfc20ec6f8",
+-      "templates.githubUrl": "a147815f7d751181154876acb0ca7b02efac684aaf0118a004f4f96fd7987628",
+       "templates.startFolder": "2776816e6852c0028ff6d8fd312ee08af9eac19bd0bade2b16971ca56744ef40",
+       "templates.scoutHint": "e58e18074fc50aca518354bf86647ff5a54ecd98e0e46c63277f765ef6d73185",
+       "templates.projectFolder": "aa0b0bf3f4259e1527b1b58c3c64484aae575909b8304a5acf7b6a0daabcfc3e",
+@@ -56157,10 +56134,6 @@
+       "templates.bringYourOwn": "c267b71fb43348d77b35d2081bd0664376e37b90d4984f9bc1383458027e62ab",
+       "templates.chooseFile": "230499a6ecb806c708f69b55a147eb38ef371cdaf1327affa091a7f62af6b3b6",
+       "templates.dropFile": "3affea6c93d588c15fae4f419955b288cf00785c3d556f6de7fac8789ec0bc68",
+-      "templates.loadGithub": "addc09bbf25fdaab4ebaf2862efbe5c67a3079ea418530dd4075fd857b4adc45",
+-      "templates.githubHint": "e947ce7a350c2f775c932448b5f6422299e937697ce14938569c27895836d206",
+-      "templates.githubPlaceholder": "620c3a937ce854b7477cb2104a95692bbb64e64a90184e0d37d48ddfc20ec6f8",
+-      "templates.githubUrl": "a147815f7d751181154876acb0ca7b02efac684aaf0118a004f4f96fd7987628",
+       "templates.startFolder": "2776816e6852c0028ff6d8fd312ee08af9eac19bd0bade2b16971ca56744ef40",
+       "templates.scoutHint": "e58e18074fc50aca518354bf86647ff5a54ecd98e0e46c63277f765ef6d73185",
+       "templates.projectFolder": "aa0b0bf3f4259e1527b1b58c3c64484aae575909b8304a5acf7b6a0daabcfc3e",
+@@ -62596,10 +62569,6 @@
+       "templates.bringYourOwn": "c267b71fb43348d77b35d2081bd0664376e37b90d4984f9bc1383458027e62ab",
+       "templates.chooseFile": "230499a6ecb806c708f69b55a147eb38ef371cdaf1327affa091a7f62af6b3b6",
+       "templates.dropFile": "3affea6c93d588c15fae4f419955b288cf00785c3d556f6de7fac8789ec0bc68",
+-      "templates.loadGithub": "addc09bbf25fdaab4ebaf2862efbe5c67a3079ea418530dd4075fd857b4adc45",
+-      "templates.githubHint": "e947ce7a350c2f775c932448b5f6422299e937697ce14938569c27895836d206",
+-      "templates.githubPlaceholder": "620c3a937ce854b7477cb2104a95692bbb64e64a90184e0d37d48ddfc20ec6f8",
+-      "templates.githubUrl": "a147815f7d751181154876acb0ca7b02efac684aaf0118a004f4f96fd7987628",
+       "templates.startFolder": "2776816e6852c0028ff6d8fd312ee08af9eac19bd0bade2b16971ca56744ef40",
+       "templates.scoutHint": "e58e18074fc50aca518354bf86647ff5a54ecd98e0e46c63277f765ef6d73185",
+       "templates.projectFolder": "aa0b0bf3f4259e1527b1b58c3c64484aae575909b8304a5acf7b6a0daabcfc3e",
+@@ -84108,10 +84077,6 @@
+       "templates.bringYourOwn": "c267b71fb43348d77b35d2081bd0664376e37b90d4984f9bc1383458027e62ab",
+       "templates.chooseFile": "230499a6ecb806c708f69b55a147eb38ef371cdaf1327affa091a7f62af6b3b6",
+       "templates.dropFile": "3affea6c93d588c15fae4f419955b288cf00785c3d556f6de7fac8789ec0bc68",
+-      "templates.loadGithub": "addc09bbf25fdaab4ebaf2862efbe5c67a3079ea418530dd4075fd857b4adc45",
+-      "templates.githubHint": "e947ce7a350c2f775c932448b5f6422299e937697ce14938569c27895836d206",
+-      "templates.githubPlaceholder": "620c3a937ce854b7477cb2104a95692bbb64e64a90184e0d37d48ddfc20ec6f8",
+-      "templates.githubUrl": "a147815f7d751181154876acb0ca7b02efac684aaf0118a004f4f96fd7987628",
+       "templates.startFolder": "2776816e6852c0028ff6d8fd312ee08af9eac19bd0bade2b16971ca56744ef40",
+       "templates.scoutHint": "e58e18074fc50aca518354bf86647ff5a54ecd98e0e46c63277f765ef6d73185",
+       "templates.projectFolder": "aa0b0bf3f4259e1527b1b58c3c64484aae575909b8304a5acf7b6a0daabcfc3e",
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index 7fab01a5a648eb4f97293f6791920efcb6ccf1c8..4d098562f23216a180cfff2f54c43acadc45d04f 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -5847,10 +5847,6 @@
+   "templates.bringYourOwn": "使用自己的团队",
+   "templates.chooseFile": "选择备份文件或团队文件",
+   "templates.dropFile": "将团队文件、旧备份或 BotMRR 的 .md 拖到这里。添加任何内容前，你都可以先预览。",
+-  "templates.loadGithub": "从 GitHub 加载",
+-  "templates.githubHint": "粘贴公开仓库地址或团队 JSON 的直链。",
+-  "templates.githubPlaceholder": "github.com/owner/repo",
+-  "templates.githubUrl": "GitHub 团队 URL",
+   "templates.startFolder": "从项目文件夹开始",
+   "templates.scoutHint": "选定一个文件夹，侦察功能会读取其中的内容（README、依赖、布局），并为它推荐一支团队。在你确认之前，不会创建任何内容。",
+   "templates.projectFolder": "要侦察的项目文件夹",

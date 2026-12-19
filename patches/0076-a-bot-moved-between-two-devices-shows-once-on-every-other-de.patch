@@ -1,4 +1,4 @@
-From dc323dd22a828a8d146d0828dfd7cd731f1a583b Mon Sep 17 00:00:00 2001
+From bec0bfce039a2c1d56e53b8b6765a59643f4826b Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 15:54:26 +0700
 Subject: [PATCH] A bot moved between two Devices shows once on every other

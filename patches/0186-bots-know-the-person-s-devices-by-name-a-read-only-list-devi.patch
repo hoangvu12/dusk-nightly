@@ -1,0 +1,826 @@
+From 36dd193fa1f4ad5bdce93033d01a3cffc9b2f564 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 09:13:32 +0000
+Subject: [PATCH] Bots know the person's Devices by name: a read-only
+ list_devices tool lists each Device with its platform and whether it is
+ online, unreachable (with why) or offline, marking the bot's own, and
+ run_command's description says a Device the person names means that computer,
+ reached with run_command, not select_computer
+
+---
+ server/agent-tool-policy.test.ts              |  1 +
+ server/agent-tool-policy.ts                   |  1 +
+ server/drivers/agents-call.ts                 |  2 +-
+ .../bridged.profiles.json                     | 76 +++++++--------
+ .../bridged.tools-list.json                   |  2 +-
+ .../full.tools-list.json                      | 17 +++-
+ .../agents-catalog-goldens/profiles.json      | 95 +++++++++++--------
+ server/drivers/agents-device-tools.ts         | 18 +++-
+ server/drivers/agents-proxy.test.ts           |  3 +-
+ server/list-devices.e2e.test.ts               | 81 ++++++++++++++++
+ 10 files changed, 213 insertions(+), 83 deletions(-)
+ create mode 100644 server/list-devices.e2e.test.ts
+
+diff --git a/server/agent-tool-policy.test.ts b/server/agent-tool-policy.test.ts
+index 684637b2b3613500c3a895d94ab6ccbdfcc1a6e7..8a97096941ed1e23c0d4527f79eebd0f45e77df6 100644
+--- a/server/agent-tool-policy.test.ts
++++ b/server/agent-tool-policy.test.ts
+@@ -10,6 +10,7 @@ describe("built-in agent tool read policy", () => {
+       "list_threads",
+       "list_engines",
+       "list_models",
++      "list_devices",
+       "assignment_status",
+       "session_search",
+       "tool_result_read",
+diff --git a/server/agent-tool-policy.ts b/server/agent-tool-policy.ts
+index 464d55a2b7bb26a26a6cf53f81ab2554dfa976b1..bb9e64f7a544e2ce4ad14e1e0fb5e8fa809a6274 100644
+--- a/server/agent-tool-policy.ts
++++ b/server/agent-tool-policy.ts
+@@ -7,6 +7,7 @@ export const READ_ONLY_AGENT_TOOL_NAMES: ReadonlySet<string> = new Set([
+   "list_threads",
+   "list_engines",
+   "list_models",
++  "list_devices",
+   "assignment_status",
+   "session_search",
+   "tool_result_read",
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index f79bac73e476d2a46cfb79c716656db1f4ab33a4..3242f4d73340f493f8de83de4202216665ebc7ad 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -235,7 +235,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+   if (RESEARCH_TOOL_NAMES.has(name)) return callResearchTool(name, args, context);
+   if (name === READ_PAGES_TOOL) return callReadPages(args);
+   if (HELPER_TOOL_NAMES.has(name)) return callHelperTool(name, args, context);
+-  if (DEVICE_TOOL_NAMES.has(name)) return callDeviceTool(args, context);
++  if (DEVICE_TOOL_NAMES.has(name)) return callDeviceTool(name, args, context);
+   if (DUSK_TOOL_NAMES.has(name)) return callDuskTool(name, args, context);
+   if (PAGE_TOOL_NAMES.has(name)) return callPageTool(name, args, context);
+   if (SLACK_TOOL_NAMES.has(name)) return callSlackTool(name, args, context);
+diff --git a/server/drivers/agents-catalog-goldens/bridged.profiles.json b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+index a6f25cfee4c985d13b369c96444957982b726bb6..ed4fc4e71af868665be26e462adacd9ad513bdf5 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.profiles.json
++++ b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 28868,
+-    "sha256": "75bfc12a2df787c77e5057f2144e87e2112772026ee30542b488386809905305",
++    "bytes": 28882,
++    "sha256": "55f5b8ce26939db11fc7ba38b26647391c972c91a5c5587e0ee61a59a2b5d673",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -29,8 +29,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 29646,
+-    "sha256": "57411867a58d74eb18829ad3b4e64fe16258e9dab4a13f955d4e2ba4b57dc560",
++    "bytes": 29660,
++    "sha256": "dabd777346045b42fb91add63e0063451c104f2b78f25bf18f59a534775e6204",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -59,8 +59,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 28895,
+-    "sha256": "c99d2087b5f5074e13dfacecf00809a5b992b536a115ecd707e8ce48df10d815",
++    "bytes": 28909,
++    "sha256": "17c60b5cf6ed379540b92afeaf5153543ee996830c22e87523d719df38d42aaa",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -88,8 +88,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 29673,
+-    "sha256": "e809bffb090be13a8a48b1bbed5a2d2ca975f6e80e66d5c16428f6792dd78849",
++    "bytes": 29687,
++    "sha256": "d82656e019a7e2830bfc959928c183443ae2af6a35a3d756931ebd53a7b5c69d",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -118,8 +118,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 28782,
+-    "sha256": "94383cacda3b332c1faba0b889117da9eb9b8d0c89b6f46906a522ae8d12a376",
++    "bytes": 28796,
++    "sha256": "193a9c8b60b3eacd6a73d6300c01646336e673a201fa7b3312985f479f895672",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -147,8 +147,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 29560,
+-    "sha256": "f34663c00b707b238ad596b71724d6621840327189499f1b2fca0118c098a933",
++    "bytes": 29574,
++    "sha256": "198079dcc25abf8251225f17e22e9a260d2ad39f31946afcfd5e4e70bcec5b45",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -177,8 +177,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 28809,
+-    "sha256": "c129746d39c5b108b45a8b5cc9fc6535a8020935519dad53365f5cd1e25d2274",
++    "bytes": 28823,
++    "sha256": "5cee4e9dc0f233c4bc6b619f6c5680cd5fcdf39c8273cc0f72d14b636656bc42",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -206,8 +206,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 29587,
+-    "sha256": "b209be7a6be3ccedbf56b41c3ee3b76fee3718e206e20216447eb4093747b0a1",
++    "bytes": 29601,
++    "sha256": "e921a604697f89c908d891d2f5d597ec59e1e66137b78321b691782f8692a4a7",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -236,8 +236,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 29606,
+-    "sha256": "f4ed750971ebef69197f3aca1b0b992d71f4a44a36e2fc171a854931e7db5b88",
++    "bytes": 29620,
++    "sha256": "6687fc4a470f43d57c09ae75055d518e784702b08a88a835989ac50317a93596",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -266,8 +266,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 29520,
+-    "sha256": "2de4a0cff5376c237e66fad4e083ab2ece4312fb132649309f7df04812981230",
++    "bytes": 29534,
++    "sha256": "957cce9e864bbca9fb657b3d201641ae5311a8b3f8d2f49c8b6e3cc2fb9a33c0",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -296,8 +296,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 30392,
+-    "sha256": "a4b6dab49ee1dfff90feaa9ea8ddf00c10c6c77ac85c819421e42f5565f7aae9",
++    "bytes": 30406,
++    "sha256": "a63005cbba0efd2dc6dd10fc7f58a136071bf193db35ab86cd4afc07831043ff",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -327,8 +327,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 30808,
+-    "sha256": "3cfdb7609efd2dc29751ec3be3c8b0b9e76fd520c560e07a572d0a7cf06f5191",
++    "bytes": 30822,
++    "sha256": "83df8ead5e63a01c041e07b2af49786ebe30fed7418165d4abae8f63a7d6a69c",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -359,8 +359,8 @@
+     ]
+   },
+   "skills+skill-reader": {
+-    "bytes": 29311,
+-    "sha256": "17a2bf3d363c13cf51caeaf0aa9e66dcd54707f6c5ad469bbdf7657d3c246dae",
++    "bytes": 29325,
++    "sha256": "7dc67060956fef1a4e4779407c242c450d6b54fb6e75deb83e81b38ad23c6a4b",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -389,8 +389,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 28868,
+-    "sha256": "75bfc12a2df787c77e5057f2144e87e2112772026ee30542b488386809905305",
++    "bytes": 28882,
++    "sha256": "55f5b8ce26939db11fc7ba38b26647391c972c91a5c5587e0ee61a59a2b5d673",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -418,8 +418,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 28920,
+-    "sha256": "8db1283586e8e2e12f3ac29c85dc9c394bc2256840658135ee1e890196e97135",
++    "bytes": 28934,
++    "sha256": "8e1820092d52a49380a423e252bde6b0ba08d3fb9bbd104949a282a8c55146db",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -447,8 +447,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 29725,
+-    "sha256": "0e17a3b60675fb23d00a4dde0c1f4bd16440cd814f18adc6bc2d30fdb993d3cd",
++    "bytes": 29739,
++    "sha256": "d6baed4d8b5272ece2b02d5927841d40d89f244723878705f60bd9f00425f237",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -477,8 +477,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 27427,
+-    "sha256": "dea32ad57306212c23c85d0a0fbbee2f30cda683f24f39302cfee4c6366bbad4",
++    "bytes": 27441,
++    "sha256": "ca49f4a2b68d7895b2691e60f2334aa770573b78a19159f18356074da7820bcd",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -505,8 +505,8 @@
+     ]
+   },
+   "default+room": {
+-    "bytes": 27258,
+-    "sha256": "6b01c084acc68ab4d50809c2e35baa8416a7bdd8ce6c25da23d182a7f561d1b1",
++    "bytes": 27272,
++    "sha256": "1a97dceece0ca4d0693ac4e76d99b078eb9cb41b72455cf46819e2058e34a664",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -533,8 +533,8 @@
+     ]
+   },
+   "non-chief+room": {
+-    "bytes": 27172,
+-    "sha256": "e8b7285966d0f7207cba4c0aa059243a5dbb8231ab0a65849d1bde0b5d5c61ae",
++    "bytes": 27186,
++    "sha256": "8499f6c73800d955f4b47e1abfe3e461ef64457e6a66178c52cd49865bbc7776",
+     "tools": [
+       "set_status",
+       "send_message",
+diff --git a/server/drivers/agents-catalog-goldens/bridged.tools-list.json b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+index 5cdc920841c8bce90517a9e6ce1e130f2d143887..f9d8d231f40790206b685743f93d751d811a916a 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+@@ -1096,7 +1096,7 @@
+     },
+     {
+       "name": "find_tool",
+-      "description": "Find a dusk bot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with use_tool. Tools reached this way: assignment_status, usage_limits, checklist, react, create_document, update_document, list_documents, update_artifact, list_artifacts, list_threads, close_thread, start_thread, message_thread, read_thread, stop_thread, list_engines, list_models, vm_exec, show_widget, show_html, unpublish_page, show_ui, show_products, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, web_search_many, x_search, research_search, research_endpoint, research_call, decide, extract, report_bug, app_settings, manage_dusk, dusk_action, manage_bot_skills, connect_ai_key, chat_app_bots, run_command, retry_thread, memory_log, session_search, wait_until, list_waits, cancel_wait, background_job, propose_profile, propose_model, skills_list, skill_manage, mcp_server.",
++      "description": "Find a dusk bot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with use_tool. Tools reached this way: assignment_status, usage_limits, checklist, react, create_document, update_document, list_documents, update_artifact, list_artifacts, list_threads, close_thread, start_thread, message_thread, read_thread, stop_thread, list_engines, list_models, vm_exec, show_widget, show_html, unpublish_page, show_ui, show_products, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, web_search_many, x_search, research_search, research_endpoint, research_call, decide, extract, report_bug, app_settings, manage_dusk, dusk_action, manage_bot_skills, connect_ai_key, chat_app_bots, list_devices, run_command, retry_thread, memory_log, session_search, wait_until, list_waits, cancel_wait, background_job, propose_profile, propose_model, skills_list, skill_manage, mcp_server.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index 2b5f6bf244d8f8cc00c04a077f5701acdb92e8eb..6b18f3a403ed1ce11c80c4e0d91c40766c8552ee 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -1983,9 +1983,24 @@
+         ]
+       }
+     },
++    {
++      "name": "list_devices",
++      "description": "List the person's Devices (their computers running dusk bot): each one's name, platform, and whether it is online, unreachable (with why) or offline, marking the one you run on. A read: it changes nothing.",
++      "inputSchema": {
++        "type": "object",
++        "additionalProperties": false,
++        "properties": {}
++      },
++      "annotations": {
++        "readOnlyHint": true,
++        "destructiveHint": false,
++        "idempotentHint": true,
++        "openWorldHint": false
++      }
++    },
+     {
+       "name": "run_command",
+-      "description": "Run a shell command on one of the person's Devices (their computers running dusk bot) and get its exit code and output. It runs from the home folder in that Device's shell: PowerShell on Windows, the login shell elsewhere. Past timeout_seconds it is stopped with everything it started.",
++      "description": "Run a shell command on one of the person's Devices (their computers running dusk bot) and get its exit code and output. It runs from the home folder in that Device's shell: PowerShell on Windows, the login shell elsewhere. Past timeout_seconds it is stopped with everything it started. A Device the person names (\"my PC\", \"Laptop\") is that computer of theirs (list_devices), not the one you work on: run it there with device, not select_computer.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index af1a8adb5ca976e6b3f43e9d949e698ac60d11f2..c92509740a31a77dc59f526fb8c3c9504884b52f 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 88832,
+-    "sha256": "921c61f746749f40c7e013018ed0143826196df7598f793d8709b08818f9063c",
++    "bytes": 89424,
++    "sha256": "d3a86e1a291a846888aaaf0661f2f6a6ac2d374d7c576b04825cf2550ccd2cd5",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -55,6 +55,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -73,8 +74,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 89610,
+-    "sha256": "c4f08af00bb4070355cab935a39a8880245630b24b250fa0aa8ad590ab3e5232",
++    "bytes": 90202,
++    "sha256": "a3ce06199b4cded85d8df44cb00ebf7ffe3b43eaebbd91440395cab747278041",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -129,6 +130,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -147,8 +149,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 92068,
+-    "sha256": "fa99d4389f0f559b2b525b4ec826ba379c5a45a9a4b81f186bf79d6e2d297c47",
++    "bytes": 92660,
++    "sha256": "55a440aed95f1cc21f0b8575e6bac1300ac4d20fadd7ad0775acff9c5118f01f",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -202,6 +204,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -222,8 +225,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 92846,
+-    "sha256": "5ced94d5ae4da1f59b988d42af828195c78901e5f7e868371ae330b251c90d4f",
++    "bytes": 93438,
++    "sha256": "6ac0c60e27aff741092d91f917ebb57d344dc801d4d2390cb2115b30c23b8b3a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -278,6 +281,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -298,8 +302,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 80551,
+-    "sha256": "e67fab0c154e3e6d04b5b70d513ee0d917bda1dd2161408ffc412a7f1714a0b1",
++    "bytes": 81143,
++    "sha256": "c5ab6632b6c974bf28e2d02d7bcbe60f7a8e3f98b4f021627346f7f8f7af5c66",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -349,6 +353,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "memory_log",
+@@ -366,8 +371,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 81329,
+-    "sha256": "671f2847176ea978b7829a7cf8fd0a5cc6d364db6cc053428e3ed7db4a8ae983",
++    "bytes": 81921,
++    "sha256": "c699734f0c560c01d98cb2446fa9bf03dd86e77c2486c0030f9b6127e3e39de0",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -418,6 +423,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "memory_log",
+@@ -435,8 +441,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 83787,
+-    "sha256": "6484573dc7502d14de1e428e51f5ca8e8fe0f49250a3bc2ff99bfa91aecbcdf8",
++    "bytes": 84379,
++    "sha256": "27f2968f0cadea0c9f892d81ed6ba3aabfd1121dbdc69dbe3ca215167ac87e0c",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -486,6 +492,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "memory_log",
+@@ -505,8 +512,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 84565,
+-    "sha256": "d5eeebbc60e0324f1ab00bbfeaa3f80af74c1d3f9ddd0bc137f4bb0d8cbb904d",
++    "bytes": 85157,
++    "sha256": "8fb4a47e9413631c8c97089f9f39543646979b0bf7a60c1b94aa7c2bdbe88a21",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -557,6 +564,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "memory_log",
+@@ -576,8 +584,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 91738,
+-    "sha256": "64217e9ae111452fcd44cd461a6d10bbaf24b8a3e715b0764d2b7cf88f212c77",
++    "bytes": 92330,
++    "sha256": "e969325df67f7a6d191a4c6c1e4341bfbee74e1af38960ba3c67ddd577ac1bf4",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -631,6 +639,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -651,8 +660,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 83457,
+-    "sha256": "42b12177ccde3848562ff9c78557c0634d578b76df4d0df205184365b86e4b0a",
++    "bytes": 84049,
++    "sha256": "8615776959c63a5d320600500a61498e7f4048c2d83831ef4d4a02dbd0185660",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -702,6 +711,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "memory_log",
+@@ -721,8 +731,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 101715,
+-    "sha256": "64c8b2ae25f007b7195e644fa6bc73a80adde917ded6ad9ecfa42f940ab3aee2",
++    "bytes": 102307,
++    "sha256": "149c403738ff023ca292d0eaddb8bbab3bcc64fd75a2c860a8efa7fb69aee92f",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -786,6 +796,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -806,8 +817,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 102131,
+-    "sha256": "380f33abe39f23122ff02791d2d0ea08c474a1de9876aa14fa7b9e42668e2ff1",
++    "bytes": 102723,
++    "sha256": "cff9c36b4c95a948c61b64d094429622b000501693352393cafb5a4459aaed46",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -871,6 +882,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -892,8 +904,8 @@
+     ]
+   },
+   "skills+skill-reader": {
+-    "bytes": 92484,
+-    "sha256": "45f09660ab5fb983f2d9c5e2eafa7fa44f903cb2d3e93362b51b757bd2f55a61",
++    "bytes": 93076,
++    "sha256": "f0069b29e14a5a7af7a0b04f962c2d0bacf8dcc0539cbf6f5bcf5b17b8ecfcca",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -947,6 +959,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -968,8 +981,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 88832,
+-    "sha256": "921c61f746749f40c7e013018ed0143826196df7598f793d8709b08818f9063c",
++    "bytes": 89424,
++    "sha256": "d3a86e1a291a846888aaaf0661f2f6a6ac2d374d7c576b04825cf2550ccd2cd5",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1023,6 +1036,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -1041,8 +1055,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 89483,
+-    "sha256": "e2e9e96d76a796987f187302309b609438dc7aa021dd5a6ce68318307df42b78",
++    "bytes": 90075,
++    "sha256": "09b2c34d8d544cb0df2f9c6b79e16b21a68a0ebc60e22e949dde857553cedf37",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1096,6 +1110,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -1116,8 +1131,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 93497,
+-    "sha256": "f93c812ed75ce5fc857b24abf31c89bdb9357de225a8412e7ec3f8c8f06845ca",
++    "bytes": 94089,
++    "sha256": "7c7ebdff9fd02b6ed04282d9b3012d0168dc9ab4ca991be7b84d66b245d8e612",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1172,6 +1187,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -1194,8 +1210,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 87391,
+-    "sha256": "69faa25722c2fc9fa2e969b15059e38d88d001172e03957b9d94d737f6e971eb",
++    "bytes": 87983,
++    "sha256": "fa73672036b797866e4f81d1446061183e0639fef5c81b0260265123ac35998c",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1248,6 +1264,7 @@
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -1266,8 +1283,8 @@
+     ]
+   },
+   "default+room": {
+-    "bytes": 72378,
+-    "sha256": "9ec20ff3ff35963deb4667d8c978f30d1959b6d1549322985701b197ca7381ea",
++    "bytes": 72970,
++    "sha256": "4fe84f82969b72318ef3f33fd97b90b46949c3c4ca3aa3e0694a0644887fb862",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1311,6 +1328,7 @@
+       "report_bug",
+       "app_settings",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -1325,8 +1343,8 @@
+     ]
+   },
+   "non-chief+room": {
+-    "bytes": 64097,
+-    "sha256": "12756e160c26ab72adeb051e4434770b7bc3e35af6f3e91848a61a32800200a3",
++    "bytes": 64689,
++    "sha256": "50a259813761988df8f6e1f6f5936e0b8a9a4b03b59bddf16cb1c861908b0de9",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1366,6 +1384,7 @@
+       "report_bug",
+       "app_settings",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "memory_log",
+diff --git a/server/drivers/agents-device-tools.ts b/server/drivers/agents-device-tools.ts
+index 9454ac9a407e20ffcaa86893c86cdaa346ef92f7..206aa0ad8b81fb9e29f1a2aafd49c412ef5e2e2b 100644
+--- a/server/drivers/agents-device-tools.ts
++++ b/server/drivers/agents-device-tools.ts
+@@ -5,19 +5,31 @@ import type { Json } from "./agents-client.ts";
+ export const RUN_COMMAND_DEFAULT_SECONDS = 60;
+ export const RUN_COMMAND_MAX_SECONDS = 600;
+ 
+-export const DEVICE_TOOL_NAMES: ReadonlySet<string> = new Set([RUN_COMMAND_TOOL]);
++const LIST_DEVICES_TOOL = "list_devices";
+ 
+-export async function callDeviceTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
++export const DEVICE_TOOL_NAMES: ReadonlySet<string> = new Set([RUN_COMMAND_TOOL, LIST_DEVICES_TOOL]);
++
++export async function callDeviceTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
++  if (name === LIST_DEVICES_TOOL) {
++    const { ok, body } = await context.client.apiResponse("/api/internal/devices");
++    return ok ? { text: String(body.text) } : { text: String(body.error ?? "The Devices could not be listed."), isError: true };
++  }
+   const { ok, body } = await context.client.apiResponse("/api/internal/run-command", { method: "POST", body: JSON.stringify(args) });
+   if (!ok) return { text: String(body.error ?? "The command could not be run."), isError: true };
+   return { text: String(body.text ?? ""), ...(body.isError === true ? { isError: true } : {}) };
+ }
+ 
+ export const DEVICE_TOOL_DEFINITIONS = [
++  {
++    name: LIST_DEVICES_TOOL,
++    description:
++      "List the person's Devices (their computers running dusk bot): each one's name, platform, and whether it is online, unreachable (with why) or offline, marking the one you run on. A read: it changes nothing.",
++    inputSchema: { type: "object", additionalProperties: false, properties: {} },
++  },
+   {
+     name: RUN_COMMAND_TOOL,
+     description:
+-      "Run a shell command on one of the person's Devices (their computers running dusk bot) and get its exit code and output. It runs from the home folder in that Device's shell: PowerShell on Windows, the login shell elsewhere. Past timeout_seconds it is stopped with everything it started.",
++      "Run a shell command on one of the person's Devices (their computers running dusk bot) and get its exit code and output. It runs from the home folder in that Device's shell: PowerShell on Windows, the login shell elsewhere. Past timeout_seconds it is stopped with everything it started. A Device the person names (\"my PC\", \"Laptop\") is that computer of theirs (list_devices), not the one you work on: run it there with device, not select_computer.",
+     inputSchema: {
+       type: "object",
+       additionalProperties: false,
+diff --git a/server/drivers/agents-proxy.test.ts b/server/drivers/agents-proxy.test.ts
+index e6392ccc6772859117075abe343412edb24fc6e2..a6e1f017011438fabda48916fc7d49c4eeace9d9 100644
+--- a/server/drivers/agents-proxy.test.ts
++++ b/server/drivers/agents-proxy.test.ts
+@@ -720,6 +720,7 @@ describe("agents-proxy MCP surface", () => {
+       "manage_bot_skills",
+       "connect_ai_key",
+       "chat_app_bots",
++      "list_devices",
+       "run_command",
+       "memory_update",
+       "retry_thread",
+@@ -818,7 +819,7 @@ describe("agents-proxy MCP surface", () => {
+     const readNames = [
+       "set_status", "send_message", "tool_result_read", "list_room_targets",
+       "assignment_status", "list_bots", "usage_limits", "list_documents", "list_rooms", "list_threads", "read_thread", "list_engines", "list_models",
+-      "list_team_setup", "list_team_library", "decide", "extract",
++      "list_team_setup", "list_team_library", "decide", "extract", "list_devices",
+       "session_search", "trigger_info", "list_waits", "skills_list",
+     ];
+     const openWorld = new Set(["decide", "extract"]);
+diff --git a/server/list-devices.e2e.test.ts b/server/list-devices.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..375a0c7ad8a962ee08adcb0bbd0c995a596c483f
+--- /dev/null
++++ b/server/list-devices.e2e.test.ts
+@@ -0,0 +1,81 @@
++import { mkdtempSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterAll, beforeAll, describe, expect, it } from "vitest";
++
++import type { DevicesView } from "../shared/device-link.ts";
++import { runControlDusk } from "../scripts/control-dusk.ts";
++import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
++import { removeTempDir } from "./testing/cleanup.ts";
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++
++const ENV_KEYS = ["FAKE_CLAUDE_MCP_TOOLS_FILE", "FAKE_CLAUDE_REPLIES"] as const;
++const before = ENV_KEYS.map((key) => process.env[key]);
++const scratch = mkdtempSync(join(tmpdir(), "dusk-list-devices-"));
++const toolsFile = join(scratch, "tools.json");
++const PLATFORM = ({ darwin: "macOS", win32: "Windows", linux: "Linux" } as Record<string, string>)[process.platform] ?? process.platform;
++
++let linked: LinkedServers;
++let desktopD: LinkedServer;
++let serverA: LinkedServer;
++let laptopC: LinkedServer;
++
++interface Row { tool?: { name: string; ok?: boolean; output?: string } }
++
++async function api<T>(server: LinkedServer, method: string, path: string, body?: unknown): Promise<T> {
++  const response = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
++  const text = await response.text();
++  if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${text}`);
++  return JSON.parse(text) as T;
++}
++
++const toolRows = async (threadId: string, tool: string) => (await api<{ messages: Row[] }>(desktopD, "GET", `/api/threads/${threadId}/messages?limit=200`)).messages
++  .flatMap((row) => (row.tool?.name.endsWith(tool) && row.tool.ok !== undefined ? [row.tool] : []));
++
++async function callTool(bot: { id: string; threadId: string }, tool: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
++  writeFileSync(toolsFile, JSON.stringify([{ server: "agents", tool, arguments: args }]));
++  const count = (await toolRows(bot.threadId, tool)).length;
++  await api(desktopD, "POST", `/api/bots/${bot.id}/messages`, { text: "Go." });
++  await expect.poll(async () => (await toolRows(bot.threadId, tool)).length, { timeout: 90_000 }).toBeGreaterThan(count);
++  await runControlDusk(["wait", "--bot", bot.id, "--timeout", "60", "--url", desktopD.url]);
++  const row = (await toolRows(bot.threadId, tool)).at(-1)!;
++  return { ok: row.ok === true, text: (JSON.parse(row.output ?? "[]") as Array<{ text: string }>).map((part) => part.text).join("\n") };
++}
++
++beforeAll(async () => {
++  writeFileSync(toolsFile, "[]");
++  process.env.FAKE_CLAUDE_MCP_TOOLS_FILE = toolsFile;
++  process.env.FAKE_CLAUDE_REPLIES = JSON.stringify(["Here is what it said."]);
++  linked = await launchLinkedServers(["desktop-d", "server-a", "laptop-c"]);
++  [desktopD, serverA, laptopC] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++}, 120_000);
++
++afterAll(async () => {
++  await linked?.close();
++  ENV_KEYS.forEach((key, index) => { if (before[index] === undefined) delete process.env[key]; else process.env[key] = before[index]; });
++  await removeTempDir(scratch);
++}, 60_000);
++
++describe("list_devices", () => {
++  it("lists every Device with its platform and state, marks the bot's own, and says why one can't be reached", async () => {
++    const bot = (await api<{ bot: { id: string; threadId: string } }>(desktopD, "POST", "/api/bots", { name: "Scout", settings: { approvalMode: "full" } })).bot;
++    expect(await callTool(bot, "list_devices", {})).toEqual({ ok: true, text: [
++      `- desktop-d (${PLATFORM}): online, the Device you run on`,
++      `- laptop-c (${PLATFORM}): online`,
++      `- server-a (${PLATFORM}): online`,
++    ].join("\n") });
++
++    await Promise.all([laptopC.stop(), serverA.stopKeepingTailscaleOnline()]);
++    await expect.poll(async () => (await api<DevicesView>(desktopD, "GET", "/api/devices")).devices.filter((device) => !device.online).length,
++      { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(2);
++    const why = `server-a is on, but dusk there can't be reached on port ${linked.linkPort}; its firewall may be blocking it.`;
++    expect(await callTool(bot, "list_devices", {})).toEqual({ ok: true, text: [
++      `- desktop-d (${PLATFORM}): online, the Device you run on`,
++      `- laptop-c (${PLATFORM}): offline`,
++      `- server-a (${PLATFORM}): unreachable: ${why}`,
++    ].join("\n") });
++    const onlineNow = "Online now: desktop-d (this device).";
++    expect(await callTool(bot, "run_command", { device: "server-a", command: "hostname" })).toEqual({ ok: false, text: `${why} ${onlineNow}` });
++    expect(await callTool(bot, "run_command", { device: "laptop-c", command: "hostname" })).toEqual({ ok: false, text: `laptop-c is offline. ${onlineNow}` });
++  }, 240_000);
++});

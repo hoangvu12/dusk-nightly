@@ -1,4 +1,4 @@
-From 390b3036862994358bd5b9496ec1c24806faad57 Mon Sep 17 00:00:00 2001
+From 1171f66018c55652935bde22296ed2ff159e12b6 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 05:18:42 +0000
 Subject: [PATCH] Threads: show when a move prevents result delivery or a
@@ -11,26 +11,26 @@ Subject: [PATCH] Threads: show when a move prevents result delivery or a
  3 files changed, 23 insertions(+), 2 deletions(-)
 
 diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
-index 22cb62df4dabe6d2c5fd0ee43f756d01c63ba574..309a977e4caf51391cfb050c7e89f46dc25fdd44 100644
+index bf9635412fdd938938e6d3e99d99673bccdaa24f..876a64d9b8801d71effce3b9384ddef34879a03a 100644
 --- a/server/remote-thread-persona.e2e.test.ts
 +++ b/server/remote-thread-persona.e2e.test.ts
 @@ -191,6 +191,17 @@ describe("a bot's thread on another device", () => {
-     expect(await sgResult("Forbidden note")).toContain('"ok":false');
+     expect(await serverAResult("Forbidden note")).toContain('"ok":false');
    }, 90_000);
  
 +  it("shows a refusal for late memory and results when the bot moved", async () => {
 +    const { bot, threadId } = await startAs("Travelling", {}, [{ name: "Bash", input: { command: "true" }, hold: true }, { server: "agents", name: "memory_update", input: { action: "append", text: "Late garden note" } }]);
-+    const route = `${pc.url}/api/device-moves/${bot.id}`;
-+    expect((await fetch(route, { method: "POST", ...json({ deviceId: sg.id }) })).status).toBe(202);
++    const route = `${desktopD.url}/api/device-moves/${bot.id}`;
++    expect((await fetch(route, { method: "POST", ...json({ deviceId: serverA.id }) })).status).toBe(202);
 +    await expect.poll(async () => ((await (await fetch(route)).json()) as { move: { state: string } }).move.state, { timeout: 60_000 }).toBe("moved");
 +    writeFileSync(files().release, "");
-+    expect.soft(await sgResult("Late garden note")).toContain("Travelling lives in linux-sg now");
-+    await expect.poll(async () => (await rows(threadId)).map((line) => line.tool), { timeout: 15_000 }).toContainEqual({ name: expect.stringContaining("Travelling lives in linux-sg now"), ok: false });
++    expect.soft(await serverAResult("Late garden note")).toContain("Travelling lives in server-a now");
++    await expect.poll(async () => (await rows(threadId)).map((line) => line.tool), { timeout: 15_000 }).toContainEqual({ name: expect.stringContaining("Travelling lives in server-a now"), ok: false });
 +    rmSync(files().release, { force: true });
 +  }, 120_000);
 +
    it("with the bot's device offline, runs from its copy and reports its memory note as not saved", async () => {
-     await pcTurn([startOnSg("Tidy the shed", "away")]);
+     await desktopDTurn([startOnServerA("Tidy the shed", "away")]);
      expect(await dumpOf("Tidy the shed")).toContain(INSTRUCTION);
 diff --git a/server/remote-threads/persona.ts b/server/remote-threads/persona.ts
 index c557762932a66e96dca5174a2da76d57cd9d7878..c725d827ef108298678736602e9c74732d32b608 100644

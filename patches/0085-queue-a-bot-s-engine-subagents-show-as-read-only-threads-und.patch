@@ -1,4 +1,4 @@
-From 5c0b1fe5a0fa8cf2eeef9eee17405ae75191fed4 Mon Sep 17 00:00:00 2001
+From 2fc9a47a86b6b77569ccf4989d84b2906171aba3 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 17:04:46 +0000
 Subject: [PATCH] Queue: a bot's engine subagents show as read-only threads
@@ -190,10 +190,10 @@ index 7dda640be1b271b46bee815df3e983f8cf197407..f68d6d380587889f895dabe2d75a3780
              }
              break;
 diff --git a/server/drivers/codex.test.ts b/server/drivers/codex.test.ts
-index 718d1ab9de24f70f63dd5662d994b04f2e392f14..e0a30b62fe5b9f2496bc6bf4f1aa4a6e1e2b947c 100644
+index 3ed06a92b274198d1bd1dee00d308a58f2299c91..30fe406f7eaf326f8fa21c0e318c006d5197e12c 100644
 --- a/server/drivers/codex.test.ts
 +++ b/server/drivers/codex.test.ts
-@@ -792,6 +792,32 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
+@@ -793,6 +793,32 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
      expect(JSON.stringify(recorder.events)).not.toContain("FOREIGN");
    });
  
@@ -227,7 +227,7 @@ index 718d1ab9de24f70f63dd5662d994b04f2e392f14..e0a30b62fe5b9f2496bc6bf4f1aa4a6e
      await create({ mode: "early-turn-events" });
      await instance.adapter.sendTurn({ threadId: "t-early-events", text: "finish quickly" });
 diff --git a/server/drivers/codex.ts b/server/drivers/codex.ts
-index 765a3a96e2cfd7b78b65748c603fd46f4712c78a..cdc53422846aaa8dd89e23ca3a41f59dea4ab672 100644
+index 763f7eb88010e36b16968c1754171ba0c230e918..424bab55ff1e655521763705d69537d156ac03bd 100644
 --- a/server/drivers/codex.ts
 +++ b/server/drivers/codex.ts
 @@ -76,6 +76,13 @@ import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, directoryCallTarget } from "../m
@@ -244,7 +244,7 @@ index 765a3a96e2cfd7b78b65748c603fd46f4712c78a..cdc53422846aaa8dd89e23ca3a41f59d
  
  /** A warm app-server holds the turn's thread under other settings than this turn asks for. */
  class StaleWarmThread extends Error {}
-@@ -1045,6 +1052,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
+@@ -1046,6 +1053,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
        };
  
        const seenReviews = new Set<string>();
@@ -252,7 +252,7 @@ index 765a3a96e2cfd7b78b65748c603fd46f4712c78a..cdc53422846aaa8dd89e23ca3a41f59d
        let reviewWarning = false;
        let teamToolsNoticed = false;
        let rolloutAt: RolloutMark | null = null; // where the native rollout ended when this turn began: a refused call's only trace
-@@ -1096,6 +1104,58 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
+@@ -1097,6 +1105,58 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
          const errorCode = codexUsageCode(raw, message, codexErrorCode(error.codexErrorInfo));
          emit({ ...base(threadId, turnId), type: "runtime.error", message, ...(setup ? { setup: true } : {}), ...(errorCode ? { errorCode } : {}), ...codexLimitFacts(raw, route, error.codexErrorInfo) });
        };
@@ -311,7 +311,7 @@ index 765a3a96e2cfd7b78b65748c603fd46f4712c78a..cdc53422846aaa8dd89e23ca3a41f59d
        const handleNotification = (msg: any) => {
          const p = msg.params ?? {};
          // MCP servers start with the thread, before it has an id; this process serves this turn alone.
-@@ -1110,6 +1170,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
+@@ -1111,6 +1171,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
            // The app-server also notifies for native helper threads; only this request's parent writes or settles.
          const connectionError = msg.method === "error" &&
            !("threadId" in p) && !("turnId" in p);
@@ -326,7 +326,7 @@ index 765a3a96e2cfd7b78b65748c603fd46f4712c78a..cdc53422846aaa8dd89e23ca3a41f59d
          if (!connectionError) {
            if (!codexThreadId || p.threadId !== codexThreadId) return;
            if (!codexTurnId && msg.method === "thread/tokenUsage/updated" && p.tokenUsage?.total) {
-@@ -1168,31 +1236,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
+@@ -1169,31 +1237,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
            case "item/commandExecution/outputDelta": { const output = codexCommandOutput(p); if (output) emit({ ...base(threadId, turnId), ...output }); break; }
            case "item/started": {
              const item = p.item ?? {};
@@ -362,7 +362,7 @@ index 765a3a96e2cfd7b78b65748c603fd46f4712c78a..cdc53422846aaa8dd89e23ca3a41f59d
              break;
            }
            case "item/completed": {
-@@ -1220,15 +1268,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
+@@ -1221,15 +1269,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                    alt: typeof item.revisedPrompt === "string" ? item.revisedPrompt : undefined,
                  });
                }
@@ -487,7 +487,7 @@ index 0000000000000000000000000000000000000000..4f400a9e97aa3e516e750e35b3a86508
 +  };
 +}
 diff --git a/server/index.ts b/server/index.ts
-index 859d9377c1980e79963cad16a7c8501194c6fcfa..716a5bb89318167b6aa451ea52b5771870d1a1cb 100644
+index 531d27bb2980957f4eea204d3e5f32575b0d0230..d954c947f2586413dba047258c43ff9f9a670201 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -303,6 +303,7 @@ import { cancelPeerApprovalsFor, cancelPeerApprovalsForThread, dismissStalePeerC
@@ -642,7 +642,7 @@ index 0000000000000000000000000000000000000000..4b90ea2bb7af7d71d1adc690bf4c2ca5
 +  });
 +});
 diff --git a/server/testing/fake-claude-cli.ts b/server/testing/fake-claude-cli.ts
-index 33cba2ca3c09a5fe5b35daf652d39739c18ac54f..dbf1b369709928aabd77b292e5eefba44a6eed9f 100755
+index 6f3c3f2077de3314dd5ae8f85069ca215e561c3c..78a5785f925b0ff0d332a00576b3316f2b629948 100755
 --- a/server/testing/fake-claude-cli.ts
 +++ b/server/testing/fake-claude-cli.ts
 @@ -48,7 +48,8 @@
@@ -655,7 +655,7 @@ index 33cba2ca3c09a5fe5b35daf652d39739c18ac54f..dbf1b369709928aabd77b292e5eefba4
  //   FAKE_CLAUDE_STREAM_CADENCE  "chars:ms" (happy mode): stream each scripted reply as
  //     text_delta chunks of `chars` chars every `ms` ms before its assistant message, after FAKE_CLAUDE_TOOL_CALLS_FILE's calls
  //   FAKE_CLAUDE_USES_CLOUD_COMPUTER  1: claim the mounted computer's control gate before continuing
-@@ -195,7 +196,7 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
+@@ -197,7 +198,7 @@ const parseToolCalls = (raw: string | undefined): ScriptedToolCall[] | null => {
    }
  };
  const scriptedToolCallsAtStart = parseToolCalls(process.env.FAKE_CLAUDE_TOOL_CALLS);
@@ -664,7 +664,7 @@ index 33cba2ca3c09a5fe5b35daf652d39739c18ac54f..dbf1b369709928aabd77b292e5eefba4
  const turnScript = ((): ScriptStep[] | null => {
    const raw = process.env.FAKE_CLAUDE_SCRIPT;
    if (!raw) return null;
-@@ -204,11 +205,12 @@ const turnScript = ((): ScriptStep[] | null => {
+@@ -206,11 +207,12 @@ const turnScript = ((): ScriptStep[] | null => {
    if (!Array.isArray(parsed)) throw new Error("FAKE_CLAUDE_SCRIPT must be a JSON array of steps");
    return parsed.map((step, index): ScriptStep => {
      if (typeof step?.text === "string") return { text: step.text };
@@ -678,7 +678,7 @@ index 33cba2ca3c09a5fe5b35daf652d39739c18ac54f..dbf1b369709928aabd77b292e5eefba4
    });
  })();
  const turnToolCalls = (): ScriptedToolCall[] | null => {
-@@ -948,6 +950,10 @@ const playScript = (steps: ScriptStep[], usage: object, done: () => void) => {
+@@ -950,6 +952,10 @@ const playScript = (steps: ScriptStep[], usage: object, done: () => void) => {
      const step = steps[index];
      if (!step) return done();
      if ("waitMs" in step) return void setTimeout(() => next(index + 1), step.waitMs);
@@ -816,7 +816,7 @@ index 26acd83e1a21dee52bfb3ce3cc57135221b6e2d5..0ae2d39d1462a03e33219bbc0a9c3dc8
        ) : (
        <Composer
 diff --git a/src/components/ChildThreads.tsx b/src/components/ChildThreads.tsx
-index 2f4a9d375e85e26483dc764badec1a84985b6876..49a7da95e02b99defd5a4374140dc2493f883f7c 100644
+index b4fe4e064404c4e915943888f4073979c7863185..ea45d94312b9b0943065c40dd75723fa0679ca2b 100644
 --- a/src/components/ChildThreads.tsx
 +++ b/src/components/ChildThreads.tsx
 @@ -1,9 +1,9 @@
@@ -829,9 +829,9 @@ index 2f4a9d375e85e26483dc764badec1a84985b6876..49a7da95e02b99defd5a4374140dc249
 -import { openThread, useStore, type Bot } from "@/state/store";
 +import { openThread, useStore, type Bot, type Task } from "@/state/store";
  import { attentionRowStatus } from "./SidebarBotActivity";
- import { Card } from "./bot-panel/rows";
  
-@@ -14,7 +14,7 @@ export function ChildThreads({ parentThreadId }: { parentThreadId: string }) {
+ export function ChildThreads({ parentThreadId }: { parentThreadId: string }) {
+@@ -13,7 +13,7 @@ export function ChildThreads({ parentThreadId }: { parentThreadId: string }) {
    return (
      <div role="group" data-child-threads={parentThreadId} aria-label={t("threads.children")} className="ml-4 flex flex-col gap-px border-l-[0.5px] border-edge pl-1.5">
        {children.map(({ bot, task }) => {
@@ -840,8 +840,8 @@ index 2f4a9d375e85e26483dc764badec1a84985b6876..49a7da95e02b99defd5a4374140dc249
          const title = localizedTaskTitle(task.title);
          return (
            <button key={task.threadId} type="button" data-child-thread={task.threadId}
-@@ -38,6 +38,22 @@ export function StartedHereCard({ threadId }: { threadId: string }) {
-   return <Card label={t("threads.children")}><ChildThreads parentThreadId={threadId} /></Card>;
+@@ -31,6 +31,22 @@ export function ChildThreads({ parentThreadId }: { parentThreadId: string }) {
+   );
  }
  
 +const SUBAGENT_STATE = {
@@ -864,11 +864,11 @@ index 2f4a9d375e85e26483dc764badec1a84985b6876..49a7da95e02b99defd5a4374140dc249
    const { state, dispatch } = useStore();
    const task = bot.tasks?.find((candidate) => candidate.threadId === bot.threadId);
 diff --git a/src/lib/peer-exchange.test.ts b/src/lib/peer-exchange.test.ts
-index a68dccb3443dd76db5948453e21ae9934db12fb4..7ebe787bacb74e2aead355eac3e91a52554c746d 100644
+index 952ce5c0ea3b0d6f4848f44a4078df37047d4e62..21125d3e6497ba9925b2f30fb212fa04c355ddaa 100644
 --- a/src/lib/peer-exchange.test.ts
 +++ b/src/lib/peer-exchange.test.ts
 @@ -73,6 +73,21 @@ describe("exchangeEntries", () => {
-       threadRef: { botId: "sg-helper", threadId: "count", title: "Count files", device: "linux-sg" } });
+       threadRef: { botId: "server-a-helper", threadId: "count", title: "Count files", device: "server-a" } });
      expect(exchangeEntries([started], "me").has("started")).toBe(false);
    });
 +
@@ -912,10 +912,10 @@ index 43a77a279af874c065539d548538ecc2abf278bc..20f3d10da7ff586fb2051fcc049cf047
          continue;
        }
 diff --git a/src/locales/de.json b/src/locales/de.json
-index c521409aefdb38d85e41bb4f655db19dbc24606b..60178b653ee10d607ca45705a3d7080438b8a93a 100644
+index 2f11870d800ab196a9374d944f7e2cfbe045ad16..a0e77ff87398b7b818c7e0125572375c60bb6423 100644
 --- a/src/locales/de.json
 +++ b/src/locales/de.json
-@@ -441,6 +441,10 @@
+@@ -436,6 +436,10 @@
    "threads.children": "Hier gestartete Threads",
    "threads.parent": "Aus #{title}",
    "threads.parentUnknown": "Aus einem anderen Thread",
@@ -927,10 +927,10 @@ index c521409aefdb38d85e41bb4f655db19dbc24606b..60178b653ee10d607ca45705a3d70804
    "server.rooms.finishedNoSummary": "{bot} ist ohne Zusammenfassung fertig geworden",
    "server.rooms.finishedNoSummaryAsking": "{bot} ist ohne Zusammenfassung fertig geworden, ich frage nach einem kurzen Ergebnis",
 diff --git a/src/locales/en.json b/src/locales/en.json
-index d65c781b276051fb306f3a2b290486dab50bb466..da46992eaa141c98af3b28fee5a2db011436a916 100644
+index 82b330830fdd502556634605351cbd921998f690..e9a263f9e0e3de169b6adf7ac507c842ecc90fec 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -445,6 +445,10 @@
+@@ -440,6 +440,10 @@
    "threads.children": "Threads started here",
    "threads.parent": "From #{title}",
    "threads.parentUnknown": "From another thread",
@@ -942,10 +942,10 @@ index d65c781b276051fb306f3a2b290486dab50bb466..da46992eaa141c98af3b28fee5a2db01
    "server.rooms.finishedNoSummary": "{bot} finished without a summary",
    "server.rooms.finishedNoSummaryAsking": "{bot} finished without a summary, asking for a short result",
 diff --git a/src/locales/es.json b/src/locales/es.json
-index a401d92b8ef13ca0533af719c1486a34717f6624..87951daaa4c3a041a2b89180acba231302ab58ce 100644
+index f69fd63afd0da65460a44a100d7f40b42a0f3159..5ba1edf56fa0f0143754929eaac47c7e8a3cbc10 100644
 --- a/src/locales/es.json
 +++ b/src/locales/es.json
-@@ -400,6 +400,10 @@
+@@ -396,6 +396,10 @@
    "threads.children": "Hilos iniciados aquí",
    "threads.parent": "Desde #{title}",
    "threads.parentUnknown": "Desde otro hilo",
@@ -957,10 +957,10 @@ index a401d92b8ef13ca0533af719c1486a34717f6624..87951daaa4c3a041a2b89180acba2313
    "server.rooms.finishedNoSummary": "{bot} terminó sin un resumen",
    "server.rooms.finishedNoSummaryAsking": "{bot} terminó sin un resumen; le pido un resultado breve",
 diff --git a/src/locales/fr.json b/src/locales/fr.json
-index 17fb15e37f9b10448a9a9952ebc334e98ca8a35d..34c47c8e5962ba714ef642023b09af15201cb896 100644
+index 3b6af8fb362665ef382f15b5df38ebd4d02c3951..1d3aa3d95abc4ff4b72719cc563798b8e478f3bb 100644
 --- a/src/locales/fr.json
 +++ b/src/locales/fr.json
-@@ -205,6 +205,10 @@
+@@ -201,6 +201,10 @@
    "threads.children": "Fils lancés ici",
    "threads.parent": "Depuis #{title}",
    "threads.parentUnknown": "Depuis un autre fil",
@@ -972,10 +972,10 @@ index 17fb15e37f9b10448a9a9952ebc334e98ca8a35d..34c47c8e5962ba714ef642023b09af15
    "server.rooms.finishedNoSummary": "{bot} a terminé sans résumé",
    "server.rooms.finishedNoSummaryAsking": "{bot} a terminé sans résumé : je lui demande un bref résultat",
 diff --git a/src/locales/hi.json b/src/locales/hi.json
-index cf1bb3d9931c2457843fcfbe41bafb5ea3d73e2e..6b9b3623eab232c09f1fe41d3c2d2c0d73c408de 100644
+index 00b2fe1fee46b2fe603ecdab248bc475ea10c9ef..a8ebde92a78d64475424d2d74a162f9efe8811be 100644
 --- a/src/locales/hi.json
 +++ b/src/locales/hi.json
-@@ -205,6 +205,10 @@
+@@ -201,6 +201,10 @@
    "threads.children": "यहाँ शुरू किए गए थ्रेड",
    "threads.parent": "#{title} से",
    "threads.parentUnknown": "किसी दूसरे थ्रेड से",
@@ -987,10 +987,10 @@ index cf1bb3d9931c2457843fcfbe41bafb5ea3d73e2e..6b9b3623eab232c09f1fe41d3c2d2c0d
    "server.rooms.finishedNoSummary": "{bot} ने बिना सारांश के काम पूरा किया",
    "server.rooms.finishedNoSummaryAsking": "{bot} ने बिना सारांश के काम पूरा किया; छोटा नतीजा माँगा जा रहा है",
 diff --git a/src/locales/it.json b/src/locales/it.json
-index 4f3efb87656c856a4ba1ef12b5d9bae6d093587a..fcbb98659297e06818338e061d2ca2d40dd11086 100644
+index 131585d51b982f4d5deb1ce138c181f2f603b40a..031e301330af1e93697231a63491c480e638d053 100644
 --- a/src/locales/it.json
 +++ b/src/locales/it.json
-@@ -243,6 +243,10 @@
+@@ -239,6 +239,10 @@
    "threads.children": "Thread avviati qui",
    "threads.parent": "Da #{title}",
    "threads.parentUnknown": "Da un altro thread",
@@ -1002,10 +1002,10 @@ index 4f3efb87656c856a4ba1ef12b5d9bae6d093587a..fcbb98659297e06818338e061d2ca2d4
    "server.rooms.finishedNoSummary": "{bot} ha finito senza un riepilogo",
    "server.rooms.finishedNoSummaryAsking": "{bot} ha finito senza un riepilogo: gli chiedo un breve risultato",
 diff --git a/src/locales/ja.json b/src/locales/ja.json
-index ac963b8fe5e8bd4f67d0b13af3d4987df2817abe..76709266d2670cc8de42dff4e9f6e7f97c12b094 100644
+index d9ab795222a17a02ec331d8bf72d13830d53995e..6a2be38ae54c58e53d295b91db541404141cce4b 100644
 --- a/src/locales/ja.json
 +++ b/src/locales/ja.json
-@@ -244,6 +244,10 @@
+@@ -240,6 +240,10 @@
    "threads.children": "ここで開始したスレッド",
    "threads.parent": "#{title} から",
    "threads.parentUnknown": "別のスレッドから",
@@ -1017,10 +1017,10 @@ index ac963b8fe5e8bd4f67d0b13af3d4987df2817abe..76709266d2670cc8de42dff4e9f6e7f9
    "server.rooms.finishedNoSummary": "{bot} は要約なしで終了しました",
    "server.rooms.finishedNoSummaryAsking": "{bot} は要約なしで終了しました。短い結果を求めています",
 diff --git a/src/locales/ko.json b/src/locales/ko.json
-index f24e44a5757a04c18a840ad7dca40b8587e75557..3b248a9436e027b74d903711292c673e2d5820e1 100644
+index e7b01a005e0b06fad293d551cd2d207799e2a466..ac0155a4283b581cc2c57c22a86a09c251aece68 100644
 --- a/src/locales/ko.json
 +++ b/src/locales/ko.json
-@@ -271,6 +271,10 @@
+@@ -267,6 +267,10 @@
    "threads.children": "여기서 시작한 스레드",
    "threads.parent": "#{title}에서",
    "threads.parentUnknown": "다른 스레드에서",
@@ -1032,10 +1032,10 @@ index f24e44a5757a04c18a840ad7dca40b8587e75557..3b248a9436e027b74d903711292c673e
    "server.rooms.finishedNoSummary": "{bot}이(가) 요약 없이 끝냈어요",
    "server.rooms.finishedNoSummaryAsking": "{bot}이(가) 요약 없이 끝냈어요. 짧은 결과를 요청하는 중이에요",
 diff --git a/src/locales/pl.json b/src/locales/pl.json
-index 1953765d6fc35bf28760c24a2954b06e0cb920c5..f05735a04dd38070fd0512f0ecb8786636d4016c 100644
+index 2b189f3cd24a0a76fee83081cee4916970ec6a9c..c7038cd9082c7ac4ae29ed93ddf929aadca040c2 100644
 --- a/src/locales/pl.json
 +++ b/src/locales/pl.json
-@@ -244,6 +244,10 @@
+@@ -240,6 +240,10 @@
    "threads.children": "Wątki uruchomione tutaj",
    "threads.parent": "Z #{title}",
    "threads.parentUnknown": "Z innego wątku",
@@ -1047,10 +1047,10 @@ index 1953765d6fc35bf28760c24a2954b06e0cb920c5..f05735a04dd38070fd0512f0ecb87866
    "server.rooms.finishedNoSummary": "{bot} skończył bez podsumowania",
    "server.rooms.finishedNoSummaryAsking": "{bot} skończył bez podsumowania; proszę o krótki wynik",
 diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
-index 3dcf1921100cb6ab6502e2ed51551c84118c7e48..6104adbe5a42a395068c23c63fcd97178da24993 100644
+index 78a199b9eaee583b430cc51b9a600b2dd737f4e6..b1bee1f5a3df68cfc7fa91d4bb03ab4f0c9dd12f 100644
 --- a/src/locales/pt-br.json
 +++ b/src/locales/pt-br.json
-@@ -236,6 +236,10 @@
+@@ -232,6 +232,10 @@
    "threads.children": "Conversas iniciadas aqui",
    "threads.parent": "De #{title}",
    "threads.parentUnknown": "De outra conversa",
@@ -1062,10 +1062,10 @@ index 3dcf1921100cb6ab6502e2ed51551c84118c7e48..6104adbe5a42a395068c23c63fcd9717
    "server.rooms.finishedNoSummary": "{bot} terminou sem um resumo",
    "server.rooms.finishedNoSummaryAsking": "{bot} terminou sem um resumo; pedindo um resultado curto",
 diff --git a/src/locales/ru.json b/src/locales/ru.json
-index d6902f1e6a84ab8654df796f39d71ff1b8c8c8a9..cc5dc1cfeeaf4a07ddb18aebbe721876ea69ae65 100644
+index 6531355605408b8a283eaf67800276b84caf386d..47a5cf04ff1bf9a7a686ca621886adb2e25de0a8 100644
 --- a/src/locales/ru.json
 +++ b/src/locales/ru.json
-@@ -244,6 +244,10 @@
+@@ -240,6 +240,10 @@
    "threads.children": "Ветки, запущенные здесь",
    "threads.parent": "Из #{title}",
    "threads.parentUnknown": "Из другой ветки",
@@ -1077,10 +1077,10 @@ index d6902f1e6a84ab8654df796f39d71ff1b8c8c8a9..cc5dc1cfeeaf4a07ddb18aebbe721876
    "server.rooms.finishedNoSummary": "{bot} закончил без итога",
    "server.rooms.finishedNoSummaryAsking": "{bot} закончил без итога, прошу краткий результат",
 diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
-index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b67eeb974 100644
+index 8973b3d1ccd6cd9571e9eddc0008d3103060d9af..2246de7781d33759cb2ceade14a087c0934da2b5 100644
 --- a/src/locales/source-hashes.json
 +++ b/src/locales/source-hashes.json
-@@ -9907,7 +9907,11 @@
+@@ -9902,7 +9902,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1093,7 +1093,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "es": {
        "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
-@@ -19768,7 +19772,11 @@
+@@ -19759,7 +19763,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1106,7 +1106,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "fr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -23210,7 +23218,11 @@
+@@ -23197,7 +23205,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1119,7 +1119,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "hi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -26650,7 +26662,11 @@
+@@ -26633,7 +26645,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1132,7 +1132,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "it": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -32761,7 +32777,11 @@
+@@ -32740,7 +32756,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1145,7 +1145,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "ja": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -39058,7 +39078,11 @@
+@@ -39033,7 +39053,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1158,7 +1158,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "ko": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -45740,7 +45764,11 @@
+@@ -45711,7 +45735,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1171,7 +1171,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "pl": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -52011,7 +52039,11 @@
+@@ -51978,7 +52006,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1184,7 +1184,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "pt-br": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -58159,7 +58191,11 @@
+@@ -58122,7 +58154,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1197,7 +1197,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "ru": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -64437,7 +64473,11 @@
+@@ -64396,7 +64432,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1210,7 +1210,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "tr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -69700,7 +69740,11 @@
+@@ -69655,7 +69695,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1223,7 +1223,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "uk": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -73441,7 +73485,11 @@
+@@ -73392,7 +73436,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1236,7 +1236,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "vi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -78704,7 +78752,11 @@
+@@ -78651,7 +78699,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1249,7 +1249,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "zh": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -86493,7 +86545,11 @@
+@@ -86436,7 +86488,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1262,7 +1262,7 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
      },
      "zh-tw": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -92733,7 +92789,11 @@
+@@ -92672,7 +92728,11 @@
        "composer.context.title": "7696d0855331622dc12438057f5509348f9d6f0ec2eb3580e18a99d31eba86db",
        "composer.context.name": "1c3e9090e356207585792c9873ec9b5b8be37200eb9a043e4a5671941b5c084a",
        "composer.context.used": "f95463e80b5a4e886724600a20a1118eb7180d9881163a6430d7df9a34902b12",
@@ -1276,10 +1276,10 @@ index ca4b90843145190b6ae96bbe0843f661ecfba19a..694bd4f6ac905ba6547012b191ab616b
    }
  }
 diff --git a/src/locales/tr.json b/src/locales/tr.json
-index 0d1f554a56820b5d17adfb8d6292f56ad4c6c90b..ee3c52c29de3c8866d9591fe981071c9d84c4b17 100644
+index 7c57d9d72bd1c8428680b404110e17ae0715e976..131a944e85fcba8cd8175b9f2259c54ee56747e6 100644
 --- a/src/locales/tr.json
 +++ b/src/locales/tr.json
-@@ -238,6 +238,10 @@
+@@ -234,6 +234,10 @@
    "threads.children": "Burada başlatılan konular",
    "threads.parent": "#{title} konusundan",
    "threads.parentUnknown": "Başka bir konudan",
@@ -1291,10 +1291,10 @@ index 0d1f554a56820b5d17adfb8d6292f56ad4c6c90b..ee3c52c29de3c8866d9591fe981071c9
    "server.rooms.finishedNoSummary": "{bot} özet olmadan bitirdi",
    "server.rooms.finishedNoSummaryAsking": "{bot} özet olmadan bitirdi; kısa bir sonuç isteniyor",
 diff --git a/src/locales/uk.json b/src/locales/uk.json
-index b5dcd38b01a704aed17986fcd54437f1d017447b..e123adb90829c64b70d466c0c7491e48b4f56a37 100644
+index addf131c259af4f33649ff7cce6a8aac9bebab13..d9885d6edec9ee055bf458e2c9a027710ec1d278 100644
 --- a/src/locales/uk.json
 +++ b/src/locales/uk.json
-@@ -206,6 +206,10 @@
+@@ -202,6 +202,10 @@
    "threads.children": "Гілки, запущені тут",
    "threads.parent": "З #{title}",
    "threads.parentUnknown": "З іншої гілки",
@@ -1306,10 +1306,10 @@ index b5dcd38b01a704aed17986fcd54437f1d017447b..e123adb90829c64b70d466c0c7491e48
    "server.rooms.finishedNoSummary": "{bot} завершив без підсумку",
    "server.rooms.finishedNoSummaryAsking": "{bot} завершив без підсумку, прошу короткий результат",
 diff --git a/src/locales/vi.json b/src/locales/vi.json
-index d31ca02081afd92d4b903dee9e6bc1876f2456fa..81ddbec195018c2b6d939ec28562140a3ef4674b 100644
+index 9e5c1ebbb5a85060d1b6d59458aa755c89d851ad..826a21118f7997297ee6bb577645fecbadd1d163 100644
 --- a/src/locales/vi.json
 +++ b/src/locales/vi.json
-@@ -238,6 +238,10 @@
+@@ -234,6 +234,10 @@
    "threads.children": "Các luồng bắt đầu từ đây",
    "threads.parent": "Từ #{title}",
    "threads.parentUnknown": "Từ một luồng khác",
@@ -1321,10 +1321,10 @@ index d31ca02081afd92d4b903dee9e6bc1876f2456fa..81ddbec195018c2b6d939ec28562140a
    "server.rooms.finishedNoSummary": "{bot} đã xong mà không có tóm tắt",
    "server.rooms.finishedNoSummaryAsking": "{bot} đã xong mà không có tóm tắt; đang xin một kết quả ngắn",
 diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
-index 746019367b6feda81df58466cef37475cc6ca023..9fac4c771e87eef9607cb60c3d3792d4dc63548a 100644
+index 09ca3e0a1a91a85fe6c3c6e47e2fdd6709fe68e2..ff558982c5e7a74473140ae277a99379749a3aec 100644
 --- a/src/locales/zh-tw.json
 +++ b/src/locales/zh-tw.json
-@@ -270,6 +270,10 @@
+@@ -266,6 +266,10 @@
    "threads.children": "從這裡開啟的對話",
    "threads.parent": "來自 #{title}",
    "threads.parentUnknown": "來自另一個對話",
@@ -1336,10 +1336,10 @@ index 746019367b6feda81df58466cef37475cc6ca023..9fac4c771e87eef9607cb60c3d3792d4
    "server.rooms.finishedNoSummary": "{bot} 結束了，但沒有摘要",
    "server.rooms.finishedNoSummaryAsking": "{bot} 結束了，但沒有摘要；正在請它給出簡短結果",
 diff --git a/src/locales/zh.json b/src/locales/zh.json
-index 87c540afffce584ced82cdd962640beeceb8b60c..0957ca97b46548c9d389b32be3c1a35829c9e20f 100644
+index 6afcf0f86c18a0e43a6c3c3808ffca2f8a0afe85..9cb9ec965eaeec7b753edec9b6bbb1ad439ab48f 100644
 --- a/src/locales/zh.json
 +++ b/src/locales/zh.json
-@@ -294,6 +294,10 @@
+@@ -290,6 +290,10 @@
    "threads.children": "从这里开始的对话",
    "threads.parent": "来自 #{title}",
    "threads.parentUnknown": "来自另一个对话",
@@ -1351,10 +1351,10 @@ index 87c540afffce584ced82cdd962640beeceb8b60c..0957ca97b46548c9d389b32be3c1a358
    "server.rooms.finishedNoSummary": "{bot} 结束了，但没有总结",
    "server.rooms.finishedNoSummaryAsking": "{bot} 结束了，但没有总结；正在请它给出简短结果",
 diff --git a/src/state/store.tsx b/src/state/store.tsx
-index cdc463479ce2ae368285059d426d496ae6de0bf7..2fb83e3c6f3289f373e1169600122f7dcdbb0714 100644
+index c8019a768e51e001613be7bb0f9351dc4b0d1d12..4591dc8140a03a23deffdb4ba449534010ecdcb8 100644
 --- a/src/state/store.tsx
 +++ b/src/state/store.tsx
-@@ -171,7 +171,7 @@ export interface Message extends Pick<import("../../shared/wire").WireMessage, "
+@@ -172,7 +172,7 @@ export interface Message extends Pick<import("../../shared/wire").WireMessage, "
    reactions?: import("../../shared/wire").WireMessage["reactions"];
    reaction?: string;
    comm?: { groupId: string; threadId?: string; withBotId: string; withName: string; withColor: MausColor };
@@ -1363,7 +1363,7 @@ index cdc463479ce2ae368285059d426d496ae6de0bf7..2fb83e3c6f3289f373e1169600122f7d
    dataResult?: import("../../shared/wire").WireMessage["dataResult"];
    queued?: boolean;
    queueId?: string;
-@@ -236,7 +236,7 @@ export interface ModelSelection {
+@@ -237,7 +237,7 @@ export interface ModelSelection {
    variant?: string;
  }
  

@@ -1,0 +1,25 @@
+From 1599e7f61535a89937a21e15720e29c02e0908c4 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 00:48:39 +0000
+Subject: [PATCH] Fake Claude CLI puts its ask socket in the temp folder when
+ the dump folder's path is too long for a unix socket
+
+---
+ server/testing/fake-claude-cli.ts | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/server/testing/fake-claude-cli.ts b/server/testing/fake-claude-cli.ts
+index 3e4dd61d56a7e4f2b4877c76261c8f85e09d0e4c..8f176e0af2c9bd8a00a0abe13cf89fb65f251985 100755
+--- a/server/testing/fake-claude-cli.ts
++++ b/server/testing/fake-claude-cli.ts
+@@ -848,7 +848,9 @@ const relayAsk = async (ask: TestAsk): Promise<TestAnswer> => {
+ const askSocket = argAfter("--input-format") === "stream-json" ? (() => {
+   const name = `fake-claude-ask-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
+   const shared = process.env.FAKE_CLAUDE_DUMP ? dirname(process.env.FAKE_CLAUDE_DUMP) : process.env.FAKE_CLAUDE_DUMP_DIR ?? tmpdir();
+-  const path = process.platform === "win32" ? `\\\\.\\pipe\\${name}` : join(shared, `${name}.sock`);
++  const beside = join(shared, `${name}.sock`);
++  // A unix socket path must fit sun_path: 104 bytes on macOS, 108 on Linux.
++  const path = process.platform === "win32" ? `\\\\.\\pipe\\${name}` : Buffer.byteLength(beside) < 104 ? beside : join(tmpdir(), `${name}.sock`);
+   const server = createNetServer((conn) => {
+     conn.setEncoding("utf8");
+     conn.on("error", () => {});

@@ -1,4 +1,4 @@
-From 4a1a39b675581e90cf9c7c8dab48afa0ebcd8b8e Mon Sep 17 00:00:00 2001
+From beb0b7272fb5c9e43ef0f1104002c4258d895214 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 06:29:37 +0700
 Subject: [PATCH] Bot menu: Move to device lists the owner's other online
@@ -130,10 +130,10 @@ index a78917423cda3a4f552a1e6ec660f466df401b53..af76b8f635971b864bcc09a1867b97cb
      </>,
      document.body,
 diff --git a/src/locales/en.json b/src/locales/en.json
-index fdfec2668cff5425f5ccacfb649d0ca668549b07..ba7cee856134b151e6b7a19f29d150a835bc72e9 100644
+index 9360409f256873be9c7a53e68112fc832bb174d2..d464837361a0119dcd172cb043a68d3a50afd38f 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -1888,6 +1888,7 @@
+@@ -1885,6 +1885,7 @@
    "sidebar.grok.unassigned": "Unassigned",
    "sidebar.grok.moveTo": "Move to",
    "sidebar.grok.moveToNewSection": "Move to new section",

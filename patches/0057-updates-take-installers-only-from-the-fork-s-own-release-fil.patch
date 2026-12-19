@@ -1,4 +1,4 @@
-From b87432e1b56c82faecc12ce40fd55c30b05109fd Mon Sep 17 00:00:00 2001
+From 15142881f6e768c2ce005ae00ccc933eedcb55b9 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:10:02 +0700
 Subject: [PATCH] Updates: take installers only from the fork's own release

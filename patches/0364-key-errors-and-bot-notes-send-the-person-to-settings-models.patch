@@ -1,0 +1,580 @@
+From 734b3f209c513d6db1e34ae1a4068a15d2b093a2 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 20:15:55 +0000
+Subject: [PATCH] =?UTF-8?q?Key=20errors=20and=20bot=20notes=20send=20the?=
+ =?UTF-8?q?=20person=20to=20Settings=20=E2=86=92=20Models=20=E2=86=92=20AP?=
+ =?UTF-8?q?I=20keys,=20the=20pane=20the=20API=20keys=20page=20sits=20on,?=
+ =?UTF-8?q?=20and=20name=20the=20Composio=20key's=20group=20Apps=20and=20t?=
+ =?UTF-8?q?ools=20as=20that=20page=20shows=20it?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ server/composio-auth-configs.test.ts   |  4 ++--
+ server/connector-auth-config-hint.ts   |  2 +-
+ server/drivers/acp/deepseek.ts         |  2 +-
+ server/drivers/acp/opencode-go.test.ts |  8 ++++----
+ server/drivers/acp/opencode-go.ts      |  6 +++---
+ server/drivers/cerebras.test.ts        |  4 ++--
+ server/drivers/cerebras.ts             |  6 +++---
+ server/drivers/claude.test.ts          |  2 +-
+ server/drivers/claude.ts               |  2 +-
+ server/drivers/greenference.ts         |  6 +++---
+ server/drivers/grok.ts                 |  4 ++--
+ server/drivers/groq.ts                 |  6 +++---
+ server/drivers/meta.ts                 |  6 +++---
+ server/drivers/mistral.ts              |  6 +++---
+ server/drivers/openai-compat.test.ts   |  6 +++---
+ server/drivers/openai-compat.ts        |  4 ++--
+ server/key-rejected.e2e.test.ts        |  2 +-
+ server/key-rejections.ts               |  2 +-
+ server/live-call-controller.test.ts    |  2 +-
+ server/live-call.e2e.test.ts           |  2 +-
+ server/live-call.ts                    |  2 +-
+ server/research.ts                     |  2 +-
+ server/setup-mode.test.ts              |  4 ++--
+ server/setup-mode.ts                   |  2 +-
+ server/vps-computer.test.ts            |  2 +-
+ server/vps-computer.ts                 | 12 ++++++------
+ server/x-research.ts                   |  4 ++--
+ shared/connector-availability.ts       |  2 +-
+ 28 files changed, 56 insertions(+), 56 deletions(-)
+
+diff --git a/server/composio-auth-configs.test.ts b/server/composio-auth-configs.test.ts
+index 4bf4fe794564ce0cd1501edd81bd4f6d3196101f..4d280f730303fcc2305fd996b8be0c0ed63e10aa 100644
+--- a/server/composio-auth-configs.test.ts
++++ b/server/composio-auth-configs.test.ts
+@@ -423,7 +423,7 @@ describe("custom auth configs made in the Composio dashboard", () => {
+ 
+ describe("dusk bot's managed connected apps", () => {
+   const managed = {} as AppConfig;
+-  const plainLine = "xero needs your own OAuth app. Add your Composio project key in Settings → API keys; dusk bot then "
++  const plainLine = "xero needs your own OAuth app. Add your Composio project key in Settings → Models → API keys; dusk bot then "
+     + "uses your xero auth config from that project. Connect again.";
+ 
+   it("answers a toolkit that needs the person's own OAuth app with one plain line instead of Composio's error", async () => {
+@@ -442,7 +442,7 @@ describe("dusk bot's managed connected apps", () => {
+     expect(calls.slice(before)).toEqual([]);
+ 
+     const reply = await callTool(managed, "XERO_LIST_INVOICES");
+-    expect(reply.result.content[1]!.text).toContain("dusk bot's built-in connected apps cannot use. Tell the person: add their own Composio project key in Settings → API keys");
++    expect(reply.result.content[1]!.text).toContain("dusk bot's built-in connected apps cannot use. Tell the person: add their own Composio project key in Settings → Models → API keys");
+     expect(reply.result.content[1]!.text).toContain("dusk bot then picks that auth config up on its own");
+     expect(calls.slice(before).some((call) => call.path.startsWith("/api/"))).toBe(false);
+   });
+diff --git a/server/connector-auth-config-hint.ts b/server/connector-auth-config-hint.ts
+index d56d7d134d494f2490909f9e31ff0ca875084206..7ff2c3da636494ceb219cb2f43c7f4ee2ebdca3a 100644
+--- a/server/connector-auth-config-hint.ts
++++ b/server/connector-auth-config-hint.ts
+@@ -21,7 +21,7 @@ export function authConfigUseLine(toolkit: string, choice: AuthConfigChoice): st
+ const MANAGED_NOTE = (toolkit: string) =>
+   `dusk bot note: ${toolkit} has no Composio-managed sign-in, so it needs the person's own OAuth app, which `
+   + "dusk bot's built-in connected apps cannot use. Tell the person: add their own Composio project key in "
+-  + `Settings → API keys (the project that has their ${toolkit} auth config); dusk bot then picks that auth config up `
++  + `Settings → Models → API keys (the project that has their ${toolkit} auth config); dusk bot then picks that auth config up `
+   + `on its own, and they connect ${toolkit} again. Do not retry this call.`;
+ 
+ function selfHostedNote(toolkit: string, ready: ToolkitSession | Error): string {
+diff --git a/server/drivers/acp/deepseek.ts b/server/drivers/acp/deepseek.ts
+index d0352b9c732d9ec2d4852d626c5fef04fff4cce3..bce8c8ca4016f53535c34a84e7279147d9891cfb 100644
+--- a/server/drivers/acp/deepseek.ts
++++ b/server/drivers/acp/deepseek.ts
+@@ -288,7 +288,7 @@ export const deepseekSupport: AcpSupport = {
+   models: DEEPSEEK_MODELS,
+   defaultCli: "dsh",
+   nativeSource: "deepseek.acp",
+-  loginNote: "DeepSeek Harness has no DeepSeek API key: paste one under Settings → API keys, or set DEEPSEEK_API_KEY",
++  loginNote: "DeepSeek Harness has no DeepSeek API key: paste one under Settings → Models → API keys, or set DEEPSEEK_API_KEY",
+ 
+   install: {
+     command: {
+diff --git a/server/drivers/acp/opencode-go.test.ts b/server/drivers/acp/opencode-go.test.ts
+index 03d9936b1a37e53331580dbdecb1c5733aa4b9cf..3e5b4380372bd8dca1a7bed8729c83b5e3ebaf58 100644
+--- a/server/drivers/acp/opencode-go.test.ts
++++ b/server/drivers/acp/opencode-go.test.ts
+@@ -344,7 +344,7 @@ describe("OpenCode catalog", () => {
+         expect(text.length, `${code} ${model}`).toBeLessThanOrEqual(160);
+         if (model?.startsWith("openrouter/")) {
+           expect(text).toContain("OpenRouter");
+-          expect(text).not.toMatch(/Zen|OpenCode Go|Settings → API keys/u);
++          expect(text).not.toMatch(/Zen|OpenCode Go|Settings → Models → API keys/u);
+         }
+         if (model?.startsWith("anthropic/")) expect(text).toContain("Anthropic");
+       }
+@@ -352,7 +352,7 @@ describe("OpenCode catalog", () => {
+   );
+ 
+   it("points a rejected Zen key at the key dusk bot saves", () => {
+-    expect(describeOpenCodeAccountError("invalid_credentials", "opencode/big-pickle")).toContain("Settings → API keys");
++    expect(describeOpenCodeAccountError("invalid_credentials", "opencode/big-pickle")).toContain("Settings → Models → API keys");
+     for (const model of [undefined, "opencode/big-pickle", "opencode-go/minimax-m3"]) {
+       expect(describeOpenCodeAccountError("invalid_credentials", model)).not.toContain("opencode auth login");
+     }
+@@ -364,7 +364,7 @@ describe("OpenCode catalog", () => {
+     for (const model of ["openrouter/openai/gpt-4o-mini", "venice/llama-3.3-70b", `${"very-long-provider-name".repeat(4)}/model`]) {
+       const cloud = describeOpenCodeAccountError("invalid_credentials", model, { cloudHome: true });
+       expect(cloud).not.toContain("opencode auth login");
+-      expect(cloud).toContain("Save it under Keys for other OpenCode providers in Settings → API keys.");
++      expect(cloud).toContain("Save it under Keys for other OpenCode providers in Settings → Models → API keys.");
+       expect(cloud.length, model).toBeLessThanOrEqual(160);
+       expect(describeOpenCodeAccountError("invalid_credentials", model, { cloudHome: false })).toContain("opencode auth login");
+     }
+@@ -779,7 +779,7 @@ describe("OpenCode turns without a sign-in gate", () => {
+       const { done, events } = await f.run("t-bad-key", "opencode/big-pickle");
+       expect(done, `attempt ${attempt}`).toMatchObject({ ok: false, stopReason: "auth_required" });
+       const error = events.find((event) => event.type === "runtime.error");
+-      expect(error).toMatchObject({ setup: true, message: expect.stringContaining("Settings → API keys") });
++      expect(error).toMatchObject({ setup: true, message: expect.stringContaining("Settings → Models → API keys") });
+       expect(error).not.toMatchObject({ message: expect.stringContaining("Internal error") });
+     }
+     expect(f.launches()).toBe(1);
+diff --git a/server/drivers/acp/opencode-go.ts b/server/drivers/acp/opencode-go.ts
+index 29ade9e86f42fca9b286607b7e1a9f92011fd715..cae82989c1679b6174d8a9b5d534c3c946db2cd1 100644
+--- a/server/drivers/acp/opencode-go.ts
++++ b/server/drivers/acp/opencode-go.ts
+@@ -810,9 +810,9 @@ export function describeOpenCodeAccountError(
+   switch (code) {
+     case "invalid_credentials":
+       return zen || go || !provider
+-        ? "OpenCode rejected its key, or has none for this model. Add or replace the OpenCode key in Settings → API keys."
++        ? "OpenCode rejected its key, or has none for this model. Add or replace the OpenCode key in Settings → Models → API keys."
+         : where.cloudHome
+-          ? `OpenCode's ${name} key for this model is missing or was rejected. Save it under Keys for other OpenCode providers in Settings → API keys.`
++          ? `OpenCode's ${name} key is missing or was rejected. Save it under Keys for other OpenCode providers in Settings → Models → API keys.`
+           : `OpenCode's ${name} key for this model is missing or was rejected. Fix it with \`opencode auth login\`, or choose another model.`;
+     case "insufficient_funds":
+       return zen || !provider
+@@ -846,7 +846,7 @@ const support = (loadCatalog: OpenCodeCatalogLoader, ownAccess = new Map<string,
+   models: NO_MODELS,
+   defaultCli: "opencode",
+   nativeSource: "opencode.acp",
+-  loginNote: "OpenCode has no usable models. Add an OpenCode key in Settings → API keys.",
++  loginNote: "OpenCode has no usable models. Add an OpenCode key in Settings → Models → API keys.",
+   install: {
+     command: {
+       darwin: "npm install -g opencode-ai",
+diff --git a/server/drivers/cerebras.test.ts b/server/drivers/cerebras.test.ts
+index 9482e453f294bf1ecaae4516ab039ace046c0432..6ef1295d2903d0a4cff4d3676136b3c80464895d 100644
+--- a/server/drivers/cerebras.test.ts
++++ b/server/drivers/cerebras.test.ts
+@@ -32,8 +32,8 @@ describe("Cerebras provider", () => {
+     const instance = await CerebrasDriver.create({ instanceId: "empty", displayName: "Cerebras", enabled: true,
+       config: CerebrasDriver.defaultConfig(), environment: {} });
+     expect(await instance.snapshot()).toMatchObject({ state: "unavailable", reason: expect.stringContaining("Cerebras API key") });
+-    expect((await instance.snapshot()).reason).toContain("Settings → API keys");
+-    expect(CerebrasDriver.install?.signInCommand).toContain("Settings → API keys");
++    expect((await instance.snapshot()).reason).toContain("Settings → Models → API keys");
++    expect(CerebrasDriver.install?.signInCommand).toContain("Settings → Models → API keys");
+     expect(fetcher).not.toHaveBeenCalled();
+     await instance.dispose();
+   });
+diff --git a/server/drivers/cerebras.ts b/server/drivers/cerebras.ts
+index 6f63461f0020ce0dd50700022058f50486dfc908..5a2d1e2264b05455ee99e3a2f673bba1de96e933 100644
+--- a/server/drivers/cerebras.ts
++++ b/server/drivers/cerebras.ts
+@@ -39,7 +39,7 @@ export const CerebrasDriver: ProviderDriver<CerebrasConfig> = {
+   install: {
+     docsUrl: "https://cloud.cerebras.ai/",
+     settings: "connections",
+-    signInCommand: "Save a Cerebras API key in Settings → API keys, or set CEREBRAS_API_KEY on the server.",
++    signInCommand: "Save a Cerebras API key in Settings → Models → API keys, or set CEREBRAS_API_KEY on the server.",
+   },
+   decodeConfig,
+   defaultConfig: () => decodeConfig({}),
+@@ -89,8 +89,8 @@ export const CerebrasDriver: ProviderDriver<CerebrasConfig> = {
+         ...(stream ? { stream_options: { include_usage: true } } : {}),
+       }),
+       httpErrorLabel: "Cerebras",
+-      missingKeyError: "Save a Cerebras API key in Settings → API keys, or set CEREBRAS_API_KEY.",
+-      unavailableReason: "No Cerebras API key: open Settings → API keys.",
++      missingKeyError: "Save a Cerebras API key in Settings → Models → API keys, or set CEREBRAS_API_KEY.",
++      unavailableReason: "No Cerebras API key: open Settings → Models → API keys.",
+       timeoutMs: 180_000, billing: "metered", includeUsageInCompleted: true,
+       nativeLog: {
+         source: "cerebras.chat.completions",
+diff --git a/server/drivers/claude.test.ts b/server/drivers/claude.test.ts
+index 0dc91988ee7d2494b9f43a6bc255288f7d1160e2..9972b93a58bcec3e55f26482c94451eb43379715 100644
+--- a/server/drivers/claude.test.ts
++++ b/server/drivers/claude.test.ts
+@@ -4323,7 +4323,7 @@ describe("ClaudeDriver billing (fake CLI)", () => {
+   const instances: ProviderInstance[] = [];
+   const KEY = { billing: "metered", method: "api-key" };
+   const LOGIN = { billing: "subscription", method: null };
+-  const NO_KEY = { unavailable: "No Anthropic API key: open Settings → API keys." };
++  const NO_KEY = { unavailable: "No Anthropic API key: open Settings → Models → API keys." };
+ 
+   const billed = async (id: "claude" | "claudeApi", anthropic: AppConfig["anthropic"]) => {
+     const entry = instanceConfigs({ anthropic })[id]!;
+diff --git a/server/drivers/claude.ts b/server/drivers/claude.ts
+index 2e3cb3857bd51b0f7cc35c02673f122cab36874a..6f09239d3775e5a15d81880daedc518e36b1e1f6 100644
+--- a/server/drivers/claude.ts
++++ b/server/drivers/claude.ts
+@@ -252,7 +252,7 @@ export function claudeCliUpdate(version: string | null, cli: string): ProviderSn
+ 
+ const DRIVER_KIND = "claudeAgent";
+ 
+-const NO_ANTHROPIC_KEY = "No Anthropic API key: open Settings → API keys.";
++const NO_ANTHROPIC_KEY = "No Anthropic API key: open Settings → Models → API keys.";
+ 
+ export interface ClaudeConfig {
+   cli: string;
+diff --git a/server/drivers/greenference.ts b/server/drivers/greenference.ts
+index f3e447d53c3bd93c8a663bd3294df3f331b319a9..94ede42b9a5bcad56a0a2bd2f6a8b90fe5c40241 100644
+--- a/server/drivers/greenference.ts
++++ b/server/drivers/greenference.ts
+@@ -57,7 +57,7 @@ export const GreenferenceDriver: ProviderDriver<GreenferenceConfig> = {
+   install: {
+     docsUrl: "https://greenference.com/docs",
+     settings: "connections",
+-    signInCommand: "Save a Greenference API key in Settings → API keys, or set GREENFERENCE_API_KEY on the server.",
++    signInCommand: "Save a Greenference API key in Settings → Models → API keys, or set GREENFERENCE_API_KEY on the server.",
+   },
+   decodeConfig,
+   defaultConfig: () => decodeConfig({}),
+@@ -108,8 +108,8 @@ export const GreenferenceDriver: ProviderDriver<GreenferenceConfig> = {
+       nudgeAnnouncedAction: true,
+       requestBody: (model, messages, stream) => ({ model, messages, stream }),
+       httpErrorLabel: "Greenference",
+-      missingKeyError: "Save a Greenference API key in Settings → API keys, or set GREENFERENCE_API_KEY.",
+-      unavailableReason: "No Greenference API key: open Settings → API keys.",
++      missingKeyError: "Save a Greenference API key in Settings → Models → API keys, or set GREENFERENCE_API_KEY.",
++      unavailableReason: "No Greenference API key: open Settings → Models → API keys.",
+       timeoutMs: 180_000, billing: "metered", includeUsageInCompleted: true,
+       nativeLog: {
+         source: "greenference.chat.completions",
+diff --git a/server/drivers/grok.ts b/server/drivers/grok.ts
+index 3ba77c37d798f2ae2ced353fdbcffdca35de4cfc..c322d5406c31b7cb0b1fe9c5814fea200d841587 100644
+--- a/server/drivers/grok.ts
++++ b/server/drivers/grok.ts
+@@ -84,8 +84,8 @@ export const GrokDriver: ProviderDriver<GrokConfig> = {
+       effort: { levels: ["low", "medium", "high", "xhigh"], forModel: xaiEffortLevels },
+       requestBody: (model, messages, stream) => ({ model, messages, stream }),
+       httpErrorLabel: "xAI",
+-      missingKeyError: `Save an xAI API key in Settings → API keys, or set ${config.apiKeyEnv}.`,
+-      unavailableReason: "No xAI API key: open Settings → API keys.",
++      missingKeyError: `Save an xAI API key in Settings → Models → API keys, or set ${config.apiKeyEnv}.`,
++      unavailableReason: "No xAI API key: open Settings → Models → API keys.",
+       timeoutMs: 120_000,
+       retryScale: Number(process.env.FAKE_GROK_RETRY_SCALE ?? "1"),
+       generateModel: () => "grok-3-mini",
+diff --git a/server/drivers/groq.ts b/server/drivers/groq.ts
+index 08fb53702f1512810a4da15e3d5e9fe1a931f215..007cef4e555e44a6cb56db0bfb5bd952a3efb654 100644
+--- a/server/drivers/groq.ts
++++ b/server/drivers/groq.ts
+@@ -41,7 +41,7 @@ export const GroqDriver: ProviderDriver<GroqConfig> = {
+   install: {
+     docsUrl: "https://console.groq.com/docs/overview",
+     settings: "connections",
+-    signInCommand: "Save a Groq API key in Settings → API keys, or set GROQ_API_KEY on the server.",
++    signInCommand: "Save a Groq API key in Settings → Models → API keys, or set GROQ_API_KEY on the server.",
+   },
+   decodeConfig,
+   defaultConfig: () => decodeConfig({}),
+@@ -87,8 +87,8 @@ export const GroqDriver: ProviderDriver<GroqConfig> = {
+       reasoningReplayField: "reasoning", computerUse: true, imageInput: () => false,
+       requestBody: (model, messages, stream) => ({ model, messages, stream }),
+       httpErrorLabel: "Groq",
+-      missingKeyError: "Save a Groq API key in Settings → API keys, or set GROQ_API_KEY.",
+-      unavailableReason: "No Groq API key: open Settings → API keys.",
++      missingKeyError: "Save a Groq API key in Settings → Models → API keys, or set GROQ_API_KEY.",
++      unavailableReason: "No Groq API key: open Settings → Models → API keys.",
+       timeoutMs: 180_000, billing: "metered", includeUsageInCompleted: true,
+       nativeLog: {
+         source: "groq.chat.completions",
+diff --git a/server/drivers/meta.ts b/server/drivers/meta.ts
+index 6dc8035ca927c6aa4054d2a7e48ae456e8b5df7e..ba3934b26cbafac0e3b2219d42e39c9358176ef9 100644
+--- a/server/drivers/meta.ts
++++ b/server/drivers/meta.ts
+@@ -54,7 +54,7 @@ export const MetaDriver: ProviderDriver<MetaConfig> = {
+   install: {
+     docsUrl: "https://dev.meta.ai/docs/authentication",
+     settings: "connections",
+-    signInCommand: "Save a Meta Model API key in Settings → API keys, or set META_API_KEY on the server.",
++    signInCommand: "Save a Meta Model API key in Settings → Models → API keys, or set META_API_KEY on the server.",
+   },
+   decodeConfig,
+   defaultConfig: () => decodeConfig({}),
+@@ -104,8 +104,8 @@ export const MetaDriver: ProviderDriver<MetaConfig> = {
+         ...(stream ? { stream_options: { include_usage: true } } : {}),
+       }),
+       httpErrorLabel: "Meta",
+-      missingKeyError: "Save a Meta Model API key in Settings → API keys, or set META_API_KEY.",
+-      unavailableReason: "No Meta Model API key: open Settings → API keys.",
++      missingKeyError: "Save a Meta Model API key in Settings → Models → API keys, or set META_API_KEY.",
++      unavailableReason: "No Meta Model API key: open Settings → Models → API keys.",
+       // Muse reasons privately and streams nothing until it answers.
+       timeoutMs: 600_000, billing: "metered", includeUsageInCompleted: true,
+       nativeLog: {
+diff --git a/server/drivers/mistral.ts b/server/drivers/mistral.ts
+index 50f02d01364b1ec32437e0465df955ef8a9cbcda..655faac7e6f1b0184571ae4bd96205b3eeb90634 100644
+--- a/server/drivers/mistral.ts
++++ b/server/drivers/mistral.ts
+@@ -48,7 +48,7 @@ export const MistralDriver: ProviderDriver<MistralConfig> = {
+   install: {
+     docsUrl: "https://console.mistral.ai/api-keys",
+     settings: "connections",
+-    signInCommand: "Save a Mistral API key in Settings → API keys, or set MISTRAL_API_KEY on the server.",
++    signInCommand: "Save a Mistral API key in Settings → Models → API keys, or set MISTRAL_API_KEY on the server.",
+   },
+   decodeConfig,
+   defaultConfig: () => decodeConfig({}),
+@@ -97,8 +97,8 @@ export const MistralDriver: ProviderDriver<MistralConfig> = {
+       computerUse: true, imageInput: (model) => /pixtral|mistral-(?:medium|small)/i.test(model),
+       requestBody: (model, messages, stream) => ({ model, messages, stream }),
+       httpErrorLabel: "Mistral",
+-      missingKeyError: "Save a Mistral API key in Settings → API keys, or set MISTRAL_API_KEY.",
+-      unavailableReason: "No Mistral API key: open Settings → API keys.",
++      missingKeyError: "Save a Mistral API key in Settings → Models → API keys, or set MISTRAL_API_KEY.",
++      unavailableReason: "No Mistral API key: open Settings → Models → API keys.",
+       timeoutMs: 180_000, billing: "metered", includeUsageInCompleted: true,
+       nativeLog: {
+         source: "mistral.chat.completions",
+diff --git a/server/drivers/openai-compat.test.ts b/server/drivers/openai-compat.test.ts
+index ddb1b56763689e519af7944e3e29ab4cd45e9af8..a0fe67e96d696d288ebcc6ab5f09058a5f56cc58 100644
+--- a/server/drivers/openai-compat.test.ts
++++ b/server/drivers/openai-compat.test.ts
+@@ -276,16 +276,16 @@ describe("OpenAICompatDriver", () => {
+     await inst.dispose();
+   });
+ 
+-  it("sends setup to Settings → API keys instead of a terminal", async () => {
++  it("sends setup to Settings → Models → API keys instead of a terminal", async () => {
+     expect(OpenAICompatDriver.install?.command).toBeUndefined();
+     expect(OpenAICompatDriver.install?.settings).toBe("connections");
+-    expect(OpenAICompatDriver.install?.signInCommand).toContain("Settings → API keys");
++    expect(OpenAICompatDriver.install?.signInCommand).toContain("Settings → Models → API keys");
+     const inst = await OpenAICompatDriver.create({
+       instanceId: "test-setup", displayName: "Router", enabled: true,
+       config: { url: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENAI_COMPAT_API_KEY" }, environment: {},
+     });
+     const snap = await inst.snapshot();
+-    expect(snap).toMatchObject({ state: "unavailable", reason: expect.stringContaining("Settings → API keys") });
++    expect(snap).toMatchObject({ state: "unavailable", reason: expect.stringContaining("Settings → Models → API keys") });
+     expect(JSON.stringify(snap)).not.toContain("config.json");
+     await inst.dispose();
+   });
+diff --git a/server/drivers/openai-compat.ts b/server/drivers/openai-compat.ts
+index 350718964e1a579168632a52cce906d93bd0d194..f521bd9eef8e76de1dd0a95d9388f0bbbbd92197 100644
+--- a/server/drivers/openai-compat.ts
++++ b/server/drivers/openai-compat.ts
+@@ -237,7 +237,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
+   install: {
+     docsUrl: "https://openrouter.ai/keys",
+     settings: "connections",
+-    signInCommand: "Save an OpenAI-compatible API key in Settings → API keys, or set OPENAI_COMPAT_API_KEY on the server.",
++    signInCommand: "Save an OpenAI-compatible API key in Settings → Models → API keys, or set OPENAI_COMPAT_API_KEY on the server.",
+   },
+   decodeConfig,
+   defaultConfig: () => decodeConfig({}),
+@@ -254,7 +254,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
+       (ownKeyVariable ? undefined : process.env[DEFAULT_KEY_ENV]) ??
+       "";
+     const missingKey = !ownKeyVariable || OWN_KEY_ENVS.has(config.apiKeyEnv)
+-      ? "No API key: open Settings → API keys."
++      ? "No API key: open Settings → Models → API keys."
+       : `no API key: set ${config.apiKeyEnv} or add it to the instance config`;
+     const seeded = config.catalog === "openai" ? OPENAI_MODELS : seedFor(config.url);
+     let listed: string[] | null = null;
+diff --git a/server/key-rejected.e2e.test.ts b/server/key-rejected.e2e.test.ts
+index cd04a6ed4c205c73524d1048adb321bd25f3d9a6..d456af8c912ad274069e36eaa83c766998874070 100644
+--- a/server/key-rejected.e2e.test.ts
++++ b/server/key-rejected.e2e.test.ts
+@@ -68,7 +68,7 @@ it("a key the provider rejects stops showing Ready until it changes or works aga
+     // The renderer refetches /api/instances on a config event.
+     await sse.until((frame) => frame.kind === "config" && frame.seq > seq);
+     expect(await snapshot()).toEqual(expect.objectContaining({
+-      state: "available", authenticated: false, reason: "The provider rejected this key. Change it in Settings → API keys.",
++      state: "available", authenticated: false, reason: "The provider rejected this key. Change it in Settings → Models → API keys.",
+     }));
+ 
+     await api("PUT", "/api/config", { openaiCompat: { key: BAD } });
+diff --git a/server/key-rejections.ts b/server/key-rejections.ts
+index 2175f9e00f5c368fc005953e937ddc496ae9df82..e06579d19c6c5794a071608aca5b9ae2054a62a1 100644
+--- a/server/key-rejections.ts
++++ b/server/key-rejections.ts
+@@ -1,7 +1,7 @@
+ // The key itself is never kept, only a hash of it beside the provider's base URL.
+ import { createHash } from "node:crypto";
+ 
+-export const KEY_REJECTED_REASON = "The provider rejected this key. Change it in Settings → API keys.";
++export const KEY_REJECTED_REASON = "The provider rejected this key. Change it in Settings → Models → API keys.";
+ 
+ /** A refusal holds the key this long: a 401 from one route of a gateway or a provider's bad minute must not leave an AI
+  * signed out for good (its turns were refused at the start, so nothing could prove the key works again). */
+diff --git a/server/live-call-controller.test.ts b/server/live-call-controller.test.ts
+index 742ccea23c12551e321e431b32c5177319c9b423..3fc8469b192da7d42ea9db69f46e0e9407e492fd 100644
+--- a/server/live-call-controller.test.ts
++++ b/server/live-call-controller.test.ts
+@@ -105,7 +105,7 @@ describe("LiveCallController lifecycle", () => {
+       expect(t.deps.createSession).not.toHaveBeenCalled();
+       expect(t.controller.current()).toBeNull();
+     }
+-    expect(LIVE_NEEDS_KEY).toBe("Live calls use your own OpenAI key. Add it in Settings → API keys.");
++    expect(LIVE_NEEDS_KEY).toBe("Live calls use your own OpenAI key. Add it in Settings → Models → API keys.");
+   });
+ 
+   it("refuses an Azure call whose setup is incomplete with the setup message, before reaching Azure", async () => {
+diff --git a/server/live-call.e2e.test.ts b/server/live-call.e2e.test.ts
+index 2153c21ad48d1cee219fa8acde461ed0cdae828d..c22f4ed2e1d4f0e08b8b5283c8a6be940c4f4b1c 100644
+--- a/server/live-call.e2e.test.ts
++++ b/server/live-call.e2e.test.ts
+@@ -813,7 +813,7 @@ posixOnly("Live calls for everyone, with the person's own OpenAI key", () => {
+ 
+     for (const [client, headers] of [["ios", phone], ["android", {}], ["desktop", {}]] as const) {
+       expect(await start(client, headers), client).toEqual({
+-        status: 409, body: { error: "Live calls use your own OpenAI key. Add it in Settings → API keys.", needsKey: true },
++        status: 409, body: { error: "Live calls use your own OpenAI key. Add it in Settings → Models → API keys.", needsKey: true },
+       });
+     }
+     expect(live.sessions).toHaveLength(0);
+diff --git a/server/live-call.ts b/server/live-call.ts
+index 182ea9a92223c5aa28a28d531435ad28fbf69c50..9d1ded6d3c9b67cbf5c78962ecf51ca906107660 100644
+--- a/server/live-call.ts
++++ b/server/live-call.ts
+@@ -7,7 +7,7 @@ export const LIVE_MODEL = "gpt-live-1";
+ const OPENAI_BASE = "https://api.openai.com";
+ export const DEFAULT_LIVE_VOICE = "marin";
+ export const MAX_SDP_BYTES = 64 * 1024;
+-export const LIVE_NEEDS_KEY = "Live calls use your own OpenAI key. Add it in Settings → API keys.";
++export const LIVE_NEEDS_KEY = "Live calls use your own OpenAI key. Add it in Settings → Models → API keys.";
+ export const LIVE_NEEDS_AZURE = "Live calls through Azure OpenAI need the resource endpoint, the GPT-Live deployment name and its key. Add them in Call settings.";
+ 
+ /** The client's data channel is untrusted: it may only hang up; every append goes over the sideband.
+diff --git a/server/research.ts b/server/research.ts
+index 1c6c61b51355ab4522a5562f9e310e3b22215c7d..ba633fe064e7e7827e64efa491b19b38d05470b1 100644
+--- a/server/research.ts
++++ b/server/research.ts
+@@ -18,7 +18,7 @@ const QUERY_METHODS = new Set(["GET", "HEAD", "DELETE"]);
+ const PARAMS_IN_SEARCH = 1_500;
+ 
+ /** What a bot does when research is off: says so and offers another way, never quietly works around it. */
+-const RESEARCH_INSTEAD = "Tell the person research isn't available here and offer another way, such as web search or the browser; their own treg key in Settings → API keys turns research on.";
++const RESEARCH_INSTEAD = "Tell the person research isn't available here and offer another way, such as web search or the browser; their own treg key in Settings → Models → API keys turns research on.";
+ 
+ export const RESEARCH_MESSAGES = {
+   unavailable: "Research is temporarily unavailable. Try again shortly.",
+diff --git a/server/setup-mode.test.ts b/server/setup-mode.test.ts
+index 4854485d013a978a284cfffe4d7608e99def6dd4..96eedcd58b351b69b0ec0f9f4a6e40eba835012b 100644
+--- a/server/setup-mode.test.ts
++++ b/server/setup-mode.test.ts
+@@ -182,10 +182,10 @@ describe("setupSystemPrompt connected apps", () => {
+ 
+   it("says in one sentence where connected apps are set up when this dusk bot has none", () => {
+     expect(prompt({ state: "not-configured", host: "server" })).toContain(
+-      "Connected apps are not set up here, so you cannot connect an app such as Gmail yourself. If the job needs one, say so in one sentence: they are set up by adding a Composio project key in Settings → API keys, under Self-host connected apps.",
++      "Connected apps are not set up here, so you cannot connect an app such as Gmail yourself. If the job needs one, say so in one sentence: they are set up by adding a Composio project key in Settings → Models → API keys, under Apps and tools.",
+     );
+     expect(prompt({ state: "not-configured", host: "desktop" })).toContain(
+-      "restarting dusk bot usually brings them back, or they can add their own Composio project key in Settings → API keys, under Self-host connected apps.",
++      "restarting dusk bot usually brings them back, or they can add their own Composio project key in Settings → Models → API keys, under Apps and tools.",
+     );
+     const cloud = prompt({ state: "not-configured", host: "cloud" });
+     expect(cloud).toContain("Connected apps come with their dusk cloud plan but are not answering right now");
+diff --git a/server/setup-mode.ts b/server/setup-mode.ts
+index d57a931cec8984a72c4472a287d9c27a4c2c7c99..ade042f419e5064c4d8e71366b51192569eb4605 100644
+--- a/server/setup-mode.ts
++++ b/server/setup-mode.ts
+@@ -53,7 +53,7 @@ export function connectedAppsForSetup(input: {
+ }
+ 
+ const NO_APP = "so you cannot connect an app such as Gmail yourself. If the job needs one,";
+-const KEY_PLACE = "Composio project key in Settings → API keys, under Self-host connected apps";
++const KEY_PLACE = "Composio project key in Settings → Models → API keys, under Apps and tools";
+ 
+ function connectedAppsClause(apps: SetupConnectedApps): string {
+   switch (apps.state) {
+diff --git a/server/vps-computer.test.ts b/server/vps-computer.test.ts
+index 0083376415066e7f04e96741a776bb543165785d..852219e6b440c9ec5e325ec8fa8e29762053e23d 100644
+--- a/server/vps-computer.test.ts
++++ b/server/vps-computer.test.ts
+@@ -1449,7 +1449,7 @@ esac
+   });
+ 
+   it("names the one way on that fits what Auto's VPS check found", () => {
+-    const connection = "Check the VPS connection in Settings → API keys.";
++    const connection = "Check the VPS connection in Settings → Models → API keys.";
+     expect(vpsUnavailableHint({ reachable: true })).toBe("Wake it from this bot's Computer tab to use it.");
+     expect(vpsUnavailableHint({ reachable: false })).toBe(connection);
+     expect(vpsUnavailableHint({ autoStartVps: true, reachable: true })).toBe(connection);
+diff --git a/server/vps-computer.ts b/server/vps-computer.ts
+index 1ead60a79f60a11b01bd4724fa1ef76ffedce62a..7c94da2b34f86d0af6f01d861e65eb2efa1a5b11 100644
+--- a/server/vps-computer.ts
++++ b/server/vps-computer.ts
+@@ -160,8 +160,8 @@ export function vpsStartsForTurn(input: { wants: "cloud" | "vm" | "local" | "off
+ }
+ 
+ export function vpsUnavailableHint(input: { automationSource?: string; autoStartVps?: boolean; reachable?: boolean }): string {
+-  if (input.automationSource) return "This scheduled run tried to start the VPS computer and could not reach it. Check the VPS connection in Settings → API keys.";
+-  if (input.autoStartVps || input.reachable === false) return "Check the VPS connection in Settings → API keys.";
++  if (input.automationSource) return "This scheduled run tried to start the VPS computer and could not reach it. Check the VPS connection in Settings → Models → API keys.";
++  if (input.autoStartVps || input.reachable === false) return "Check the VPS connection in Settings → Models → API keys.";
+   return input.reachable ? "Wake it from this bot's Computer tab to use it." : "";
+ }
+ 
+@@ -295,7 +295,7 @@ function emptyStatus(botId: string, alias: string | null, desktop = preferredVps
+     desktop_error: null,
+     ready: false,
+     problem: isThisServerVps(alias) ? "Docker is not running on this server"
+-      : alias ? "Docker over SSH is not reachable" : "Configure a VPS SSH alias in Settings → API keys",
++      : alias ? "Docker over SSH is not reachable" : "Configure a VPS SSH alias in Settings → Models → API keys",
+     image_ref: desktop === "cua" ? VPS_IMAGE : BOT_DESKTOP_IMAGE,
+     base_image_ref: BASE_IMAGE,
+     driver_version: CUA_DRIVER_VERSION,
+@@ -359,7 +359,7 @@ function hasNoPublishedPorts(config: {
+ }
+ 
+ function statusProblem(status: VpsComputerStatus): string | null {
+-  if (!status.configured) return "Configure a VPS SSH alias in Settings → API keys";
++  if (!status.configured) return "Configure a VPS SSH alias in Settings → Models → API keys";
+   if (!status.daemonUp) return "Docker over SSH could not reach the VPS; check the SSH alias and Docker on the VPS";
+   if (status.outdated && !status.runsOlderVersion) return "This computer is on an older version and updates itself before its next use";
+   if (!status.image && !status.runsOlderVersion) {
+@@ -903,7 +903,7 @@ export async function removeManagedVpsComputer(
+   cfg = snapshotVpsConfig(cfg);
+   const alias = vpsSshAlias(cfg);
+   if (!alias) {
+-    throw Object.assign(new Error("VPS is not configured: add an SSH config alias in Settings → API keys"), { status: 409 });
++    throw Object.assign(new Error("VPS is not configured: add an SSH config alias in Settings → Models → API keys"), { status: 409 });
+   }
+   if (!MANAGED_VPS_CONTAINER_NAME.test(containerName)) {
+     throw Object.assign(new Error("invalid managed VPS computer name"), { status: 400 });
+@@ -970,7 +970,7 @@ export async function vpsComputerAction(
+ ): Promise<VpsComputerStatus> {
+   cfg = snapshotVpsConfig(cfg);
+   const alias = vpsSshAlias(cfg);
+-  if (!alias) throw Object.assign(new Error("VPS is not configured: add an SSH config alias in Settings → API keys"), { status: 409 }); const preparing = action === "provision" || action === "start" ? prepareHostForDesktop(alias) : null; if (preparing) await preparing;
++  if (!alias) throw Object.assign(new Error("VPS is not configured: add an SSH config alias in Settings → Models → API keys"), { status: 409 }); const preparing = action === "provision" || action === "start" ? prepareHostForDesktop(alias) : null; if (preparing) await preparing;
+   const key = `${alias}:${vpsContainerName(botId)}`;
+   const pending = action === "provision" ? pendingProvisions.get(key) : undefined;
+   if (pending) return pending;
+diff --git a/server/x-research.ts b/server/x-research.ts
+index 3bf58377e9b4f2f5ac65d6fbaad47a9fbf14f414..e8144d65212a55030a247d5b267f0ef194e25b3d 100644
+--- a/server/x-research.ts
++++ b/server/x-research.ts
+@@ -47,10 +47,10 @@ export const TREG_TOP_UP_URL = "https://treg.to";
+ 
+ /** Every sentence a bot or the Settings page can be shown about X research. */
+ export const X_MESSAGES = {
+-  noKey: "Research isn't set up on this server. Add a treg key in Settings → API keys, or use a paid dusk cloud plan.",
++  noKey: "Research isn't set up on this server. Add a treg key in Settings → Models → API keys, or use a paid dusk cloud plan.",
+   botOff: "Research is off for this bot. Turn it on in this bot's settings under Access.",
+   badKey: "Sign in to dusk cloud again (your account menu) to use X research.",
+-  ownBadKey: "treg rejected your key. Check it in Settings → API keys.",
++  ownBadKey: "treg rejected your key. Check it in Settings → Models → API keys.",
+   /** A Cloud home's relay token is the Admin's to replace; the person has no sign-in to redo there. */
+   homeBadKey: "X research isn't connected on this Cloud right now. It comes with your plan, so there is nothing to sign in to: try again later, and tell dusk bot support if it keeps happening.",
+   noPlan: "X research comes with dusk cloud plans, and this account's plan isn't active.",
+diff --git a/shared/connector-availability.ts b/shared/connector-availability.ts
+index 6f57a7a8f5202345f1942f661cccf24c7c622f53..439fe8f090b4a1b77e93001a379354a0e405cb20 100644
+--- a/shared/connector-availability.ts
++++ b/shared/connector-availability.ts
+@@ -24,7 +24,7 @@ export const AUTH_CONFIG_ID = /^ac_[A-Za-z0-9_-]{4,64}$/;
+  * app. That config lives in their own Composio project, which the official broker's project cannot use.
+  */
+ export function managedCustomAuthReason(slug: string): string {
+-  return `${slug} needs your own OAuth app. Add your Composio project key in Settings → API keys; dusk bot then uses your ${slug} auth config from that project. Connect again.`;
++  return `${slug} needs your own OAuth app. Add your Composio project key in Settings → Models → API keys; dusk bot then uses your ${slug} auth config from that project. Connect again.`;
+ }
+ 
+ /** The auth configs page of the person's own Composio project, where Create Auth Config sets up a toolkit Composio has no

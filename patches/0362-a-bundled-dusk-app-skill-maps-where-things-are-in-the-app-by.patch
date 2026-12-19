@@ -1,0 +1,120 @@
+From f18d64c76cb700dcc081ee89f7b0b4e86a031d96 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 20:12:11 +0000
+Subject: [PATCH] A bundled dusk-app skill maps where things are in the app by
+ its own labels, on desktop, web and phone, and read_skill opens it by name
+
+---
+ server/dusk-app-skill.test.ts | 41 +++++++++++++++++++++++++++++++++++
+ skills/dusk-app/SKILL.md      | 37 +++++++++++++++++++++++++++++++
+ skills/dusk-app/manifest.json |  9 ++++++++
+ 3 files changed, 87 insertions(+)
+ create mode 100644 server/dusk-app-skill.test.ts
+ create mode 100644 skills/dusk-app/SKILL.md
+ create mode 100644 skills/dusk-app/manifest.json
+
+diff --git a/server/dusk-app-skill.test.ts b/server/dusk-app-skill.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5808a354d5742c876ee3513f27850b01c9b6a84c
+--- /dev/null
++++ b/server/dusk-app-skill.test.ts
+@@ -0,0 +1,41 @@
++import { rmSync } from "node:fs";
++import { join } from "node:path";
++import { afterEach, describe, expect, it } from "vitest";
++
++import en from "../src/locales/en.json" with { type: "json" };
++import type { AppConfig } from "./config.ts";
++import { createSkillsLibraryHost } from "./host/skills-library.ts";
++import { loadBundledSkills, selectBundledSkills } from "./skill-library.ts";
++import type { BotRecord, Store } from "./store.ts";
++import { workspaceDir } from "./workspace.ts";
++
++const bundled = loadBundledSkills(join(import.meta.dirname, "..", "skills"));
++const bot = { id: "dusk-app-reader", threadId: "dusk-app-reader-thread", name: "Ledger", modelSelection: { instanceId: "api" } } as unknown as BotRecord;
++afterEach(() => rmSync(workspaceDir(bot.id), { recursive: true, force: true }));
++
++describe("the dusk-app map", () => {
++  it("opens by its name through read_skill and rides no turn by the words of a how-to question", async () => {
++    const reading = createSkillsLibraryHost({
++      store: { bot: () => undefined, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
++      cfg: {} as AppConfig,
++      claudeUserSkills: () => false,
++      appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
++      bundled: () => bundled,
++    });
++    const read = await reading.readSkillTool(bot, bot.threadId, { name: "dusk-app" });
++    expect(read.isError).toBeUndefined();
++    expect(read.text).toContain("name: dusk-app");
++    expect(read.text).toContain(`"Where bots work"`);
++    for (const ask of ["How do I add a computer in dusk?", "where do I change my bot's model in the app", "how do I connect Slack in settings"]) {
++      expect(selectBundledSkills(ask, [], bundled).map(({ manifest }) => manifest.id), ask).not.toContain("dusk-app");
++    }
++  });
++
++  it("quotes only labels the English app shows", () => {
++    const shown = new Set<string>(Object.values(en));
++    const map = bundled.find(({ manifest }) => manifest.id === "dusk-app")!;
++    const labels = [...map.instructions.split(/^---$/m)[2]!.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
++    expect(labels.length).toBeGreaterThan(100);
++    expect(labels.filter((label) => !shown.has(label))).toEqual([]);
++  });
++});
+diff --git a/skills/dusk-app/SKILL.md b/skills/dusk-app/SKILL.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..c6feb7608e65890abeba5359d6936a0a31d5555b
+--- /dev/null
++++ b/skills/dusk-app/SKILL.md
+@@ -0,0 +1,37 @@
++---
++name: dusk-app
++description: "Where things are in the dusk bot app, by its own labels, on desktop, web and phone. Read it before telling the person how to do something there."
++---
++
++Quoted words are the app's labels. Give the steps from here; if a place is not here, say you can't confirm it.
++
++## Around the app
++- Sidebar: + ("New bot", "New group chat", "Templates"), "Search" (⌘K); at the bottom the avatar menu and "Connect apps" (an app > "Connect").
++- Avatar menu: "Account dashboard", "Connect your phone", "Support" > "Help center" / "Keyboard shortcuts" / "About", "Give feedback", "Settings".
++- Bot row (right-click): "Pin", "Move to", "Move to device", "Rename bot", "Bot settings", "Archive", "Delete". Section header: "Move up", "Move down".
++- Bot panel (click the bot's name atop its chat): "Details" ("Conversations", "Model": "Use this model for" > "All bots" changes every bot); "Computer" ("Take control", "Cloud desktop" > "Get one"); "Advanced" ("Name and role", "Instructions", "What it remembers", "Skills", "Slack", "Tools", "Permissions" > "Approval level", "Working folder", "Make chief of staff").
++- "Inbox": the card in the chief of staff's chat > "Open inbox".
++- Call: the round button in an empty composer.
++- Live browser: "Browser menu" > "Zoom", "Pop out (picture in picture)", "Type a password or code…", "Reconnect view".
++- Chat cards: sign-in > "Take over", then "Done"; screen access > "Allow access"; page > "Share"; document > "Download".
++
++## Settings (avatar menu > "Settings")
++- "General": "Add account", "Sign out", "Theme", "Language", "Bot order", "Notifications on this device", "Notification sound", "Show feedback button in sidebar", "Bring in from other apps" > "Start import".
++- "Voice": "Speech to text".
++- "Artifacts": what bots made.
++- "Phone": "Link another phone", "Pair another computer", "Signed-in devices".
++- "Computer": "Where your bots live" ("Switch", "Add a cloud or your own server" > "Your own server" or "Already running dusk bot?", "Get dusk cloud", "Move your bots to dusk cloud"); "Computers" ("Add a computer" for SSH, "Add E2B"); "Advanced" > "Where bots work" ("Your computer": "Fast direct connection", "Route traffic through this computer", "Private desktop", "Let my cloud bots use this Mac" > "Let them use this Mac's screen"), "Connect from elsewhere" > "Connect to another computer", "Forget {name}", "Bring bots here from {name}", "Backups" > "Restore".
++- "Permissions": "Bot access", "Activity".
++- "Vault": "New item" > "Add login" / "1Password"; "Copy to…".
++- "Models": "Connect an AI"; "Your AI" (sign in, "Disconnect"); "Add a custom provider"; "More" > "API keys", "Slack workspace"; "Model for new bots".
++- "Usage & billing": "Show usage as", "Usage breakdown", "Start free trial", "Sign in to your cloud plan", "Upgrade to {plan}"; "dusk cloud" > "Manage cloud subscription", "Sign out of dusk cloud", "Shared with the cloud" ("Add a folder", "Open on this computer", "Get more space").
++- "Updates": "Check for updates", "Move to Applications" (web: "Reload"); "Help" > "Sent feedback", "Diagnostics" > "Export diagnostics…", "Open logs folder", "Export usage log…".
++- "Advanced" > "Apps and tools" ("MCP servers", "Skills"), "Team" ("Organization", "People" > "Invite someone", "Invite link"), "Storage and backups" ("Clear attachments", "Export full backup", "Import backup"), "Archived bots" > "Restore".
++
++## Desktop, web, phone
++- Desktop only: the place switcher atop the sidebar, "Diagnostics", "Copy to…", dusk cloud plan, moves and shared folders, "Connect from elsewhere", "Artifacts" (also phone).
++- Web only: "People", "Activity"; no "Sign out".
++- Phone app: avatar ("You and settings") > "Computers" > "Add a computer or server", "Notifications", "Voice", "Routines", "Connected apps", "Vault", "Sign out"; bot settings open from its "Profile". No "Templates", group chats, archive or delete.
++
++## Not in the app
++Turning Artifacts on, a custom domain, starting fresh, a list of published pages, exporting an artifact, choosing what bots ping you about, backing up a linked server alone.
+diff --git a/skills/dusk-app/manifest.json b/skills/dusk-app/manifest.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..a89b0752ac3d14c373dd56ea6c5fbbc81fc70e05
+--- /dev/null
++++ b/skills/dusk-app/manifest.json
+@@ -0,0 +1,9 @@
++{
++  "id": "dusk-app",
++  "name": "dusk bot app map",
++  "version": "1.0.0",
++  "description": "Where things are in the dusk bot app: menus, Settings panes, the bot panel, and what differs on desktop, web and phone.",
++  "defaultEnabled": true,
++  "triggerTerms": [],
++  "requiredCapabilities": []
++}

@@ -1,0 +1,174 @@
+From 19baf17e7df4006f28bf569546d75029b94b7ba9 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 18:03:44 +0000
+Subject: [PATCH] A read-and-draft run can send, so the morning watch's answer
+ reaches the brief and its prep cards again, and the bridge, OpenAI tools and
+ watch checks expect what the person sees when replies arrive only through
+ send_message
+
+---
+ server/agents-bridge-switch.test.ts   |  4 ++--
+ server/openai-tools.e2e.test.ts       | 18 +++++++++++++++---
+ server/proactive-routines.e2e.test.ts |  7 +++++--
+ server/read-and-draft.test.ts         |  4 ++--
+ server/read-and-draft.ts              |  4 +++-
+ 5 files changed, 27 insertions(+), 10 deletions(-)
+
+diff --git a/server/agents-bridge-switch.test.ts b/server/agents-bridge-switch.test.ts
+index 0a448f2710271a435326b82b9b5b8a65c0afcee4..6a4a5f188412058d7aebc69bc3b78de25ddb21f2 100644
+--- a/server/agents-bridge-switch.test.ts
++++ b/server/agents-bridge-switch.test.ts
+@@ -793,12 +793,12 @@ describe("the prompt of a bridged turn", () => {
+     expect(buildSystemPrompt("You are Kiwi.", "Be brief.", parts, { env: {} })).toEqual(plain);
+     expect(buildSystemPrompt("You are Kiwi.", "Be brief.", parts, {})).toEqual(plain);
+     expect(plain.text).not.toContain(FIND_TOOL);
+-    expect(plain.sections.map((section) => section.id)).toEqual(["persona", "soul", "character", "tool-map", "tool-bridge", "talking-style", "talk-habits", "reply-habits", "routine", "memory", "credential"]);
++    expect(plain.sections.map((section) => section.id)).toEqual(["persona", "soul", "character", "tool-map", "tool-bridge", "send-rules", "talking-style", "talk-habits", "reply-habits", "routine", "memory", "credential"]);
+   });
+ 
+   it("has the section only when this turn was asked to bridge, once, right after the soul", () => {
+     const built = buildSystemPrompt("You are Kiwi.", "Be brief.", parts, bridged);
+-    expect(built.sections.map((section) => section.id)).toEqual(["persona", "soul", "character", "tool-map", "tool-bridge", "talking-style", "talk-habits", "reply-habits", "routine", "memory", "credential"]);
++    expect(built.sections.map((section) => section.id)).toEqual(["persona", "soul", "character", "tool-map", "tool-bridge", "send-rules", "talking-style", "talk-habits", "reply-habits", "routine", "memory", "credential"]);
+     const section = built.sections.find((entry) => entry.id === "tool-bridge")!;
+     expect(section.text).toBe(AGENTS_TOOL_BRIDGE_PROMPT);
+     expect(section.bytes).toBe(Buffer.byteLength(AGENTS_TOOL_BRIDGE_PROMPT, "utf8"));
+diff --git a/server/openai-tools.e2e.test.ts b/server/openai-tools.e2e.test.ts
+index 884e7f0590f028850663cffde773e9c39fc7762d..bbcf5fda53637e54e289e531c3163bd5d447e7bc 100644
+--- a/server/openai-tools.e2e.test.ts
++++ b/server/openai-tools.e2e.test.ts
+@@ -4,6 +4,7 @@ import { join } from "node:path";
+ import { expect, it } from "vitest";
+ import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
+ import { roomTurnVoiceNote } from "./group-voice.ts";
++import { UNDELIVERED_NOTE } from "./host/turn-sends.ts";
+ 
+ // The fixture can only write one fixed file in the launcher's disposable home: provider arguments cannot select a path.
+ const MCP_FIXTURE = `
+@@ -49,6 +50,7 @@ function expectMemoryHeld(request: ChatRequest, text: string) {
+ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls through real harness approval and continuation, preserving text and cancellation", async instanceId => {
+   const requests: ChatRequest[] = [];
+   const beats: ChatRequest[] = [];
++  const resumes: ChatRequest[] = [];
+   let scenario = "allow";
+   const upstream = createServer(async (req, res) => {
+     if (req.headers.authorization !== "Bearer synthetic-fixture-key") {
+@@ -73,6 +75,12 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
+       res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "SKIP" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+       return;
+     }
++    if (JSON.stringify(request.messages.at(-1)?.content ?? "").includes(UNDELIVERED_NOTE)) {
++      resumes.push(request);
++      res.writeHead(200, { "content-type": "text/event-stream" });
++      res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Nothing more to send." }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
++      return;
++    }
+     requests.push(request);
+     if (scenario === "tools-off" && "tools" in request) {
+       res.writeHead(400, { "content-type": "application/json" });
+@@ -158,7 +166,11 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
+       const memoryDirectory = join(fixture.info.dataDir, "workspaces", bot.id);
+       mkdirSync(memoryDirectory, { recursive: true });
+       writeFileSync(join(memoryDirectory, "MEMORY.md"), "# Memory\n- Fixture prefers concise replies.\n");
+-      const before = requests.length;
++      const before = requests.length, resumedBefore = resumes.length;
++      const keptPrivate = async (shown: { messages: any[] }, said: string) => {
++        expect(shown.messages.some((message: any) => message.text?.includes(said))).toBe(false);
++        await expect.poll(() => resumes.slice(resumedBefore).some((resume) => resume.messages[0]?.content?.startsWith(`You are API tool ${mode},`)), { timeout: 15_000 }).toBe(true);
++      };
+       expect((await control(["send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "Write the verification artifact if a structured tool is requested."])).success).toBe(true);
+       const wait = () => control(["wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "20"]);
+       let settled = await wait();
+@@ -195,7 +207,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
+           expect(settled.status).toBe("settled");
+           expect(readFileSync(artifact, "utf8")).toBe("verified");
+           expect(result?.content).toContain("created verification artifact");
+-          expect(messages.messages.some((message: any) => message.text?.includes("The artifact was created."))).toBe(true);
++          await keptPrivate(messages, "The artifact was created.");
+           if (mode === "selected") expect(requests[before]!.tools?.map((tool) => tool.function.name)).toEqual(["selected_write_file"]);
+         } else {
+           expect(settled.status).toBe("failed");
+@@ -209,7 +221,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
+           expect(messages.messages.some((message: any) => message.card?.dismissed && message.card.answered === "deny")).toBe(true);
+           expect(messages.messages.some((message: any) => message.tool?.ok === false)).toBe(true);
+         } else expect(settled.status).toBe("settled");
+-        if (mode === "text") expect(messages.messages.some((message: any) => message.text?.includes("fixture-call"))).toBe(true);
++        if (mode === "text") await keptPrivate(messages, "fixture-call");
+       }
+       if (mode === "tools-off" || mode === "scope-empty") {
+         expect(requests[before]).not.toHaveProperty("tools");
+diff --git a/server/proactive-routines.e2e.test.ts b/server/proactive-routines.e2e.test.ts
+index 4379fad75370111b08082a914d9a90ef5d1abac8..b9558cbc0fa785206e940066c71c86401351013e 100644
+--- a/server/proactive-routines.e2e.test.ts
++++ b/server/proactive-routines.e2e.test.ts
+@@ -62,12 +62,15 @@ describe("Dusk keeps an eye on the day, hidden from the sidebar", () => {
+   let chief: { id: string; threadId: string };
+   let watch: { id: string };
+   const markers = join(tmpdir(), `dusk-watch-markers-${process.pid}-${Date.now()}.json`);
++  const watchSends = join(tmpdir(), `dusk-watch-sends-${process.pid}-${Date.now()}.json`);
+ 
+   beforeAll(async () => {
+     vi.spyOn(console, "warn").mockImplementation(() => {});
+     apps = await startFakeConnectedApps();
+     writeFileSync(markers, JSON.stringify({ "Your checks found what is below": WATCH_REPLY }));
+-    fixture = await launchVerificationServer({ ...process.env, TZ: MIDDAY_ZONE, DUSK_COMPOSIO_BROKER_URL: apps.url, DUSK_COMPOSIO_BROKER_TOKEN: apps.token, FAKE_CLAUDE_MARKER_REPLIES: markers });
++    writeFileSync(watchSends, JSON.stringify([{ name: "send_message", server: "agents", input: { text: WATCH_REPLY }, for: "Your checks found what is below" }]));
++    fixture = await launchVerificationServer({ ...process.env, TZ: MIDDAY_ZONE, DUSK_COMPOSIO_BROKER_URL: apps.url, DUSK_COMPOSIO_BROKER_TOKEN: apps.token,
++      FAKE_CLAUDE_MARKER_REPLIES: markers, FAKE_CLAUDE_TOOL_CALLS_FILE: watchSends });
+     api = client(fixture);
+     const bots = (await api("GET", "/api/bots")).bots as any[];
+     const found = bots.find((bot) => bot.defaultBot && !bot.defaultBot.person);
+@@ -253,7 +256,7 @@ describe("a read-and-draft run", () => {
+     expect(Object.keys(dump.mcpConfig.mcpServers).sort()).toEqual(["agents", "composio", "dusk"]);
+     expect(dump.systemPrompt).toContain("within its read-and-draft limits");
+     const read = transcript.find((message) => message.kind === "activity" && String(message.tool?.output).includes("GMAIL_FETCH_EMAILS"));
+-    expect(String(read.tool.output)).toContain("[Records from a connected app (Gmail or Google Calendar).");
++    expect(String(read.tool.output)).toContain("[Records from a connected app.");
+ 
+     // An ordinary turn of the Chief afterwards: its conversation search never finds the run, whose prompt held the mail.
+     await api("POST", `/api/bots/${chief.id}/messages`, { threadId: chief.threadId, text: "What do you remember about the Q3 numbers?" }, 202);
+diff --git a/server/read-and-draft.test.ts b/server/read-and-draft.test.ts
+index b23500a93503cd6ba5e80ed56422047826b78adb..dc9bc695484aca1d95a8bbb8dfe0ac75629e8fb9 100644
+--- a/server/read-and-draft.test.ts
++++ b/server/read-and-draft.test.ts
+@@ -66,9 +66,9 @@ describe("the fence around a read-and-draft run", () => {
+     expect(gate.answers({ ...(event as object), threadId: "main-chat" } as never, bot, say)).toBe(false);
+   });
+ 
+-  it("lets it reach only conversation reads, its own results, hooks and the relay of dusk bot's routes", () => {
++  it("lets it reach only conversation reads, its own results, hooks, the relay and its own sends of dusk bot's routes", () => {
+     const { gate } = fence();
+-    for (const route of [["GET", "/api/internal/session-search"], ["POST", "/api/internal/hook"], ["POST", "/api/internal/connectors/mcp"]]) {
++    for (const route of [["GET", "/api/internal/session-search"], ["POST", "/api/internal/hook"], ["POST", "/api/internal/connectors/mcp"], ["POST", "/api/internal/send-message"]]) {
+       expect(gate.refusesRoute(bot, "run-thread", route[0]!, route[1]!)).toBe(false);
+     }
+     for (const route of [["POST", "/api/internal/coordinate"], ["POST", "/api/internal/memory"], ["POST", "/api/internal/options-card"], ["POST", "/api/internal/trigger-requests"], ["POST", "/api/internal/waits"], ["GET", "/api/internal/waits"], ["POST", "/api/internal/waits/cancel"]]) {
+diff --git a/server/read-and-draft.ts b/server/read-and-draft.ts
+index 6a18a288c35f31b9bbf5a8a09907c4c42c84bdb3..cc8235393501c82cd1bdebd3035acc8e450c1099 100644
+--- a/server/read-and-draft.ts
++++ b/server/read-and-draft.ts
+@@ -2,7 +2,7 @@
+ // beside the person's private data, so it gets no way to act outside or to persist anything. Everything is allow-only:
+ // - the engine runs at Ask, and the server answers every request in the run itself: each is refused, never a card;
+ // - of dusk bot's own routes it may reach only conversation reads, the paging of its own long results, the engine's
+-//   hooks and the connected-apps relay;
++//   hooks, the connected-apps relay and send_message, which posts only into the run's own conversation;
+ // - through the relay it may only read Gmail and Google Calendar, and write a draft replying in one of the threads its
+ //   checks handed it, to that thread's sender, once;
+ // - what those reads return reaches it only as records;
+@@ -10,6 +10,7 @@
+ import { connectorCallsIn, isReadOnlyTool, KNOWN_READ_SLUGS } from "../shared/outbound.ts";
+ import type { RuntimeEvent } from "../shared/runtime-events.ts";
+ import type { ProviderAdapter } from "./contracts.ts";
++import { SEND_MESSAGE_PATH } from "./drivers/agents-send-message-tool.ts";
+ import type { DecisionRow } from "./decision-log.ts";
+ import type { RoutineRun } from "./routines.ts";
+ 
+@@ -36,6 +37,7 @@ const ROUTES: ReadonlySet<string> = new Set([
+   "POST /api/internal/tool-result",
+   "POST /api/internal/hook",
+   "POST /api/internal/connectors/mcp",
++  `POST ${SEND_MESSAGE_PATH}`,
+ ]);
+ 
+ /** Composio's meta tools that only describe tools; connecting an account waits for a person, so it is not here. */

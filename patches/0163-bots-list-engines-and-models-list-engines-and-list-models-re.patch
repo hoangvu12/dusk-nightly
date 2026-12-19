@@ -1,0 +1,1195 @@
+From bd239a9ea2a5114c25cc3c2221f393e66a016cf9 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 07:09:32 +0000
+Subject: [PATCH] Bots list engines and models: list_engines and list_models
+ read a Device's engine instances (id for model_selection, whether each can
+ run or why not, default model) and an engine's model ids, default first, live
+ from that Device over the device link; start_thread and propose_model point
+ at them
+
+---
+ server/agent-tool-policy.test.ts              |   2 +
+ server/agent-tool-policy.ts                   |   2 +
+ server/default-model-selection.ts             |   2 +-
+ server/device-engines.e2e.test.ts             |   4 +-
+ server/device-engines.ts                      |  88 +++++++++++-
+ server/device-link/link.ts                    |   5 +-
+ server/drivers/agents-bridge-wire.test.ts     |  10 +-
+ server/drivers/agents-call.ts                 |  11 ++
+ .../bridged.profiles.json                     |  76 +++++------
+ .../bridged.tools-list.json                   |   2 +-
+ .../full.tools-list.json                      |  42 +++++-
+ .../agents-catalog-goldens/profiles.json      | 114 ++++++++++------
+ server/drivers/agents-catalog.ts              |  19 ++-
+ server/drivers/agents-remote-threads.ts       |   2 +
+ server/index.ts                               |   4 +-
+ server/list-engines.e2e.test.ts               | 128 ++++++++++++++++++
+ server/model-offers.ts                        |   4 +-
+ 17 files changed, 418 insertions(+), 97 deletions(-)
+ create mode 100644 server/list-engines.e2e.test.ts
+
+diff --git a/server/agent-tool-policy.test.ts b/server/agent-tool-policy.test.ts
+index fe5c23ddf3fbe6ab431de6e3213678417dbfa673..7405e60dba177a704e2b301662144ecfe77009d1 100644
+--- a/server/agent-tool-policy.test.ts
++++ b/server/agent-tool-policy.test.ts
+@@ -8,6 +8,8 @@ describe("built-in agent tool read policy", () => {
+       "list_team_setup",
+       "list_rooms",
+       "list_threads",
++      "list_engines",
++      "list_models",
+       "assignment_status",
+       "session_search",
+       "tool_result_read",
+diff --git a/server/agent-tool-policy.ts b/server/agent-tool-policy.ts
+index 1cfbc28b570a467b0f8e15f48e6d84dd693ecc24..2721d1b504bf3944aa68386cd19e282eaab617ac 100644
+--- a/server/agent-tool-policy.ts
++++ b/server/agent-tool-policy.ts
+@@ -5,6 +5,8 @@ export const READ_ONLY_AGENT_TOOL_NAMES: ReadonlySet<string> = new Set([
+   "list_team_setup",
+   "list_rooms",
+   "list_threads",
++  "list_engines",
++  "list_models",
+   "assignment_status",
+   "session_search",
+   "tool_result_read",
+diff --git a/server/default-model-selection.ts b/server/default-model-selection.ts
+index e2ce63da98cf4b64c8fd69e1b6b5266a6b255cac..e99542e147821889d1bcd94a000262b6e733d7d7 100644
+--- a/server/default-model-selection.ts
++++ b/server/default-model-selection.ts
+@@ -66,7 +66,7 @@ export function readyToRun(instance: SelectableInstance, context: DefaultSelecti
+   return instance.enabled !== false && instance.snapshot.state === "available" && context.refusal?.(instance) === undefined && !signedOut(instance);
+ }
+ 
+-const defaultModel = (instance: SelectableInstance) => instance.models.default.trim()
++export const defaultModel = (instance: SelectableInstance) => instance.models.default.trim()
+   ? instance.models.default
+   : instance.models.options.find((model) => model.id.trim())?.id ?? "";
+ 
+diff --git a/server/device-engines.e2e.test.ts b/server/device-engines.e2e.test.ts
+index a72eb5713981dcc8696b6839e0a2d02ecf0ce410..52782b07881ad1735cd5a6f79d2d95bfbda61001 100644
+--- a/server/device-engines.e2e.test.ts
++++ b/server/device-engines.e2e.test.ts
+@@ -106,7 +106,7 @@ describe("engines on a Device, asked live", () => {
+     ]);
+     expect(started).toMatch(/^Started thread #Signed out work on laptop-b/);
+     expect(started).toContain(`${ONLY_ON_B} does not look signed in on laptop-b, so its first turn may fail.`);
+-    expect(await threadOnB("Signed out work")).toBeDefined();
++    await expect.poll(() => threadOnB("Signed out work"), { timeout: 30_000 }).toBeDefined();
+   }, 240_000);
+ 
+   it("with no engine named, runs the thread on the engine laptop-b is signed in to", async () => {
+@@ -122,7 +122,7 @@ describe("engines on a Device, asked live", () => {
+     ]);
+     expect(started).toMatch(/^Started thread #Picked work on laptop-b/);
+     expect(started).not.toContain("does not look signed in");
+-    expect((await threadOnB("Picked work"))?.modelSelection?.instanceId).toBe(WORK);
++    await expect.poll(async () => (await threadOnB("Picked work"))?.modelSelection?.instanceId, { timeout: 30_000 }).toBe(WORK);
+   }, 240_000);
+ 
+   it("says laptop-b is offline when it is", async () => {
+diff --git a/server/device-engines.ts b/server/device-engines.ts
+index 35f1e42fee24aeab1cdfacf0c53469f7fd9ad1cd..a3b9ab96beb4e90c6eee7c65b2e7763c284476b8 100644
+--- a/server/device-engines.ts
++++ b/server/device-engines.ts
+@@ -1,5 +1,8 @@
+ import type { ModelSelection } from "./contracts.ts";
+-import { readyToRun, selectDefaultModelSelection, signedOut, type DefaultSelectionContext, type SelectableInstance } from "./default-model-selection.ts";
++import { defaultModel, readyToRun, selectDefaultModelSelection, signedOut, type DefaultSelectionContext, type SelectableInstance } from "./default-model-selection.ts";
++import { appRequest } from "./device-bots/serve.ts";
++import { onlineDevice, onlineNow, type DeviceLink } from "./device-link/link.ts";
++import { DeviceLinkError } from "./device-link/route.ts";
+ import { PASS, type RouteHandler } from "./routes/table.ts";
+ 
+ export type DeviceEngine = SelectableInstance & { displayName: string };
+@@ -11,9 +14,19 @@ export interface EngineRow {
+   enabled: boolean;
+   signedIn: boolean | null;
+   connected: boolean;
++  defaultModel: string;
+   reason?: string;
+ }
+ 
++interface ModelRow {
++  id: string;
++  label: string;
++}
++
++type Answer = { status: number; body: { error?: string; engines?: EngineRow[]; engine?: { id: string; name: string }; models?: ModelRow[] } };
++
++const MODELS_PATH = /^\/api\/engines\/([^/]+)\/models$/;
++
+ export function engineRows(engines: readonly DeviceEngine[], context: DefaultSelectionContext): EngineRow[] {
+   return engines.map((engine) => ({
+     id: engine.instanceId,
+@@ -22,6 +35,7 @@ export function engineRows(engines: readonly DeviceEngine[], context: DefaultSel
+     enabled: engine.enabled !== false,
+     signedIn: signedOut(engine) ? false : engine.snapshot.authenticated === true ? true : null,
+     connected: readyToRun(engine, context),
++    defaultModel: defaultModel(engine),
+     ...(engine.snapshot.reason ? { reason: engine.snapshot.reason } : {}),
+   }));
+ }
+@@ -36,12 +50,78 @@ export function threadEngine(engines: readonly DeviceEngine[], usual: ModelSelec
+ export function signInWarning(engines: readonly DeviceEngine[], selection: ModelSelection, device: string): string | undefined {
+   const engine = engines.find((one) => one.instanceId === selection.instanceId);
+   if (!engine || !signedOut(engine)) return undefined;
+-  return `${engine.displayName} does not look signed in on ${device}, so its first turn may fail. If it does, start it again on an engine the device.engines Action shows connected.`;
++  return `${engine.displayName} does not look signed in on ${device}, so its first turn may fail. If it does, start it again on an engine list_engines shows can run now.`;
++}
++
++function engineModels(engine: DeviceEngine): ModelRow[] {
++  const first = defaultModel(engine);
++  const options = engine.models.options.filter((option) => option.id.trim());
++  const label = (id: string) => options.find((option) => option.id === id)?.label ?? id;
++  return [...(first ? [{ id: first, label: label(first) }] : []), ...options.filter((option) => option.id !== first).map(({ id }) => ({ id, label: label(id) }))];
++}
++
++async function answerFor(path: string, deps: { engines(): Promise<DeviceEngine[]>; context: DefaultSelectionContext }): Promise<Answer | null> {
++  if (path === "/api/engines") return { status: 200, body: { engines: engineRows(await deps.engines(), deps.context) } };
++  const asked = MODELS_PATH.exec(path);
++  if (!asked) return null;
++  const engines = await deps.engines();
++  const id = decodeURIComponent(asked[1]!);
++  const engine = engines.find((one) => one.instanceId === id);
++  if (!engine) return { status: 404, body: { error: `No engine "${id}". Its engines: ${engines.map((one) => one.instanceId).join(", ")}.` } };
++  return { status: 200, body: { engine: { id, name: engine.displayName }, models: engineModels(engine) } };
+ }
+ 
+ export function deviceEngineRoutes(deps: { engines(): Promise<DeviceEngine[]>; context: DefaultSelectionContext }): RouteHandler {
+   return async ({ res, path, method, json }) => {
+-    if (path !== "/api/engines" || method !== "GET") return PASS;
+-    return json(res, 200, { engines: engineRows(await deps.engines(), deps.context) });
++    const answer = method === "GET" ? await answerFor(path, deps) : null;
++    if (!answer) return PASS;
++    return json(res, answer.status, answer.body);
++  };
++}
++
++function whyNot(row: EngineRow): string {
++  if (!row.installed) return row.reason ? `not installed (${row.reason})` : "not installed";
++  if (!row.enabled) return "switched off";
++  if (row.signedIn === false) return "signed out";
++  return row.reason ?? "not ready";
++}
++
++const engineLine = (row: EngineRow) =>
++  `- ${row.id} (${row.name}): ${row.connected ? "can run now" : `can't run now, ${whyNot(row)}`}${row.defaultModel ? `; default model ${row.defaultModel}` : ""}`;
++
++function listText(device: string, body: Answer["body"]): string {
++  if (body.engines) {
++    return [`Engines on ${device}. Pass an id as model_selection.instanceId; list_models gives its model ids:`, ...body.engines.map(engineLine)].join("\n");
++  }
++  const { engine, models = [] } = body;
++  if (!models.length) return `${engine?.name} (${engine?.id}) on ${device} lists no models.`;
++  return [`${engine?.name} (${engine?.id}) on ${device}, default first. Pass an id as model_selection.model exactly as written:`,
++    ...models.map((model) => `- ${model.id}${model.label === model.id ? "" : ` (${model.label})`}`)].join("\n");
++}
++
++export function engineListRoutes(deps: { link: Pick<DeviceLink, "name" | "devices" | "call">; engines(): Promise<DeviceEngine[]>; context: DefaultSelectionContext }): RouteHandler {
++  const { link } = deps;
++  return async ({ res, url, path, method, json }) => {
++    if (path !== "/api/internal/engines" || method !== "GET") return PASS;
++    const engine = url.searchParams.get("engine");
++    const asked = engine === null ? "/api/engines" : `/api/engines/${encodeURIComponent(engine)}/models`;
++    const wanted = url.searchParams.get("device")?.trim();
++    const device = wanted ? onlineDevice(link, wanted) : undefined;
++    if (device instanceof DeviceLinkError) return json(res, device.status, { error: device.message });
++    let answer: Answer;
++    if (!device || device.self) answer = (await answerFor(asked, deps))!;
++    else {
++      try {
++        const read = await link.call(device.id, appRequest, { method: "GET", path: asked });
++        answer = { status: read.status, body: JSON.parse(Buffer.from(read.body, "base64").toString("utf8")) as Answer["body"] };
++      } catch (error) {
++        if (!(error instanceof DeviceLinkError)) throw error;
++        if (error.status < 502) return json(res, 502, { error: `${device.name} refused it: ${error.message}` });
++        return json(res, 503, { error: `${device.name} is offline. ${onlineNow(link.devices().filter((one) => one.id !== device.id))}` });
++      }
++    }
++    const where = device?.name ?? link.name;
++    if (answer.status !== 200) return json(res, answer.status, { error: `On ${where}: ${answer.body.error ?? `it answered ${answer.status}`}` });
++    return json(res, 200, { text: listText(where, answer.body) });
+   };
+ }
+diff --git a/server/device-link/link.ts b/server/device-link/link.ts
+index 315068b8b1a6c021c78a162453525601e03e8ee5..07145e24a07b2c4cdc0a680895e884c521452d30 100644
+--- a/server/device-link/link.ts
++++ b/server/device-link/link.ts
+@@ -36,11 +36,14 @@ export interface DeviceLink {
+   routes: RouteHandler;
+ }
+ 
++export const onlineNow = (devices: readonly WireDevice[]) =>
++  `Online now: ${devices.filter((one) => one.online).map((one) => one.self ? `${one.name} (this device)` : one.name).join(", ")}.`;
++
+ export function onlineDevice(link: Pick<DeviceLink, "devices">, wanted: string) {
+   const devices = link.devices();
+   const key = wanted.trim();
+   const device = devices.find((one) => one.id === key) ?? devices.find((one) => one.name.trim().toLowerCase() === key.toLowerCase());
+-  const online = `Online now: ${devices.filter((one) => one.online).map((one) => one.self ? `${one.name} (this device)` : one.name).join(", ")}.`;
++  const online = onlineNow(devices);
+   if (!device) return new DeviceLinkError(404, `No device is named "${key}". ${online}`);
+   if (!device.online) return new DeviceLinkError(503, `${device.name} is offline. ${online}`);
+   return device;
+diff --git a/server/drivers/agents-bridge-wire.test.ts b/server/drivers/agents-bridge-wire.test.ts
+index 31e2a70f3497addb3e4f8f15eb81818b1ece4db6..7e2beec674ff59f2f115d7700b685ba9ed8793d0 100644
+--- a/server/drivers/agents-bridge-wire.test.ts
++++ b/server/drivers/agents-bridge-wire.test.ts
+@@ -78,20 +78,20 @@ const FULL = "skills+voice+x+team";
+  * either: lock a saving in by lowering the number. A Chief's list is longer
+  * than another bot's only by the Chief-only names in find_tool's description. */
+ const BUDGET_BASELINE: Record<string, number> = {
+-  "default": 28259,
++  "default": 28825,
+   "voice": 29037,
+-  "skills": 28286,
++  "skills": 28852,
+   "skills+voice": 29064,
+-  "non-chief": 28173,
++  "non-chief": 28739,
+   "voice+non-chief": 28951,
+-  "skills+non-chief": 28200,
++  "skills+non-chief": 28766,
+   "skills+voice+non-chief": 28978,
+   "skills+voice+cloud-home": 29081,
+   "skills+voice+non-chief+cloud-home": 28995,
+   "skills+voice+x": 30862,
+   "skills+voice+x+team": 31278,
+   "skills+skill-reader": 28702,
+-  "default+legacy-switches": 28259,
++  "default+legacy-switches": 28825,
+   "default+dusk": 28311,
+   "skills+voice+dusk": 29116,
+   "default+no-computer-pick": 27052,
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index ed4cc56579b4491fa37b7af167c1f5707d00c056..72d69d70d6f9041254857149db8ce6bcad6eece5 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -428,6 +428,17 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+     if (r.error) return { text: `Couldn't close that thread: ${String(r.error)}`, isError: true };
+     return { text: `Closed #${String(r.title)}${r.botName ? ` on @${String(r.botName)}` : ""}. It stays in the person's sidebar, idle, with a note that you closed it.` };
+   }
++  if (name === "list_engines" || name === "list_models") {
++    const query = new URLSearchParams();
++    if (typeof args.device === "string" && args.device.trim()) query.set("device", args.device.trim());
++    if (name === "list_models") {
++      const engine = typeof args.engine === "string" ? args.engine.trim() : "";
++      if (!engine) return { text: "list_models needs engine: an id from list_engines.", isError: true };
++      query.set("engine", engine);
++    }
++    const { ok, body } = await apiResponse(`/api/internal/engines?${query.toString()}`);
++    return ok ? { text: String(body.text) } : { text: String(body.error ?? "Couldn't read the engines."), isError: true };
++  }
+   if (name === "start_thread") {
+     const title = String(args.title ?? "").trim();
+     const message = String(args.message ?? "").trim();
+diff --git a/server/drivers/agents-catalog-goldens/bridged.profiles.json b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+index 1fa58a6e202fbf086ed06f825d2f88845c9ca19c..f2bd9a83b94b4fbc06f9a5d53b0412771dc49f79 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.profiles.json
++++ b/server/drivers/agents-catalog-goldens/bridged.profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 28798,
+-    "sha256": "e14c550ae9404d12375778dfc11502967bd28127c4d3155c5722e39934cbe02e",
++    "bytes": 28825,
++    "sha256": "cd179dd48b2198a8c6ddd378b1376c9cd65753ba11754d4f025733f932681bbc",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -29,8 +29,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 29576,
+-    "sha256": "3b840d19d495e40c852f960b0330c0f908f4585f481635672f9a08a001f91d79",
++    "bytes": 29603,
++    "sha256": "ccedefe941675ccf0720c3028dae02dbfdd7fee56ed095ebaaf204010fc81620",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -59,8 +59,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 28825,
+-    "sha256": "ead81fcd49618587a31456fad60430de34d87c4f808b29dba92cd3ef34f55b5c",
++    "bytes": 28852,
++    "sha256": "2d5d3b79143047dcbc25a47981d93e6d0f8c51393ee1ff0b3b17248a580ed42d",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -88,8 +88,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 29603,
+-    "sha256": "bb2499589f5b0a1061774e69708a697ce2a08bf179fa082fd3d28bece236f6c1",
++    "bytes": 29630,
++    "sha256": "959245f0504c1e98ecf9af3052c319ebab22c1f4d4857316404027fc27f9612e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -118,8 +118,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 28712,
+-    "sha256": "c8722b41a6532003faf37ed44da9ffaa98a6e63fdeb4fa1fc2e64f1e03b76a33",
++    "bytes": 28739,
++    "sha256": "691246ea6ea2996623a3c37ef0a4eebb9feb8a2a53e2d56cae0248687328826f",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -147,8 +147,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 29490,
+-    "sha256": "a2adf56dd1e87802500a9593fee36e80af7a8bd580ad83152f8afe82db3568a5",
++    "bytes": 29517,
++    "sha256": "f8591929c0d63546b0de95003e13cd7899df4bbeef8038f88db7b7de8efe00c6",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -177,8 +177,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 28739,
+-    "sha256": "89b27925fba908d6dccadea6772edd813c4de3a99d4b4393c49f60f74194a8d7",
++    "bytes": 28766,
++    "sha256": "799c78fbf03380dda7e54c7228baa0e97645e0768a615d1076d7e7177b2b5974",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -206,8 +206,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 29517,
+-    "sha256": "e32248c8e0478df00477f02cc9adbc817b0972e27f25286dcaeb1e30b58e1e4d",
++    "bytes": 29544,
++    "sha256": "2cee4aa6feab18502964f74fbfb575b58a13373827e5789d07500faebb155109",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -236,8 +236,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 29536,
+-    "sha256": "4593a24ed3012e8594d19ab79e96d4504987d57ab7785a32d970283c2a552241",
++    "bytes": 29563,
++    "sha256": "8a7449d6aae1d480361555585bbc4cb86d6138835139c7df919dd0120cd4ced3",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -266,8 +266,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 29450,
+-    "sha256": "b53c890befb61257519869f54563bd4581f2256a94c1ce7864011779a7630380",
++    "bytes": 29477,
++    "sha256": "4acf375beccafeee089c75b5f1b796fb245f1caf581e9598b3902ea20ec4f4d2",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -296,8 +296,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 30322,
+-    "sha256": "ff59b08162959bd97479601fefc0a49d95b951f6803be8d95c0c31bc5e575720",
++    "bytes": 30349,
++    "sha256": "51fa4c5e5916e7e1bbf92a4fb2596860facfba4d119e67ba0274c81cc6bd0e91",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -327,8 +327,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 30738,
+-    "sha256": "199c7f513d0a6edcb84e3bda1a269d7625d7adee702d7745a714daa9989ee9fd",
++    "bytes": 30765,
++    "sha256": "8686e23c1614ea607625dd2dd5f689552c0bbd8f909d62c8c7222508ec337150",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -359,8 +359,8 @@
+     ]
+   },
+   "skills+skill-reader": {
+-    "bytes": 29241,
+-    "sha256": "b02634382b8d18273843f111da562d1e15ee56b570ef37febbabac2000c8f1a2",
++    "bytes": 29268,
++    "sha256": "87d8f25620db76f6c4b460cfc04ef45c6af37ce4de0b374ab2ab3b78efd02a9d",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -389,8 +389,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 28798,
+-    "sha256": "e14c550ae9404d12375778dfc11502967bd28127c4d3155c5722e39934cbe02e",
++    "bytes": 28825,
++    "sha256": "cd179dd48b2198a8c6ddd378b1376c9cd65753ba11754d4f025733f932681bbc",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -418,8 +418,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 28850,
+-    "sha256": "98cdb2e1495b4b6cb73a85b7b52fc6f7becdc1325c19dff021f3d855c24f70c4",
++    "bytes": 28877,
++    "sha256": "c556b92481c198b0521796d36d91cb00532320c9b72d04d6098a04bde49918fd",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -447,8 +447,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 29655,
+-    "sha256": "fcc154199e9c0c9367db0d0922e05b8d4c5e96ec6cf718c40cb73661131badeb",
++    "bytes": 29682,
++    "sha256": "34a56e5f9325fc3ffd90aeacda90428e68297e2ec544513b728ff2c0f9244cd0",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -477,8 +477,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 27357,
+-    "sha256": "3758207779aa23510081a6646f19d6d662696ea564e89ef9e12d16eb669b0fca",
++    "bytes": 27384,
++    "sha256": "a890ef0ff234c06509b21c7e36c4da173815a8e976ffb52529c28547c2cf2b65",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -505,8 +505,8 @@
+     ]
+   },
+   "default+room": {
+-    "bytes": 27188,
+-    "sha256": "afaa9a89252c41552d10f901a4769aa6f0052dd1fc46c8083c3dca717055afed",
++    "bytes": 27215,
++    "sha256": "9235799f4a9b51b08bb39204ef77f1423f724c0bb3ca263c5a7eddf2ad970e17",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -533,8 +533,8 @@
+     ]
+   },
+   "non-chief+room": {
+-    "bytes": 27102,
+-    "sha256": "f2b14d4c984fda4d1ce18fa52e223a70605827f98441425ab3abe835bead4a49",
++    "bytes": 27129,
++    "sha256": "35c7d4d864ad1d76ce37c942e92a797ff3b7632ee71c679817bf9d5a191b344c",
+     "tools": [
+       "set_status",
+       "send_message",
+diff --git a/server/drivers/agents-catalog-goldens/bridged.tools-list.json b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+index e532316f2d5c56a217ed0542285f1f3df73d23c3..005764050979a4813a80c99b5db6c633de2d12b4 100644
+--- a/server/drivers/agents-catalog-goldens/bridged.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
+@@ -1096,7 +1096,7 @@
+     },
+     {
+       "name": "find_tool",
+-      "description": "Find a dusk bot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with use_tool. Tools reached this way: assignment_status, usage_limits, checklist, react, create_document, update_document, list_documents, update_artifact, list_artifacts, list_threads, close_thread, start_thread, vm_exec, show_widget, show_html, unpublish_page, show_ui, show_products, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, web_search_many, x_search, research_search, research_endpoint, research_call, decide, extract, report_bug, app_settings, manage_dusk, dusk_action, manage_bot_skills, connect_ai_key, chat_app_bots, run_command, retry_thread, memory_log, session_search, wait_until, list_waits, cancel_wait, background_job, propose_profile, propose_model, skills_list, skill_manage, mcp_server.",
++      "description": "Find a dusk bot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with use_tool. Tools reached this way: assignment_status, usage_limits, checklist, react, create_document, update_document, list_documents, update_artifact, list_artifacts, list_threads, close_thread, start_thread, list_engines, list_models, vm_exec, show_widget, show_html, unpublish_page, show_ui, show_products, create_bot, list_team_setup, list_team_library, propose_team_setup, propose_bot_deletion, manage_room, web_search_many, x_search, research_search, research_endpoint, research_call, decide, extract, report_bug, app_settings, manage_dusk, dusk_action, manage_bot_skills, connect_ai_key, chat_app_bots, run_command, retry_thread, memory_log, session_search, wait_until, list_waits, cancel_wait, background_job, propose_profile, propose_model, skills_list, skill_manage, mcp_server.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index 251a9d315738cd246000ac5456945577f0bf1119..12a83d158557f4768cd627354c4bb4bce76d9cda 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -622,7 +622,7 @@
+               "instanceId",
+               "model"
+             ],
+-            "description": "Optional: the engine instance and model id the thread runs on. Leave out for this conversation's model. The valid instance and model ids are the ones dusk_action's engine.list Action shows; an engine CLI's own model names are not."
++            "description": "Optional: the engine instance and model id the thread runs on. Leave out for this conversation's model. Valid ids: instance ids from list_engines, model ids from list_models; not an engine CLI's own model names."
+           }
+         },
+         "required": [
+@@ -631,6 +631,44 @@
+         ]
+       }
+     },
++    {
++      "name": "list_engines",
++      "description": "List the AI engines on this device: each one's id (the instanceId for model_selection), its name, whether it can run now or why not (not installed, switched off, signed out), and its default model. A read: it changes nothing.",
++      "inputSchema": {
++        "type": "object",
++        "additionalProperties": false,
++        "properties": {}
++      },
++      "annotations": {
++        "readOnlyHint": true,
++        "destructiveHint": false,
++        "idempotentHint": true,
++        "openWorldHint": false
++      }
++    },
++    {
++      "name": "list_models",
++      "description": "List the model ids an engine offers, default first, with their labels: pass one as model_selection.model exactly as written. A read: it changes nothing.",
++      "inputSchema": {
++        "type": "object",
++        "additionalProperties": false,
++        "properties": {
++          "engine": {
++            "type": "string",
++            "description": "An engine id from list_engines."
++          }
++        },
++        "required": [
++          "engine"
++        ]
++      },
++      "annotations": {
++        "readOnlyHint": true,
++        "destructiveHint": false,
++        "idempotentHint": true,
++        "openWorldHint": false
++      }
++    },
+     {
+       "name": "vm_exec",
+       "description": "Run a shell command on your Local VM or VPS desktop (as its desktop user, starting in /home/cua/workspace), and get its exit code, stdout and stderr back as text. Use this for all command-line work there: downloading with curl, calling an API, parsing a page or writing a CSV with python3, installing software, checking a file's size with ls -l. Do not type commands into a terminal window and read screenshots: that is slow and unreliable. GUI programs you start appear on that desktop. For a long job raise timeout_seconds (default 60, at most 300). Only available while this turn has a Local VM or VPS desktop; a command for the person's own computer goes to your own shell tool.",
+@@ -2771,7 +2809,7 @@
+               },
+               "model": {
+                 "type": "string",
+-                "description": "Exact model id on that instance. The valid instance and model ids are the ones dusk_action's engine.list Action shows; an engine CLI's own model names are not."
++                "description": "Exact model id on that instance. Valid ids: instance ids from list_engines, model ids from list_models; not an engine CLI's own model names."
+               },
+               "effort": {
+                 "type": "string",
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index 87a9403e74204b6a690bc344215ffeb55f883d53..2560c0a2b7052db6115c9a16139753c08a68b34a 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 85843,
+-    "sha256": "5929ede50dd7faf16fdedf82babe88c4385f8bd3a35fbd4ee269313cb62058a7",
++    "bytes": 86721,
++    "sha256": "4c600053ca183b79f62f8f01464f083bd510dc2ee7c18349d0c7a3de7625ae2a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -21,6 +21,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -68,8 +70,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 86621,
+-    "sha256": "f00ee8a0d72a5fba2d4c7c0086756215e17408cbc72c73ba0bafbc80d33afc07",
++    "bytes": 87499,
++    "sha256": "7ef4162a3ec6eb5eea2a0cfdc3fe5eb017161b8e246b23369fc0e8572cc9965a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -89,6 +91,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -137,8 +141,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 89079,
+-    "sha256": "5908269b16c68d1ae35f204b82143fe5e2039d562dc16446d3d703a821a91637",
++    "bytes": 89957,
++    "sha256": "3ec65d51fc125eec7e49d3ca0eccad9058a4861caab489035b67698ed5fd10ca",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -158,6 +162,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -207,8 +213,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 89857,
+-    "sha256": "9900169aa15009236a3ff7182232c3fc39db0f1c2ae0d883b16a9f5f5f8288aa",
++    "bytes": 90735,
++    "sha256": "6bbbc6cfd1776b1bbfd64eaebd046a4256b948ca658fe15ed0a29423b821a372",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -228,6 +234,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -278,8 +286,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 77562,
+-    "sha256": "cdecdc020b387d6f9cc36419590d0739c78d5443171167c57f603dd99c756ce9",
++    "bytes": 78440,
++    "sha256": "f9ef94f8e0f5dd9106fc0b06919e5b8f1a826552edd834e827e6338e3651369a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -299,6 +307,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -341,8 +351,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 78340,
+-    "sha256": "eefb78365ed41e40e66f879c6a8d5ad926ce74e3d4c11a261e2416c1deb8b393",
++    "bytes": 79218,
++    "sha256": "5f5bfa6a09077d5d1bb805dec607b5b0408e6605dacd422b9fddc43306c03bb6",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -362,6 +372,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -405,8 +417,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 80798,
+-    "sha256": "a8a2b7bc327a174ad401b45be36536375671c6f0d9f5377d830b1ed396177e4c",
++    "bytes": 81676,
++    "sha256": "8a83f130525ff3e6579017891f75bf29dc587642a7bc9027130ebadaf013844a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -426,6 +438,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -470,8 +484,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 81576,
+-    "sha256": "fd2106cb23ba29702118938a35307fddbf831b6337e25dbb0acf8a1f19c8e7e7",
++    "bytes": 82454,
++    "sha256": "8a9faebbcd2c36853800495bd5ff929cdc274c1f8d6699486a86d511eef585ba",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -491,6 +505,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -536,8 +552,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 88749,
+-    "sha256": "51f24c8409c28ac06eb9ec1b98fb0d577b3af81dfa4217f2c0043900bb25d0d8",
++    "bytes": 89627,
++    "sha256": "fd276271c5f94934c93430bbfbe1283c025be3610b3539900b0ff568ad2045bf",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -557,6 +573,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "attach_file",
+       "show_widget",
+       "show_html",
+@@ -606,8 +624,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 80468,
+-    "sha256": "93cff42d6cd59a58a579161f2e33a482f015e7871c86d5846e592e4f6c3aa2bc",
++    "bytes": 81346,
++    "sha256": "f9b5517e48cd1dc34960a95d79c0dbb8eb37da5daae8ae63cd3e83c7ca0bc06c",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -627,6 +645,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "attach_file",
+       "show_widget",
+       "show_html",
+@@ -671,8 +691,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 98726,
+-    "sha256": "6c1aaed78b1a15597a6049f8f8c3d4f31e42045a05062514ca7c0745dd8f937f",
++    "bytes": 99604,
++    "sha256": "c1b690bdf27a69c3bf5684e2a69e1c335fb571bb5970f942f4ddc9925864a181",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -696,6 +716,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -751,8 +773,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 99142,
+-    "sha256": "191a662baa5f5a5d7e4cd8342e46c4f8009285883f40b183a947ac30b7eec9de",
++    "bytes": 100020,
++    "sha256": "4860d468624468fca59b175f069a4b16a0f653a665e6d38c8ad274349179a174",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -776,6 +798,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -832,8 +856,8 @@
+     ]
+   },
+   "skills+skill-reader": {
+-    "bytes": 89495,
+-    "sha256": "bebf7b3561032632d278f244b7e469fab72567217f21c83a9425e3d61eff1091",
++    "bytes": 90373,
++    "sha256": "49c9b378aaf91e8da09cb131c632ab985440cafe18e27c5d3369fc05d07f8bbb",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -853,6 +877,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -903,8 +929,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 85843,
+-    "sha256": "5929ede50dd7faf16fdedf82babe88c4385f8bd3a35fbd4ee269313cb62058a7",
++    "bytes": 86721,
++    "sha256": "4c600053ca183b79f62f8f01464f083bd510dc2ee7c18349d0c7a3de7625ae2a",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -924,6 +950,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -971,8 +999,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 86494,
+-    "sha256": "b14f06cbed85700c1f341c40f3f875a6fd2f12459c21b38a4798d6b38870325d",
++    "bytes": 87372,
++    "sha256": "048f39eb82843726f6f3cfee3c9cde4ffed5b17a37e3aa42e946a1c4dd6623e3",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -992,6 +1020,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -1041,8 +1071,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 90508,
+-    "sha256": "054d84ab1942425c34a2caee56a52e341273b8ded239e9974950f3242f769f3e",
++    "bytes": 91386,
++    "sha256": "dce30bd52cf21939db6353e74cc21507b75acb58c7696ecc53aac1886f3fa5a9",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1062,6 +1092,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -1114,8 +1146,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 84402,
+-    "sha256": "196fe69f6d31769f25c01256568169a7bcc4e6064c142e8850d45bf5bb423eaa",
++    "bytes": 85280,
++    "sha256": "5d8eb443055a81867b1f724e3681848fc1f29ac66fcd77a70f10be4bf70d64c6",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1134,6 +1166,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "show_widget",
+@@ -1181,8 +1215,8 @@
+     ]
+   },
+   "default+room": {
+-    "bytes": 69389,
+-    "sha256": "e36dc971efa2d4b338a727dcb09e6ab21f85f5ff76d9f61100d031690503e116",
++    "bytes": 70267,
++    "sha256": "598e65ff9ffaca76e2e05eafc62bb316ab5bc21b537ae99809171a797a0415a9",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1200,6 +1234,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "publish_page",
+@@ -1235,8 +1271,8 @@
+     ]
+   },
+   "non-chief+room": {
+-    "bytes": 61108,
+-    "sha256": "0c43e5df53545b755daf5b7678073789f0a083bbeb4f2ffd08f5ba5b5dec1791",
++    "bytes": 61986,
++    "sha256": "53a0ddcf80a87739f11581912deb28863555c0b1c753676342d814803f3dc5e5",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1254,6 +1290,8 @@
+       "list_threads",
+       "close_thread",
+       "start_thread",
++      "list_engines",
++      "list_models",
+       "vm_exec",
+       "attach_file",
+       "publish_page",
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index bbd1b400a1214527bb732f4857abc039b29783a8..30ec07c9bf52a3ffc2918b8e0c7cb56a57ad1202 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -30,7 +30,7 @@ import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption
+ import { OTHER_CHATS, withoutOtherChats } from "./other-chats-catalog.ts"; import { CHAIN_FIELDS_SCHEMA, SCRIPT_SAVE_SCHEMA } from "./trigger-chain-schema.ts";
+ export { catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog-profile.ts";
+ 
+-const ENGINE_IDS = "The valid instance and model ids are the ones dusk_action's engine.list Action shows; an engine CLI's own model names are not.";
++const ENGINE_IDS = "Valid ids: instance ids from list_engines, model ids from list_models; not an engine CLI's own model names.";
+ 
+ export const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
+ 
+@@ -343,6 +343,23 @@ const TOOL_DEFINITIONS = [
+       required: ["title", "message"],
+     },
+   },
++  {
++    name: "list_engines",
++    description:
++      "List the AI engines on this device: each one's id (the instanceId for model_selection), its name, whether it can run now or why not (not installed, switched off, signed out), and its default model. A read: it changes nothing.",
++    inputSchema: { type: "object", additionalProperties: false, properties: {} },
++  },
++  {
++    name: "list_models",
++    description:
++      "List the model ids an engine offers, default first, with their labels: pass one as model_selection.model exactly as written. A read: it changes nothing.",
++    inputSchema: {
++      type: "object",
++      additionalProperties: false,
++      properties: { engine: { type: "string", description: "An engine id from list_engines." } },
++      required: ["engine"],
++    },
++  },
+   {
+     name: "vm_exec",
+     description:
+diff --git a/server/drivers/agents-remote-threads.ts b/server/drivers/agents-remote-threads.ts
+index 8571f392dd2573172bfd5f4341f25ff9da97a5b5..c8b59e9030a054503463615be16b10c703c5e566 100644
+--- a/server/drivers/agents-remote-threads.ts
++++ b/server/drivers/agents-remote-threads.ts
+@@ -10,6 +10,7 @@ const PLAIN_PROPERTY = {
+   type: "boolean",
+   description: "With device: true sends only the message, without your instructions, skills or memory. Use it for many threads at once that need no persona.",
+ };
++const LIST_ON_A_DEVICE = { type: "string", description: "Optional: another of your devices, by name, for its own list: what a thread started there accepts." };
+ const START_THREAD_ON_A_DEVICE = " With device, the thread runs on another of your devices instead, and its result resumes you the same way.";
+ const COORDINATE_ON_A_DEVICE = { type: "string", description: "Run each named teammate's work on this other device, with its own instructions and memory." };
+ 
+@@ -18,6 +19,7 @@ type CatalogTool = { name: string; description: string; inputSchema: { propertie
+ export function withDeviceOption<T extends CatalogTool>(profile: Pick<CatalogProfile, "devices">, tools: readonly T[]): T[] {
+   if (profile.devices !== true) return [...tools];
+   return tools.map((tool) => {
++    if (tool.name === "list_engines" || tool.name === "list_models") return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, device: LIST_ON_A_DEVICE } } };
+     if (tool.name !== "start_thread" && tool.name !== "coordinate_bots") return tool;
+     const properties = { ...tool.inputSchema.properties, device: DEVICE_PROPERTY, plain: PLAIN_PROPERTY };
+     if (tool.name === "coordinate_bots") return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...properties, device: COORDINATE_ON_A_DEVICE } } };
+diff --git a/server/index.ts b/server/index.ts
+index e0767df798324d8dc34e1a1242c94f9e8e512840..6cb6d1c2c208d4d67ecabd2ebee77b28550c481c 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -644,7 +644,7 @@ import { createAntigravityLeftoverRoutes } from "./routes/antigravity-leftovers.
+ import { createAntigravityAccountRoutes } from "./routes/antigravity-accounts.ts";
+ import { createConfigRoutes } from "./routes/config.ts"; import { createBootRoutes } from "./routes/boot.ts";
+ import { createInstanceRoutes } from "./routes/instances.ts";
+-import { deviceEngineRoutes } from "./device-engines.ts";
++import { deviceEngineRoutes, engineListRoutes } from "./device-engines.ts";
+ import { createModelProviderRoutes, savedKeyNamed } from "./routes/model-providers.ts"; import { createInternalAiKeyRoutes } from "./routes/internal-ai-keys.ts";
+ import { ModelCatalogStore } from "./model-catalog/catalog.ts";
+ import { placeFromEnv } from "../shared/model-providers.ts";
+@@ -14585,7 +14585,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)),
+         shown: (id) => !proactive.fence.confines(id) && !botApiThread(id) && (CLOUD_TEAM ? teamHost.readableFrom(internalCapability.threadId)(id) : cloudOwnerView(internalCapability) ? cloudOwnerOnlyThread(id) : true),
+         threadBusy, queuedThreadPosition, queuedReason: queuedStatus,
+-      }), createToolTimingRoute(usageTrace, internalCapability.threadId), createRunCommandRoutes({ link: deviceLink, ask: askPerson }), remoteThreads.internalRoutes({ from: internalSender, fromThreadId: internalCapability.threadId, origin: () => turnOrigin(internalCapability), ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), startRefusal: () => outsideWorkStaysHere(internalCapability.threadId) ? OUTSIDE_STAYS_HERE : threadDepthHere(internalCapability.threadId) >= MAX_THREAD_DEPTH ? THREAD_DEPTH_REFUSAL : null, ask: askPerson })], { req, res, url, path, method, auth, json, readBody })) return;
++      }), createToolTimingRoute(usageTrace, internalCapability.threadId), createRunCommandRoutes({ link: deviceLink, ask: askPerson }), engineListRoutes({ link: deviceLink, engines: deviceEngines, context: selectionContext }), remoteThreads.internalRoutes({ from: internalSender, fromThreadId: internalCapability.threadId, origin: () => turnOrigin(internalCapability), ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), startRefusal: () => outsideWorkStaysHere(internalCapability.threadId) ? OUTSIDE_STAYS_HERE : threadDepthHere(internalCapability.threadId) >= MAX_THREAD_DEPTH ? THREAD_DEPTH_REFUSAL : null, ask: askPerson })], { req, res, url, path, method, auth, json, readBody })) return;
+       if (method === "POST" && path === "/api/internal/attach-file") {
+         const from = internalSender;
+         const threadId = internalCapability.threadId;
+diff --git a/server/list-engines.e2e.test.ts b/server/list-engines.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..527c9f7c4c01c5058aab30ce569be1acd7ad3665
+--- /dev/null
++++ b/server/list-engines.e2e.test.ts
+@@ -0,0 +1,128 @@
++import { existsSync, readFileSync, writeFileSync } from "node:fs";
++import { dirname, join } from "node:path";
++import { fileURLToPath } from "node:url";
++import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
++
++import type { DevicesView } from "../shared/device-link.ts";
++import { runControlDusk } from "../scripts/control-dusk.ts";
++import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++
++const TESTING = join(dirname(fileURLToPath(import.meta.url)), "testing");
++const FAKE_CLAUDE = join(TESTING, "fake-claude-cli.ts");
++const FAKE_PI = join(TESTING, "fake-pi-cli.ts");
++
++let linked: LinkedServers;
++let serverA: LinkedServer;
++let laptopB: LinkedServer;
++let duskBot: { id: string; threadId: string };
++
++type Called = { text: string; isError: boolean };
++type Hosted = { tasks: Array<{ title: string; hostedOn?: string; modelSelection?: { instanceId: string; model: string } }> };
++type Row = { role: string; text?: string; card?: { tool?: string; title: string } };
++
++async function api(server: LinkedServer, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
++  const response = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
++  const text = await response.text();
++  return { status: response.status, body: text ? JSON.parse(text) : null };
++}
++
++const pi = (models: string) => ({ driver: "piAgent", displayName: "Pi", environment: { FAKE_PI_MODELS: models }, config: { cli: FAKE_PI, fullAuto: true } });
++const hostedOnB = async () => ((await api(laptopB, "GET", "/api/bots?messages=0")).body.bots as Hosted[]).flatMap((bot) => bot.tasks).filter((task) => task.hostedOn === laptopB.id);
++const messages = async () => (await api(serverA, "GET", `/api/threads/${duskBot.threadId}/messages?limit=200`)).body.messages as Row[];
++const cards = async () => (await messages()).filter((row) => row.card);
++const configs = () => [serverA, laptopB].map((server) => readFileSync(join(server.dataDir, "config.json"), "utf8"));
++
++async function duskBotTurn(key: string, steps: unknown[]): Promise<Called[]> {
++  writeFileSync(serverA.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }] } }));
++  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: do it for me.`, threadId: duskBot.threadId });
++  expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
++  const evidence = `${serverA.planPath}.evidence.jsonl`;
++  const turn = () => existsSync(evidence)
++    ? readFileSync(evidence, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)).find((entry) => entry.planKey === key) : undefined;
++  await expect.poll(() => turn() !== undefined, { timeout: 90_000 }).toBe(true);
++  await runControlDusk(["wait", "--bot", duskBot.id, "--task", duskBot.threadId, "--timeout", "60", "--url", serverA.url]);
++  return turn().evidence.filter((entry: any) => entry?.step).map((entry: any) => ({
++    text: String(entry.response.result?.content?.[0]?.text ?? entry.response.error?.message ?? ""),
++    isError: entry.response.result?.isError === true || entry.response.error !== undefined,
++  }));
++}
++
++const modelIds = (text: string) => text.split("\n").filter((line) => line.startsWith("- ")).map((line) => line.slice(2).split(" ")[0]!);
++
++beforeAll(async () => {
++  linked = await launchLinkedServers(["server-a", "laptop-b"], { scripted: true });
++  [serverA, laptopB] = linked.servers as [LinkedServer, LinkedServer];
++  await Promise.all([serverA, laptopB].map((server) => server.stop()));
++  writeFileSync(join(serverA.dataDir, "config.json"), JSON.stringify({ language: "en", instances: {
++    claude: { driver: "claudeAgent", displayName: "Claude", config: { cli: FAKE_CLAUDE }, environment: { FAKE_CLAUDE_ROOM_PLAN: serverA.planPath } },
++    "claude-spare": { driver: "claudeAgent", displayName: "Spare Claude", config: { cli: FAKE_CLAUDE }, environment: { FAKE_CLAUDE_AUTH: "out" } },
++    pi: pi("lab-a/alpha-one,lab-a/alpha-two"),
++  } }));
++  writeFileSync(join(laptopB.dataDir, "config.json"), JSON.stringify({ language: "en", instances: {
++    claude: { driver: "claudeAgent", displayName: "Claude", config: { cli: FAKE_CLAUDE } },
++    pi: pi("lab-b/bravo-one,lab-b/bravo-two"),
++  } }));
++  await Promise.all([serverA, laptopB].map((server) => server.start()));
++  await vi.waitFor(async () => {
++    const views = await Promise.all([serverA, laptopB].map(async (server) => (await api(server, "GET", "/api/devices")).body as DevicesView));
++    expect(views.every((view) => view.devices.length === 2 && view.devices.every((device) => device.online))).toBe(true);
++    for (const server of [serverA, laptopB]) expect((await api(server, "GET", "/api/engines/pi/models")).body.models).toHaveLength(2);
++  }, { timeout: 60_000, interval: 500 });
++  expect((await api(serverA, "PUT", "/api/home", { home: serverA.id })).status).toBe(200);
++  duskBot = ((await api(serverA, "GET", "/api/bots?messages=0", undefined, { "x-dusk-own-only": "1" })).body.bots as Array<typeof duskBot & { defaultBot?: unknown }>).find((bot) => bot.defaultBot)!;
++  expect((await api(serverA, "PATCH", `/api/bots/${duskBot.id}`, { approvalMode: "ask", applyToAllThreads: true })).status).toBe(200);
++}, 180_000);
++
++afterAll(async () => {
++  await linked?.close();
++}, 60_000);
++
++describe("bots list engines and models, here or on another Device", () => {
++  it("lists every engine on this Device with its id, whether it can run and its default model, at Ask, with no card and nothing changed", async () => {
++    const before = configs();
++    const shown = (await cards()).length;
++    const [engines, models] = await duskBotTurn("T52-HERE", [
++      { tool: "list_engines", arguments: {} },
++      { tool: "list_models", arguments: { engine: "pi" } },
++    ]);
++    expect(engines).toEqual({ isError: false, text: expect.stringContaining("Engines on server-a.") });
++    expect(engines!.text).toContain("- claude (Claude): can run now");
++    expect(engines!.text).toContain("- claude-spare (Spare Claude): can't run now, signed out");
++    expect(engines!.text).toContain("- pi (Pi): can run now; default model lab-a/alpha-one");
++    expect(models!.isError).toBe(false);
++    expect(modelIds(models!.text)).toEqual(["lab-a/alpha-one", "lab-a/alpha-two"]);
++    expect(await cards()).toHaveLength(shown);
++    expect(configs()).toEqual(before);
++  }, 240_000);
++
++  it("reads laptop-b's Pi models from laptop-b, and start_thread there takes one of them as written", async () => {
++    expect((await api(serverA, "PATCH", `/api/bots/${duskBot.id}`, { approvalMode: "full", applyToAllThreads: true })).status).toBe(200);
++    const [onB] = await duskBotTurn("T52-ON-B", [{ tool: "list_models", arguments: { engine: "pi", device: "laptop-b" } }]);
++    expect(onB!.text).toContain("Pi (pi) on laptop-b");
++    const ids = modelIds(onB!.text);
++    expect(ids).toEqual(["lab-b/bravo-one", "lab-b/bravo-two"]);
++
++    const chosen = { instanceId: "pi", model: ids[1]! };
++    const [guessed] = await duskBotTurn("T52-GUESS", [
++      { tool: "start_thread", arguments: { title: "Guessed work", message: "Do guessed work.", device: "laptop-b", model_selection: { instanceId: "pi", model: "bravo-three" } } },
++    ]);
++    const [started] = await duskBotTurn("T52-START", [
++      { tool: "start_thread", arguments: { title: "Bravo work", message: "Do bravo work.", device: "laptop-b", model_selection: chosen } },
++    ]);
++    expect(guessed).toEqual({ isError: true, text: expect.stringContaining('is not offered by instance "pi"') });
++    expect(guessed!.text).toContain("See list_models for every id it offers.");
++    expect(started!.text).toMatch(/^Started thread #Bravo work on laptop-b/);
++    await expect.poll(async () => (await hostedOnB()).find((task) => task.title === "Bravo work")?.modelSelection, { timeout: 30_000 }).toMatchObject(chosen);
++    await expect.poll(async () => (await messages()).some((row) => row.role === "user" && row.text?.includes("#Bravo work on laptop-b finished")), { timeout: 60_000 }).toBe(true);
++    await runControlDusk(["wait", "--bot", duskBot.id, "--task", duskBot.threadId, "--timeout", "60", "--url", serverA.url]);
++  }, 240_000);
++
++  it("names an unknown Device and an offline one, with the Devices that are online", async () => {
++    const [unknown] = await duskBotTurn("T52-UNKNOWN", [{ tool: "list_engines", arguments: { device: "laptop-z" } }]);
++    expect(unknown).toEqual({ isError: true, text: 'No device is named "laptop-z". Online now: server-a (this device), laptop-b.' });
++
++    await laptopB.stop();
++    const [offline] = await duskBotTurn("T52-OFFLINE", [{ tool: "list_models", arguments: { engine: "pi", device: "laptop-b" } }]);
++    expect(offline).toEqual({ isError: true, text: "laptop-b is offline. Online now: server-a (this device)." });
++  }, 240_000);
++});
+diff --git a/server/model-offers.ts b/server/model-offers.ts
+index f8fd049c73fdec7fc410d0c01c0c5850c0b88849..be82489a7592ab19cc94b5ec866047e01d250d07 100644
+--- a/server/model-offers.ts
++++ b/server/model-offers.ts
+@@ -7,7 +7,7 @@ const offeredIds = (instance: Offering) => [...new Set([...(instance.models.defa
+ /** The instance ids that offer `model`, for a refusal a bot can correct itself from. */
+ export function instancesOffering(instances: ReadonlyArray<Offering>, model: string): string {
+   const ids = instances.filter((instance) => offeredIds(instance).includes(model)).map((instance) => `"${instance.instanceId}"`);
+-  return ids.length ? `; "${model}" is offered by instance ${ids.join(", ")}` : `; no instance offers "${model}"`;
++  return ids.length ? `; "${model}" is offered by instance ${ids.join(", ")}` : `; no instance offers "${model}". See list_engines for the instance ids`;
+ }
+ 
+ function editDistance(a: string, b: string): number {
+@@ -33,5 +33,5 @@ export function offeredModel(instance: Offering, model: string): { ok: true; mod
+   const quoted = (list: string[]) => list.map((id) => `"${id}"`);
+   if (prefixed.length > 1) return { ok: false, error: `model "${model}" could be ${quoted(prefixed).join(" or ")} on instance "${instance.instanceId}": use one of these ids` };
+   const closest = ids.map((id) => ({ id, far: distance(model, id) })).sort((a, b) => a.far - b.far).slice(0, CLOSEST_SHOWN).map(({ id }) => id);
+-  return { ok: false, error: `model "${model}" is not offered by instance "${instance.instanceId}"${closest.length ? `; it offers ${quoted(closest).join(", ")}` : ""}` };
++  return { ok: false, error: `model "${model}" is not offered by instance "${instance.instanceId}"${closest.length ? `; it offers ${quoted(closest).join(", ")}` : ""}. See list_models for every id it offers.` };
+ }

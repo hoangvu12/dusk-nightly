@@ -1,4 +1,4 @@
-From 4c6d5eb5dc63aade008b90daac65b677c2d8f4f0 Mon Sep 17 00:00:00 2001
+From 6ed9dd3d28df4d1dfd6f92d907c690e6d12c7085 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 14:00:52 +0700
 Subject: [PATCH] Computers: an E2B sandbox is created or resumed only when its
@@ -68,7 +68,7 @@ index f4c51e367af8d1c028c08f4baa613120e817eac5..645ffab33ae019473a612d784aac4dfa
    const bot = botsByHost.get(host);
    if (bot) hosts?.activity(bot.computerId, bot.botId);
 diff --git a/server/index.ts b/server/index.ts
-index cd79474637c355de7e493e46d5e38540ef56a1aa..e027d1f1bf47738ea005c1c4f7aec607a4fc3eb0 100644
+index cf4593f690003aa565f96436ac28ec3f1a038fe9..b2886d4b8785c92614f94f6b15d624ca6ca202f6 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -220,7 +220,7 @@ import {

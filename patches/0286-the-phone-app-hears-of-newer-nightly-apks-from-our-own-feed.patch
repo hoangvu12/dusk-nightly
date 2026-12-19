@@ -1,0 +1,196 @@
+From 44abd7d9fb21a9fdf2c677c4de6cad07564fcdac Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:42:59 +0000
+Subject: [PATCH] The phone app hears of newer nightly APKs from our own feed
+ and downloads them from our releases page, never upstream's
+
+---
+ shared/release-notes.test.ts                  | 20 ++++++++++++----
+ shared/release-notes.ts                       | 13 ++++++-----
+ .../MobilePairingCard.renew.test.ts           |  2 +-
+ .../connection/PhoneUpdateLine.dom.test.ts    | 23 +++++++++++++++----
+ src/mobile/connection/phone-update.test.ts    |  2 +-
+ src/mobile/connection/phone-update.ts         |  4 ++--
+ src/mobile/sheets/UpdatesPage.test.ts         |  2 +-
+ 7 files changed, 45 insertions(+), 21 deletions(-)
+
+diff --git a/shared/release-notes.test.ts b/shared/release-notes.test.ts
+index 9c3f961966c3c29b39ec08a32e2510a993f5df7e..8faada29480873aa27af1435686d07c29c6847e8 100644
+--- a/shared/release-notes.test.ts
++++ b/shared/release-notes.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from "vitest";
+-import { LATEST_APK_URL, apkBehind, parseChangelog, parseLatestFeed, releasesBetween, releasesFor } from "./release-notes";
++import { RELEASES_PAGE, apkBehind, parseChangelog, parseLatestFeed, releasesBetween, releasesFor } from "./release-notes";
+ 
+ const body = {
+   v: 1,
+@@ -52,10 +52,20 @@ describe("latest.json for Android", () => {
+     expect(apkBehind(parseLatestFeed(null), { version: "1.2.9" })).toBe(false);
+   });
+ 
+-  it("links only dusk bot's own downloads", () => {
+-    expect(feed({ version: "1.2.12", code: 13, url: "https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.31/DuskBot.apk" }).android)
+-      .toEqual({ version: "1.2.12", code: 13, url: "https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.31/DuskBot.apk" });
+-    expect(feed({ version: "1.2.12", url: "https://evil.example/DuskBot.apk" }).android).toEqual({ version: "1.2.12", code: null, url: LATEST_APK_URL });
++  it("links only our own downloads, and our releases page for any other", () => {
++    const ours = "https://github.com/hoangvu12/dusk-nightly/releases/download/v0.2.48-nightly.202612190204/DuskBot-Nightly-0.2.48-nightly.202612190204.apk";
++    expect(feed({ version: "0.2.48-nightly.202612190204", code: 507004, url: ours }).android)
++      .toEqual({ version: "0.2.48-nightly.202612190204", code: 507004, url: ours });
++    for (const url of ["https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.31/DuskBot.apk", "https://dusk.bot/download", "https://evil.example/DuskBot.apk"]) {
++      expect(feed({ version: "1.2.12", url }).android?.url, url).toBe(RELEASES_PAGE);
++    }
++  });
++
++  it("knows a newer nightly from this one", () => {
++    const newer = feed({ version: "0.2.48-nightly.202612190204", code: 507004 });
++    expect(apkBehind(newer, { version: "0.2.48-nightly.202612180204" })).toBe(true);
++    expect(apkBehind(newer, { version: "0.2.48-nightly.202612190204" })).toBe(false);
++    expect(apkBehind(newer, { version: "0.2.49-nightly.202612010000" })).toBe(false);
+   });
+ 
+   it("compares the build number when both say one, else the version", () => {
+diff --git a/shared/release-notes.ts b/shared/release-notes.ts
+index 2e6dd819fe92548a56974614279caca6b672fb33..ed9a6285817902bdcf8a69db05579f1c10fa8163 100644
+--- a/shared/release-notes.ts
++++ b/shared/release-notes.ts
+@@ -1,10 +1,11 @@
+ // What each release changed (apps/site/public/landing/releases/changelog.json, written at release time) and the parts of
+ // latest.json the apps read to say a newer version exists. Both files are optional: a missing or odd one reads as empty.
+ 
++import { compareVersions, RELEASE_VERSION } from "./update-guard.ts";
++
+ export const CHANGELOG_URL = "https://dusk.bot/releases/changelog.json";
+-export const LATEST_URL = "https://dusk.bot/releases/latest.json";
+-/** always the newest APK: every release carries it forward */
+-export const LATEST_APK_URL = "https://github.com/DuskBotAI/duskbot-releases/releases/latest/download/DuskBot.apk";
++export const RELEASES_PAGE = "https://github.com/hoangvu12/dusk-nightly/releases";
++export const LATEST_URL = `${RELEASES_PAGE}/download/feed/latest.json`;
+ 
+ export type ReleaseArea = "desktop" | "phone" | "server" | "cli" | "all";
+ /** which heading a change sits under in the apps' What's new; a release with none set is one plain list */
+@@ -90,8 +91,8 @@ export function parseLatestFeed(body: unknown): LatestFeed {
+   const raw = body as { version?: unknown; android?: { version?: unknown; code?: unknown; url?: unknown } } | null;
+   const version = typeof raw?.version === "string" && VERSION.test(raw.version) ? raw.version : null;
+   const android = raw?.android;
+-  const androidVersion = typeof android?.version === "string" && VERSION.test(android.version) ? android.version : null;
+-  const url = typeof android?.url === "string" && /^https:\/\/(github\.com\/DuskBotAI\/|dusk\.bot\/)/.test(android.url) ? android.url : LATEST_APK_URL;
++  const androidVersion = typeof android?.version === "string" && RELEASE_VERSION.test(android.version) ? android.version : null;
++  const url = typeof android?.url === "string" && android.url.startsWith(`${RELEASES_PAGE}/`) ? android.url : RELEASES_PAGE;
+   return { version, android: androidVersion ? { version: androidVersion, code: count(android?.code) ?? null, url } : null };
+ }
+ 
+@@ -99,5 +100,5 @@ export function parseLatestFeed(body: unknown): LatestFeed {
+ export function apkBehind(feed: LatestFeed, own: { version: string; build?: number | null }): boolean {
+   if (!feed.android) return false;
+   if (feed.android.code !== null && own.build) return feed.android.code > own.build;
+-  return compareRelease(feed.android.version, own.version) > 0 && VERSION.test(own.version);
++  return RELEASE_VERSION.test(own.version) && compareVersions(feed.android.version, own.version) > 0;
+ }
+diff --git a/src/components/MobilePairingCard.renew.test.ts b/src/components/MobilePairingCard.renew.test.ts
+index 725287e3ff5741b53479d072e111d9d663048507..7000b8279b5544d3e552af804ccf7ddd84be7d57 100644
+--- a/src/components/MobilePairingCard.renew.test.ts
++++ b/src/components/MobilePairingCard.renew.test.ts
+@@ -72,7 +72,7 @@ it("opens Android's link page with the APK download beside the same qr", async (
+   expect(steps.querySelectorAll(":scope > li")).toHaveLength(2);
+   expect(steps.textContent).toContain("Get the dusk bot app");
+   const apk = steps.querySelector("[data-phone-apk]")!;
+-  expect(apk.getAttribute("href")).toBe("https://dusk.bot/download#android");
++  expect(apk.getAttribute("href")).toBe("https://github.com/hoangvu12/dusk-nightly/releases");
+   expect(apk.textContent).toBe("Download");
+   expect(apk.getAttribute("aria-label")).toBe("Download dusk bot for Android");
+   expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("https://dusk.bot/m/pair#m=offer1&c=ABCDEFGH0001");
+diff --git a/src/mobile/connection/PhoneUpdateLine.dom.test.ts b/src/mobile/connection/PhoneUpdateLine.dom.test.ts
+index 16c48f16e10aac0e30e820b0aba5f816349964e8..caa1693b333df55befa29f23261e557e266d1382 100644
+--- a/src/mobile/connection/PhoneUpdateLine.dom.test.ts
++++ b/src/mobile/connection/PhoneUpdateLine.dom.test.ts
+@@ -12,13 +12,18 @@ setLocale("en");
+ const stored = new Map<string, string>();
+ Object.defineProperty(window, "localStorage", { configurable: true, value: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value), removeItem: (key: string) => void stored.delete(key), clear: () => stored.clear() } });
+ 
+-const android = { kind: "android", native: true, appVersion: "1.2.9", openExternal: vi.fn(async () => {}) } as unknown as MobilePlatform;
++const android = { kind: "android", native: true, appVersion: "0.2.48-nightly.202612180204", openExternal: vi.fn(async () => {}) } as unknown as MobilePlatform;
++const newer = "0.2.48-nightly.202612190204";
++const ourApk = `https://github.com/hoangvu12/dusk-nightly/releases/download/v${newer}/DuskBot-Nightly-${newer}.apk`;
++const fetched: string[] = [];
+ 
+ async function show(answers: { old: boolean; apk: boolean }) {
++  fetched.length = 0;
+   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
++    fetched.push(url);
+     if (url === "/.well-known/duskbot/environment") return Response.json({ capabilities: { api: 1, minMobile: answers.old ? 99 : 1 } });
+-    if (url.startsWith("https://dusk.bot/releases/latest.json")) return Response.json({ v: 1, version: "0.2.31", ...(answers.apk ? { android: { version: "1.2.12", code: 13, url: "https://github.com/DuskBotAI/duskbot-releases/releases/latest/download/DuskBot.apk" } } : {}) });
+-    return new Response("no", { status: 404 });
++    if (url === "https://github.com/hoangvu12/dusk-nightly/releases/download/feed/latest.json") return Response.json({ v: 1, version: newer, ...(answers.apk ? { android: { version: newer, code: 507004, url: ourApk } } : {}) });
++    return Response.json({ v: 1, version: "9.9.9", android: { version: "9.9.9", code: 999999, url: "https://github.com/DuskBotAI/duskbot-releases/releases/latest/download/DuskBot.apk" } });
+   }));
+   const host = document.createElement("div");
+   host.setAttribute("data-home-list", "");
+@@ -43,11 +48,19 @@ describe("update cards on the home list", () => {
+   it("the newer-APK card is part of the list too, and closes for that version", async () => {
+     const { host, root } = await show({ old: false, apk: true });
+     const card = host.querySelector<HTMLElement>("[data-apk-update]");
+-    expect(card?.textContent).toContain("dusk bot 1.2.12 is out.");
++    expect(card?.textContent).toContain(`dusk bot ${newer} is out.`);
+     expect(card!.className).not.toMatch(/\b(fixed|absolute|sticky)\b|\bz-\d/);
+     act(() => host.querySelector<HTMLButtonElement>('[aria-label="Not now"]')!.click());
+     expect(host.querySelector("[data-apk-update]")).toBeNull();
+-    expect(localStorage.getItem("dusk-apk-line:1.2.12")).toBe("1");
++    expect(localStorage.getItem(`dusk-apk-line:${newer}`)).toBe("1");
++    act(() => root.unmount());
++  });
++
++  it("the newer-APK card names our nightly and downloads it from our releases, never asking dusk.bot", async () => {
++    const { host, root } = await show({ old: false, apk: true });
++    act(() => host.querySelector<HTMLButtonElement>("[data-apk-update] button")!.click());
++    expect(android.openExternal).toHaveBeenCalledWith(ourApk);
++    expect(fetched.filter((url) => url.includes("dusk.bot"))).toEqual([]);
+     act(() => root.unmount());
+   });
+ });
+diff --git a/src/mobile/connection/phone-update.test.ts b/src/mobile/connection/phone-update.test.ts
+index 74bf6e82903f3fc08b042f0f59bea52f7bcbac4b..d851b0d9c998c83cc66699c62fb94a5a843619a9 100644
+--- a/src/mobile/connection/phone-update.test.ts
++++ b/src/mobile/connection/phone-update.test.ts
+@@ -14,7 +14,7 @@ describe("phone and server versions", () => {
+   });
+ 
+   it("sends each phone to its own store, and to the download page until the iPhone app has a store id", () => {
+-    expect(storeUrl("android")).toBe("https://dusk.bot/download#android");
++    expect(storeUrl("android")).toBe("https://github.com/hoangvu12/dusk-nightly/releases");
+     expect(storeUrl("ios", "1234567890")).toBe("https://apps.apple.com/app/id1234567890");
+     expect(storeUrl("ios", null)).toBe("https://dusk.bot/download");
+     expect(storeUrl("ios"), "the listed iPhone app").toBe("https://apps.apple.com/app/id6834725640");
+diff --git a/src/mobile/connection/phone-update.ts b/src/mobile/connection/phone-update.ts
+index 71ac101b9beaa9b8976771830e0f185fd0add277..3954edb480c48e766cb15d7a6f8c47e6a502651f 100644
+--- a/src/mobile/connection/phone-update.ts
++++ b/src/mobile/connection/phone-update.ts
+@@ -1,13 +1,13 @@
+ // whether the server this phone talks to needs a newer phone app (shared/server-api.ts phoneTooOld), and where to get one.
+ // a server older than the phone needs is never the person's job: a VPS or dusk cloud server updates itself.
+ import { useEffect, useState } from "react";
++import { RELEASES_PAGE } from "../../../shared/release-notes";
+ import { MIN_SERVER_API_LEVEL, phoneTooOld, serverApiLevel } from "../../../shared/server-api";
+ import type { MobilePlatform } from "../platform";
+ 
+ /** the App Store's numeric id for the iPhone app (apps/site/releases.json "ios") */
+ export const IOS_APP_STORE_ID: string | null = "6834725640";
+-/** the Android app is a signed APK on dusk.bot's download page, not on Google Play */
+-export const ANDROID_APP_URL = "https://dusk.bot/download#android";
++export const ANDROID_APP_URL = RELEASES_PAGE;
+ 
+ export function storeUrl(kind: MobilePlatform["kind"], iosId: string | null = IOS_APP_STORE_ID): string {
+   if (kind === "android") return ANDROID_APP_URL;
+diff --git a/src/mobile/sheets/UpdatesPage.test.ts b/src/mobile/sheets/UpdatesPage.test.ts
+index 9355d82eaa9229f3e37c8e869fa81f62d90aac88..f92a85b1c3f9c032f819db5dd56f2a943fabc50a 100644
+--- a/src/mobile/sheets/UpdatesPage.test.ts
++++ b/src/mobile/sheets/UpdatesPage.test.ts
+@@ -5,7 +5,7 @@ import { phoneAppRow, serverRow } from "./UpdatesPage";
+ 
+ beforeAll(() => setLocale("en"));
+ const feed = (android?: object) => parseLatestFeed({ v: 1, version: "0.2.31", ...(android ? { android } : {}) });
+-const apk = "https://github.com/DuskBotAI/duskbot-releases/releases/download/v0.2.31/DuskBot.apk";
++const apk = "https://github.com/hoangvu12/dusk-nightly/releases/download/v1.2.12/DuskBot-Nightly-1.2.12.apk";
+ 
+ describe("this phone's row", () => {
+   it("on Android, offers the newer APK when one is out", () => {

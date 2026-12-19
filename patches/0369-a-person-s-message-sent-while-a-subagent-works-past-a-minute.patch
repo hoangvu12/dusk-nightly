@@ -1,0 +1,295 @@
+From 51be1850a897c7bf7bd89efe7e26bd9149933dec Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 21:38:37 +0000
+Subject: [PATCH] A person's message sent while a subagent works past a minute
+ no longer stops the turn and fails the subagent; Muse Code marks its agent
+ calls as subagents
+
+---
+ server/drivers/muse-code.test.ts |  28 ++++++++
+ server/drivers/muse-code.ts      |   3 +-
+ server/host/person-first.test.ts |  17 ++++-
+ server/host/person-first.ts      |  12 +++-
+ server/person-first.e2e.test.ts  | 120 ++++++++++++++++++++++---------
+ 5 files changed, 142 insertions(+), 38 deletions(-)
+
+diff --git a/server/drivers/muse-code.test.ts b/server/drivers/muse-code.test.ts
+index 4f14ef0d8ac9b4e42f686a7b09b18f8ca8bd2d55..f58de18036bc601093ed765805dee1c58e283371 100644
+--- a/server/drivers/muse-code.test.ts
++++ b/server/drivers/muse-code.test.ts
+@@ -133,6 +133,12 @@ input.on("line", (line) => {
+   send({ id, result: { commandId: params.commandId } });
+   if (method !== "turn/start" || FAKE_MUSE_TURN === "hang") return;
+   const { sessionId, commandId: turnId } = params;
++  if (FAKE_MUSE_TURN === "subagent") {
++    for (const item of [{ itemId: "a1", kind: "subagent", objective: "Review the diff" }, { itemId: "c1", kind: "toolCall", tool: "bash", args: "{}" }]) {
++      send({ method: "item/started", params: { sessionId, item: { ...item, status: "inProgress", turnId } } });
++      send({ method: "item/completed", params: { sessionId, item: { ...item, status: "completed", turnId } } });
++    }
++  }
+   send({ method: "item/completed", params: { sessionId, item: { itemId: "m1", kind: "agentMessage", status: "completed", turnId, text: "hello" } } });
+   send({ method: "turn/completed", params: { sessionId, turnId, terminal: "completed" } });
+ });
+@@ -191,6 +197,28 @@ describe("Muse Code's process", () => {
+     expect(engine!.exitCode !== null || engine!.signalCode !== null).toBe(true);
+   }, 20_000);
+ 
++  it.skipIf(process.platform === "win32")("marks a Muse agent's call as that subagent's, and a plain call as the bot's own", async () => {
++    const { cli } = fakeMuse();
++    vi.stubEnv("FAKE_MUSE_TURN", "subagent");
++    const instance = await MuseCodeDriver.create({ instanceId: "museCode", displayName: "Muse Code", enabled: true,
++      environment: { HOME: root }, config: MuseCodeDriver.decodeConfig({ cli }) });
++    try {
++      const started: RuntimeEvent[] = [];
++      const completed = new Promise<void>((resolve) => instance.adapter.onEvent((event) => {
++        if (event.type === "item.started") started.push(event);
++        if (event.type === "turn.completed") resolve();
++      }));
++      await instance.adapter.sendTurn({ threadId: "t-review", text: "Review it", cwd: root });
++      await completed;
++      expect(started.map(({ itemId, subagentId }) => ({ itemId, subagentId }))).toEqual([
++        { itemId: "a1", subagentId: "a1" },
++        { itemId: "c1", subagentId: undefined },
++      ]);
++    } finally {
++      await instance.dispose();
++    }
++  }, 20_000);
++
+   it.skipIf(process.platform === "win32")("writes background text as a hidden turn in an empty folder and ends its host", async () => {
+     const { cli } = fakeMuse();
+     const spawned = vi.spyOn(procs, "spawnCli");
+diff --git a/server/drivers/muse-code.ts b/server/drivers/muse-code.ts
+index b05951aa55d10d7185649990143a9ab5ae411e70..42d6f17156eb340176dbd6a0f4d20e2ff3a22ba9 100644
+--- a/server/drivers/muse-code.ts
++++ b/server/drivers/muse-code.ts
+@@ -445,7 +445,8 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
+           } else if (item.kind === "reasoning") {
+             if (!seen) emit({ type: "item.started", threadId, turnId: active.turnId, itemId: item.itemId, itemType: "reasoning" });
+           } else if (TOOL_KINDS.has(item.kind)) {
+-            if (!seen) emit({ type: "item.started", threadId, turnId: active.turnId, itemId: item.itemId, itemType: "tool", ...museToolStart(item) });
++            if (!seen) emit({ type: "item.started", threadId, turnId: active.turnId, itemId: item.itemId, itemType: "tool", ...museToolStart(item),
++              ...(item.kind === "subagent" ? { subagentId: item.itemId } : {}) });
+             if (!isRunning(item.status) && (!seen || isRunning(seen.status))) {
+               emit({ type: "item.completed", threadId, turnId: active.turnId, itemId: item.itemId, itemType: "tool", ...museToolOutput(item) });
+             }
+diff --git a/server/host/person-first.test.ts b/server/host/person-first.test.ts
+index 511055bfa8036fa27a0baf9fcb62a7ed0bf9cf5f..f2b69f33c281a9ade9018fdc7fa16cb435be97d0 100644
+--- a/server/host/person-first.test.ts
++++ b/server/host/person-first.test.ts
+@@ -42,7 +42,8 @@ function harness(options: { waiting?: () => boolean } = {}) {
+       await Promise.resolve();
+     },
+     turnStarted: () => emit({ ...base, type: "turn.started" }),
+-    toolStarted: (itemId: string, summary = "gh run view 42; sleep 30") => emit({ ...base, type: "item.started", itemType: "tool", itemId, title: "Bash", summary }),
++    toolStarted: (itemId: string, summary = "gh run view 42; sleep 30", subagentId?: string) =>
++      emit({ ...base, type: "item.started", itemType: "tool", itemId, title: "Bash", summary, ...(subagentId ? { subagentId } : {}) }),
+     toolDone: (itemId: string) => emit({ ...base, type: "item.completed", itemType: "tool", itemId, ok: true }),
+     said: (delta: string) => emit({ ...base, type: "content.delta", streamKind: "assistant_text", delta }),
+     turnCompleted: () => emit({ ...base, type: "turn.completed", ok: true, stopReason: "end_turn", cost: null }),
+@@ -126,6 +127,20 @@ describe("the person's message goes first", () => {
+     expect(h.stops).toHaveLength(1);
+   });
+ 
++  it("leaves a subagent working past its minute alone, but still stops the bot's own long call beside it", async () => {
++    const h = harness();
++    h.turnStarted();
++    h.toolStarted("research", "", "research");
++    h.toolStarted("inside", "curl example.test", "research");
++    await h.advance(5 * MIN);
++    h.first.wait(T, h.steered());
++    await h.advance(10 * MIN);
++    expect(h.stops).toEqual([]);
++    h.toolStarted("poll");
++    await h.advance(PERSON_FIRST_MS);
++    expect(h.stops).toEqual([stoppedLine(PERSON_FIRST_MS)]);
++  });
++
+   it("only stops for a message already in the queue: the queue runs it next", async () => {
+     const h = harness();
+     h.turnStarted();
+diff --git a/server/host/person-first.ts b/server/host/person-first.ts
+index fd6e0f07831c168101f61e5b46150b1a6ba390bd..72dd8a5a2a4086ad17024ce35da5b064ec8c9090 100644
+--- a/server/host/person-first.ts
++++ b/server/host/person-first.ts
+@@ -63,6 +63,10 @@ function toolLabel(event: Extract<RuntimeEvent, { type: "item.started" }>): stri
+   return summary ? `${title}: ${summary}` : title;
+ }
+ 
++function botsOwnCallId(event: Extract<RuntimeEvent, { type: "item.started" }>): string | null {
++  return event.itemType === "tool" && !event.subagentId ? event.itemId || null : null;
++}
++
+ export function createPersonFirst(deps: PersonFirstDeps) {
+   const firstMs = Math.max(500, deps.firstMs ?? PERSON_FIRST_MS);
+   const now = deps.now ?? Date.now;
+@@ -143,11 +147,13 @@ export function createPersonFirst(deps: PersonFirstDeps) {
+         case "turn.completed":
+           forget(threadId);
+           return;
+-        case "item.started":
+-          if (event.itemType !== "tool" || !event.itemId) return;
+-          watchOf(threadId).tools.set(event.itemId, { at: now(), label: toolLabel(event) });
++        case "item.started": {
++          const callId = botsOwnCallId(event);
++          if (!callId) return;
++          watchOf(threadId).tools.set(callId, { at: now(), label: toolLabel(event) });
+           check(threadId);
+           return;
++        }
+         case "item.completed": {
+           if (event.itemType === "assistant_text") {
+             if (!event.synthetic) answered(threadId);
+diff --git a/server/person-first.e2e.test.ts b/server/person-first.e2e.test.ts
+index 07b765e7de5cc66bdae95345bc46266b55fb6f50..7f8a77917051961edf8084738f5ec09558bfe847 100644
+--- a/server/person-first.e2e.test.ts
++++ b/server/person-first.e2e.test.ts
+@@ -7,24 +7,31 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { expect, it } from "vitest";
+ 
+-import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
++import { launchVerificationServer, runControlDusk, type VerificationServer } from "../scripts/control-dusk.ts";
+ import { removeTempDir } from "./testing/cleanup.ts";
+ import { hostTimeout } from "./testing/host-timeout.ts";
+ 
+ const POLL = { name: "Bash", input: { command: "gh run view 42; sleep 30" }, hold: true };
+ const QUESTION = "Is the PR up yet?";
+ const ANSWER = "Yes: PR #42 is up. CI is still running, and I will tell you when it is done.";
++const STOPPED = /^Stopped a step that had run for \d+ s, to answer you first$/;
+ 
+-it("stops a turn that keeps the person's message unread in a long tool call, and answers it next", async () => {
+-  const folder = mkdtempSync(join(tmpdir(), "dusk-person-first-"));
+-  const calls = join(folder, "calls.json"), markers = join(folder, "markers.json");
+-  writeFileSync(markers, JSON.stringify({ [QUESTION]: ANSWER }));
++type Message = { role: string; kind: string; text?: string; tool?: { name?: string; ok?: boolean } };
++
++async function withBot(env: Record<string, string>, run: (chat: {
++  fixture: VerificationServer;
++  botId: string;
++  threadId: string;
++  send(text: string): Promise<{ status: number; body: any }>;
++  transcript(): Promise<Message[]>;
++  busy(): Promise<boolean>;
++  subagents(): Promise<Array<{ title: string; subagent?: { status: string } }>>;
++}) => Promise<void>) {
+   const owner = randomBytes(32).toString("base64url");
+   const realFetch = globalThis.fetch;
+   globalThis.fetch = (input, init = {}) => realFetch(input, { ...init,
+     headers: { ...Object.fromEntries(new Headers(init.headers)), "x-dusk-desktop-owner": owner } });
+-  const fixture = await launchVerificationServer({ ...process.env, DUSK_TEST_DESKTOP_OWNER_TOKEN: owner, DUSK_PERSON_FIRST_MS: "1500",
+-    FAKE_CLAUDE_TOOL_CALLS_FILE: calls, FAKE_CLAUDE_MARKER_REPLIES: markers });
++  const fixture = await launchVerificationServer({ ...process.env, DUSK_TEST_DESKTOP_OWNER_TOKEN: owner, DUSK_PERSON_FIRST_MS: "1500", ...env });
+   try {
+     const api = async (method: string, path: string, body?: unknown) => {
+       const response = await fetch(fixture.info.url + path, { method, headers: { "content-type": "application/json", origin: fixture.info.url },
+@@ -33,36 +40,83 @@ it("stops a turn that keeps the person's message unread in a long tool call, and
+     };
+     const bot = ((await runControlDusk(["new-bot", "--name", "Scout", "--url", fixture.info.url])) as { bot: { id: string; activeTaskId: string } }).bot;
+     const threadId = bot.activeTaskId;
+-    const transcript = async (): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).body.messages;
+-    const busy = async () => (await api("GET", "/api/bots?messages=0")).body.bots.find((entry: { id: string }) => entry.id === bot.id)?.busy === true;
+-    writeFileSync(calls, JSON.stringify([POLL]));
++    const bots = async () => (await api("GET", "/api/bots?messages=0")).body.bots.find((entry: { id: string }) => entry.id === bot.id);
++    await run({
++      fixture, botId: bot.id, threadId,
++      send: (text) => api("POST", `/api/bots/${bot.id}/messages`, { text, threadId }),
++      transcript: async () => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).body.messages,
++      busy: async () => (await bots())?.busy === true,
++      subagents: async () => (await bots()).tasks.filter((task: { parent?: { threadId: string } }) => task.parent?.threadId === threadId),
++    });
++  } finally {
++    globalThis.fetch = realFetch;
++    await fixture.close();
++  }
++}
+ 
+-    expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Open the PR and watch CI", threadId })).status).toBe(202);
+-    await expect.poll(async () => (await transcript()).some((message) => message.kind === "activity" && JSON.stringify(message.tool ?? {}).includes("gh run view 42")),
+-      { timeout: hostTimeout(20_000) }).toBe(true);
+-    rmSync(calls, { force: true });
++it("stops a turn that keeps the person's message unread in a long tool call, and answers it next", async () => {
++  const folder = mkdtempSync(join(tmpdir(), "dusk-person-first-"));
++  const calls = join(folder, "calls.json"), markers = join(folder, "markers.json");
++  writeFileSync(markers, JSON.stringify({ [QUESTION]: ANSWER }));
++  try {
++    await withBot({ FAKE_CLAUDE_TOOL_CALLS_FILE: calls, FAKE_CLAUDE_MARKER_REPLIES: markers }, async ({ fixture, send, transcript, busy }) => {
++      writeFileSync(calls, JSON.stringify([POLL]));
++      expect((await send("Open the PR and watch CI")).status).toBe(202);
++      await expect.poll(async () => (await transcript()).some((message) => message.kind === "activity" && JSON.stringify(message.tool ?? {}).includes("gh run view 42")),
++        { timeout: hostTimeout(20_000) }).toBe(true);
++      rmSync(calls, { force: true });
+ 
+-    const sent = await api("POST", `/api/bots/${bot.id}/messages`, { text: QUESTION, threadId });
+-    expect(sent.status).toBe(202);
+-    expect(sent.body.steered).toBe(true);
++      const sent = await send(QUESTION);
++      expect(sent.status).toBe(202);
++      expect(sent.body.steered).toBe(true);
+ 
+-    await expect.poll(async () => (await transcript()).some((message) => message.role === "bot" && message.kind === "text" && message.text === ANSWER),
+-      { timeout: hostTimeout(30_000) }).toBe(true);
+-    await expect.poll(busy, { timeout: hostTimeout(15_000) }).toBe(false);
+-    const rows = await transcript();
+-    const asked = rows.filter((message) => message.role === "user" && message.text === QUESTION);
+-    expect(asked, "the person's message stays one row").toHaveLength(1);
+-    const stopped = rows.findIndex((message) => message.kind === "activity" && /^Stopped a step that had run for \d+ s, to answer you first$/.test(message.tool?.name ?? ""));
+-    const answered = rows.findIndex((message) => message.role === "bot" && message.text === ANSWER);
+-    expect(rows.indexOf(asked[0])).toBeLessThan(stopped);
+-    expect(stopped).toBeLessThan(answered);
+-    const content = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).prompt?.message?.content;
+-    const prompt = typeof content === "string" ? content : (content as Array<{ text?: string }>).map((block) => block.text ?? "").join("\n");
+-    expect(prompt).toContain(QUESTION);
+-    expect(prompt).toContain('[dusk bot: your step "Bash: gh run view 42; sleep 30" had run for');
++      await expect.poll(async () => (await transcript()).some((message) => message.role === "bot" && message.kind === "text" && message.text === ANSWER),
++        { timeout: hostTimeout(30_000) }).toBe(true);
++      await expect.poll(busy, { timeout: hostTimeout(15_000) }).toBe(false);
++      const rows = await transcript();
++      const asked = rows.filter((message) => message.role === "user" && message.text === QUESTION);
++      expect(asked, "the person's message stays one row").toHaveLength(1);
++      const stopped = rows.findIndex((message) => message.kind === "activity" && STOPPED.test(message.tool?.name ?? ""));
++      const answered = rows.findIndex((message) => message.role === "bot" && message.text === ANSWER);
++      expect(rows.indexOf(asked[0]!)).toBeLessThan(stopped);
++      expect(stopped).toBeLessThan(answered);
++      const content = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).prompt?.message?.content;
++      const prompt = typeof content === "string" ? content : (content as Array<{ text?: string }>).map((block) => block.text ?? "").join("\n");
++      expect(prompt).toContain(QUESTION);
++      expect(prompt).toContain('[dusk bot: your step "Bash: gh run view 42; sleep 30" had run for');
++    });
+   } finally {
+-    globalThis.fetch = realFetch;
+-    await fixture.close();
+     await removeTempDir(folder);
+   }
+ }, hostTimeout(90_000));
++
++const fromSubagent = (role: "assistant" | "user", content: unknown[]) =>
++  ({ frame: { type: role, parent_tool_use_id: "toolu_research", message: { role, content } } });
++const RESEARCH = [
++  { frame: { type: "assistant", message: { id: "m-research", role: "assistant", content: [{ type: "tool_use", id: "toolu_research", name: "Agent",
++    input: { description: "Research prices", subagent_type: "general-purpose", prompt: "Compare the three price lists." } }] } } },
++  fromSubagent("assistant", [{ type: "tool_use", id: "toolu_fetch", name: "Bash", input: { command: "curl -s https://example.test/prices" } }]),
++  { waitMs: 6_000 },
++  fromSubagent("user", [{ type: "tool_result", tool_use_id: "toolu_fetch", content: "three lists" }]),
++  fromSubagent("assistant", [{ type: "text", text: "Research report: the second list is cheapest." }]),
++  { frame: { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_research", content: [{ type: "text", text: "The second list is cheapest." }] }] } } },
++  { ifSteered: ANSWER },
++];
++
++it("lets a subagent that works past the wait finish, and answers the person's message in the same turn", async () => {
++  await withBot({ FAKE_CLAUDE_SCRIPT: JSON.stringify(RESEARCH) }, async ({ send, transcript, busy, subagents }) => {
++    expect((await send("Research the price lists")).status).toBe(202);
++    await expect.poll(async () => (await subagents()).length, { timeout: hostTimeout(20_000) }).toBe(1);
++
++    const sent = await send(QUESTION);
++    expect(sent.status).toBe(202);
++    expect(sent.body.steered).toBe(true);
++
++    await expect.poll(busy, { timeout: hostTimeout(30_000) }).toBe(false);
++    const all = await transcript();
++    const rows = all.slice(all.findIndex((message) => message.role === "user"));
++    expect(rows.filter((message) => message.kind === "activity" && STOPPED.test(message.tool?.name ?? ""))).toEqual([]);
++    expect((await subagents()).map(({ title, subagent }) => ({ title, subagent }))).toEqual([{ title: "Research prices", subagent: { status: "done" } }]);
++    expect(rows.filter((message) => message.role === "bot" && message.kind === "text").map((message) => message.text)).toEqual([ANSWER]);
++  });
++}, hostTimeout(90_000));

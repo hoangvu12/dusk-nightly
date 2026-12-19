@@ -1,0 +1,178 @@
+From d8d9d686a765e3883ba3d83ab9c4eb963c92b021 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 23:12:32 +0000
+Subject: [PATCH] A conversation's wire task lists the background jobs the bot
+ started from it, oldest first, each running or ended, and the app hears when
+ that list changes
+
+---
+ server/index.ts                |  8 ++++----
+ server/jobs/host.ts            |  5 ++++-
+ server/jobs/supervisor.test.ts | 18 +++++++++++++++++-
+ server/jobs/supervisor.ts      |  9 +++++++++
+ shared/wire.ts                 |  4 ++++
+ 5 files changed, 38 insertions(+), 6 deletions(-)
+
+diff --git a/server/index.ts b/server/index.ts
+index a7720555414f3b57e285ff7eb9b2ed01c4e864a2..ad12cb8a398f6cbfab333f385e1acddef6a2670d 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -2987,7 +2987,7 @@ try {
+ // Replay only after the secondary write above is durable.
+ if (browserCleanupReferencesReconciled) browserCleanup.startPending();
+ 
+-let threadsAwaitingTeammates = (): ReadonlySet<string> => new Set<string>();
++let threadsAwaitingTeammates = (): ReadonlySet<string> => new Set<string>(); let jobsOfThread = (_threadId: string): NonNullable<WireTask["jobs"]> => [];
+ let cacheKeepWarmStatus = (_threadId: string): KeepWarmStatus | undefined => undefined;
+ /** The thread's live takeover (limitFailovers, set once it exists): what it left and when it goes back. */
+ let threadBackup: (task: TaskRecord, model: ModelSelection) => WireTask["backup"] | undefined = () => undefined;
+@@ -2995,8 +2995,8 @@ const wireTask = (task: TaskRecord, botModel: ModelSelection, awaiting = threads
+   // Snoozes heal on read against the server clock; the 0 sentinel ("until new activity") survives reads.
+   const { snoozedUntil, ...base } = toWireTask(task, botModel);
+   const keepWarm = cacheKeepWarmStatus(task.threadId);
+-  const backup = threadBackup(task, base.modelSelection ?? botModel);
+-  const coordinated = { ...base, waitingForTeammates: awaiting.has(task.threadId) && !task.busy, ...(keepWarm ? { cacheKeepWarm: keepWarm } : {}), ...(compactionControllers.get(task.threadId)?.shown ? { compacting: true as const } : {}), ...(backup ? { backup } : {}), ...(teamHost.ownTurn(task.threadId) ? { private: true as const } : {}), ...teamMessages.inbox.wire(task.threadId) };
++  const backup = threadBackup(task, base.modelSelection ?? botModel), threadJobs = jobsOfThread(task.threadId);
++  const coordinated = { ...base, waitingForTeammates: awaiting.has(task.threadId) && !task.busy, ...(threadJobs.length ? { jobs: threadJobs } : {}), ...(keepWarm ? { cacheKeepWarm: keepWarm } : {}), ...(compactionControllers.get(task.threadId)?.shown ? { compacting: true as const } : {}), ...(backup ? { backup } : {}), ...(teamHost.ownTurn(task.threadId) ? { private: true as const } : {}), ...teamMessages.inbox.wire(task.threadId) };
+   const asleep = snoozedUntil === 0 || (snoozedUntil !== undefined && snoozedUntil > Date.now());
+   return asleep ? { ...coordinated, snoozedUntil } : coordinated;
+ };
+@@ -9808,7 +9808,7 @@ store.reconcileInterruptedGroupGoals((runId, threadId) => {
+   );
+   return { status, detail, finishedAt: run.finishedAt ?? groupGoalRecoveryAt };
+ });
+-const botWaits = new WaitManager({ ...createWaitHost({ store, directChat: directChatOf, threadBusy, wrote: markTaskContextExternallyUpdated, notify, enqueue: (input) => routines!.enqueueWebhook(input) }), changed: () => broadcast({ kind: "waits" }) }); store.onChange((change) => { if (change.type === "bot" && store.bot(change.botId)?.busy) botWaits.noteBotBusy(change.botId); }); ROUTES.push(createWaitListRoutes({ waits: botWaits, sees: (auth) => { const visible = visibleTo(viewerFor(auth)); return (botId) => routineVisible({ botId }, visible); } })); const jobs = createJobsHost({ dataDir: DATA_DIR, port: PORT, wrap: (request) => botBox.wrap(request), secret: async (label, botId) => (await vault.secretFind(label, botId).catch(() => null))?.value ?? null, store, directChat: directChatOf, mainThread: botMainThread, threadBusy, wrote: markTaskContextExternallyUpdated, notify, routines: () => routines!, openCards: (tool) => optionCardsForTools([tool]) }); store.onChange((change) => { if (change.type === "bot.deleted") jobs.removeForBot(change.botId); });
++const botWaits = new WaitManager({ ...createWaitHost({ store, directChat: directChatOf, threadBusy, wrote: markTaskContextExternallyUpdated, notify, enqueue: (input) => routines!.enqueueWebhook(input) }), changed: () => broadcast({ kind: "waits" }) }); store.onChange((change) => { if (change.type === "bot" && store.bot(change.botId)?.busy) botWaits.noteBotBusy(change.botId); }); ROUTES.push(createWaitListRoutes({ waits: botWaits, sees: (auth) => { const visible = visibleTo(viewerFor(auth)); return (botId) => routineVisible({ botId }, visible); } })); const jobs = createJobsHost({ dataDir: DATA_DIR, port: PORT, wrap: (request) => botBox.wrap(request), secret: async (label, botId) => (await vault.secretFind(label, botId).catch(() => null))?.value ?? null, store, directChat: directChatOf, mainThread: botMainThread, threadBusy, wrote: markTaskContextExternallyUpdated, notify, routines: () => routines!, openCards: (tool) => optionCardsForTools([tool]), changed: () => { for (const botId of new Set(jobs.supervisor.list().map((job) => job.botId))) { const bot = store.bot(botId); if (bot) broadcast({ kind: "bot", bot: wireBot(bot) }); } } }); jobsOfThread = jobs.forThread; store.onChange((change) => { if (change.type === "bot.deleted") jobs.removeForBot(change.botId); });
+ const recoveryOwners = routines.routineRequestReceiptOwners();
+ if (recoveryOwners.length > 0) {
+   const recoveryThreads = [...new Set(recoveryOwners.map((owner) => owner.threadId))];
+diff --git a/server/jobs/host.ts b/server/jobs/host.ts
+index 5efb33604a836d68760a7e14b518bc986d7bbb8d..27fb11ccfb93802c09d188b864a133dec17cd46f 100644
+--- a/server/jobs/host.ts
++++ b/server/jobs/host.ts
+@@ -19,7 +19,7 @@ import { JOB_TOOL } from "../drivers/agents-job-tools.ts";
+ import type { BotRecord, Store } from "../store.ts";
+ import { createJobLauncher, envNameRefusal, JOB_NOTIFY_PATH, nodeScriptCommand, TELEGRAM_WATCH_SCRIPT, type LaunchDeps } from "./launch.ts";
+ import { DEFAULT_ON_NOTIFY, jobBlock, jobRunPrompt, TELEGRAM_NOTE } from "./prompt.ts";
+-import { JOB_TOKEN_PREFIX, JobRefusal, JobSupervisor, type JobLimits, type JobNote, type JobRecord, type JobSpec, type JobUsage } from "./supervisor.ts";
++import { JOB_TOKEN_PREFIX, JobRefusal, JobSupervisor, threadJobs, type JobLimits, type JobNote, type JobRecord, type JobSpec, type JobUsage } from "./supervisor.ts";
+ import { newId } from "../contracts.ts";
+ 
+ export const JOBS_PATH = "/api/internal/jobs";
+@@ -87,6 +87,7 @@ export interface JobsHostDeps extends Omit<LaunchDeps, "secret"> {
+   limits?: Partial<JobLimits>;
+   now?: () => number;
+   log?: (line: string) => void;
++  changed?(): void;
+ }
+ 
+ export interface JobRouteContext {
+@@ -217,6 +218,7 @@ export function createJobsHost(deps: JobsHostDeps) {
+     limits: deps.limits,
+     now,
+     log,
++    changed: deps.changed,
+   });
+ 
+   /** At Ask before every action a start waits on one card in the person's chat; its spec stays in memory until they answer. */
+@@ -372,6 +374,7 @@ export function createJobsHost(deps: JobsHostDeps) {
+     /** A Cloud stays awake while a job should be running. */
+     busy: () => supervisor.running() > 0,
+     removeForBot: (botId: string) => supervisor.removeForBot(botId),
++    forThread: (threadId: string) => threadJobs(supervisor.list(), threadId),
+     stop: () => { stopTellTimer(); supervisor.shutdown(); },
+   };
+ }
+diff --git a/server/jobs/supervisor.test.ts b/server/jobs/supervisor.test.ts
+index 46c9060443069c6b222db296ab9dc6218d20fe02..a58b50c3c47b455ac2f8d3bd6dac7d145acf46fd 100644
+--- a/server/jobs/supervisor.test.ts
++++ b/server/jobs/supervisor.test.ts
+@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { afterEach, describe, expect, it } from "vitest";
+ 
+-import { CRASH_STREAK, JOB_TOKEN_PREFIX, JobSupervisor, restartDelay, SAMPLE_MS, type JobNote, type JobRecord, type JobSpec, type SupervisorOptions } from "./supervisor.ts";
++import { CRASH_STREAK, JOB_TOKEN_PREFIX, JobSupervisor, restartDelay, SAMPLE_MS, threadJobs, type JobNote, type JobRecord, type JobSpec, type SupervisorOptions } from "./supervisor.ts";
+ 
+ const roots: string[] = [];
+ const supervisors: JobSupervisor[] = [];
+@@ -199,4 +199,20 @@ describe("background job CPU limit", () => {
+     expect(supervisor.get(job.id, "bot-a")?.lastExit).toBe("cpu");
+     expect(supervisor.logs(job.id, "bot-a")).toContain("stopped this run: cpu");
+   });
++
++  it("says when its list changes and lists a conversation's jobs, oldest first, as running or ended", async () => {
++    let changes = 0;
++    const { supervisor } = harness({ changed: () => { changes += 1; } });
++    const first = (await supervisor.start(spec("sleep 30", { label: "Deal watch" }))).job;
++    const second = (await supervisor.start(spec("sleep 30", { label: "Price watch" }))).job;
++    await supervisor.start(spec("sleep 30", { label: "Elsewhere", threadId: "t-2" }));
++    const afterStarts = changes;
++    expect(afterStarts).toBeGreaterThanOrEqual(3);
++    supervisor.stop(first.id, "bot-a");
++    expect(changes).toBeGreaterThan(afterStarts);
++    expect(threadJobs(supervisor.list(), "t-1")).toEqual([
++      { id: first.id, label: "Deal watch", startedAt: first.createdAt, state: "ended" },
++      { id: second.id, label: "Price watch", startedAt: second.createdAt, state: "running" },
++    ]);
++  });
+ });
+diff --git a/server/jobs/supervisor.ts b/server/jobs/supervisor.ts
+index 904061681af2d37d4ed5356ffe8d0cb5bc3ffe35..5be06c8c2f9df3f1a9e4883a9f13158eb88c6260 100644
+--- a/server/jobs/supervisor.ts
++++ b/server/jobs/supervisor.ts
+@@ -9,6 +9,8 @@ import { z } from "zod";
+ 
+ import { writeFileAtomic } from "../atomic.ts";
+ 
++import type { WireThreadJob } from "../../shared/wire.ts";
++
+ export type JobState = "running" | "stopped" | "done";
+ 
+ export interface JobSpec {
+@@ -79,6 +81,7 @@ export interface SupervisorOptions {
+   now?: () => number;
+   limits?: Partial<JobLimits>;
+   log?: (line: string) => void;
++  changed?(): void;
+ }
+ 
+ export interface JobLimits {
+@@ -451,9 +454,15 @@ export class JobSupervisor {
+     } catch (error) {
+       this.options.log?.(`jobs: could not save the job list: ${error instanceof Error ? error.message : String(error)}`);
+     }
++    this.options.changed?.();
+   }
+ }
+ 
++export function threadJobs(jobs: readonly JobRecord[], threadId: string): WireThreadJob[] {
++  return jobs.filter((job) => job.threadId === threadId).sort((a, b) => a.createdAt - b.createdAt)
++    .map((job) => ({ id: job.id, label: job.label, startedAt: job.createdAt, state: job.state === "running" ? "running" : "ended" }));
++}
++
+ /** A refusal whose message is for the bot. */
+ export class JobRefusal extends Error {
+   readonly status: number;
+diff --git a/shared/wire.ts b/shared/wire.ts
+index f47dbf934803b7e70d8d4a958b598d4ff0490a2f..f0cda8934e927dd16402c8efd3609dbeec1c38e8 100644
+--- a/shared/wire.ts
++++ b/shared/wire.ts
+@@ -133,6 +133,8 @@ export interface BotMovedTo {
+   at: number;
+ }
+ 
++export interface WireThreadJob { id: string; label: string; startedAt: number; state: "running" | "ended" }
++
+ /** One task = one conversation with its own context, thread and provider
+  * session. */
+ export interface WireTask extends InboxTask {
+@@ -149,6 +151,8 @@ export interface WireTask extends InboxTask {
+   sharedChat?: true;
+   /** Organizational grouping only; never a directory or provider context. */
+   projectId?: string;
++  /** The background jobs the bot started from this conversation, oldest first. */
++  jobs?: WireThreadJob[];
+   /** Detached routine execution, reachable through its visible results card. */ routineRunId?: string; /** The bot works here apart from the person's chats and no list shows it: what it ends with, and a card it waits on, lands in its starred chat (server/background-threads.ts). Only the person makes a visible chat. */ background?: true;
+   /** Work from outside (a webhook, an app's event) reached this conversation: what it starts or runs stays confined, for good. */ outside?: true;
+   /** An outside caller opened this thread through the bot's API, so only it may continue it; such a thread is outside too. */ botApi?: true;

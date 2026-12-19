@@ -1,0 +1,115 @@
+From 425eb6f8190fb0824d4845d8a8061f79b304c851 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 01:15:56 +0000
+Subject: [PATCH] Tests follow the t3 delivery model: assignment_status answers
+ in the turn that handed the work out, a person's own ask passed on goes
+ through the first time, a joined answer's "answered once" note is read with
+ assignment_status, and a room requester is woken as each job ends
+
+---
+ server/cloud-team-one-answer.e2e.test.ts | 10 +++++++---
+ server/outside-lineage.e2e.test.ts       |  2 --
+ server/post-to-room.test.ts              |  6 +++---
+ server/room-queue.e2e.test.ts            |  6 ++++--
+ 4 files changed, 14 insertions(+), 10 deletions(-)
+
+diff --git a/server/cloud-team-one-answer.e2e.test.ts b/server/cloud-team-one-answer.e2e.test.ts
+index bb9e2b07d60d4390b2793b0e4535c76190c7eb44..1c395c8949754cabc950e1033098c5266432f3c4 100644
+--- a/server/cloud-team-one-answer.e2e.test.ts
++++ b/server/cloud-team-one-answer.e2e.test.ts
+@@ -21,7 +21,7 @@ const JOINED = "Another teammate asked this a moment ago, so it was answered onc
+ const DONE = "Bolt estimates about 15 working days.";
+ 
+ type Bot = { id: string; name: string; threadId: string; tasks?: Array<{ threadId: string; title: string; busy?: boolean }> };
+-type Turn = { botId: string; turnIndex: number; system: string; prompt: unknown };
++type Turn = { botId: string; turnIndex: number; system: string; prompt: unknown; reads?: string[] };
+ 
+ let fx: CloudSendFixture, team: CloudTeamFixture;
+ let olive = "", bob = "";
+@@ -71,6 +71,7 @@ beforeAll(async () => {
+         { arguments: { bot_ids: ["Quill"], message: "Get Bolt's estimate for the database migration too.", reason: "Bob asked Quill to look into it" } },
+       ], reply: "Asked Bolt and Quill." },
+       { reply: DONE },
++      { reply: DONE },
+     ] },
+     [quill.id]: { turns: [
+       { steps: [{ arguments: { bot_ids: ["Bolt"], message: ASKED_AGAIN, consult: true, reason: "Scout asked for Bolt's estimate" } }], reply: "Asked Bolt." },
+@@ -104,13 +105,16 @@ it("answers the same question from two of Bob's teammates once, and Olive's, whi
+   writeFileSync(boltGo(), "go");
+   await expect.poll(async () => (await messages(bob, bobChat)).some((message) => message.text === DONE), { timeout: 90_000 }).toBe(true);
+   await expect.poll(async () => (await messages(olive, oliveChat)).some((message) => message.text === "Bolt answered."), { timeout: 90_000 }).toBe(true);
++  await expect.poll(() => turns().some((turn) => turn.botId === quill.id && turn.turnIndex === 1), { timeout: 20_000 }).toBe(true);
+   await expect.poll(settled, { timeout: 20_000 }).toBe(true);
+ 
+   expect(boltRuns(), "Bolt worked out the estimate once for Bob and once for Olive").toBe(2);
+-  const quillResumed = JSON.stringify(turns().find((turn) => turn.botId === quill.id && turn.turnIndex === 1)!.prompt);
++  const woken = (bot: Bot) => turns().find((turn) => turn.botId === bot.id && turn.turnIndex === 1)!;
++  expect(JSON.stringify(woken(quill).prompt)).toContain("@Bolt finished assignment ");
++  const quillResumed = JSON.stringify(woken(quill).reads);
+   expect(quillResumed).toContain(JOINED);
+   expect(quillResumed).toContain(ANSWER);
+-  const pipResumed = JSON.stringify(turns().find((turn) => turn.botId === pip.id && turn.turnIndex === 1)!.prompt);
++  const pipResumed = JSON.stringify(woken(pip).reads);
+   expect(pipResumed).toContain(ANSWER);
+   expect(pipResumed).not.toContain(JOINED);
+   expect(await joinedNotes(bob)).toBe(1);
+diff --git a/server/outside-lineage.e2e.test.ts b/server/outside-lineage.e2e.test.ts
+index 49f39eb6b00e466e8bbe75f5db48187f4fbd9f6f..db6c3fc612300c0dff9b29f247c21b114b09ffef 100644
+--- a/server/outside-lineage.e2e.test.ts
++++ b/server/outside-lineage.e2e.test.ts
+@@ -380,9 +380,7 @@ describe("a Team Cloud", () => {
+     const sendId = () => `outside-skill-${randomBytes(8).toString("hex")}`;
+     expect((await team.as(ada, "POST", `/api/bots/${scout.id}/messages`, { text: "person-skill please run /weekly-digest now", threadId: person, sendId: sendId() })).status).toBe(202);
+     expect(JSON.stringify((await turnWith("person-skill")).prompt)).toContain(RAN);
+-    // passing the person's own ask on is sent back once (34ff48ebdc); the second try goes through
+     const brief = { botIds: [mate.id], message: "/weekly-digest brief-skill, then /weekly-digest again", reply: "none" };
+-    expect((await internal(scout.id, person, "/api/internal/coordinate-bots", brief)).status).toBe(409);
+     const handed = await internal(scout.id, person, "/api/internal/coordinate-bots", brief);
+     expect(handed.status, JSON.stringify(handed.body)).toBe(200);
+     expect(JSON.stringify((await turnWith("brief-skill")).prompt)).not.toContain(RAN);
+diff --git a/server/post-to-room.test.ts b/server/post-to-room.test.ts
+index 0ab56ddd36c47bf0b670459d8bd2a82e11979d84..f0c67e5612883442c932c097c1aac0ae394e0741 100644
+--- a/server/post-to-room.test.ts
++++ b/server/post-to-room.test.ts
+@@ -824,7 +824,7 @@ describe("limits counted per turn on a bearer that outlives the turn", () => {
+     expect(next.status, JSON.stringify(next.body)).toBe(201);
+   }, 120_000);
+ 
+-  it("refuses to read an assignment's status in the turn that handed it out, and answers in the next", async () => {
++  it("reads an assignment's status in the turn that handed it out, and in the next", async () => {
+     const from = await makeBot("Turn Delegator", "Turn delegations");
+     const to = await makeBot("Turn Delegate", "Turn delegations");
+     const token = await startTurn(from.id, from.threadId);
+@@ -836,8 +836,8 @@ describe("limits counted per turn on a bearer that outlives the turn", () => {
+     const requestId = str(field(receipts[0] as Record<string, unknown>, "requestId"));
+     expect(requestId).not.toBe("");
+     const early = await asTurn(token, "GET", `/api/internal/assignment-status?id=${requestId}`);
+-    expect(early.status).toBe(409);
+-    expect(str(early.body.error)).toContain(`Assignment ${requestId} was handed out during this turn`);
++    expect(early.status, JSON.stringify(early.body)).toBe(200);
++    expect(field(early.body, "assignment", "id")).toBe(requestId);
+ 
+     expect(await startTurn(from.id, from.threadId)).toBe(token);
+     const later = await asTurn(token, "GET", `/api/internal/assignment-status?id=${requestId}`);
+diff --git a/server/room-queue.e2e.test.ts b/server/room-queue.e2e.test.ts
+index 43818c7c2998de3b2a89d2ac1fd7cef93c9da61b..9c37d29751d2167bbdb4e984f6b81de1d474bb19 100644
+--- a/server/room-queue.e2e.test.ts
++++ b/server/room-queue.e2e.test.ts
+@@ -147,13 +147,15 @@ it("with parallel room jobs on, runs each member's job in its own thread at once
+     expect(firstTurns.map((t: any) => t.threadId)).toEqual([firstJob.threadId, firstJob.threadId]);
+ 
+     // The room reads coherently: where each job went, each result card, and
+-    // the requester's one review of all of them.
++    // a review each time jobs end.
+     const messages = (await api(`/api/threads/${room.activeTaskId}/messages`, undefined, "GET")).messages;
+     const results = messages.filter((m: any) => m.roomRequest?.phase === "result");
+     expect(results.map((m: any) => m.from?.botId).sort()).toEqual([first.id, first.id, second.id].sort());
+     expect(results.every((m: any) => m.threadRef?.threadId && m.tool?.ok === true && m.tool?.output)).toBe(true);
+     expect(messages.filter((m: any) => m.tool?.name?.startsWith("Sent to ")).length).toBe(3);
+-    expect(lines().filter((t: any) => t.botId === lead.id && t.resumed).length).toBe(1);
++    const reviews = lines().filter((t: any) => t.botId === lead.id && t.resumed).length;
++    expect(reviews).toBeGreaterThanOrEqual(2);
++    expect(reviews).toBeLessThanOrEqual(3);
+     expect(JSON.stringify(messages)).toContain("All parts reviewed");
+   } finally {
+     await session.close();

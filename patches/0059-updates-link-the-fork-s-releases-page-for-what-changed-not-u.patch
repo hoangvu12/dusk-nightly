@@ -1,4 +1,4 @@
-From 7dfcfec8e7a96c4bfa0e9db683fa1f347b604d8a Mon Sep 17 00:00:00 2001
+From 7f8e20b4cf39bb7e3d7df20a8f45bceca62f5a49 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:14:20 +0700
 Subject: [PATCH] Updates: link the fork's releases page for what changed, not
@@ -39,19 +39,19 @@ index 53350accd7649e123c235c01fffdefc43d2e2cc9..5e24c609e957d106204f512f5cc522d8
  
    it.each(["darwin", "linux", "win32"])("makes text bigger with ⌘= or Ctrl+= as well as ⌘+, and smaller and back on %s", platform => {
 diff --git a/server/cli-update.test.ts b/server/cli-update.test.ts
-index 401f85e8001849206509850a5cd490539654a56c..221d9ae4f4649bfb7fef4fd92dfb45de971a4b84 100644
+index 76052ca8705fb4184ce72adf1b569f4561cf5033..e22f505d886fdb872d10e00af576d0bcc6ddfaa7 100644
 --- a/server/cli-update.test.ts
 +++ b/server/cli-update.test.ts
-@@ -144,7 +144,7 @@ describe("duskbot update for each install", () => {
+@@ -153,7 +153,7 @@ describe("duskbot update for each install", () => {
        "  - zip files attach [31m in chat  https://github.com/DuskBotAI/duskbot/pull/400",
        "  0.2.32",
        "  - faster startup",
 -      "Full changelog: https://dusk.bot/changelog",
 +      "Full changelog: https://github.com/hoangvu12/dusk-nightly/releases",
        "",
-       `duskbot update downloads 0.2.33, checks it against the signed release and installs it into ${root.prefix}.`,
+       `duskbot update downloads 0.2.33, checks it against the signed release and installs it into ${root.prefix}. Automatic updates are on: a server started with duskbot serve (or its service) installs new versions itself while no bot is working. duskbot update --no-auto turns them off.`,
      ].join("\n"));
-@@ -269,7 +269,7 @@ describe("duskbot update for each install", () => {
+@@ -334,7 +334,7 @@ describe("duskbot update for each install", () => {
      expect(await runUpdate(args({ check: true, json: true }), p.value)).toBe(EXIT_UPDATE_AVAILABLE);
      expect(p.out).toHaveLength(1);
      expect(JSON.parse(p.out[0]!)).toEqual({
@@ -61,10 +61,10 @@ index 401f85e8001849206509850a5cd490539654a56c..221d9ae4f4649bfb7fef4fd92dfb45de
      });
    });
 diff --git a/server/cli-update.ts b/server/cli-update.ts
-index 82f4b4365e2efe3a3db9a1f2f16973c3442375a2..abd2ad2cc59267af2f26d0078559baf0171e2c21 100644
+index 22ccaec0453453851a023301c8c7a2a79da9a322..7b3d8c47c9e04ac197772b7b9852f2172fa37cfd 100644
 --- a/server/cli-update.ts
 +++ b/server/cli-update.ts
-@@ -16,7 +16,7 @@ import { LAUNCHD_LABEL, SYSTEMD_UNIT_NAME } from "./service-unit.ts";
+@@ -18,7 +18,7 @@ import { LAUNCHD_LABEL, SYSTEMD_UNIT_NAME } from "./service-unit.ts";
  import { DESKTOP_RELEASE_KEYS, installKind, LINKED_MARKER, newerVersion, OFFICIAL_SERVER_IMAGE, RELEASES_PAGE, tracksOfficialLatest, verifiedDesktopRelease } from "./update-check.ts";
  
  export const RELEASE_FEED = `${RELEASES_PAGE}/download`;

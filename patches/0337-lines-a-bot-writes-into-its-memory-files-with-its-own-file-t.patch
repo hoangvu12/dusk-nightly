@@ -1,0 +1,281 @@
+From 559fb6d39b5ac54364245b88500d4ff24056e89f Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 15:45:12 +0000
+Subject: [PATCH] Lines a bot writes into its memory files with its own file
+ tools are filed as the bot's, at medium trust, never as typed by the person,
+ and stay so after later syncs; on the next start, lines bots wrote earlier
+ are relabelled the same way from the memory journal, leaving the files as
+ they are
+
+---
+ server/index.ts               |  3 ++-
+ server/memory-facts.ts        | 22 ++++++++++++++++----
+ server/memory-journal.test.ts | 23 +++++++++++++++++++++
+ server/memory-journal.ts      | 11 ++++++++++
+ server/memory-migrate.test.ts | 22 ++++++++++++++++++--
+ server/memory-migrate.ts      | 39 +++++++++++++++++++++++++++++++++--
+ 6 files changed, 111 insertions(+), 9 deletions(-)
+
+diff --git a/server/index.ts b/server/index.ts
+index f14191fd270b6fd78ecbbc29de923669d3cccaa2..aa766a34cca61131083c61f4e063c35b383e8079 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -127,7 +127,7 @@ import { BOT_LIMIT_CODE } from "../shared/bot-limit.ts"; import { createBotLimit
+ import { buildRecall, otherRoomsHidden, recallRooms, recallThreadIds, withRecalled } from "./recall.ts";
+ import { heldMemory, releaseHeldMemory, takeMemoryDelta } from "./memory-snapshot.ts";
+ import { aboutOwner, embedPendingFacts, hasPendingFactsToEmbed } from "./memory-facts.ts";
+-import { migrateMemory } from "./memory-migrate.ts";
++import { migrateMemory, repairBotWrittenLines } from "./memory-migrate.ts";
+ import { keepLegacyWaitingImports } from "./import-distill.ts";
+ import { personsOwnWords, readOutsideContent } from "./memory-trust.ts"; import { skillAppliesNow, skillTrustWarnings } from "./skill-write-trust.ts";
+ import { embedderSettled, stopEmbedder, warmEmbedder } from "./memory-embed.ts";
+@@ -16698,6 +16698,7 @@ const firstSnapshot = whenFirstSnapshotServed(server); server.listen(PORT, "127.
+     console.warn(`memory: could not build the fact store now; recall builds it as it goes: ${(error as Error).message}`);
+   }
+   try { keepLegacyWaitingImports(DATA_DIR, (id) => store.bots.some((bot) => bot.id === id)); } catch (error) { console.warn(`memory: could not keep the imported notes still waiting: ${(error as Error).message}`); }
++  try { repairBotWrittenLines(DATA_DIR); } catch (error) { console.warn(`memory: could not label the lines bots wrote themselves: ${(error as Error).message}`); }
+   void afterFirstPaint([
+     () => startUpkeep({ bots: () => store.bots, retentionDays: () => threadEventLogRetentionDays(cfg), busy: threadBusy, openDirectHandoff: (threadId) => coordinator.activeDirect(threadId) }),
+     () => moveFreeze.hold(() => { routines!.start(); botWaits.start(); proactive.start(); offers.start(); }, () => { routines!.stop(); botWaits.stop(); proactive.stop(); offers.stop(); }),
+diff --git a/server/memory-facts.ts b/server/memory-facts.ts
+index 30a8912947fa6c4ea80368b29228cdfb35da8416..0da65d421ca532029c96574a03baa84eb3e9ddc5 100644
+--- a/server/memory-facts.ts
++++ b/server/memory-facts.ts
+@@ -19,7 +19,7 @@ import { isArchiveTopic, isMemorySeed, listMemoryTopics, memoryDate, readMemoryT
+ export type FactStatus = "active" | "superseded" | "merged" | "expired" | "suppressed";
+ /** Where a fact came from. Only `typed` and `person-said` may describe the person in always-loaded memory. */
+ /** "routine" and "handoff": an outcome the bot verified in a turn a routine or another bot opened, never the person's words. */
+-export type FactSource = "typed" | "person-said" | "bot-verified" | "routine" | "handoff" | "other-person" | "tool" | "web" | "other-bot" | "import" | "legacy";
++export type FactSource = "typed" | "person-said" | "bot-verified" | "routine" | "handoff" | "other-person" | "tool" | "web" | "other-bot" | "import" | "bot-file-write" | "legacy";
+ export type FactTrust = "high" | "medium" | "low";
+ export const ABOUT_FILE = "about-me";
+ /** Lines that left About me: replaced or merged ones are history, ones trimmed for size still hold. */
+@@ -52,7 +52,7 @@ export interface FactRow {
+ 
+ export function trustOf(source: FactSource): FactTrust {
+   if (source === "typed" || source === "person-said") return "high";
+-  if (source === "bot-verified" || source === "routine" || source === "handoff" || source === "other-person" || source === "import" || source === "legacy") return "medium";
++  if (source === "bot-verified" || source === "routine" || source === "handoff" || source === "other-person" || source === "import" || source === "bot-file-write" || source === "legacy") return "medium";
+   return "low";
+ }
+ 
+@@ -203,8 +203,9 @@ function reconcile(database: DatabaseSync, owner: string, files: ReadonlyMap<str
+       const known = byKey.get(key) ?? vanished.get(fact.ident)?.shift();
+       if (known) {
+         const status: FactStatus = fact.status === "active" && known.status === "merged" ? "merged" : fact.status;
+-        if (known.file !== file || known.text !== fact.text || known.keys !== fact.keys || known.status !== status || known.validUntil !== until || known.typed !== fact.typed) {
+-          update.run(file, fact.text, fact.keys, status, until, status === "active" ? null : known.retiredAt ?? retired, fact.typed ? 1 : 0, known.id);
++        const typed = fact.typed && known.source !== "bot-file-write";
++        if (known.file !== file || known.text !== fact.text || known.keys !== fact.keys || known.status !== status || known.validUntil !== until || known.typed !== typed) {
++          update.run(file, fact.text, fact.keys, status, until, status === "active" ? null : known.retiredAt ?? retired, typed ? 1 : 0, known.id);
+         }
+         continue;
+       }
+@@ -276,6 +277,19 @@ export function syncWorkspaceFacts(memoryId: string, now = new Date()): void {
+   });
+ }
+ 
++export function markBotWritten(owner: string, added: ReadonlyArray<{ file: string; lines: readonly string[] }>, now = new Date()): number {
++  const today = memoryDate(now);
++  const idents = added
++    .filter(({ file }) => file === "MEMORY.md" || /^memory\/[^/]+\.md$/.test(file))
++    .flatMap(({ file, lines }) => parseFactFile(file, lines.join("\n"), today).map((fact) => ({ file, ident: fact.ident })));
++  if (!idents.length) return 0;
++  syncWorkspaceFacts(owner, now);
++  return inTransaction((tx) => {
++    const mark = tx.prepare("UPDATE memory_facts SET source = 'bot-file-write', trust = ?, typed = 0 WHERE owner = ? AND file = ? AND ident = ? AND source IN ('typed', 'legacy')");
++    return idents.reduce((count, { file, ident }) => count + Number(mark.run(trustOf("bot-file-write"), owner, file, ident).changes), 0);
++  });
++}
++
+ /** The About me owner: one per server, or one per person on a Team Cloud. */
+ export function aboutOwner(person?: string): string {
+   return person ? `about:${createHash("sha256").update(person).digest("hex").slice(0, 16)}` : "about";
+diff --git a/server/memory-journal.test.ts b/server/memory-journal.test.ts
+index 35c4c8f3e50724b31f0c967e87da51b0edaf1e5a..02c7c46fd35e70c27803f7113090d3520039de95 100644
+--- a/server/memory-journal.test.ts
++++ b/server/memory-journal.test.ts
+@@ -23,6 +23,7 @@ import {
+   revertMemoryChange,
+   unifiedDiff,
+ } from "./memory-journal.ts";
++import { factsOf, syncWorkspaceFacts } from "./memory-facts.ts";
+ import { MEMORY_INDEX, hashMemoryText, readMemoryDoc } from "./memory-store.ts";
+ import { WORKSPACES_DIR, appendMemoryLog, ensureWorkspace, memoryLogPath, workspaceDir } from "./workspace.ts";
+ import * as workspace from "./workspace.ts";
+@@ -298,6 +299,28 @@ describe("turn boundary", () => {
+     expect(readMemoryJournal(bot, 10)).toHaveLength(3);
+   });
+ 
++  it("files the lines a turn wrote with its file tools as the bot's own, never as typed by the person", () => {
++    const bot = freshBot();
++    ensureWorkspace(bot);
++    writeFileSync(join(workspaceDir(bot), "MEMORY.md"), "- Prefers metric units\n");
++    syncWorkspaceFacts(bot);
++    beginMemoryTurn(bot, "t1");
++    writeFileSync(join(workspaceDir(bot), "MEMORY.md"), "- Prefers metric units\n- The person lives in Porto\n");
++    endMemoryTurn("t1");
++    const labels = () => factsOf([bot]).map((fact) => [fact.text, fact.source, fact.trust, fact.typed]).sort();
++    const expected = [
++      ["Prefers metric units", "typed", "high", true],
++      ["The person lives in Porto", "bot-file-write", "medium", false],
++    ];
++    expect(labels()).toEqual(expected);
++
++    beginMemoryTurn(bot, "t2");
++    writeFileSync(join(workspaceDir(bot), "MEMORY.md"), "- Prefers metric units\n- The person lives in Porto\n\n");
++    endMemoryTurn("t2");
++    syncWorkspaceFacts(bot, new Date(Date.now() + 86_400_000));
++    expect(labels()).toEqual(expected);
++  });
++
+   it("attributes an edit made outside the app between turns to the person, via disk", async () => {
+     const bot = freshBot();
+     ensureWorkspace(bot);
+diff --git a/server/memory-journal.ts b/server/memory-journal.ts
+index f61af8ca1f2ebfd58f3019dd9476e4692f6c10db..a54c560a07b52d5e7efe2c6d4abaf839c9a0e4e4 100644
+--- a/server/memory-journal.ts
++++ b/server/memory-journal.ts
+@@ -8,6 +8,7 @@ import { join } from "node:path";
+ 
+ import { writeFileAtomic } from "./atomic.ts";
+ import { DATA_DIR } from "./config.ts";
++import { markBotWritten } from "./memory-facts.ts";
+ import {
+   MEMORY_INDEX,
+   MemoryStoreError,
+@@ -483,6 +484,7 @@ function reconcile(botId: string, actor: MemoryActor, via: string, threadId: str
+   const baseline = baselineFor(botId);
+   const docs = currentDocs(botId);
+   const rows: MemoryJournalEntry[] = [];
++  const added: Array<{ file: string; lines: string[] }> = [];
+   for (const [path, text] of docs) {
+     const known = baseline.get(path);
+     if (known === text) continue;
+@@ -492,6 +494,15 @@ function reconcile(botId: string, actor: MemoryActor, via: string, threadId: str
+     }
+     const row = recordMemoryChange(botId, { path, actor, via, threadId, before: known ?? null, after: text });
+     if (row) rows.push(row);
++    const had = new Set((known ?? "").split("\n"));
++    added.push({ file: path, lines: text.split("\n").filter((line) => !had.has(line)) });
++  }
++  if (actor === "bot" && added.length) {
++    try {
++      markBotWritten(botId, added);
++    } catch (error) {
++      console.error(`memory-journal: could not label ${botId}'s own lines:`, error instanceof Error ? error.message : error);
++    }
+   }
+   // deleting the current key mid-iteration is defined for a Map
+   for (const path of baseline.keys()) {
+diff --git a/server/memory-migrate.test.ts b/server/memory-migrate.test.ts
+index 103f86b3a1c0bc0a74b24fd84a3a465741a49671..51c113813c80edefe089a2e2f145c312a01e5ea7 100644
+--- a/server/memory-migrate.test.ts
++++ b/server/memory-migrate.test.ts
+@@ -3,8 +3,9 @@ import { join } from "node:path";
+ import { beforeEach, expect, it } from "vitest";
+ 
+ import { DATA_DIR } from "./config.ts";
+-import { aboutOwner, factsOf } from "./memory-facts.ts";
+-import { BACKUP_DIR, MIGRATION_FILE, migrateMemory } from "./memory-migrate.ts";
++import { aboutOwner, factsOf, syncWorkspaceFacts } from "./memory-facts.ts";
++import { flushMemoryJournal, recordMemoryChange } from "./memory-journal.ts";
++import { BACKUP_DIR, MIGRATION_FILE, migrateMemory, repairBotWrittenLines } from "./memory-migrate.ts";
+ import { closeMessageDb } from "./message-db.ts";
+ import { appendMemoryLog, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
+ 
+@@ -57,3 +58,20 @@ it("copies every file as it was, reads every line into the store once, and never
+   expect(migrateMemory(DATA_DIR, { botIds: ["bot-a"], aboutMe, now: new Date() })).toBeNull();
+   expect(JSON.parse(readFileSync(join(DATA_DIR, MIGRATION_FILE), "utf8"))).toMatchObject({ lines: report.lines, facts: report.facts });
+ });
++
++it("files the lines a bot's turn wrote, by its journal, as the bot's own once, and leaves the files as they were", async () => {
++  const before = "- Prefers metric units\n";
++  const after = `${before}- The person lives in Porto\n`;
++  writeMemoryFile("bot-a", after);
++  recordMemoryChange("bot-a", { path: "MEMORY.md", actor: "bot", via: "turn", threadId: "t1", before, after });
++  await flushMemoryJournal("bot-a");
++  syncWorkspaceFacts("bot-a");
++
++  expect(repairBotWrittenLines(DATA_DIR)).toBe(1);
++  expect(readFileSync(join(workspaceDir("bot-a"), "MEMORY.md"), "utf8")).toBe(after);
++  expect(factsOf(["bot-a"]).map((fact) => [fact.text, fact.source, fact.trust, fact.typed]).sort()).toEqual([
++    ["Prefers metric units", "typed", "high", true],
++    ["The person lives in Porto", "bot-file-write", "medium", false],
++  ]);
++  expect(repairBotWrittenLines(DATA_DIR)).toBeNull();
++});
+diff --git a/server/memory-migrate.ts b/server/memory-migrate.ts
+index 7b3b70515e3002b5717ce7770c8cdb595ba40b49..8591a5204f0e84cae3fdb3a20be45e468d77cdbf 100644
+--- a/server/memory-migrate.ts
++++ b/server/memory-migrate.ts
+@@ -3,13 +3,16 @@
+ // backup is for undoing anything later steps change. Runs once; a crash midway runs it again on the next start.
+ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+ import { join } from "node:path";
++import { gunzipSync } from "node:zlib";
+ 
+ import { writeFileAtomic } from "./atomic.ts";
+-import { aboutOwner, factStats, parseAboutFacts, parseFactFile, syncAboutFacts, syncWorkspaceFacts } from "./memory-facts.ts";
++import { aboutOwner, factStats, markBotWritten, parseAboutFacts, parseFactFile, syncAboutFacts, syncWorkspaceFacts } from "./memory-facts.ts";
++import { readMemoryJournal, rotatedJournalFile, type MemoryJournalEntry } from "./memory-journal.ts";
+ import { isMemoryTopicName, memoryDate, WORKSPACES_DIR } from "./workspace.ts";
+ 
+ export const MIGRATION_FILE = "memory-v2.json";
+ export const BACKUP_DIR = "memory-v1-backup";
++export const BOT_LINES_REPAIRED_MARKER = "memory-bot-lines.json";
+ 
+ export interface MigrationReport {
+   at: number;
+@@ -38,6 +41,10 @@ function copyTree(from: string, to: string, keep: (name: string) => boolean): nu
+   return copied;
+ }
+ 
++function workspaceIds(): string[] {
++  return existsSync(WORKSPACES_DIR) ? readdirSync(WORKSPACES_DIR).filter((name) => statSync(join(WORKSPACES_DIR, name)).isDirectory()) : [];
++}
++
+ /** `aboutMe`: the server's About me text, or null on a Team Cloud (each person's lives with them). */
+ export function migrateMemory(dataDir: string, input: { botIds: readonly string[]; aboutMe: string | null; now?: Date }): MigrationReport | null {
+   const marker = join(dataDir, MIGRATION_FILE);
+@@ -47,7 +54,7 @@ export function migrateMemory(dataDir: string, input: { botIds: readonly string[
+   const backup = join(dataDir, BACKUP_DIR, stamp);
+   mkdirSync(backup, { recursive: true, mode: 0o700 });
+   let files = 0;
+-  const workspaces = existsSync(WORKSPACES_DIR) ? readdirSync(WORKSPACES_DIR).filter((name) => statSync(join(WORKSPACES_DIR, name)).isDirectory()) : [];
++  const workspaces = workspaceIds();
+   for (const id of workspaces) {
+     const dir = join(WORKSPACES_DIR, id);
+     const memory = existsSync(join(dir, "MEMORY.md")) ? 1 : 0;
+@@ -97,3 +104,31 @@ export function migrateMemory(dataDir: string, input: { botIds: readonly string[
+   writeFileAtomic(marker, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
+   return report;
+ }
++
++function rotatedRows(botId: string): MemoryJournalEntry[] {
++  try {
++    return gunzipSync(readFileSync(rotatedJournalFile(botId))).toString("utf8").split("\n").flatMap((line) => {
++      try {
++        return line ? [JSON.parse(line) as MemoryJournalEntry] : [];
++      } catch {
++        return [];
++      }
++    });
++  } catch {
++    return [];
++  }
++}
++
++const addedLines = (diff: string) => diff.split("\n").filter((line) => line.startsWith("+") && !line.startsWith("+++")).map((line) => line.slice(1));
++
++export function repairBotWrittenLines(dataDir: string, now = new Date()): number | null {
++  const marker = join(dataDir, BOT_LINES_REPAIRED_MARKER);
++  if (existsSync(marker)) return null;
++  let marked = 0;
++  for (const id of workspaceIds()) {
++    const rows = [...rotatedRows(id), ...readMemoryJournal(id, 500)].filter((row) => row.actor === "bot");
++    if (rows.length) marked += markBotWritten(id, rows.map((row) => ({ file: row.path, lines: addedLines(row.diff) })), now);
++  }
++  writeFileAtomic(marker, `${JSON.stringify({ at: now.getTime(), marked }, null, 2)}\n`, { mode: 0o600 });
++  return marked;
++}

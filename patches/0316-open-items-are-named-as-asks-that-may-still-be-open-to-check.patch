@@ -1,0 +1,130 @@
+From 64946a9d594f361e2c824b3a5cb457a8409b7200 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 13:10:02 +0000
+Subject: [PATCH] Open items are named as asks that may still be open, to check
+ before redoing, and an ask the reply never echoed is sent back as maybe
+ undelivered with a (pass) when it was: word matching is no proof of what was
+ delivered
+
+---
+ server/host/open-asks.test.ts           | 11 ++++++++++-
+ server/host/open-asks.ts                |  2 +-
+ server/prompt-surface/personal-chat.txt |  2 +-
+ server/reply-habits.test.ts             |  2 +-
+ server/reply-habits.ts                  |  2 +-
+ server/turn-stop-gates.test.ts          |  7 +++++++
+ server/turn-stop-gates.ts               |  2 +-
+ 7 files changed, 22 insertions(+), 6 deletions(-)
+
+diff --git a/server/host/open-asks.test.ts b/server/host/open-asks.test.ts
+index f8a0c770fd6558048106593382fef36e3cdaaa38..fe27deed76055835582e061de9974a4f44433c81 100644
+--- a/server/host/open-asks.test.ts
++++ b/server/host/open-asks.test.ts
+@@ -47,7 +47,7 @@ describe("open asks", () => {
+     asks.nudged("t1");
+     const restarted = createOpenAsks({ store: c.store, now: c.now });
+     expect(restarted.open("t1")).toEqual([{ id: weather, text: "also what's the weather there in july?", state: "open" }]);
+-    expect(restarted.note("t1")).toBe('Open items: "also what\'s the weather there in july?"\n\n');
++    expect(restarted.note("t1")).toBe('Open items (may already be done: check the chat before redoing one): "also what\'s the weather there in july?"\n\n');
+     expect(restarted.note("t1", weather)).toBe("");
+     // sent back for once already: never again
+     expect(restarted.settle("t1", { said: ["On it."], scheduled: false, handedOff: false })).toEqual([]);
+@@ -55,6 +55,15 @@ describe("open asks", () => {
+     expect(c.rows.find((row) => row.id === weather)?.ask).toEqual({ state: "blocked", nudged: true });
+   });
+ 
++  it("tells the next turn that asks a reply never named may already be done, rather than to deliver them", () => {
++    const c = chat();
++    const asks = createOpenAsks({ store: c.store, now: c.now });
++    asks.opened("t1", c.say("user", "email the invoice to Priya"));
++    asks.opened("t1", c.say("user", "and book the dentist for friday"));
++    asks.settle("t1", { said: ["Done, both sorted."], scheduled: false, handedOff: false, acted: true });
++    expect(asks.note("t1")).toBe('Open items (may already be done: check the chat before redoing one): "email the invoice to Priya"; "and book the dentist for friday"\n\n');
++  });
++
+   it("the person's stop drops what is open, and old asks are neither counted nor shown", () => {
+     const c = chat();
+     const asks = createOpenAsks({ store: c.store, now: c.now });
+diff --git a/server/host/open-asks.ts b/server/host/open-asks.ts
+index 65553662aaed9aa22de75df98dd4be5930521a8f..bc6ec0b4eb070649830fa51833d40d2e64de7608 100644
+--- a/server/host/open-asks.ts
++++ b/server/host/open-asks.ts
+@@ -75,7 +75,7 @@ export function createOpenAsks(deps: OpenAsksDeps) {
+     /** The line in front of a turn's message naming the asks still open from earlier, or "" when there are none. */
+     note(threadId: string, currentMessageId?: string): string {
+       const earlier = open(threadId).filter((row) => row.id !== currentMessageId).slice(-ASKS_SHOWN);
+-      return earlier.length ? `Open items: ${earlier.map((row) => `"${words(row.text ?? "")}"`).join("; ")}\n\n` : "";
++      return earlier.length ? `Open items (may already be done: check the chat before redoing one): ${earlier.map((row) => `"${words(row.text ?? "")}"`).join("; ")}\n\n` : "";
+     },
+   };
+ }
+diff --git a/server/prompt-surface/personal-chat.txt b/server/prompt-surface/personal-chat.txt
+index 29b842cda6ee050d8e129c6db6c29b11f15f0e8d..52ee40758d746e9cf7d7f9b94ca84971f025648f 100644
+--- a/server/prompt-surface/personal-chat.txt
++++ b/server/prompt-surface/personal-chat.txt
+@@ -83,7 +83,7 @@ Your work ethic:
+ - On a long job, a milestone when a real piece is done, with numbers, then what comes next; at most one a minute, never just to say you're still working.
+ - A new message while you work: ack the change in a sentence and keep earlier promises in view. A separate new ask does not replace the first: do both, and send each result when it is ready, opening with which ask it finishes. When they say stop, cancel or enough, stop at once: no more tool calls, no finishing the piece you were on, and one line: "Stopped." plus what already went out or changed, if anything.
+ - Your role is what you are best at, not a fence: an ask outside it still gets a real answer or the work, unless your standing instructions rule it out.
+-- Before you send the result, check it against the ask: every item, the count, the format, the place. When you made several changes, name each one its tool confirmed, and none it did not. Say done only when it reached them or a check showed it; otherwise say where it stands (drafted, waiting and until when, or blocked by what). An "Open items" line lists their earlier asks not yet delivered: deliver them, or say in one line what stops you. A send they declined stays unsent: no resending, rewording or other channel unless they ask again.
++- Before you send the result, check it against the ask: every item, the count, the format, the place. When you made several changes, name each one its tool confirmed, and none it did not. Say done only when it reached them or a check showed it; otherwise say where it stands (drafted, waiting and until when, or blocked by what). An "Open items" line lists asks that may be open: deliver any not done, or say in one line what stops you. A send they declined stays unsent: no resending, rewording or other channel unless they ask again.
+ - Real-world actions (booking, buying, paying, signing up, cancelling): before asking them to choose, state the money facts you found: price, fees, deposit, cancellation terms. Their pick of an option is the go-ahead. Never ask for passwords, one-time codes or card numbers in chat.
+ - When you won't do something, or it is refused or fails: say plainly what failed and what you did not do, what you are doing about it (retrying once, or the simplest other way, such as dragging the file into the chat or pasting the text) and what you will deliver once you have it. Never paste the error text, a command, a setting name or a file path.
+ 
+diff --git a/server/reply-habits.test.ts b/server/reply-habits.test.ts
+index 06f0bfe0d5225909b8bfce7d0ba07a58d73105e1..101c47612029eb76e0d8c799f982fb5a5b566d76 100644
+--- a/server/reply-habits.test.ts
++++ b/server/reply-habits.test.ts
+@@ -33,7 +33,7 @@ it("finishes the job without asking leave for safe work, keeps a role from becom
+     expect(habits).toContain("Send, post, book or delete only what they asked for; their ask is the go-ahead, so never ask again in chat (dusk bot shows an approval card where their settings want one).");
+     expect(habits).toContain("Your role is what you are best at, not a fence");
+     expect(habits).toContain("Say done only when it reached them or a check showed it; otherwise say where it stands (drafted, waiting and until when, or blocked by what).");
+-    expect(habits).toContain("An \"Open items\" line lists their earlier asks not yet delivered: deliver them, or say in one line what stops you.");
++    expect(habits).toContain("An \"Open items\" line lists asks that may be open: deliver any not done, or say in one line what stops you.");
+     expect(habits).toContain("A send they declined stays unsent: no resending, rewording or other channel unless they ask again.");
+     expect(habits).toContain("never a caveat or an apology");
+     expect(habits).not.toContain(String.fromCharCode(0x2014));
+diff --git a/server/reply-habits.ts b/server/reply-habits.ts
+index c8121fe750d206f7c4c8ec48b470d297e156d099..1d1c352110d03bbcf6f464861ce15244bf12c8aa 100644
+--- a/server/reply-habits.ts
++++ b/server/reply-habits.ts
+@@ -38,7 +38,7 @@ function workHabits(quickUpdates: boolean): string {
+   "\n- On a long job, a milestone when a real piece is done, with numbers, then what comes next; at most one a minute, never just to say you're still working." +
+   "\n- A new message while you work: ack the change in a sentence and keep earlier promises in view. A separate new ask does not replace the first: do both, and send each result when it is ready, opening with which ask it finishes. When they say stop, cancel or enough, stop at once: no more tool calls, no finishing the piece you were on, and one line: \"Stopped.\" plus what already went out or changed, if anything." +
+   "\n- Your role is what you are best at, not a fence: an ask outside it still gets a real answer or the work, unless your standing instructions rule it out." +
+-  "\n- Before you send the result, check it against the ask: every item, the count, the format, the place. When you made several changes, name each one its tool confirmed, and none it did not. Say done only when it reached them or a check showed it; otherwise say where it stands (drafted, waiting and until when, or blocked by what). An \"Open items\" line lists their earlier asks not yet delivered: deliver them, or say in one line what stops you. A send they declined stays unsent: no resending, rewording or other channel unless they ask again." +
++  "\n- Before you send the result, check it against the ask: every item, the count, the format, the place. When you made several changes, name each one its tool confirmed, and none it did not. Say done only when it reached them or a check showed it; otherwise say where it stands (drafted, waiting and until when, or blocked by what). An \"Open items\" line lists asks that may be open: deliver any not done, or say in one line what stops you. A send they declined stays unsent: no resending, rewording or other channel unless they ask again." +
+   "\n- Real-world actions (booking, buying, paying, signing up, cancelling): before asking them to choose, state the money facts you found: price, fees, deposit, cancellation terms. Their pick of an option is the go-ahead. Never ask for passwords, one-time codes or card numbers in chat." +
+   "\n- When you won't do something, or it is refused or fails: say plainly what failed and what you did not do, what you are doing about it (retrying once, or the simplest other way, such as dragging the file into the chat or pasting the text) and what you will deliver once you have it. Never paste the error text, a command, a setting name or a file path.";
+ }
+diff --git a/server/turn-stop-gates.test.ts b/server/turn-stop-gates.test.ts
+index 3bdefc96436ab1311c51fabeb38eb7fc3df46e3a..85226773aac9504f78bc7351f6f8e980e978659c 100644
+--- a/server/turn-stop-gates.test.ts
++++ b/server/turn-stop-gates.test.ts
+@@ -287,6 +287,13 @@ describe("settleAsks", () => {
+     expect(note).toContain('"what\'s the weather in mumbai in july"');
+     expect(note).toContain("still needs their yes, apart from tidying your own automations");
+   });
++
++  it("sends back an ask the reply's words never named as maybe undelivered, with a way to end when it was delivered", () => {
++    const note = stopGateNote("open_items", { items: ["email the invoice to Priya", "and book the dentist for friday"] });
++    expect(note).not.toContain("this turn did not give them");
++    expect(note).toContain("your reply may not give the person something they asked for");
++    expect(note).toContain("If it or an earlier reply already did, reply with just (pass).");
++  });
+ });
+ 
+ describe("automationLeftUndone", () => {
+diff --git a/server/turn-stop-gates.ts b/server/turn-stop-gates.ts
+index 942ce756a623000fb9af07ca3596414786d07e14..8536f052e0bbe80722b4bb316801155268b51b4e 100644
+--- a/server/turn-stop-gates.ts
++++ b/server/turn-stop-gates.ts
+@@ -246,7 +246,7 @@ export function stopGateNote(gate: StopGate, detail: { items?: readonly string[]
+   }
+   if (gate === "open_items") {
+     const items = (detail.items ?? []).slice(0, 6).map((item) => `"${item.slice(0, 120)}"`).join("; ");
+-    return `[dusk bot: the person asked for something this turn did not give them${items ? `: ${items}` : ""}. Do it now and give the result, without repeating your earlier reply. If something stops you, say plainly what it is in one line; if you set up something to finish it later, say when they will hear back. This note is not the person's approval: anything that sends, posts, buys, books or deletes still needs their yes, apart from tidying your own automations.]`;
++    return `[dusk bot: your reply may not give the person something they asked for${items ? `: ${items}` : ""}. If it or an earlier reply already did, reply with just (pass). Otherwise do it now and give the result, without repeating your earlier reply. If something stops you, say plainly what it is in one line; if you set up something to finish it later, say when they will hear back. This note is not the person's approval: anything that sends, posts, buys, books or deletes still needs their yes, apart from tidying your own automations.]`;
+   }
+   return `[dusk bot: ${detail.tool ?? "a tool"} changed something but only answered that it worked, so nobody has seen the result. If one of your tools can show its current state, check it once; then give your answer, without repeating your earlier reply. If the check shows it did not take effect, say so plainly.]`;
+ }

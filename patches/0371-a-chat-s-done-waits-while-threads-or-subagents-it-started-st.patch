@@ -1,0 +1,134 @@
+From 1138a66ee8fe26f496ced2e9dd573c83b58a8445 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 23:00:30 +0000
+Subject: [PATCH] A chat's "done" waits while threads or subagents it started
+ still run, and comes once with the turn that reads the last result
+
+---
+ server/done-notice.test.ts        | 13 ++++++++++++-
+ server/done-notice.ts             |  9 ++++++---
+ server/index.ts                   |  2 +-
+ server/worker-threads.e2e.test.ts | 21 +++++++++++++++++++++
+ 4 files changed, 40 insertions(+), 5 deletions(-)
+
+diff --git a/server/done-notice.test.ts b/server/done-notice.test.ts
+index 7cb8afdcac152a2107599fdcaf8ab290dd6aa678..ad63eccb3aa85a48dfe36e8e625930e26ecb5d70 100644
+--- a/server/done-notice.test.ts
++++ b/server/done-notice.test.ts
+@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
+ 
+ import { createDoneNotice } from "./done-notice.ts";
+ 
+-const notice = (state: { awaiting?: Set<string>; queued?: Set<string> } = {}) => createDoneNotice({
++const notice = (state: { awaiting?: Set<string>; queued?: Set<string>; working?: Set<string> } = {}) => createDoneNotice({
+   awaitingTeammates: (threadId) => state.awaiting?.has(threadId) ?? false,
+   queuedFollowUp: (_botId, threadId) => state.queued?.has(threadId) ?? false,
++  ownWorkRunning: (_botId, threadId) => state.working?.has(threadId) ?? false,
+ });
+ const turn = (patch: Partial<Parameters<ReturnType<typeof notice>["atTurnEnd"]>[0]> = {}) =>
+   ({ botId: "pen", threadId: "t", review: false, ok: true, routine: false, ...patch });
+@@ -49,6 +50,16 @@ describe("when a turn's end is news", () => {
+     expect(notice().atTurnEnd(turn({ ok: false }))).toBe("quiet");
+   });
+ 
++  it("holds the done while the chat's own threads run, and notifies once at the turn that ends after the last result", () => {
++    const working = new Set(["t"]);
++    const done = notice({ working });
++    expect(done.atTurnEnd(turn())).toBe("hold");
++    expect(done.atTurnEnd(turn())).toBe("hold");
++    working.clear();
++    expect(done.atTurnEnd(turn())).toBe("notify");
++    expect(done.owes("t")).toBe(false);
++  });
++
+   it("holds the done of a turn the person's queued message continues", () => {
+     expect(notice({ queued: new Set(["t"]) }).atTurnEnd(turn())).toBe("hold");
+   });
+diff --git a/server/done-notice.ts b/server/done-notice.ts
+index f40d62a03aff5ff4fe791cc137c2fd86b008f3ef..06777298027d1101bacc3f3695208550d4aa1f3f 100644
+--- a/server/done-notice.ts
++++ b/server/done-notice.ts
+@@ -1,4 +1,4 @@
+-// When a direct turn's end is news. A turn that hands work to teammates, or that a queued follow-up continues, is not
++// When a direct turn's end is news. A turn that hands work to teammates or its own threads, or that a queued follow-up continues, is not
+ // the end of the job: its "done" is held, and the job's real end notifies instead. For a hand-off that is the review
+ // answer once the teammates' results are in. A review nobody held a "done" for (an incident review) stays quiet.
+ 
+@@ -10,6 +10,7 @@ export interface DoneNoticeDeps {
+   /** The person queued a message that starts as soon as this turn ends; a queued report or teammate's ask does not
+    * count, since its turn may be quiet and the person would then hear nothing. */
+   queuedFollowUp(botId: string, threadId: string): boolean;
++  ownWorkRunning(botId: string, threadId: string): boolean;
+ }
+ 
+ export function createDoneNotice(deps: DoneNoticeDeps) {
+@@ -20,13 +21,15 @@ export function createDoneNotice(deps: DoneNoticeDeps) {
+       if (turn.review && !owed.has(turn.threadId)) return "quiet";
+       if (turn.routine) return "notify";
+       // A review that hands work off again (another round) is not the end either: the debt carries to the next review.
+-      if (turn.ok && deps.awaitingTeammates(turn.threadId)) {
++      if (turn.ok && (deps.awaitingTeammates(turn.threadId) || deps.ownWorkRunning(turn.botId, turn.threadId))) {
+         owed.add(turn.threadId);
+         return "hold";
+       }
+       if (turn.review) return owed.delete(turn.threadId) && turn.ok ? "notify" : "quiet";
+       if (!turn.ok) return "quiet";
+-      return deps.queuedFollowUp(turn.botId, turn.threadId) ? "hold" : "notify";
++      if (deps.queuedFollowUp(turn.botId, turn.threadId)) return "hold";
++      owed.delete(turn.threadId);
++      return "notify";
+     },
+     /** A new person turn replaces whatever the last job owed: a hand-off that was stopped never pings later. */
+     personTurnStarted(threadId: string): void {
+diff --git a/server/index.ts b/server/index.ts
+index 890040055bf675efead8731c9b5e2bd035e60918..1b48d153551c7be3ec7bf712d9e11f5fb38a9309 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -5140,7 +5140,7 @@ const providerLabel = (provider: string): string => {
+ };
+ 
+ // Rewritten by every dispatch, so a quiet turn never silences the next one.
+-const quietTurnThreads = new Set<string>(); const doneNotice = createDoneNotice({ awaitingTeammates: (threadId) => coordinator.awaitingTeammateThreads().has(threadId), queuedFollowUp: hasQueuedPersonMessage }); const personWaits = createPersonWaits({ store, notify, threadsWithCards: threadsWithCardsSince, settle: (threadId) => askCards.movedOn(threadId) }); /* work parked on cards the person wrote past waits on nobody, though its cards stay answerable */ const parkedOnPerson = () => coordinator.active().filter((work) => !work.cards?.length || personWaits.open(work.threadId) !== undefined);
++const quietTurnThreads = new Set<string>(); const doneNotice = createDoneNotice({ awaitingTeammates: (threadId) => coordinator.awaitingTeammateThreads().has(threadId), queuedFollowUp: hasQueuedPersonMessage, ownWorkRunning: (botId, threadId) => threadWorkUnder(botId, threadId) }); const personWaits = createPersonWaits({ store, notify, threadsWithCards: threadsWithCardsSince, settle: (threadId) => askCards.movedOn(threadId) }); /* work parked on cards the person wrote past waits on nobody, though its cards stay answerable */ const parkedOnPerson = () => coordinator.active().filter((work) => !work.cards?.length || personWaits.open(work.threadId) !== undefined);
+ const QUIET_TURN_NEWS: ReadonlySet<Notification["kind"]> = new Set(["done", "turn-failed", "incident"]);
+ 
+ let quietNow = (_kind: string) => false;
+diff --git a/server/worker-threads.e2e.test.ts b/server/worker-threads.e2e.test.ts
+index a4c0a0c1bed1052ac1f089bd9dded459ecf4a2fb..d8a494a71ac985ff531d27ded4f343cda06088e2 100644
+--- a/server/worker-threads.e2e.test.ts
++++ b/server/worker-threads.e2e.test.ts
+@@ -7,6 +7,7 @@ import { runControlDusk } from "../scripts/control-dusk.ts";
+ import { SEND_ONLY_LINE } from "./send-rules.ts";
+ import { OPENED_THREAD_PROMPT } from "./system-prompt.ts";
+ import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { openSse } from "./testing/sse.ts";
+ 
+ type Entry = { key: string; match: string[]; repeat?: boolean; [field: string]: unknown };
+ type Step = { tool?: string; arguments?: Record<string, unknown>; [field: string]: unknown };
+@@ -156,6 +157,26 @@ describe("a bot orchestrates its workers", () => {
+     expect(turns(desktopD).some((turn) => turn.unplanned)).toBe(false);
+   }, 240_000);
+ 
++  it("sends no done while a thread the chat started runs, and one once its result is in", async () => {
++    script(desktopD, bot.id, [{ key: "held", match: ["Finish the held part."], gateFile: gate("held"), reply: "Held part done." }]);
++    const stream = await openSse(`${desktopD.url}/api/events`);
++    const dones = () => stream.frames.filter((frame) => frame.kind === "notify" && frame.notification?.kind === "done" && frame.notification.threadId === bot.threadId);
++    try {
++      await say("HELD JOB", [start("Held part", "Finish the held part.")]);
++      await new Promise((resolve) => setTimeout(resolve, 3_000));
++      expect(dones()).toEqual([]);
++
++      open("held");
++      await expect.poll(() => resumes("#Held part finished").length, { timeout: 60_000 }).toBe(1);
++      await settle(desktopD, bot.id, bot.threadId);
++      await expect.poll(() => dones().length, { timeout: 20_000 }).toBe(1);
++      await new Promise((resolve) => setTimeout(resolve, 3_000));
++      expect(dones()).toHaveLength(1);
++    } finally {
++      stream.close();
++    }
++  }, 240_000);
++
+   describe.each([
+     { tag: "local", server: () => desktopD, device: undefined, name: "desktop-d" },
+     { tag: "remote", server: () => serverA, device: "server-a", name: "server-a" },

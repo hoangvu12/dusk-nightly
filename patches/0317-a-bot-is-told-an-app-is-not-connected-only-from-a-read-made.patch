@@ -1,0 +1,256 @@
+From 2e6e54a5cfe9e06b2799fa011d7b70f35ddc0169 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 13:11:58 +0000
+Subject: [PATCH] A bot is told an app is not connected only from a read made
+ as its turn starts, so the turn right after the person connects it shows no
+ second Connect card
+
+---
+ server/cloud-connections-host.test.ts   |  6 +--
+ server/cloud-connections-host.ts        |  4 +-
+ server/cloud-connections-prompt.test.ts | 60 ++++++++++++-------------
+ server/cloud-connections-prompt.ts      | 23 +++++-----
+ server/index.ts                         |  4 +-
+ 5 files changed, 48 insertions(+), 49 deletions(-)
+
+diff --git a/server/cloud-connections-host.test.ts b/server/cloud-connections-host.test.ts
+index 743d1dc118e987a0180b07effc302c2402365050..c56ca4d239770fa948d855ffb370ea4f8daf1013 100644
+--- a/server/cloud-connections-host.test.ts
++++ b/server/cloud-connections-host.test.ts
+@@ -84,11 +84,11 @@ describe("a move's routes and private port", () => {
+     expect(mcpOAuth.signInRecord("linear", LINEAR)?.tokens?.refresh).toBeUndefined();
+   });
+ 
+-  it("tells a bot on My Cloud with the link, and one on the person's computer that it is signed out right now", () => {
++  it("tells a bot on My Cloud with the link, and one on the person's computer that it is signed out right now", async () => {
+     const desktop = host(false), cloud = host(true);
+     cloud.mcpOAuth.markNeedsSignIn("linear", LINEAR);
+     desktop.mcpOAuth.markNeedsSignIn("linear", LINEAR);
+-    expect(cloud.connections.prompt({ id: "kiwi" })).toContain("linear (sign in here: https://dusk-u-1.fly.dev/?connect=mcp%3Alinear)");
+-    expect(desktop.connections.prompt({ id: "kiwi" })).toBe(" Signed out right now: the MCP server linear. When a task needs one, tell the person in one line to sign in to it in dusk bot's Apps; do not try its tools until then.");
++    expect(await cloud.connections.prompt({ id: "kiwi" })).toContain("linear (sign in here: https://dusk-u-1.fly.dev/?connect=mcp%3Alinear)");
++    expect(await desktop.connections.prompt({ id: "kiwi" })).toBe(" Signed out right now: the MCP server linear. When a task needs one, tell the person in one line to sign in to it in dusk bot's Apps; do not try its tools until then.");
+   });
+ });
+diff --git a/server/cloud-connections-host.ts b/server/cloud-connections-host.ts
+index 58e6c25f6ff03985c6cc0735e6b2a135381832f1..c9b08fd8435735e7eae2537c82c286fde9306761 100644
+--- a/server/cloud-connections-host.ts
++++ b/server/cloud-connections-host.ts
+@@ -5,7 +5,7 @@ import { hostname } from "node:os";
+ import { join } from "node:path";
+ 
+ import { answerConnection, connectionFingerprints, launchersOnPath, listConnections, releaseConnection, signInDigest } from "./cloud-connections.ts";
+-import { createConnectionPrompt, type ConnectionPromptBot } from "./cloud-connections-prompt.ts";
++import { createConnectionPrompt } from "./cloud-connections-prompt.ts";
+ import { createStayedNotices, type StayedNoticesDeps } from "./cloud-connections-stayed.ts";
+ import { movedFrom } from "./cloud-send-arrived.ts";
+ import * as composio from "./composio.ts";
+@@ -127,7 +127,7 @@ export function createCloudConnectionsHost(deps: CloudConnectionsHostDeps) {
+       return answerConnection(what.id, sources());
+     },
+ 
+-    prompt: (bot: ConnectionPromptBot): string => prompt(bot),
++    prompt,
+     /** What stayed on the person's computer: said when the move ends, and in the first conversation with each bot. */
+     moved: (language?: string): void => stayed?.moved(language),
+     personTurn: (bot: Parameters<NonNullable<typeof stayed>["personTurn"]>[0], threadId: string): void => stayed?.personTurn(bot, threadId),
+diff --git a/server/cloud-connections-prompt.test.ts b/server/cloud-connections-prompt.test.ts
+index c8ad1cfb85d89f0226a9c31ae25872fcd148ffff..1c26e47212cb56617597d81695053d9c406a25e7 100644
+--- a/server/cloud-connections-prompt.test.ts
++++ b/server/cloud-connections-prompt.test.ts
+@@ -1,4 +1,4 @@
+-import { describe, expect, it, vi } from "vitest";
++import { describe, expect, it } from "vitest";
+ 
+ import { createConnectionPrompt, type ConnectionPromptSources } from "./cloud-connections-prompt.ts";
+ import type { McpAuthState } from "./mcp-oauth.ts";
+@@ -23,61 +23,58 @@ function sources(auth: Record<string, McpAuthState> = {}, connected: Record<stri
+ }
+ 
+ describe("what a bot on My Cloud is told about connections that need the person", () => {
+-  it("a server to sign in to, with its link, and one that runs on the person's computer, only of those the bot uses", () => {
++  it("a server to sign in to, with its link, and one that runs on the person's computer, only of those the bot uses", async () => {
+     const prompt = createConnectionPrompt(sources({ linear: "needs-sign-in", jira: "none", off: "needs-sign-in" }), ORIGIN);
+-    expect(prompt({ id: "kiwi" })).toBe(
++    expect(await prompt({ id: "kiwi" })).toBe(
+       " Not connected on My Cloud yet: linear (sign in here: https://dusk-u-1.fly.dev/?connect=mcp%3Alinear); jira (sign in here: https://dusk-u-1.fly.dev/?connect=mcp%3Ajira)."
+       + " When a task needs one, say in plain words that it needs the person once on My Cloud and give its link; do not try another way."
+       + " Runs only on the person's computer Milind's MacBook, not on My Cloud: notes (it uses files or an address only Milind's MacBook has). It worked there before the bots moved here. If a task needs one, tell the person in plain words that it stayed on Milind's MacBook and why, not that it was never set up, and do not write your own replacement.");
+-    expect(prompt({ id: "kiwi", mcpServers: ["dodo", "notes"] })).toBe(" Runs only on the person's computer Milind's MacBook, not on My Cloud: notes (it uses files or an address only Milind's MacBook has). It worked there before the bots moved here. If a task needs one, tell the person in plain words that it stayed on Milind's MacBook and why, not that it was never set up, and do not write your own replacement.");
+-    expect(prompt({ id: "kiwi", mcpServers: ["dodo", "off"] })).toBe("");
++    expect(await prompt({ id: "kiwi", mcpServers: ["dodo", "notes"] })).toBe(" Runs only on the person's computer Milind's MacBook, not on My Cloud: notes (it uses files or an address only Milind's MacBook has). It worked there before the bots moved here. If a task needs one, tell the person in plain words that it stayed on Milind's MacBook and why, not that it was never set up, and do not write your own replacement.");
++    expect(await prompt({ id: "kiwi", mcpServers: ["dodo", "off"] })).toBe("");
+   });
+ 
+-  it("says nothing to a bot of another bot's own server", () => {
++  it("says nothing to a bot of another bot's own server", async () => {
+     const servers = {
+       linear: { ...SERVERS.linear, bot: "frost" },
+       notes: { ...SERVERS.notes, bot: "frost" },
+     };
+     const prompt = createConnectionPrompt({ ...sources({ linear: "needs-sign-in" }), mcpServers: () => servers }, ORIGIN);
+-    expect(prompt({ id: "lead" })).toBe("");
+-    expect(prompt({ id: "frost" })).toContain("linear (sign in here:");
+-    expect(prompt({ id: "frost" })).toContain("Runs only on the person's computer Milind's MacBook, not on My Cloud: notes");
++    expect(await prompt({ id: "lead" })).toBe("");
++    expect(await prompt({ id: "frost" })).toContain("linear (sign in here:");
++    expect(await prompt({ id: "frost" })).toContain("Runs only on the person's computer Milind's MacBook, not on My Cloud: notes");
+   });
+ 
+-  it("says nothing of a server signed in here, or one that needs no sign-in", () => {
++  it("says nothing of a server signed in here, or one that needs no sign-in", async () => {
+     const prompt = createConnectionPrompt(sources({ linear: "signed-in", jira: "signed-in" }), ORIGIN);
+-    expect(prompt({ id: "kiwi", mcpServers: ["dodo", "linear", "jira"] })).toBe("");
++    expect(await prompt({ id: "kiwi", mcpServers: ["dodo", "linear", "jira"] })).toBe("");
+   });
+ 
+-  it("connected apps assigned to the bot but not connected here, read in the background for the next turn", async () => {
+-    const source = sources({}, { gmail: false, slack: true });
++  it("connected apps assigned to the bot but not connected here, read as the turn starts, so the turn after a connect knows", async () => {
++    const connected = { gmail: false, slack: true };
++    const source = sources({}, connected);
+     const prompt = createConnectionPrompt(source, ORIGIN);
+     const bot = { id: "kiwi", mcpServers: [], connectorTools: { gmail: { tools: "*" as const }, slack: { tools: "*" as const } } };
+-    expect(prompt(bot)).toBe("");
+-    await vi.waitFor(() => expect(source.reads).toEqual([["gmail", "slack"]]));
+-    await new Promise((resolve) => setTimeout(resolve, 0));
+-    expect(prompt(bot)).toContain(" Assigned to this bot but not connected on My Cloud yet: Gmail. When a task needs one, call COMPOSIO_MANAGE_CONNECTIONS for it,"
++    expect(await prompt(bot)).toContain(" Assigned to this bot but not connected on My Cloud yet: Gmail. When a task needs one, call COMPOSIO_MANAGE_CONNECTIONS for it,"
+       + " which shows the person a card to connect it, and end the turn.");
+-    // Read at most every 20 seconds: that turn asked nothing again.
+-    expect(source.reads).toHaveLength(1);
+-    expect(prompt({ ...bot, composio: false })).not.toContain("Gmail");
++    connected.gmail = true;
++    expect(await prompt(bot)).toBe("");
++    expect(source.reads).toEqual([["gmail", "slack"], ["gmail"]]);
++    expect(await prompt({ ...bot, composio: false })).not.toContain("Gmail");
+   });
+ 
+   it("a connected-apps read that failed is not tried again on every turn", async () => {
+     let asked = 0;
+     const prompt = createConnectionPrompt({ ...sources(), composioConnected: async () => { asked++; throw new Error("The connected-apps service is unavailable."); } }, ORIGIN);
+     const bot = { id: "kiwi", mcpServers: [], connectorTools: { gmail: { tools: "*" as const } } };
+-    expect(prompt(bot)).toBe("");
+-    await vi.waitFor(() => expect(asked).toBe(1));
+-    await new Promise((resolve) => setTimeout(resolve, 0));
+-    expect(prompt(bot)).toBe("");
++    expect(await prompt(bot)).toBe("");
++    expect(await prompt(bot)).toBe("");
+     expect(asked).toBe(1);
+   });
+ 
+-  it("once its bots moved here, each bot knows what stayed on the computer they came from, and nobody is told before", () => {
++  it("once its bots moved here, each bot knows what stayed on the computer they came from, and nobody is told before", async () => {
+     const quiet = { mcpServers: () => ({}), mcpAuth: () => "none" as const, composioConnected: async () => ({}) };
+-    expect(createConnectionPrompt({ ...quiet, movedFrom: () => null }, ORIGIN)({ id: "kiwi" })).toBe("");
+-    const line = createConnectionPrompt({ ...quiet, movedFrom: () => "MacBook Air" }, ORIGIN)({ id: "kiwi" });
++    expect(await createConnectionPrompt({ ...quiet, movedFrom: () => null }, ORIGIN)({ id: "kiwi" })).toBe("");
++    const line = await createConnectionPrompt({ ...quiet, movedFrom: () => "MacBook Air" }, ORIGIN)({ id: "kiwi" });
+     expect(line).toContain("You moved to My Cloud from the person's computer MacBook Air");
+     expect(line).toContain("passkeys");
+     expect(line).toContain("say in plain words that it stayed there");
+@@ -89,10 +86,9 @@ describe("what a bot on the person's own computer is told about connections that
+     const source = sources({ linear: "needs-sign-in", jira: "signed-in" }, { gmail: false, slack: true });
+     const prompt = createConnectionPrompt(source, null);
+     const bot = { id: "kiwi", connectorTools: { gmail: { tools: "*" as const }, slack: { tools: "*" as const } } };
+-    expect(prompt(bot)).toBe(" Signed out right now: the MCP server linear. When a task needs one, tell the person in one line to sign in to it in dusk bot's Apps; do not try its tools until then.");
+-    await vi.waitFor(() => expect(source.reads).toEqual([["gmail", "slack"]]));
+-    await new Promise((resolve) => setTimeout(resolve, 0));
+-    expect(prompt(bot)).toContain(" Assigned to this bot but not connected right now: Gmail. Do not offer or try their tools;");
+-    expect(prompt(bot)).not.toMatch(/My Cloud|Milind|connect=/);
++    const line = await prompt(bot);
++    expect(line).toContain(" Signed out right now: the MCP server linear. When a task needs one, tell the person in one line to sign in to it in dusk bot's Apps; do not try its tools until then.");
++    expect(line).toContain(" Assigned to this bot but not connected right now: Gmail. Do not offer or try their tools;");
++    expect(line).not.toMatch(/My Cloud|Milind|connect=/);
+   });
+ });
+diff --git a/server/cloud-connections-prompt.ts b/server/cloud-connections-prompt.ts
+index 15b5610803bfae370fa8dc07dee53662bb31ddf3..43d4b46589b070159a6d06ce6492fb5f3f86e01b 100644
+--- a/server/cloud-connections-prompt.ts
++++ b/server/cloud-connections-prompt.ts
+@@ -2,6 +2,8 @@
+ // from this server's own state on each turn: an MCP server that needs a sign-in here, connected apps
+ // assigned to the bot but not connected here, an MCP server that runs on the person's computer, and what stayed on the
+ // computer the bots moved here from. So the bot says so in plain words, with the link that connects it.
++import { setTimeout as sleep } from "node:timers/promises";
++
+ import type { ConnectorToolGrant } from "../shared/wire.ts";
+ import { toolkitName } from "./activity.ts";
+ import type { McpAuthState } from "./mcp-oauth.ts";
+@@ -9,6 +11,7 @@ import { isRemoteMcpServer, mcpServerServes, parseStoredMcpServer } from "./mcp-
+ import { stayedConnectors, stayedWhyText } from "./cloud-connections-stayed.ts";
+ 
+ const COMPOSIO_TTL_MS = 20_000;
++const TURN_WAITS_FOR_READ_MS = 3_000;
+ const SLUG = /^[a-z0-9_][a-z0-9_-]{0,80}$/u;
+ 
+ export interface ConnectionPromptSources {
+@@ -26,28 +29,28 @@ export type ConnectionPromptBot = { id: string; mcpServers?: string[]; composio?
+ 
+ /** `origin`: My Cloud's public address, where `/?connect=<id>` opens the page that connects it; null on the person's own
+  * computer, where the same lines name what is not connected right now without a link or a move. */
+-export function createConnectionPrompt(sources: ConnectionPromptSources, origin: string | null): (bot: ConnectionPromptBot) => string {
++export function createConnectionPrompt(sources: ConnectionPromptSources, origin: string | null): (bot: ConnectionPromptBot) => Promise<string> {
+   const known = new Map<string, { at: number; connected: boolean }>();
+   let reading: Promise<void> | null = null;
+   let failedAt = 0;
++  const seenConnectedLately = (entry: { at: number; connected: boolean } | undefined) => entry?.connected === true && Date.now() - entry.at <= COMPOSIO_TTL_MS;
+ 
+-  /** What is known of these apps now; any not read in the last 20 seconds is read in the background, for the next turn.
+-   * A read that failed waits 20 seconds too. */
+-  function connected(slugs: string[]): Array<[string, boolean]> {
+-    const stale = slugs.filter((slug) => Date.now() - (known.get(slug)?.at ?? 0) > COMPOSIO_TTL_MS);
+-    if (stale.length && !reading && Date.now() - failedAt > COMPOSIO_TTL_MS) {
+-      reading = sources.composioConnected(stale)
+-        .then((answer) => { const at = Date.now(); for (const slug of stale) known.set(slug, { at, connected: answer[slug] === true }); })
++  async function connected(slugs: string[]): Promise<Array<[string, boolean]>> {
++    const unsure = slugs.filter((slug) => !seenConnectedLately(known.get(slug)));
++    if (unsure.length && !reading && Date.now() - failedAt > COMPOSIO_TTL_MS) {
++      reading = sources.composioConnected(unsure)
++        .then((answer) => { const at = Date.now(); for (const slug of unsure) known.set(slug, { at, connected: answer[slug] === true }); })
+         .catch(() => { failedAt = Date.now(); })
+         .finally(() => { reading = null; });
+     }
++    if (unsure.length && reading) await Promise.race([reading, sleep(TURN_WAITS_FOR_READ_MS, undefined, { ref: false })]);
+     return slugs.flatMap((slug): Array<[string, boolean]> => { const entry = known.get(slug); return entry ? [[slug, entry.connected]] : []; });
+   }
+ 
+   const link = (id: string) => `${origin}/?connect=${encodeURIComponent(id)}`;
+   const local = origin === null;
+ 
+-  return (bot) => {
++  return async (bot) => {
+     const toConnect: string[] = [];
+     const elsewhere = new Map<string, string[]>();
+     for (const stayed of local ? [] : stayedConnectors(sources.mcpServers(), sources.programs?.() ?? [])) {
+@@ -65,7 +68,7 @@ export function createConnectionPrompt(sources: ConnectionPromptSources, origin:
+       }
+     }
+     const granted = bot.composio === false ? [] : Object.keys(bot.connectorTools ?? {});
+-    const apps = connected(granted.filter((slug) => SLUG.test(slug))).filter(([, on]) => !on).map(([slug]) => toolkitName(slug.toUpperCase()));
++    const apps = (await connected(granted.filter((slug) => SLUG.test(slug)))).filter(([, on]) => !on).map(([slug]) => toolkitName(slug.toUpperCase()));
+     if (local) {
+       return [
+         toConnect.length ? ` Signed out right now: the MCP server${toConnect.length > 1 ? "s" : ""} ${toConnect.join(", ")}. When a task needs one, tell the person in one line to sign in to it in dusk bot's Apps; do not try its tools until then.` : "",
+diff --git a/server/index.ts b/server/index.ts
+index 60f0a41098304d510f5b76af196808d70dcb97d6..faa65bdbdd97c98525c1cff82f079cb5dca81f85 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -3141,7 +3141,7 @@ async function previewSystemPrompt(bot: BotRecord) {
+     { id: "composio", label: "Connected apps", text: caps?.composioMcp && bot.composio !== false && composio.configured(cfg) ? composioSystemPrompt(bot.connectorTools, previewPlan.computer !== undefined && Boolean(previewPlan.browser)) + describeConnectorScopes(bot.connectorScopes) : caps?.customMcp && hasComposioConnectMounted(engineMcpServers(bot), cfg.mcpServers) ? composioConnectSystemPrompt(previewPlan.computer !== undefined && Boolean(previewPlan.browser)) : "" },
+     { id: "email", label: "Email", text: caps?.emailMcp === true ? emailHost.prompt(bot) : "" },
+     ...phones.previewParts(bot, caps?.deviceMcp === true),
+-    { id: "mcp", label: "MCP servers", text: caps?.customMcp ? mcpPrompt(bot, engineMcpServers(bot)) : "" }, { id: "to-connect", label: "Connections to make", text: cloudConnections.prompt(bot) },
++    { id: "mcp", label: "MCP servers", text: caps?.customMcp ? mcpPrompt(bot, engineMcpServers(bot)) : "" }, { id: "to-connect", label: "Connections to make", text: await cloudConnections.prompt(bot) },
+     { id: "browser", label: "Browser", text: previewPlan.browser ? browserPromptFor(bot, agentsMounted, vaultSays) : "" },
+     { id: "coordination", label: "Team", text: agentsMounted && coordination ? ` ${coordination}` : "" },
+     { id: "credential", label: "Credentials", text: agentsMounted ? CREDENTIAL_PROMPT + vaultSays.secrets : "" },
+@@ -9455,7 +9455,7 @@ async function beginTurn(
+         { id: "plan", label: "Surface", text: surfacePrompt({ computer: mountedComputer, browser: Boolean(integrations.browser) }, { pinned: hostScreenMissing ? null : plan.pinned, note: plan.note + vpsUnavailableNote + vmUpdateNote + (winuse ? winuseNote(winuseExe()) : "") + (hostScreenMissing ? screenAccessMissingNote(Boolean(integrations.browser), missingScreenPermissions(), Boolean(integrations.agents), worksInWorkspace || Boolean(integrations.shell)) : "") + (computerSkipped && plan.computer !== "off" ? computerSkippedNote(redactSecretsInText(computerSkipped), answer.incident, computerGone) : ""), canSelect: computerSelectionTurns.has(threadId), cloudHome: Boolean(CLOUD_HOME), botOpened: plan.botOpened, browserInComputerTab }) },
+         { id: "cloud-home", label: "My Cloud", text: CLOUD_HOME ? cloudHomePrompt(syncedFolders(DATA_DIR)) : "" },
+         { id: "composio", label: "Connected apps", text: integrations.composio ? composioSystemPrompt(liveBot?.connectorTools ?? bot.connectorTools, Boolean(integrations.browser)) + describeConnectorScopes((liveBot ?? bot).connectorScopes) : hasComposioConnectMounted(integrations.custom, cfg.mcpServers) ? composioConnectSystemPrompt(Boolean(integrations.browser)) : "" },
+-        { id: "mcp", label: "MCP servers", text: mcpPrompt(bot, integrations.custom ?? {}) }, { id: "to-connect", label: "Connections to make", text: cloudConnections.prompt(liveBot ?? bot) + teamConnections.prompt(threadId, dispatchClaimId, integrations) },
++        { id: "mcp", label: "MCP servers", text: mcpPrompt(bot, integrations.custom ?? {}) }, { id: "to-connect", label: "Connections to make", text: await cloudConnections.prompt(liveBot ?? bot) + teamConnections.prompt(threadId, dispatchClaimId, integrations) },
+         { id: "browser", label: "Browser", text: integrations.browser ? browserPromptFor(bot, Boolean(integrations.agents), vaultSays, modelPlace(bot, turnEngine(instance, instanceConfigs(cfg), registry.lastSnapshot(instance.instanceId), cwd)) !== "hosted") : browserMissing ? browserMissingPrompt(browserMissing) : "" },
+         { id: "data", label: "Data", text: integrations.data ? BUILT_IN_DATA_SYSTEM_PROMPT : "" },
+         { id: "email", label: "Email", text: instance.adapter.capabilities.emailMcp === true ? emailHost.prompt(liveBot ?? bot) : "" },

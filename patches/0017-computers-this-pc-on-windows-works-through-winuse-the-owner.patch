@@ -1,4 +1,4 @@
-From 4ebc01f1a030e155e0018553f1a41def63d08709 Mon Sep 17 00:00:00 2001
+From 9481f1d03bd98b94e8cd484c8c67d09e92903130 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 06:06:12 +0700
 Subject: [PATCH] Computers: This PC on Windows works through winuse, the
@@ -45,7 +45,7 @@ index 2af9f9ec11d3cb9f2114d80185515d5997175323..6213a0a3ac31d5bd305c798b29c36e99
      const { bot } = await apiOk("POST", "/api/bots", { name: "Second Server Pin Bot" });
      const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
 diff --git a/server/index.ts b/server/index.ts
-index e2025a54a1428fd1f85b50c794e643ca0c2ce0ed..8b04e231377f66d1d83af94905e77cf490516a12 100644
+index 2707e793912df140d7a3d6daf1e9cc7bdeccb5ce..18369afdf3da023ffe2ec36a7b80bce8886c4497 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -437,6 +437,7 @@ import { shellTimeoutHookResult } from "./shell-timeout-hint.ts";
@@ -74,7 +74,7 @@ index e2025a54a1428fd1f85b50c794e643ca0c2ce0ed..8b04e231377f66d1d83af94905e77cf4
            providerSupportsLocal: caps?.localComputerMcp === true }) && Boolean(desktopComputer.connection());
        } else if (surface === "browser") {
          ready = browserSelectable(bot);
-@@ -8994,11 +8995,11 @@ async function beginTurn(
+@@ -8996,11 +8997,11 @@ async function beginTurn(
  
        const integrations: NonNullable<Parameters<typeof instance.adapter.sendTurn>[0]["integrations"]> = {};
        let browser: Awaited<ReturnType<typeof browserIntegration>> = null; let browserMissing: BrowserMissing | null = null;
@@ -88,7 +88,7 @@ index e2025a54a1428fd1f85b50c794e643ca0c2ce0ed..8b04e231377f66d1d83af94905e77cf4
            ...(skillAuthoring ? ["skillAuthoring"] : []),
          ],
          skills,
-@@ -9254,7 +9255,7 @@ async function beginTurn(
+@@ -9256,7 +9257,7 @@ async function beginTurn(
        try {
          if (wants === "vm") {
            if (await attachLocalVm(true)) computerKind = "vm";
@@ -97,7 +97,7 @@ index e2025a54a1428fd1f85b50c794e643ca0c2ce0ed..8b04e231377f66d1d83af94905e77cf4
            const host = await mountHostComputer(resourceOwner, bot.id, mountsLocalComputer, surfaceLazyClaimRejection("this computer"), () => placeSource === "auto-pin" && liveApprovalMode(bot, threadId, commsDepth > 0) !== "full");
            if (host) {
              integrations.localComputer = host;
-@@ -9319,7 +9320,7 @@ async function beginTurn(
+@@ -9321,7 +9322,7 @@ async function beginTurn(
        // An unattended run with a VPS configured never lands on the host's own desktop, nor does a bot whose own desktop awaits an update.
        const hostBarred = Boolean(teamComputer) || Boolean(vpsSshAliasForBot(cfg, bot)) || deferredSharedComputer || autoVpsOutdated || Boolean(vmUpdateNote);
        if (
@@ -106,7 +106,7 @@ index e2025a54a1428fd1f85b50c794e643ca0c2ce0ed..8b04e231377f66d1d83af94905e77cf4
          wants === undefined &&
          !hostBarred &&
          !computerPlaceRefusal("thisComputer") &&
-@@ -9477,7 +9478,7 @@ async function beginTurn(
+@@ -9479,7 +9480,7 @@ async function beginTurn(
          { id: "computer", label: "Computer", text: computerPrompt(computerPromptKind) + (computerPromptKind === "vps" && !integrations.browser && Boolean(integrations.agents) ? savedLoginsPrompt(botLogins.sitesFor(bot.id)) : "") },
          { id: "team-computer", label: "Team computer", text: teamComputerPrompt(teamComputer) },
          { id: "route-traffic", label: "Network", text: computerEgress.prompt() },

@@ -1,0 +1,137 @@
+From 9cfe0d8620886f4ddc02d68b061ed5fe03049d8a Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 15:49:05 +0000
+Subject: [PATCH] The prompt's tool map names get_bot beside list_bots for
+ every turn whose catalog offers it, and leaves it out of room turns by the
+ same rule that hides it from a room's catalog
+
+---
+ server/agents-bridge-switch.test.ts     | 22 +++++++++++++---------
+ server/drivers/agents-catalog.ts        |  6 +++++-
+ server/prompt-surface/personal-chat.txt |  2 +-
+ server/system-prompt.ts                 | 16 +++++++++++++---
+ 4 files changed, 32 insertions(+), 14 deletions(-)
+
+diff --git a/server/agents-bridge-switch.test.ts b/server/agents-bridge-switch.test.ts
+index e14a1a986ab31a6d3afe82658bfea40cc998bcb0..7b776a4aa1ccaa1a186eeaacccacc7a179d20ba1 100644
+--- a/server/agents-bridge-switch.test.ts
++++ b/server/agents-bridge-switch.test.ts
+@@ -34,8 +34,9 @@ import { instanceConfigs, parseConfigPatch, parseStoredConfig } from "./config.t
+ import { BRIDGE_HOT_TOOL_NAMES, FIND_TOOL, USE_TOOL, agentsToolBridged } from "./drivers/agents-bridge.ts";
+ import { SPAWNED_PROXIES } from "./proxy-paths.ts";
+ import { availableTools } from "./drivers/agents-catalog.ts";
++import { catalogProfileFromEnv } from "./drivers/agents-catalog-profile.ts";
+ import { WATCHER_OPTIONS_CARD_BOT_ID } from "../shared/options-card.ts";
+-import { AGENTS_TOOL_BRIDGE_PROMPT, AGENTS_TOOL_MAP, AGENTS_TOOL_SEARCH_PROMPT, buildSystemPrompt, type PromptPart } from "./system-prompt.ts";
++import { AGENTS_TOOL_BRIDGE_PROMPT, AGENTS_TOOL_SEARCH_PROMPT, agentsToolMap, buildSystemPrompt, type PromptPart } from "./system-prompt.ts";
+ 
+ const ON = { features: { agentsToolBridge: true } };
+ // Every folder a decision below reads is one of these: never the machine's
+@@ -825,18 +826,21 @@ describe("the prompt of a bridged turn", () => {
+       [{ driverKind: "piAgent" }, AGENTS_TOOL_BRIDGE_PROMPT],
+       [{ driverKind: "openai-compat" }, AGENTS_TOOL_BRIDGE_PROMPT],
+     ] as const) {
+-      const prompt = buildSystemPrompt("You are Kiwi.", "", parts, { env: agentsToolBridgeEnv({}, bot, engine, {}) });
+-      expect(prompt.stable.split(AGENTS_TOOL_MAP), engine.driverKind).toHaveLength(2);
++      const env = agentsToolBridgeEnv({}, bot, engine, {});
++      const prompt = buildSystemPrompt("You are Kiwi.", "", parts, { env });
++      expect(prompt.stable.split(agentsToolMap(env)), engine.driverKind).toHaveLength(2);
+       expect(prompt.stable, engine.driverKind).toContain(search);
+     }
+   });
+ 
+-  it("names in its map only tools every bot with dusk bot tools has", () => {
+-    const named = AGENTS_TOOL_MAP.match(/\b[a-z]+(?:_[a-z]+)+\b/g)!;
+-    expect(named).toEqual(expect.arrayContaining(["list_bots", "list_devices", "assignment_status", "list_threads", "read_thread", "trigger_info", "session_search"]));
+-    for (const profile of [{}, { chief: true }, { room: true }, { cloudHome: true }, { memoryEnabled: false }, { devices: true }]) {
+-      const tools = new Set(availableTools({ skillAuthoring: false, voiceNotes: false, cloudHome: false, chief: false, botId: "bot-1", ...profile }).map((tool) => tool.name));
+-      expect(named.filter((name) => !tools.has(name)), JSON.stringify(profile)).toEqual([]);
++  it("names in its map only tools that turn's catalog offers, rooms included", () => {
++    for (const env of [{}, { DUSK_CHIEF_OF_STAFF: "1" }, { DUSK_ROOM: "1" }, { DUSK_CLOUD_HOME: "1" }, { DUSK_MEMORY_ENABLED: "0" }, { DUSK_DEVICES: "1" }]) {
++      const map = buildSystemPrompt("You are Kiwi.", "", parts, { env }).sections.find((section) => section.id === "tool-map")!.text;
++      const named = map.match(/\b[a-z]+(?:_[a-z]+)+\b/g)!;
++      const offered = new Set(availableTools(catalogProfileFromEnv(env)).map((tool) => tool.name));
++      expect(named, JSON.stringify(env)).toEqual(expect.arrayContaining(["list_bots", "list_devices", "assignment_status", "list_threads", "read_thread", "trigger_info", "session_search"]));
++      expect(named.filter((name) => !offered.has(name)), JSON.stringify(env)).toEqual([]);
++      expect(named.includes("get_bot"), JSON.stringify(env)).toBe(offered.has("get_bot"));
+     }
+   });
+ 
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index 3c9dd1353958b04f4b5720a30c2c8b30d546bdc2..711bf2cb9b69f830ca97e9cd76ade9f9d189a06d 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -952,6 +952,10 @@ const CLOUD_HOME_SURFACE = {
+   description: "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, browser = built-in browser. Omit to list. This server runs in the cloud: the user's own computer and a Local VM are not places here.",
+ };
+ 
++export function hiddenInRooms(name: string): boolean {
++  return ROOM_REFUSED_TOOL_NAMES.has(name) || BOT_SETUP_TOOL_NAMES.has(name);
++}
++
+ export function availableTools(profile: CatalogProfile) {
+   const tools = catalogTools(profile);
+   const placed = profile.cloudHome
+@@ -976,7 +980,7 @@ function catalogTools(profile: CatalogProfile) {
+     (profile.computerSelection === true || tool.name !== "select_computer") &&
+     (profile.screenAccess === true || tool.name !== "request_screen_access") &&
+     (profile.slack === true || !SLACK_TOOL_NAMES.has(tool.name)) &&
+-    (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.room !== true || !BOT_SETUP_TOOL_NAMES.has(tool.name)) &&
++    (profile.room !== true || !hiddenInRooms(tool.name)) &&
+     (profile.pageReader === true || tool.name !== READ_PAGES_TOOL) &&
+     (profile.artifacts === true || !ARTIFACT_TOOL_NAMES.has(tool.name)) &&
+     (profile.nativeWeb !== true || tool.name !== "web_search_many"));
+diff --git a/server/prompt-surface/personal-chat.txt b/server/prompt-surface/personal-chat.txt
+index 763ae3e9398dca993708ee1d99ff29ee1a627674..a083255e1e570474368dd56bc73994f3dec10e54 100644
+--- a/server/prompt-surface/personal-chat.txt
++++ b/server/prompt-surface/personal-chat.txt
+@@ -15,7 +15,7 @@ What you know about them:
+ - Something left open from before (a worry, a question) is background, not an agenda: pick it up when they do, or when a bare hello leaves room.
+ - Never invent shared history, earlier chats or things you did together.
+ 
+-Ask a tool each time, never earlier messages or this prompt, for: bots, list_bots; Devices, list_devices; hand-offs, assignment_status; threads, list_threads, read_thread; automations, trigger_info; past chats, and anything in memory not already loaded, session_search. Search your tools for one not listed.
++Ask a tool each time, never earlier messages or this prompt, for: bots, list_bots, get_bot; Devices, list_devices; hand-offs, assignment_status; threads, list_threads, read_thread; automations, trigger_info; past chats, and anything in memory not already loaded, session_search. Search your tools for one not listed.
+ 
+ # How you talk
+ Your talking style (the person's choice for all their bots, everywhere you write; their standing instructions win where they differ):
+diff --git a/server/system-prompt.ts b/server/system-prompt.ts
+index 1c3440c0abb1202edffc59f1fe1b932be5b85f26..d6e12f790905085224b4a8635f3ffb12b73aceef 100644
+--- a/server/system-prompt.ts
++++ b/server/system-prompt.ts
+@@ -2,6 +2,8 @@
+ import { ARTIFACT_PROMPT } from "./artifact-prompt.ts";
+ import { soulSystemPrompt } from "./bot-folder.ts";
+ import { agentsToolBridged } from "./drivers/agents-bridge.ts";
++import { hiddenInRooms } from "./drivers/agents-catalog.ts";
++import { catalogProfileFromEnv } from "./drivers/agents-catalog-profile.ts";
+ import { teammateAvailabilityPrompt, type RosterMember } from "./peer-roster.ts";
+ import type { ConnectorToolGrant } from "../shared/wire.ts";
+ import { loginLabel, type LoginPlace } from "../shared/logins.ts";
+@@ -51,8 +53,16 @@ export function teamAvailabilityPart(team: readonly RosterMember[]): PromptPart
+ export const AGENTS_TOOL_BRIDGE_PROMPT =
+   " If find_tool and use_tool are in your tool list, your other dusk bot tools are reached through them: for a tool named in these instructions, a tool's description or a tool's result that is not itself in your tool list, call find_tool with a few words about what you need or with the tool's name, which returns its description and exact input schema, then run it with use_tool, giving its name and its arguments; find_tool's own description lists the tools reached this way, and they do exactly what they would if called directly. A tool that is in your tool list is always called directly.";
+ 
+-export const AGENTS_TOOL_MAP =
+-  "\n\nAsk a tool each time, never earlier messages or this prompt, for: bots, list_bots; Devices, list_devices; hand-offs, assignment_status; threads, list_threads, read_thread; automations, trigger_info; past chats, and anything in memory not already loaded, session_search.";
++const TOOL_MAP: ReadonlyArray<readonly [string, readonly string[]]> = [
++  ["bots", ["list_bots", "get_bot"]], ["Devices", ["list_devices"]], ["hand-offs", ["assignment_status"]], ["threads", ["list_threads", "read_thread"]],
++  ["automations", ["trigger_info"]], ["past chats, and anything in memory not already loaded", ["session_search"]],
++];
++
++export function agentsToolMap(env: Record<string, string | undefined> = {}): string {
++  const room = catalogProfileFromEnv(env).room;
++  const groups = TOOL_MAP.map(([what, tools]) => [what, ...tools.filter((tool) => !(room && hiddenInRooms(tool)))].join(", "));
++  return `\n\nAsk a tool each time, never earlier messages or this prompt, for: ${groups.join("; ")}.`;
++}
+ 
+ export const AGENTS_TOOL_SEARCH_PROMPT = " Search your tools for one not listed.";
+ 
+@@ -84,7 +94,7 @@ export function buildSystemPrompt(
+     { id: "soul", label: "Standing instructions (SOUL.md)", text: soulSystemPrompt(soul) },
+     { id: "character", label: "Character", text: characterPrompt(opts?.voice ?? "open", soul) },
+     // ahead of every section that names a tool
+-    { id: "tool-map", label: "Where facts come from", text: agents ? AGENTS_TOOL_MAP : "" },
++    { id: "tool-map", label: "Where facts come from", text: agents ? agentsToolMap(agents.env) : "" },
+     { id: "tool-bridge", label: "Tool search", text: agentsToolBridged(agents) ? AGENTS_TOOL_BRIDGE_PROMPT : agents ? AGENTS_TOOL_SEARCH_PROMPT : "" },
+     { id: "talking-style", label: "Talking style", text: talkingStylePrompt(opts?.talkingStyle) },
+     { id: "reply-style", label: "Reply style", text: replyStylePrompt(opts?.replyStyle) },

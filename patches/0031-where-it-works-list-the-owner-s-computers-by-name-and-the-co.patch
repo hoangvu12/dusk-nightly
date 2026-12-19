@@ -1,4 +1,4 @@
-From b7edc31457ef6fa4fbfc7618290eea51214b802d Mon Sep 17 00:00:00 2001
+From e7ced9a6dffd15bd06dca9bc711a51233ff0b634 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 08:39:46 +0700
 Subject: [PATCH] Where it works: list the owner's computers by name, and the
@@ -11,7 +11,7 @@ Subject: [PATCH] Where it works: list the owner's computers by name, and the
  3 files changed, 26 insertions(+), 11 deletions(-)
 
 diff --git a/src/components/bot-panel/ComputerTab.tsx b/src/components/bot-panel/ComputerTab.tsx
-index ab9fc082fe60c95465c61b6009c4cf45e7d34f43..88db85fd6193c7fa542a9971cc378a4758b3b23f 100644
+index b7d53678f77462f38dfcd916f9bfb39c434b4e5b..34823d1b7104cd8b5eb854f107311aeedcbd4535 100644
 --- a/src/components/bot-panel/ComputerTab.tsx
 +++ b/src/components/bot-panel/ComputerTab.tsx
 @@ -6,6 +6,7 @@ import { cloudMoveStage, openCloudMove, runsOnHost, type CloudMoveStage, type Ru

@@ -1,4 +1,4 @@
-From 71ded560dd12042b29b7158c5cd92478bb8e5503 Mon Sep 17 00:00:00 2001
+From cb257f6911a7397bdb9ae08900d00242dc9a6c7e Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 21:22:31 +0000
 Subject: [PATCH] The Claude Code switches live on Home
@@ -82,7 +82,7 @@ index 9a8294634e1b734bc8007407fe9a602f472ff1f3..f7c5a722d99bd1dcdf20a048f33c22fb
    const config = engine.config && typeof engine.config === "object" ? engine.config as { tools?: unknown; disallowedTools?: unknown } : {};
 diff --git a/server/claude-code-switches.e2e.test.ts b/server/claude-code-switches.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5c4cc152594eaf54dbce09e4a37abefea8f61b84
+index 0000000000000000000000000000000000000000..fa7d006e1a781ee13c39a1c20c7ad98441dac95e
 --- /dev/null
 +++ b/server/claude-code-switches.e2e.test.ts
 @@ -0,0 +1,115 @@
@@ -96,8 +96,8 @@ index 0000000000000000000000000000000000000000..5c4cc152594eaf54dbce09e4a37abefe
 +import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 +
 +let linked: LinkedServers;
-+let laptop: LinkedServer;
-+let pc: LinkedServer;
++let laptopC: LinkedServer;
++let desktopD: LinkedServer;
 +let writer: { id: string; threadId: string };
 +
 +async function api<T = any>(server: LinkedServer, path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
@@ -120,23 +120,23 @@ index 0000000000000000000000000000000000000000..5c4cc152594eaf54dbce09e4a37abefe
 +const keepsOwnCopy = (server: LinkedServer) => existsSync(join(server.dataDir, "app-settings.json"));
 +
 +async function writerTurnArgs(): Promise<string[]> {
-+  await runControlDusk(["send", "--bot", writer.id, "--task", writer.threadId, "--text", "Write the notes", "--url", laptop.url]);
-+  await runControlDusk(["wait", "--bot", writer.id, "--task", writer.threadId, "--timeout", "60", "--url", laptop.url]);
-+  return (JSON.parse(readFileSync(join(laptop.dataDir, "fake-claude-dump.json"), "utf8")) as { argv: string[] }).argv;
++  await runControlDusk(["send", "--bot", writer.id, "--task", writer.threadId, "--text", "Write the notes", "--url", laptopC.url]);
++  await runControlDusk(["wait", "--bot", writer.id, "--task", writer.threadId, "--timeout", "60", "--url", laptopC.url]);
++  return (JSON.parse(readFileSync(join(laptopC.dataDir, "fake-claude-dump.json"), "utf8")) as { argv: string[] }).argv;
 +}
 +const addsUserSkills = (argv: string[]) => argv.some((arg, i) => argv[i - 1] === "--add-dir" && arg.endsWith("claude-user-skills"));
 +
 +beforeAll(async () => {
-+  linked = await launchLinkedServers(["laptop", "pc"]);
-+  [laptop, pc] = linked.servers as [LinkedServer, LinkedServer];
-+  mkdirSync(join(laptop.dataDir, ".claude", "skills", "release-notes"), { recursive: true });
-+  writeFileSync(join(laptop.dataDir, ".claude", "skills", "release-notes", "SKILL.md"), "---\nname: release-notes\ndescription: Writes release notes.\n---\n\nCollect the merged changes.\n");
-+  await laptop.stop();
-+  const config = JSON.parse(readFileSync(join(laptop.dataDir, "config.json"), "utf8"));
-+  writeFileSync(join(laptop.dataDir, "config.json"), JSON.stringify({ ...config, features: { claudeUserSkills: true, claudeUserMcp: false } }));
-+  await laptop.start();
-+  await runControlDusk(["new-bot", "--name", "Writer", "--url", laptop.url]);
-+  const { body } = await api<{ bots: Array<{ id: string; name: string; threadId: string }> }>(laptop, "/api/bots?messages=0");
++  linked = await launchLinkedServers(["laptop-c", "desktop-d"]);
++  [laptopC, desktopD] = linked.servers as [LinkedServer, LinkedServer];
++  mkdirSync(join(laptopC.dataDir, ".claude", "skills", "release-notes"), { recursive: true });
++  writeFileSync(join(laptopC.dataDir, ".claude", "skills", "release-notes", "SKILL.md"), "---\nname: release-notes\ndescription: Writes release notes.\n---\n\nCollect the merged changes.\n");
++  await laptopC.stop();
++  const config = JSON.parse(readFileSync(join(laptopC.dataDir, "config.json"), "utf8"));
++  writeFileSync(join(laptopC.dataDir, "config.json"), JSON.stringify({ ...config, features: { claudeUserSkills: true, claudeUserMcp: false } }));
++  await laptopC.start();
++  await runControlDusk(["new-bot", "--name", "Writer", "--url", laptopC.url]);
++  const { body } = await api<{ bots: Array<{ id: string; name: string; threadId: string }> }>(laptopC, "/api/bots?messages=0");
 +  writer = body.bots.find((bot) => bot.name === "Writer")!;
 +}, 120_000);
 +
@@ -145,61 +145,61 @@ index 0000000000000000000000000000000000000000..5c4cc152594eaf54dbce09e4a37abefe
 +});
 +
 +it("moves a Device's own copy out of config.json, and uses it only until a Home is picked", async () => {
-+  expect(configFeatures(laptop)).not.toHaveProperty("claudeUserSkills");
-+  expect(configFeatures(laptop)).not.toHaveProperty("claudeUserMcp");
-+  expect(await settings(laptop)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true }, available: true });
++  expect(configFeatures(laptopC)).not.toHaveProperty("claudeUserSkills");
++  expect(configFeatures(laptopC)).not.toHaveProperty("claudeUserMcp");
++  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true }, available: true });
 +
-+  expect((await api<HomeView>(pc, "/api/home", { method: "PUT", body: { home: pc.id } })).body.home).toBe(pc.id);
-+  await expect.poll(async () => (await api<HomeView>(laptop, "/api/home")).body.home, { timeout: 20_000 }).toBe(pc.id);
-+  expect(await settings(laptop)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false }, available: true });
-+  expect(keepsOwnCopy(laptop)).toBe(false);
++  expect((await api<HomeView>(desktopD, "/api/home", { method: "PUT", body: { home: desktopD.id } })).body.home).toBe(desktopD.id);
++  await expect.poll(async () => (await api<HomeView>(laptopC, "/api/home")).body.home, { timeout: 20_000 }).toBe(desktopD.id);
++  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false }, available: true });
++  expect(keepsOwnCopy(laptopC)).toBe(false);
 +}, 60_000);
 +
-+it("turning skills on in the PC's app makes the Laptop's bot list and run its own ~/.claude/skills at once", async () => {
-+  expect(await skillNames(laptop)).not.toContain("release-notes");
++it("turning skills on in Desktop D's app makes Laptop C's bot list and run its own ~/.claude/skills at once", async () => {
++  expect(await skillNames(laptopC)).not.toContain("release-notes");
 +  expect(addsUserSkills(await writerTurnArgs())).toBe(false);
 +
-+  expect((await flip(pc, { claudeUserSkills: true })).status).toBe(200);
++  expect((await flip(desktopD, { claudeUserSkills: true })).status).toBe(200);
 +
-+  await expect.poll(async () => (await api<{ bots: Array<{ id: string }> }>(pc, "/api/bots?messages=0")).body.bots.some((bot) => bot.id === writer.id), { timeout: 20_000 }).toBe(true);
-+  expect(await skillNames(pc)).toContain("release-notes");
-+  expect(await skillNames(laptop)).toContain("release-notes");
++  await expect.poll(async () => (await api<{ bots: Array<{ id: string }> }>(desktopD, "/api/bots?messages=0")).body.bots.some((bot) => bot.id === writer.id), { timeout: 20_000 }).toBe(true);
++  expect(await skillNames(desktopD)).toContain("release-notes");
++  expect(await skillNames(laptopC)).toContain("release-notes");
 +  expect(addsUserSkills(await writerTurnArgs())).toBe(true);
-+  expect(await settings(laptop)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true }, available: true });
++  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true }, available: true });
 +}, 120_000);
 +
 +it("turning a switch off on any Device turns it off everywhere, and only Home keeps the choice", async () => {
-+  expect((await flip(laptop, { claudeUserSkills: false, claudeUserMcp: true })).status).toBe(200);
-+  expect(await settings(pc)).toEqual({ settings: { claudeUserMcp: true, claudeUserSkills: false }, available: true });
-+  expect(await skillNames(laptop)).not.toContain("release-notes");
++  expect((await flip(laptopC, { claudeUserSkills: false, claudeUserMcp: true })).status).toBe(200);
++  expect(await settings(desktopD)).toEqual({ settings: { claudeUserMcp: true, claudeUserSkills: false }, available: true });
++  expect(await skillNames(laptopC)).not.toContain("release-notes");
 +  expect(addsUserSkills(await writerTurnArgs())).toBe(false);
 +
-+  expect((await flip(pc, { claudeUserMcp: false })).status).toBe(200);
-+  expect(await settings(laptop)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false }, available: true });
++  expect((await flip(desktopD, { claudeUserMcp: false })).status).toBe(200);
++  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false }, available: true });
 +
-+  for (const server of [laptop, pc]) {
++  for (const server of [laptopC, desktopD]) {
 +    expect(configFeatures(server)).not.toHaveProperty("claudeUserSkills");
 +    expect(configFeatures(server)).not.toHaveProperty("claudeUserMcp");
 +  }
-+  expect(keepsOwnCopy(pc)).toBe(true);
-+  expect(keepsOwnCopy(laptop)).toBe(false);
++  expect(keepsOwnCopy(desktopD)).toBe(true);
++  expect(keepsOwnCopy(laptopC)).toBe(false);
 +}, 120_000);
 +
 +it("with Home stopped, the settings read as off and can't be changed", async () => {
-+  expect((await flip(pc, { claudeUserSkills: true })).status).toBe(200);
-+  await pc.stop();
++  expect((await flip(desktopD, { claudeUserSkills: true })).status).toBe(200);
++  await desktopD.stop();
 +  try {
-+    expect(await settings(laptop)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false }, available: false });
-+    expect(await skillNames(laptop)).not.toContain("release-notes");
++    expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false }, available: false });
++    expect(await skillNames(laptopC)).not.toContain("release-notes");
 +    expect(addsUserSkills(await writerTurnArgs())).toBe(false);
-+    const refused = await flip(laptop, { claudeUserSkills: true });
++    const refused = await flip(laptopC, { claudeUserSkills: true });
 +    expect(refused.status).toBe(503);
 +    expect(refused.body.error).toMatch(/Home is unavailable/);
 +  } finally {
-+    await pc.start();
++    await desktopD.start();
 +  }
-+  await expect.poll(async () => (await settings(laptop)).available, { timeout: 20_000 }).toBe(true);
-+  expect((await settings(laptop)).settings.claudeUserSkills).toBe(true);
++  await expect.poll(async () => (await settings(laptopC)).available, { timeout: 20_000 }).toBe(true);
++  expect((await settings(laptopC)).settings.claudeUserSkills).toBe(true);
 +}, 120_000);
 diff --git a/server/cloud-send-kinds.e2e.test.ts b/server/cloud-send-kinds.e2e.test.ts
 index ccb63b8d87e968c3807bb42355e1a76633837445..e5cfb7854c30d0e0014fc42bf363a0d0322f4593 100644
@@ -216,7 +216,7 @@ index ccb63b8d87e968c3807bb42355e1a76633837445..e5cfb7854c30d0e0014fc42bf363a0d0
    expect((await local("POST", "/api/skills-library", { text: skillMd("weekly-digest", "Write the weekly digest.") })).status).toBeLessThan(300);
    expect((await local("PUT", `/api/bots/${nova.id}/skills-library`, { skills: ["weekly-digest"] })).status).toBe(200);
 diff --git a/server/config.ts b/server/config.ts
-index 59857edbf91c56f8609eceeca95aebaa2097dbc3..8fd1f6552fbb8103ae84c9defeabfeece5c1957a 100644
+index 8fd02defde3e92fc35099c6ed81c0add2daa77fd..f950463df7e40736dfd475bd306c5b8c0d11858e 100644
 --- a/server/config.ts
 +++ b/server/config.ts
 @@ -28,7 +28,7 @@ import { DEFAULT_WINDOW_MINUTES, MAX_WINDOW_MINUTES } from "./cache-keepwarm.ts"
@@ -478,7 +478,7 @@ index 9741fcd8dee54848a21b1211c66f4c9523425efb..8de6cfa1e8da440274d4c4c63adf2012
      });
      const record = { id: bot } as BotRecord;
 diff --git a/server/index.test.ts b/server/index.test.ts
-index a55d05c7d963141b402090d19f1311ede4f63039..105988464fa48f169c46c29ce0ca62fd8fac87e6 100644
+index 401e1e5a80981daac7667ba6d0cc6b68a6ce5f74..cc58a6d62c40e790d3a2c416dd72ae20d1a75e42 100644
 --- a/server/index.test.ts
 +++ b/server/index.test.ts
 @@ -7741,14 +7741,6 @@ describe("harness HTTP API", () => {
@@ -500,8 +500,8 @@ index a55d05c7d963141b402090d19f1311ede4f63039..105988464fa48f169c46c29ce0ca62fd
    it("keeps skill authoring on by default and persists an explicit opt-out", async () => {
      const before = await api("GET", "/api/config");
      expect(before.status).toBe(200);
--    expect(before.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: true, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, claudeUserMcp: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true });
-+    expect(before.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: true, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true });
+-    expect(before.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: true, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, claudeUserMcp: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true, artifactsLink: "needed" });
++    expect(before.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: true, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true, artifactsLink: "needed" });
      const untouched = JSON.parse(readFileSync(join(home, ".duskbot", "config.json"), "utf8"));
      expect(untouched.features?.skillAuthoring).toBeUndefined();
      expect(untouched.features?.skillReview).toBeUndefined();
@@ -509,8 +509,8 @@ index a55d05c7d963141b402090d19f1311ede4f63039..105988464fa48f169c46c29ce0ca62fd
        features: { skillAuthoring: false },
      });
      expect(saved.status).toBe(200);
--    expect(saved.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, claudeUserMcp: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true });
-+    expect(saved.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true });
+-    expect(saved.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, claudeUserMcp: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true, artifactsLink: "needed" });
++    expect(saved.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true, artifactsLink: "needed" });
  
      const disk = JSON.parse(readFileSync(join(home, ".duskbot", "config.json"), "utf8"));
      // Earlier browser coverage may have persisted its own toggle: opting out must preserve sibling settings.
@@ -518,13 +518,13 @@ index a55d05c7d963141b402090d19f1311ede4f63039..105988464fa48f169c46c29ce0ca62fd
  
      const tools = await api("PATCH", "/api/config", { features: { showToolCalls: true } });
      expect(tools.status).toBe(200);
--    expect(tools.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, claudeUserMcp: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true });
-+    expect(tools.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true });
+-    expect(tools.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, claudeUserMcp: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true, artifactsLink: "needed" });
++    expect(tools.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: true, artifactsLink: "needed" });
  
      const bot = (await api("POST", "/api/bots", {})).body.bot;
      try {
 diff --git a/server/index.ts b/server/index.ts
-index dfea169981120a6e3a3ff2db636a45d556817bf7..a933f27a899a803df2fb54ebcae5ef9d4b22f43a 100644
+index 25e9c7bb115cc54cb474aae1ad00edf35ac8083d..903f73950b5833b7a55b7ae441f882c84d8e002f 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -176,7 +176,6 @@ import {
@@ -571,7 +571,7 @@ index dfea169981120a6e3a3ff2db636a45d556817bf7..a933f27a899a803df2fb54ebcae5ef9d
    const totalBytes = built.sections.reduce((n, s) => n + s.bytes, 0);
    return {
      sections: built.sections,
-@@ -8878,6 +8877,7 @@ async function beginTurn(
+@@ -8880,6 +8879,7 @@ async function beginTurn(
          }
          if (!readiness.ready) throw new Error(readiness.reason ?? "The cloud computer is not ready");
        }
@@ -579,7 +579,7 @@ index dfea169981120a6e3a3ff2db636a45d556817bf7..a933f27a899a803df2fb54ebcae5ef9d
        await warmSummaries.beforeTurn(threadId, () => directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)); if (personLine && oneOnOne(threadId) === bot.id) startFreshSession(bot, threadId, userMessage);
        await compactConversation({ bot, threadId, generation: dispatchClaimId, instance, model,
          excludedIds: new Set([userMessage.id, ...(opts?.excludeMessageIds ?? [])]), manual: opts?.compactOnly === true, ...(opts?.compactOnly && opts.compactFocus ? { focus: opts.compactFocus } : {}) });
-@@ -9465,7 +9465,7 @@ async function beginTurn(
+@@ -9467,7 +9467,7 @@ async function beginTurn(
          throw new DirectTurnSetupCancelled("Coordination access changed before dispatch");
        } delegatedLevel.handOffTurn(bot, threadId, dispatchClaimId, coordinationNode?.parentId ? coordinator.node(coordinationNode.parentId) : undefined, coordinationNode?.id);
        // The tool bridge is decided here: the folder the turn is launched in is known, and the prompt is not built yet.
@@ -588,7 +588,7 @@ index dfea169981120a6e3a3ff2db636a45d556817bf7..a933f27a899a803df2fb54ebcae5ef9d
        const confined = proactive.fence.confines(threadId), apiFenced = botApiThread(threadId); if (confined || apiFenced) for (const key of Object.keys(integrations) as Array<keyof typeof integrations>) if (!(apiFenced ? BOT_API_TOOLS : READ_AND_DRAFT_TOOLS).has(key)) delete integrations[key];
        const memoryShape = { managedWrites: Boolean(integrations.agents), fileTools: worksInWorkspace && !apiFenced, enabled: bot.memoryEnabled !== false, writesRefused: notesRefused };
        const heldTurnMemory = heldMemoryParts(bot, threadId, memoryShape);
-@@ -9569,7 +9569,7 @@ async function beginTurn(
+@@ -9571,7 +9571,7 @@ async function beginTurn(
          mentionTurn: tagged.length > 0, ...(opts?.automationSource !== undefined ? { automationRun: true } : {}),
          integrations,
          ...(integrations.browser && browserIsThePlace(turnSurfacePlan(bot, undefined, threadId, true)) ? { preloadBrowserTools: true } : {}), ...(takeComputerLikely(bot.id) && integrations.localComputer ? { preloadComputerTools: true } : {}),
@@ -597,7 +597,7 @@ index dfea169981120a6e3a3ff2db636a45d556817bf7..a933f27a899a803df2fb54ebcae5ef9d
          cwd,
          ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
          botSettingsFile: botSettingsFile(bot), chatBackups: (why) => chatBackups(quotaSwitchEnabled() ? limitTakeover.backups(bot.id, { instanceId, model }, why === "limit" ? "engine" : "provider", approvalModeFor(liveBot ?? bot), threadId) : startupBackups(ownBackups(), cfg.automaticRecovery), (id) => registry.get(id), engineName, instanceId, policyModelRefusal),
-@@ -11332,7 +11332,8 @@ async function runClaimedGroupMemberTurn(
+@@ -11334,7 +11334,8 @@ async function runClaimedGroupMemberTurn(
    }
    // The start-up probe of this engine is part of setup, and the bridge decision needs the engine's version.
    const engineRead = registry.engineRead(instance.instanceId); if (engineRead) await engineRead;
@@ -607,7 +607,7 @@ index dfea169981120a6e3a3ff2db636a45d556817bf7..a933f27a899a803df2fb54ebcae5ef9d
    const roomSystem = buildSystemPrompt(system, store.bot(bot.id)?.soul ?? bot.soul ?? "", [
      aboutYou(readyBot, { computer: roomComputerPromptKind, browser: Boolean(integrations.browser), routines: false, apps: Boolean(integrations.composio || hasComposioConnectMounted(integrations.custom, cfg.mcpServers)), managedWrites: Boolean(integrations.agents) }),
      { id: "user-profile", label: "About the user", text: heldRoomMemory.about }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) },
-@@ -11483,7 +11484,7 @@ async function runClaimedGroupMemberTurn(
+@@ -11485,7 +11486,7 @@ async function runClaimedGroupMemberTurn(
      const clock = personClock(Date.now(), personTimeZone(proactive.brief.timeZone()),
        hop === 0 && !orchestration && !cardContinuation && latestUser ? previousPersonMessageAt(store.activePath(threadId), latestUser.id) : undefined, askedElsewhereAt(store.bot(readyBot.id)?.tasks, threadId)) +
        habitReminder(chatMessageCount(store.activePath(threadId)));
@@ -616,7 +616,7 @@ index dfea169981120a6e3a3ff2db636a45d556817bf7..a933f27a899a803df2fb54ebcae5ef9d
      const roomSession = roomSessions.dispatch({
        threadId, botId: readyBot.id, claimId: internalGeneration, instance, guestConfined: roomGuestConfined, reset: Boolean(roomReset), hooks: Boolean(integrations.hooks),
        context: () => ({ ...roomMemberContexts.forThread(threadId)?.[readyBot.id], compactAt: nativeCompactTokens(instance) }),
-@@ -11506,7 +11507,7 @@ async function runClaimedGroupMemberTurn(
+@@ -11508,7 +11509,7 @@ async function runClaimedGroupMemberTurn(
          cwd, ...(worksInWorkspace || roomGuestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(readyBot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
          integrations,
          ...(integrations.browser && browserIsThePlace(roomPlan) ? { preloadBrowserTools: true } : {}),
@@ -625,7 +625,7 @@ index dfea169981120a6e3a3ff2db636a45d556817bf7..a933f27a899a803df2fb54ebcae5ef9d
          botSettingsFile: botSettingsFile(readyBot),
          ...(instance.instanceId === readyBot.modelSelection.instanceId
            ? memberTurnSelection(readyBot.modelSelection)
-@@ -12989,8 +12990,6 @@ function configStatus() {
+@@ -12991,8 +12992,6 @@ function configStatus() {
        shareLearnedSkills: skillsHost.mode(),
        ...advancedStatus(cfg),
        browser: builtInBrowserEnabled(cfg),
@@ -634,7 +634,7 @@ index dfea169981120a6e3a3ff2db636a45d556817bf7..a933f27a899a803df2fb54ebcae5ef9d
        autoRecall: autoRecallEnabled(cfg),
        roomMemoryCapture: roomMemoryCaptureEnabled(cfg),
        parallelRoomJobs: parallelRoomJobsEnabled(cfg),
-@@ -13381,7 +13380,7 @@ ROUTES.push(createBotLifecycleRoutes({
+@@ -13383,7 +13382,7 @@ ROUTES.push(createBotLifecycleRoutes({
    store, routines: () => routines, interruptAllDirectThreads, cancelDirectTurnDispatch, revokeInternalCapabilitiesForThread,
    activeGroupTurnForBot, cancelGroupTurnOperations, runningTurnInstance, closeOpenApprovals, deleteBotWithLifecycle,
  }));
@@ -643,16 +643,16 @@ index dfea169981120a6e3a3ff2db636a45d556817bf7..a933f27a899a803df2fb54ebcae5ef9d
  ROUTES.push(createEmailRoutes({ service: emailService }), slackHost.routes, messengerHost.routes);
  ROUTES.push(phones.routes);
  ROUTES.push(createSkillShareRoutes({ enabled: () => skillsHost.mode() !== "off", botExists: (id) => Boolean(store.bot(id)),
-@@ -13407,7 +13406,7 @@ ROUTES.push(createBotMemoryRoutes({
+@@ -13409,7 +13408,7 @@ ROUTES.push(createBotMemoryRoutes({
  }));
- const serverUpdates = serverUpdatesFor({ desktopManaged: DESKTOP_MANAGED, managed: Boolean(CLOUD_HOME) },
-   ownHome.owner, ownHome.takesMove, () => updateHolds(), workspaceMaintenance);
+ const serverUpdates = serverUpdatesFor({ desktopManaged: DESKTOP_MANAGED, managed: Boolean(CLOUD_HOME), dataDir: DATA_DIR },
+   ownHome.owner, ownHome.takesMove, () => updateHolds(), workspaceMaintenance, () => { restartRequested = true; gracefulShutdown(); });
 -const teamMoveIn = CLOUD_TEAM ? createTeamMoveIn({ team: CLOUD_TEAM, dataDir: DATA_DIR, sessions, store, routines: () => routines, library: () => readSkillLibraryIndex(), starters: threadStarters }) : null; const cloudSendOwner = (auth: RequestAuth) => teamMoveIn ? teamMoveIn.owner(auth) : (CLOUD_HOME && auth.kind === "session" && auth.scopes.includes("admin")) || ownHome.owner(auth) ? { person: actorKey(auth as RequestAuth & { kind: "session" }), name: cfg.profile?.name?.trim() || "User" } : null; const botMoves = CLOUD_PERSONAL ? createBotMoves({ store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)) }) : null; ROUTES.push(createBotMoveRoutes({ moves: botMoves, enabled: CLOUD_PERSONAL })); if (teamMoveIn) { ROUTES.unshift(teamMoveIn.guard); ROUTES.push(teamMoveIn.routes); teamOwners.backfill(teamMoveIn.list()); } ROUTES.push(createDeciderRoutes({ decider, extractor, config: () => cfg }), createTtsRoutes({ config: () => cfg }), localVoiceRoutes({ busy: () => store.bots.some((bot) => botHasActiveTurn(bot.id)), prefetch: DESKTOP_MANAGED || Boolean(CLOUD_HOME) }), createVoiceRoutes({ instance: (id) => registry.get(id), helper: () => helperSelection(cfg), fallbacks: () => [...new Set([...store.bots.map((bot) => bot.modelSelection.instanceId), ...connectedOnly(registry.instances(), instanceConfigs(cfg)).map((instance) => instance.instanceId)])], refusal: (instance) => policyModelRefusal(instance), refusedSmall: (id) => quickFallback.refused(id) }), createHelperSuggestionRoutes({ notNow: proactive.suggestionNotNow }), createWatchSuggestionRoutes({ answer: proactive.answerWatch }), createOfferRoutes({ answer: offers.answer }), createProactiveStopRoutes({ sender: (threadId, messageId) => { const line = store.messagesFor(threadId).find((one) => one.id === messageId)?.automation; const routine = line ? routines?.listRoutines().find((one) => one.id === line.routineId) : undefined; return routine && line ? { routineId: routine.id, name: line.name, botId: routine.botId } : null; }, pause: (id) => { try { routines?.update(id, { enabled: false }); } catch (error) { console.error(`routines: could not pause ${id}: ${error instanceof Error ? error.message : String(error)}`); } }, rule: (rule, text, actor) => proactive.prefs.rule(rule, text, actor), tell: (botId, threadId, name) => routineGuard.tell(botId, threadId, serverLine(conversationLanguage(threadId), "server.routine.stopped", { routine: name }), true) }), createSetupRequestRoutes({ store, language: () => appLanguage() ?? Intl.DateTimeFormat().resolvedOptions().locale, sendRefusal: cloudGuestSendRefusal, presser: (auth) => setupPresser(sharedMembership(), auth, messageSender(auth)), canSetUp: (botId, threadId) => registry.get(store.projectBotForTask(botId, threadId)?.modelSelection.instanceId ?? "")?.adapter.capabilities.agentsMcp === true, send: (auth, botId, threadId, text) => acceptDirectSend({ botId, threadId, text, sender: messageSender(auth), trigger: usageTriggerFor(auth), personPresent: auth.kind === "session" || DESKTOP_MANAGED }) }), createNotificationRoutes(undefined, threadShown, CLOUD_TEAM ? (auth, entry) => teamOwners.routing.notificationReaches(teamOwners.viewer(auth), entry) : undefined, broadcast), serverUpdates.routes, createFeedbackRoutes({ installId: ENVIRONMENT_ID, appVersion: serverVersion(), platform: `${process.platform} ${process.arch}, ${CLOUD_TEAM ? "Team Cloud" : CLOUD_HOME ? "My Cloud" : DESKTOP_MANAGED ? "desktop app" : "self-hosted server"}`, send: devsReportSender(bugReportEndpoint(process.env, CLOUD_HOME?.adminOrigin)) }), createTimeZoneRoutes({ adopts: adoptsOwnerTimeZone({ cloudHome: Boolean(CLOUD_HOME), desktop: DESKTOP_MANAGED, env: process.env }), dataDir: DATA_DIR, changed: () => routines?.rescheduleLocalTimes() }), createCloudSendRoutes({ appVersion: serverVersion(), ...(CLOUD_TEAM ? { refusal: personalMoveRefusal(CLOUD_TEAM), scope: (auth) => teamMoveIn?.scope(auth) ?? null } : {}), bots: () => store.bots, messagesTail: (threadId, limit) => store.messagesTail(threadId, limit), skills: (bot) => listSkills(bot.id), logins, config: () => cfg, lineLanguage: personLanguages.forLine, chats: { store, dataDir: DATA_DIR, owner: cloudSendOwner, ...(CLOUD_OWNER_KEY ? { ownerKey: CLOUD_OWNER_KEY } : {}), stamped: (threadId) => ownerOnlyCache.delete(threadId), instanceExists: (id) => Boolean(registry.get(id)), approvalSupported: (selection, mode) => supportsApprovalMode(selection, mode) }, cloudHome: Boolean(CLOUD_HOME), ownHome: ownHome.owner, automations: { routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits }, connectionsMoved: (language) => cloudConnections.moved(language), connections: () => cloudConnections.connections(), connectionFingerprints: (nonce) => cloudConnections.fingerprints(nonce), vault: { sealer, owner: cloudSendOwner, keepSecret: (secret) => { savedSecrets.adopt(secret); }, keepFile: (file) => secretCards.keepMovedFile(file), bot: (id) => Boolean(store.bot(id)) }, move: { dataDir: DATA_DIR, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, claudeCodeSkills: () => (claudeUserSkillsEnabled(cfg) ? claudeCodeSkillInputs() : []), instanceExists: (id) => Boolean(registry.get(id)), owner: cloudSendOwner, ownRoutine: (routine, person) => { cloudRoutineAuthors?.record(routine.id, routine); cloudRoutineAuthors?.wrote(routine.id, person); }, arrived: () => ownerOnlyCache.clear(), aboutMe: () => cfg.profile?.aboutMe ?? "", saveAboutMe: (text) => { saveConfig({ profile: { ...cfg.profile, aboutMe: text } }); Object.assign(cfg, loadConfig()); broadcast({ kind: "config", ...configStatus() }); } } }), cloudConnections.routes, createTodayRoutes({ visibleFor: (auth) => visibleTo(viewerFor(auth)), ...(teamOwners.asks ? { asks: teamOwners.asks, messages: teamMessages.needsYou } : {}), sources: () => ({ bots: store.bots, groups: store.groups, routines, parked: parkedOnPerson(), engines: registry.instances().map((instance) => ({ instanceId: instance.instanceId, snapshot: registry.lastSnapshot(instance.instanceId) })) }) }), createInboxRoutes(teamMessages));
 +const teamMoveIn = CLOUD_TEAM ? createTeamMoveIn({ team: CLOUD_TEAM, dataDir: DATA_DIR, sessions, store, routines: () => routines, library: () => readSkillLibraryIndex(), starters: threadStarters }) : null; const cloudSendOwner = (auth: RequestAuth) => teamMoveIn ? teamMoveIn.owner(auth) : (CLOUD_HOME && auth.kind === "session" && auth.scopes.includes("admin")) || ownHome.owner(auth) ? { person: actorKey(auth as RequestAuth & { kind: "session" }), name: cfg.profile?.name?.trim() || "User" } : null; const botMoves = CLOUD_PERSONAL ? createBotMoves({ store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)) }) : null; ROUTES.push(createBotMoveRoutes({ moves: botMoves, enabled: CLOUD_PERSONAL })); if (teamMoveIn) { ROUTES.unshift(teamMoveIn.guard); ROUTES.push(teamMoveIn.routes); teamOwners.backfill(teamMoveIn.list()); } ROUTES.push(createDeciderRoutes({ decider, extractor, config: () => cfg }), createTtsRoutes({ config: () => cfg }), localVoiceRoutes({ busy: () => store.bots.some((bot) => botHasActiveTurn(bot.id)), prefetch: DESKTOP_MANAGED || Boolean(CLOUD_HOME) }), createVoiceRoutes({ instance: (id) => registry.get(id), helper: () => helperSelection(cfg), fallbacks: () => [...new Set([...store.bots.map((bot) => bot.modelSelection.instanceId), ...connectedOnly(registry.instances(), instanceConfigs(cfg)).map((instance) => instance.instanceId)])], refusal: (instance) => policyModelRefusal(instance), refusedSmall: (id) => quickFallback.refused(id) }), createHelperSuggestionRoutes({ notNow: proactive.suggestionNotNow }), createWatchSuggestionRoutes({ answer: proactive.answerWatch }), createOfferRoutes({ answer: offers.answer }), createProactiveStopRoutes({ sender: (threadId, messageId) => { const line = store.messagesFor(threadId).find((one) => one.id === messageId)?.automation; const routine = line ? routines?.listRoutines().find((one) => one.id === line.routineId) : undefined; return routine && line ? { routineId: routine.id, name: line.name, botId: routine.botId } : null; }, pause: (id) => { try { routines?.update(id, { enabled: false }); } catch (error) { console.error(`routines: could not pause ${id}: ${error instanceof Error ? error.message : String(error)}`); } }, rule: (rule, text, actor) => proactive.prefs.rule(rule, text, actor), tell: (botId, threadId, name) => routineGuard.tell(botId, threadId, serverLine(conversationLanguage(threadId), "server.routine.stopped", { routine: name }), true) }), createSetupRequestRoutes({ store, language: () => appLanguage() ?? Intl.DateTimeFormat().resolvedOptions().locale, sendRefusal: cloudGuestSendRefusal, presser: (auth) => setupPresser(sharedMembership(), auth, messageSender(auth)), canSetUp: (botId, threadId) => registry.get(store.projectBotForTask(botId, threadId)?.modelSelection.instanceId ?? "")?.adapter.capabilities.agentsMcp === true, send: (auth, botId, threadId, text) => acceptDirectSend({ botId, threadId, text, sender: messageSender(auth), trigger: usageTriggerFor(auth), personPresent: auth.kind === "session" || DESKTOP_MANAGED }) }), createNotificationRoutes(undefined, threadShown, CLOUD_TEAM ? (auth, entry) => teamOwners.routing.notificationReaches(teamOwners.viewer(auth), entry) : undefined, broadcast), serverUpdates.routes, createFeedbackRoutes({ installId: ENVIRONMENT_ID, appVersion: serverVersion(), platform: `${process.platform} ${process.arch}, ${CLOUD_TEAM ? "Team Cloud" : CLOUD_HOME ? "My Cloud" : DESKTOP_MANAGED ? "desktop app" : "self-hosted server"}`, send: devsReportSender(bugReportEndpoint(process.env, CLOUD_HOME?.adminOrigin)) }), createTimeZoneRoutes({ adopts: adoptsOwnerTimeZone({ cloudHome: Boolean(CLOUD_HOME), desktop: DESKTOP_MANAGED, env: process.env }), dataDir: DATA_DIR, changed: () => routines?.rescheduleLocalTimes() }), createCloudSendRoutes({ appVersion: serverVersion(), ...(CLOUD_TEAM ? { refusal: personalMoveRefusal(CLOUD_TEAM), scope: (auth) => teamMoveIn?.scope(auth) ?? null } : {}), bots: () => store.bots, messagesTail: (threadId, limit) => store.messagesTail(threadId, limit), skills: (bot) => listSkills(bot.id), logins, config: () => cfg, lineLanguage: personLanguages.forLine, chats: { store, dataDir: DATA_DIR, owner: cloudSendOwner, ...(CLOUD_OWNER_KEY ? { ownerKey: CLOUD_OWNER_KEY } : {}), stamped: (threadId) => ownerOnlyCache.delete(threadId), instanceExists: (id) => Boolean(registry.get(id)), approvalSupported: (selection, mode) => supportsApprovalMode(selection, mode) }, cloudHome: Boolean(CLOUD_HOME), ownHome: ownHome.owner, automations: { routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits }, connectionsMoved: (language) => cloudConnections.moved(language), connections: () => cloudConnections.connections(), connectionFingerprints: (nonce) => cloudConnections.fingerprints(nonce), vault: { sealer, owner: cloudSendOwner, keepSecret: (secret) => { savedSecrets.adopt(secret); }, keepFile: (file) => secretCards.keepMovedFile(file), bot: (id) => Boolean(store.bot(id)) }, move: { dataDir: DATA_DIR, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, claudeCodeSkills: () => (homeSettings.lastRead().claudeUserSkills ? claudeCodeSkillInputs() : []), instanceExists: (id) => Boolean(registry.get(id)), owner: cloudSendOwner, ownRoutine: (routine, person) => { cloudRoutineAuthors?.record(routine.id, routine); cloudRoutineAuthors?.wrote(routine.id, person); }, arrived: () => ownerOnlyCache.clear(), aboutMe: () => cfg.profile?.aboutMe ?? "", saveAboutMe: (text) => { saveConfig({ profile: { ...cfg.profile, aboutMe: text } }); Object.assign(cfg, loadConfig()); broadcast({ kind: "config", ...configStatus() }); } } }), cloudConnections.routes, createTodayRoutes({ visibleFor: (auth) => visibleTo(viewerFor(auth)), ...(teamOwners.asks ? { asks: teamOwners.asks, messages: teamMessages.needsYou } : {}), sources: () => ({ bots: store.bots, groups: store.groups, routines, parked: parkedOnPerson(), engines: registry.instances().map((instance) => ({ instanceId: instance.instanceId, snapshot: registry.lastSnapshot(instance.instanceId) })) }) }), createInboxRoutes(teamMessages));
  if (CLOUD_TEAM) teamHost.adoptServerProfile(sessions.list().flatMap((session) => session.email ? [session.email] : []));
  ROUTES.push(createSidebarSectionRoutes({ store, teamComputers, maxBots: MAX_WORKSPACE_BOTS, assertTeamComputerChangeIdle: prepareTeamComputerChange, wireBot }), createPresenceRoutes({ isOwner: ownerOrAdmin, heard: (auth, language) => personLanguages.heard(auth.kind === "session" ? actorKey(auth) : THIS_COMPUTER, language), sawChat: (auth, threadId) => { if (ownerOrAdmin(auth) && store.botByThread(threadId)) sawThread(threadId); }, active: (source, zone, language) => { routineHost.wakingHours.note(); return proactive.brief.active(source, zone, language); }, ...(CLOUD_TEAM ? { member: (auth) => { noAiNotice.flush(); return teamMessages.arrived(auth); } } : {}) }), createMeRoutes({ team: CLOUD_TEAM, session: (auth) => (auth.kind === "session" ? auth.session : null), profile: teamHost.memberProfile, save: teamHost.saveMemberProfile, seed: teamHost.seedMemberProfile, seeded: teamHost.seededFields, changed: () => broadcast({ kind: "config", ...configStatus() }) }), createTeamPhoneRoutes({ team: CLOUD_TEAM, sessions, publicBase: (req, auth) => publicUrl() ?? (auth.kind === "session" ? requestOrigin(req) : null) }),
    createTeamConnectionRoutes({ host: teamConnections, cfg: () => cfg, composio, policy: managedPolicy, publicOrigin: CLOUD_HOME?.publicOrigin ?? null, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }) }), createSignInCardRoutes({ settle: signInSettle.settle, saveLogin: (botId, threadId, messageId, body, auth) => CLOUD_TEAM && !auth.scopes.includes("admin") ? Promise.resolve({ status: 403 as const, body: { error: memberLoginRefusal(CLOUD_TEAM) } }) : saveLoginFromCard(botId, threadId, messageId, body), saveTarget: signInSaveTarget, threadVisible: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), sealer }));
-@@ -13641,7 +13640,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+@@ -13643,7 +13642,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
    place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
    // the desktop brings the person's other places level at once
    changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
@@ -661,7 +661,7 @@ index dfea169981120a6e3a3ff2db636a45d556817bf7..a933f27a899a803df2fb54ebcae5ef9d
  const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
    refusal: ownerControl }); const duskManage = createDuskManage({ bot: (id) => store.bot(id) ?? undefined, bots: () => store.bots, botsElsewhere: () => deviceBots.botsElsewhere(), refusal: ownerControl, frozen: () => moveFreeze.frozen(), route: answerAsOwner, config: () => cfg as unknown as Record<string, unknown>,
      engines: async () => selectableInstances(await registry.describe()), decided: ({ asked, ...row }) => appendDecision(DATA_DIR, { ...row, decision: asked === "allow" ? "user-approved" : "auto-approved", source: asked === "allow" ? "user" : asked === "allowed-by-full-access" ? "full-access" : "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, refusal: ownerControl });
-@@ -13656,7 +13655,7 @@ ROUTES.push(createMcpServerRoutes({
+@@ -13658,7 +13657,7 @@ ROUTES.push(createMcpServerRoutes({
    cloudHome: CLOUD_HOME,
    fallbackPublicUrl: FALLBACK_PUBLIC_URL,
    mcpServerResponse, savedCustomDomain, appCatalog: chatAppsMcp, config: mcpConfig }));
@@ -670,7 +670,7 @@ index dfea169981120a6e3a3ff2db636a45d556817bf7..a933f27a899a803df2fb54ebcae5ef9d
    mcpConfigBusy: mcpConfig.busy, botExists: (id) => Boolean(store.bot(id)), connectChannel: (botId, platform, token, allowed) => messengerHost.connect(botId, platform, token, { allowed: allowed.map((id) => ({ id, kind: id.startsWith("-") ? "chat" as const : "person" as const })) }) }));
  ROUTES.push(createComputerRoutes({
    store, cfg, sessions, teamComputers, computerControl,
-@@ -16249,6 +16248,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+@@ -16251,6 +16250,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
      if (m && method === "GET") {
        const bot = store.bot(m[1]);
        if (!bot) return json(res, 404, { error: "no such bot" });
@@ -845,7 +845,7 @@ index ba00c00ecbfae0e4d21ccda7a3834de8b21709cb..bb7d3728d2af105b511cba1e965a1455
      if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
        return json(res, 415, { error: "content-type must be application/json" });
 diff --git a/server/settings-sync.ts b/server/settings-sync.ts
-index 4c2c1fcbbf74e7c1e05fded16d2e7012e3cdc396..ac431c98819d3e6c2945bcfc7c0c3cb3ac5eaf2c 100644
+index 4418645a5de2da77bd432b1f923c8cc959957ebf..18eac4dad94801a61707ae5ae9c7d0d8a3ca746d 100644
 --- a/server/settings-sync.ts
 +++ b/server/settings-sync.ts
 @@ -55,7 +55,7 @@ export const SYNCED_SECRETS = [
@@ -1101,15 +1101,15 @@ index a1911bb94bb454d8ab5af0ef9e5bd220fbd714ef..cbc507ea410340eb60bdce57f9d4d8b6
    );
  }
 diff --git a/src/lib/feature-flags.ts b/src/lib/feature-flags.ts
-index 47a865fa8c1eef95ee4fd017816171b775a99f08..005de8d22e9e9671c316ccddd81a64d112deef8b 100644
+index 56e2bb841ae64e46701cef36c25f2221e8b22ffa..e26e4e29103a75de351d6fe4eadce118fcdca73a 100644
 --- a/src/lib/feature-flags.ts
 +++ b/src/lib/feature-flags.ts
 @@ -2,7 +2,7 @@ import { t } from "./i18n";
  import { ADVANCED_FEATURES, advancedFeatureOn, type AdvancedFeatureKey } from "../../shared/advanced-features";
  
  export interface FeatureFlagConfig {
--  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; advancedMode?: boolean; browser?: boolean; acpPlanLines?: boolean; advancedSteps?: boolean; advancedContext?: boolean; advancedCompactions?: boolean; replySources?: boolean; advancedStopStep?: boolean; advancedStopInComposer?: boolean; advancedTrace?: boolean; advancedModelName?: boolean; advancedTurnUsage?: boolean; advancedTurnTiming?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; llmThreadTitles?: boolean; quickUpdates?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; suggestions?: boolean; artifacts?: boolean };
-+  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; advancedMode?: boolean; browser?: boolean; acpPlanLines?: boolean; advancedSteps?: boolean; advancedContext?: boolean; advancedCompactions?: boolean; replySources?: boolean; advancedStopStep?: boolean; advancedStopInComposer?: boolean; advancedTrace?: boolean; advancedModelName?: boolean; advancedTurnUsage?: boolean; advancedTurnTiming?: boolean; llmThreadTitles?: boolean; quickUpdates?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; suggestions?: boolean; artifacts?: boolean };
+-  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; advancedMode?: boolean; browser?: boolean; acpPlanLines?: boolean; advancedSteps?: boolean; advancedContext?: boolean; advancedCompactions?: boolean; replySources?: boolean; advancedStopStep?: boolean; advancedStopInComposer?: boolean; advancedTrace?: boolean; advancedModelName?: boolean; advancedTurnUsage?: boolean; advancedTurnTiming?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; llmThreadTitles?: boolean; quickUpdates?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; suggestions?: boolean; artifacts?: boolean; artifactsLink?: "needed" };
++  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; advancedMode?: boolean; browser?: boolean; acpPlanLines?: boolean; advancedSteps?: boolean; advancedContext?: boolean; advancedCompactions?: boolean; replySources?: boolean; advancedStopStep?: boolean; advancedStopInComposer?: boolean; advancedTrace?: boolean; advancedModelName?: boolean; advancedTurnUsage?: boolean; advancedTurnTiming?: boolean; llmThreadTitles?: boolean; quickUpdates?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; suggestions?: boolean; artifacts?: boolean; artifactsLink?: "needed" };
    browserEngine?: { kind: "engine" | "unavailable"; reason?: string; installable?: boolean; installing?: boolean; installError?: string };
  }
  
@@ -1129,10 +1129,10 @@ index 47a865fa8c1eef95ee4fd017816171b775a99f08..005de8d22e9e9671c316ccddd81a64d1
    return config?.features?.llmThreadTitles !== false;
  }
 diff --git a/src/locales/de.json b/src/locales/de.json
-index 93382a526d31d2691a6a0d867bf27c4d34bbad6c..7f4754cbe1b76c8e28b88b2cdf37cec0096ce070 100644
+index 9f3368f0ed32c328b1fedf5de611eae635efbcbe..35cccbfb8c6a05d8f52d8949201bd0b0b2657d55 100644
 --- a/src/locales/de.json
 +++ b/src/locales/de.json
-@@ -5778,6 +5778,7 @@
+@@ -5773,6 +5773,7 @@
    "mcp.claude.desc": "Claude-Bots erhalten außerdem die Server aus deiner eigenen Claude Code-Einrichtung. Verbraucht mehr Tokens pro Nachricht.",
    "mcp.claude.aria": "Meine Claude Code-MCP-Server verwenden",
    "mcp.claude.error": "Diese Einstellung konnte nicht gespeichert werden. Versuch es erneut.",
@@ -1141,10 +1141,10 @@ index 93382a526d31d2691a6a0d867bf27c4d34bbad6c..7f4754cbe1b76c8e28b88b2cdf37cec0
    "mcp.claudeSkills.desc": "Claude-Bots laden außerdem die Skills aus ~/.claude/skills. Deine Hooks und anderen Einstellungen bleiben außen vor.",
    "mcp.claudeSkills.aria": "Meine Claude Code-Skills verwenden",
 diff --git a/src/locales/en.json b/src/locales/en.json
-index dafa77cacbbeeb9e2d979491e23a3718416b6f1b..d723d2330e8cb6c406764444b4c967fc81b3e3bd 100644
+index bffb0648b559172fe0a8389c6533499fbb7b2fb3..a0e60f4d287cb7727279ef90c2730b38b086caca 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -6023,6 +6023,7 @@
+@@ -6029,6 +6029,7 @@
    "mcp.claude.desc": "Claude bots also get the servers from your own Claude Code setup. Uses more tokens per message.",
    "mcp.claude.aria": "Use my Claude Code MCP servers",
    "mcp.claude.error": "Could not save this setting. Try again.",
@@ -1153,15 +1153,15 @@ index dafa77cacbbeeb9e2d979491e23a3718416b6f1b..d723d2330e8cb6c406764444b4c967fc
    "mcp.claudeSkills.desc": "Claude bots also load the skills in ~/.claude/skills. Your hooks and other settings stay out.",
    "mcp.claudeSkills.aria": "Use my Claude Code skills",
 diff --git a/src/state/config-status.ts b/src/state/config-status.ts
-index 37b05a028bef1be3d9d29e6f10c4bae5f428ba5d..4e85380607012e840a5b9eda446bf1fadaacbeb6 100644
+index 08dc3257a48090c9d9dc1344fc25b0e000dbfb4e..006257ff6bc8c96a0cda9fc2c672608076a8fc0a 100644
 --- a/src/state/config-status.ts
 +++ b/src/state/config-status.ts
-@@ -144,7 +144,7 @@ export interface ConfigStatus {
-   /** How every bot talks; the server sends warm when none was chosen. */
-   talkingStyle?: import("../../shared/talking-style").TalkingStyle;
+@@ -148,7 +148,7 @@ export interface ConfigStatus {
+   /** Dictation choices that follow the person; null while none were shared, absent from older servers. */
+   voiceInput?: import("../../shared/voice-input-sync").SyncedVoiceInput | null;
    /** Opt-in flags. Absent means off. */
--  features?: { skillAuthoring: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; advancedMode?: boolean; browser?: boolean; acpPlanLines?: boolean; advancedSteps?: boolean; advancedContext?: boolean; advancedCompactions?: boolean; replySources?: boolean; advancedStopStep?: boolean; advancedStopInComposer?: boolean; advancedTrace?: boolean; advancedModelName?: boolean; advancedTurnUsage?: boolean; advancedTurnTiming?: boolean; claudeUserMcp?: boolean; llmThreadTitles?: boolean; quickUpdates?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; suggestions?: boolean; artifacts?: boolean };
-+  features?: { skillAuthoring: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; advancedMode?: boolean; browser?: boolean; acpPlanLines?: boolean; advancedSteps?: boolean; advancedContext?: boolean; advancedCompactions?: boolean; replySources?: boolean; advancedStopStep?: boolean; advancedStopInComposer?: boolean; advancedTrace?: boolean; advancedModelName?: boolean; advancedTurnUsage?: boolean; advancedTurnTiming?: boolean; llmThreadTitles?: boolean; quickUpdates?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; suggestions?: boolean; artifacts?: boolean };
+-  features?: { skillAuthoring: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; advancedMode?: boolean; browser?: boolean; acpPlanLines?: boolean; advancedSteps?: boolean; advancedContext?: boolean; advancedCompactions?: boolean; replySources?: boolean; advancedStopStep?: boolean; advancedStopInComposer?: boolean; advancedTrace?: boolean; advancedModelName?: boolean; advancedTurnUsage?: boolean; advancedTurnTiming?: boolean; claudeUserMcp?: boolean; llmThreadTitles?: boolean; quickUpdates?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; suggestions?: boolean; artifacts?: boolean;
++  features?: { skillAuthoring: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; advancedMode?: boolean; browser?: boolean; acpPlanLines?: boolean; advancedSteps?: boolean; advancedContext?: boolean; advancedCompactions?: boolean; replySources?: boolean; advancedStopStep?: boolean; advancedStopInComposer?: boolean; advancedTrace?: boolean; advancedModelName?: boolean; advancedTurnUsage?: boolean; advancedTurnTiming?: boolean; llmThreadTitles?: boolean; quickUpdates?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; suggestions?: boolean; artifacts?: boolean;
+     /** A self-hosted server with no working link to its owner's dusk account: artifacts wait for the owner's app to link it. */
+     artifactsLink?: "needed" };
    /** First-run progress: whether the welcome tour was finished and which
-    * one-time hints were dismissed. Server-owned so it follows the workspace. */
-   onboarding?: OnboardingStatus;

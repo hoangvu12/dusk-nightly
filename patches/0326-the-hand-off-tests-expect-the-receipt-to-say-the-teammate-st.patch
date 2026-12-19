@@ -1,0 +1,160 @@
+From f7107954cd7757b7b54883a44d06d9baab80cc06 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 15:04:40 +0000
+Subject: [PATCH] The hand-off tests expect the receipt to say the teammate
+ started the work when its chat was free, here or on another device, and still
+ check one job per chat, the hold of the next and no resume of the sender
+
+---
+ server/device-move.e2e.test.ts         |  2 +-
+ server/runtime-paths.e2e.test.ts       |  6 +++---
+ server/teammate-follow-ups.e2e.test.ts |  7 ++++---
+ server/thread-aware-bots.e2e.test.ts   |  2 +-
+ server/thread-capacity-api.test.ts     | 18 +++++++++---------
+ 5 files changed, 18 insertions(+), 17 deletions(-)
+
+diff --git a/server/device-move.e2e.test.ts b/server/device-move.e2e.test.ts
+index f2d5b175961dc6d6b0a74be998b5b64d8e706995..830ec1b1b3ffd1be263cd528f9fa23868d027bc5 100644
+--- a/server/device-move.e2e.test.ts
++++ b/server/device-move.e2e.test.ts
+@@ -156,7 +156,7 @@ describe("moving a bot to another device", () => {
+ 
+     const handed = await api(laptopC, "POST", "/api/internal/coordinate-bots", { botIds: [bot.id], message: "Count the shelves 3b8e." }, asLead);
+     expect(handed.status, JSON.stringify(handed.body)).toBe(200);
+-    expect(handed.body.receipts).toEqual([expect.objectContaining({ botId: bot.id, outcome: "queued", detail: expect.stringContaining("on desktopF") })]);
++    expect(handed.body.receipts).toEqual([expect.objectContaining({ botId: bot.id, outcome: "started", detail: expect.stringContaining("on desktopF; Heron starts it there now") })]);
+   }, 120_000);
+ 
+   it("leaves the bot working where it was, with everything it had, when the other device stops mid-move", async () => {
+diff --git a/server/runtime-paths.e2e.test.ts b/server/runtime-paths.e2e.test.ts
+index 9170d3a4901c83ce4242a21e861c49188de07b44..8e5c5ad499bac4eff1d41d453e0b1e6941dc7c5b 100644
+--- a/server/runtime-paths.e2e.test.ts
++++ b/server/runtime-paths.e2e.test.ts
+@@ -191,7 +191,7 @@ it("R3 a consultation reaches a teammate without waiting, and the asker is woken
+   expect(Date.now() - started).toBeLessThan(5_000);
+   expect(asked.body.deprecation).toBeUndefined();
+   expect(asked.body.text).toBeUndefined();
+-  expect(asked.body.receipts[0]).toMatchObject({ botId: f.peer.id, outcome: "queued" });
++  expect(asked.body.receipts[0]).toMatchObject({ botId: f.peer.id, outcome: "started" });
+   await expect.poll(() => f.children().length, { timeout: 15_000 }).toBe(1);
+   expect(f.children()[0]).toMatchObject({ mode: "consult", reply: "resume", text: question, botId: f.peer.id });
+ 
+@@ -265,7 +265,7 @@ it("R4 a one-way notice opens a notify child in the peer's own chat and never re
+   expect(sent.body.deprecation).toBeUndefined();
+   expect(sent.body.message).toContain("Nothing comes back");
+   const receipt = sent.body.receipts[0];
+-  expect(receipt).toMatchObject({ botId: f.peer.id, outcome: "queued" });
++  expect(receipt).toMatchObject({ botId: f.peer.id, outcome: "started" });
+   expect(receipt.threadId).toEqual(expect.any(String));
+   // one chat per bot: even thread "new" lands in the peer's own chat
+   expect(receipt.threadId).toBe(f.peer.activeTaskId);
+@@ -297,7 +297,7 @@ it("R5 an external runtime delegates, long-polls assignment_status for the settl
+   expect(handed.body.rootId).toEqual(expect.any(String));
+   expect(handed.body.message).toContain("assignment_status");
+   const requestId = handed.body.receipts[0].requestId;
+-  expect(handed.body.receipts[0]).toMatchObject({ botId: f.peer.id, outcome: "queued" });
++  expect(handed.body.receipts[0]).toMatchObject({ botId: f.peer.id, outcome: "started" });
+   await expect.poll(() => f.roots().length, { timeout: 15_000 }).toBe(1);
+   expect(f.roots()[0]).toMatchObject({ id: handed.body.rootId, threadId: gateway.threadId, botId: gateway.id, reply: "poll" });
+   expect(f.raw(handed.body.rootId)).toMatchObject({ requester: { kind: "external_runtime", runId: expect.stringContaining(gateway.id) },
+diff --git a/server/teammate-follow-ups.e2e.test.ts b/server/teammate-follow-ups.e2e.test.ts
+index acc529e15843ea88e02f9e3fdb0fb33e84498530..0fe922dfe1fb3c6ab087ba986942d537f954c38a 100644
+--- a/server/teammate-follow-ups.e2e.test.ts
++++ b/server/teammate-follow-ups.e2e.test.ts
+@@ -219,7 +219,7 @@ it("F2 keeps Clive's two briefs and his follow-up in Mira's one chat, opens no t
+   expect(f.turn("MA2").threadId, "the follow-up ran in the thread Clive named").toBe(threadA);
+   expect((await f.tasks(f.mira.id)).length, "no thread was opened for it").toBe(before);
+   const [sent] = f.replies("C-MORE");
+-  expect(sent.receipts).toEqual([expect.objectContaining({ outcome: "queued", threadId: threadA })]);
++  expect(sent.receipts).toEqual([expect.objectContaining({ outcome: "started", threadId: threadA })]);
+   expect(f.read("C2")).toContain("F2-A-MORE-RESULT: chart added to report A.");
+ }), hostTimeout(90_000));
+ 
+@@ -236,7 +236,8 @@ it("F4 keeps a second assignment Clive hands Mira in the same turn its own job,
+     await f.say(f.clive.id, f.job, "F4-JOB: have Mira export the invoices and the receipts.");
+     await expect.poll(() => f.keys(f.clive.id), { timeout: 30_000 }).toEqual(["C0"]);
+     expect(existsSync(f.ready("mira")), "the first was running when the second was sent").toBe(true);
+-    expect(f.replies("C0").map((sent: any) => sent.receipts[0].outcome)).toEqual(["queued", "queued"]);
++    expect(f.replies("C0").map((sent: any) => [sent.receipts[0].outcome, sent.receipts[0].detail])).toEqual([["started", expect.stringMatching(/; Mira started it now$/)],
++      ["queued", expect.stringMatching(/; waiting for an earlier turn in that thread to finish$/)]]);
+     expect(f.children().map((row: any) => [row.brief, row.status])).toEqual([["F4-A-BRIEF: export the invoices.", "running"], ["F4-B-BRIEF: export the receipts.", "queued"]]);
+     f.open("mira");
+     await expect.poll(() => f.allDone() && f.children().every((row: any) => row.status === "completed"), { timeout: 30_000 }).toBe(true);
+@@ -369,6 +370,6 @@ it("F3 sends work Clive names for Mira's own chat to that one chat as one job",
+     { arguments: { bot_ids: [f.mira.id], message: "F3-BRIEF: look at this.", thread: f.mira.activeTaskId } }], reply: "C0: sent." });
+   await f.say(f.clive.id, f.job, "F3-JOB: have Mira look at this in her own chat.");
+   await expect.poll(() => f.keys(f.clive.id), { timeout: 30_000 }).toEqual(["C0"]);
+-  expect(f.replies("C0")).toEqual([expect.objectContaining({ receipts: [expect.objectContaining({ outcome: "queued", threadId: f.mira.activeTaskId })] })]);
++  expect(f.replies("C0")).toEqual([expect.objectContaining({ receipts: [expect.objectContaining({ outcome: "started", threadId: f.mira.activeTaskId })] })]);
+   expect(f.children()).toHaveLength(1);
+ }), hostTimeout(60_000));
+diff --git a/server/thread-aware-bots.e2e.test.ts b/server/thread-aware-bots.e2e.test.ts
+index 05381fcf0e874d0e1749452308923c388a621103..9211b39f439a18228801ad7a7c91390ffa95107e 100644
+--- a/server/thread-aware-bots.e2e.test.ts
++++ b/server/thread-aware-bots.e2e.test.ts
+@@ -455,7 +455,7 @@ describe("coordinate_bots on a teammate", () => {
+       const opened = await api("POST", "/api/internal/threads", { toBotId: near.id, title: "Job", message: "go" }, token);
+       expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+       expect(opened.body.deprecation).toBeUndefined();
+-      expect(opened.body.receipts).toEqual([expect.objectContaining({ botId: near.id, outcome: "queued", threadId: expect.any(String) })]);
++      expect(opened.body.receipts).toEqual([expect.objectContaining({ botId: near.id, outcome: "started", threadId: expect.any(String) })]);
+       const job = opened.body.receipts[0].threadId as string;
+       expect(job).toBe(near.threadId);
+       expect((await botState(near.id)).tasks).toHaveLength(1);
+diff --git a/server/thread-capacity-api.test.ts b/server/thread-capacity-api.test.ts
+index 797d4d4c633b045e0d0e53f9f064c6a97f1e09d6..1bc186b9a99ec9794530dbd9673ecf17ec8dd30a 100644
+--- a/server/thread-capacity-api.test.ts
++++ b/server/thread-capacity-api.test.ts
+@@ -490,7 +490,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
+       const launched = await dump(started.threadId);
+       return { runId: run.id as string, threadId: started.threadId as string, token: agentsEnv(launched.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN as string };
+     };
+-    const delegate = async (turn: { threadId: string; token: string }) => {
++    const delegate = async (turn: { threadId: string; token: string }, outcome: "started" | "queued") => {
+       const response = await fetch(`${fixture.info.url}/api/internal/coordinate-bots`, {
+         method: "POST",
+         headers: {
+@@ -502,7 +502,7 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
+       const result = { status: response.status, body: await response.json() as any };
+       evidence.push({ authority: "existing provider capability", path: "/api/internal/coordinate-bots", threadId: turn.threadId, result });
+       expect(result.status, JSON.stringify(result.body)).toBe(200);
+-      expect(result.body.receipts).toEqual([expect.objectContaining({ botId: target.botId, outcome: "queued", threadId: expect.any(String), requestId: expect.any(String) })]);
++      expect(result.body.receipts).toEqual([expect.objectContaining({ botId: target.botId, outcome, threadId: expect.any(String), requestId: expect.any(String) })]);
+       return { workThread: result.body.receipts[0].threadId as string, requestId: result.body.receipts[0].requestId as string };
+     };
+     // Read it from the conversation, not the run record: a run keeps only the first 2,000 characters of its output.
+@@ -527,9 +527,9 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
+       expect((await botState(target.botId)).busy).toBe(true);
+ 
+       const first = await delegatorTurn();
+-      const queued = await delegate(first);
+-      expect(queued.workThread).toBe(target.threads[0]);
+-      await dump(queued.workThread);
++      const dispatched = await delegate(first, "started");
++      expect(dispatched.workThread).toBe(target.threads[0]);
++      await dump(dispatched.workThread);
+       expect((await busyThreads(target.botId)).sort()).toEqual([...target.threads].sort());
+       finish(first.threadId);
+       await expect.poll(async () => (await runState(first.runId))?.status, { timeout: 15_000 }).toBe("waiting");
+@@ -537,17 +537,17 @@ describe("per-bot thread capacity through an isolated HTTP fixture", () => {
+       fresh(first.threadId);
+ 
+       const second = await delegatorTurn();
+-      const held = await delegate(second);
+-      expect(held.workThread, "the next hand-off waits in the same chat").toBe(queued.workThread);
++      const held = await delegate(second, "queued");
++      expect(held.workThread, "the next hand-off waits in the same chat").toBe(dispatched.workThread);
+       finish(second.threadId);
+       await expect.poll(async () => (await runState(second.runId))?.status, { timeout: 15_000 }).toBe("waiting");
+       expect((await runState(second.runId)).attention).toContain("handed on");
+       expect((await busyThreads(target.botId)).sort()).toEqual([...target.threads].sort());
+ 
+-      finish(queued.workThread);
++      finish(dispatched.workThread);
+       finish(first.threadId);
+       await expect.poll(async () => (await runState(first.runId))?.status, { timeout: 20_000 }).toBe("completed");
+-      await expectWokenByCompletion(first, queued.requestId);
++      await expectWokenByCompletion(first, dispatched.requestId);
+       await expect.poll(async () => (await runState(second.runId))?.status, { timeout: 20_000 }).toBe("completed");
+       await expectWokenByCompletion(second, held.requestId);
+       await expect.poll(() => busyThreads(target.botId), { timeout: 15_000 }).toEqual([target.threads[1]]);

@@ -1,0 +1,96 @@
+From 38164660a4b9415dbb138fd460509d405f16c8f1 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:16:19 +0000
+Subject: [PATCH] A bot's first Desktop on an SSH box is finished even when the
+ turn that asked for it ends first: the wake on a computer call is guarded by
+ the bot and its place, as the select_computer wake already was, not by the
+ turn
+
+---
+ server/index.ts                  |  5 +++--
+ server/vps-plain-ssh.e2e.test.ts | 23 +++++++++++++++++++++--
+ 2 files changed, 24 insertions(+), 4 deletions(-)
+
+diff --git a/server/index.ts b/server/index.ts
+index 2659cc1790e9620b23d0c12e3a3f00c3dc9b69cd..692e2ceb74dcc0e94623f4e567e3a60317bd2650 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -6499,7 +6499,7 @@ async function mountBotVps(
+   opts: { start: boolean; now: boolean; onClaimed: (capture: () => Promise<{ png: string; format: string }>) => void; onRejected?: (failure: string) => void },
+ ) {
+   const botVpsConfig = vpsConfigForBot(cfg, bot), alias = vpsSshAlias(botVpsConfig)!, current = () => activeInternalGenerationByThread.get(owner.threadId) === owner.generation, vpsResource = `computer:vps:${vpsSshAliasForBot(cfg, bot)}:${bot.id}`;
+-  const provision = () => vps.vpsComputerAction("provision", botVpsConfig, bot.id, undefined, { stillAllowed: current, onStarting: () => computerStateChanged(bot.id, alias, "starting"), onProgress: announceDesktopBuild(owner.threadId) });
++  const provision = () => vps.vpsComputerAction("provision", botVpsConfig, bot.id, undefined, { stillAllowed: botVpsStillWanted(bot), onStarting: () => computerStateChanged(bot.id, alias, "starting"), onProgress: announceDesktopBuild(owner.threadId) });
+   let attached: { bridge: RelayBridge; claim: () => Promise<void> } | null = null;
+   const attach = async (remote: vps.VpsComputerStatus, sshAlias: string, started: boolean) => {
+     const targetCfg = { vps: { sshAlias } }; await rememberVpsReady(bot.id, remote, started); if (!remote.container_id) throw new Error("The VPS computer identity could not be verified");
+@@ -6766,10 +6766,11 @@ function wakeChosenVps(bot: BotRecord): void {
+   const alias = vpsSshAlias(config);
+   if (!alias || remoteComputerLifecycleBusyOwners.has(bot.id) || vps.vpsComputerPreparing(config, bot.id)) return;
+   void vps.vpsComputerAction("provision", config, bot.id, undefined, {
+-    stillAllowed: () => Boolean(store.bot(bot.id)) && !computerProviderConfigTransitions.has("vps"),
++    stillAllowed: botVpsStillWanted(bot),
+     onStarting: () => computerStateChanged(bot.id, alias, "starting", undefined, bot.id),
+   }).then((status) => (status.ready ? rememberVpsReady(bot.id, status, true) : undefined)).catch(() => {});
+ }
++const botVpsStillWanted = (bot: BotRecord) => () => Boolean(store.bot(bot.id)) && !computerProviderConfigTransitions.has("vps");
+ 
+ const WAKING_JOIN_POLL_MS = 150;
+ const WAKING_JOIN_BUDGET_MS = 60_000;
+diff --git a/server/vps-plain-ssh.e2e.test.ts b/server/vps-plain-ssh.e2e.test.ts
+index f20551189bec7149b346543ba7c2291b6e0a95b7..df59274ee7357e18d3898eb6cc76bf4d1d0f6293 100644
+--- a/server/vps-plain-ssh.e2e.test.ts
++++ b/server/vps-plain-ssh.e2e.test.ts
+@@ -1,5 +1,5 @@
+ import { randomUUID } from "node:crypto";
+-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { expect, it } from "vitest";
+@@ -13,6 +13,7 @@ async function harness() {
+   const directory = mkdtempSync(join(tmpdir(), "dusk-plain-ssh-"));
+   const here = join(directory, "here");
+   const cooldown = join(directory, "cooldown");
++  const createHold = join(directory, "create.hold");
+   const sshLog = join(directory, "ssh.jsonl");
+   const toolCalls = join(directory, "tool-calls.json");
+   mkdirSync(here);
+@@ -26,6 +27,10 @@ if (fs.existsSync(${JSON.stringify(cooldown)})) {
+   process.stderr.write('ssh: error machine_cooldown: fixture-vps is in a cooldown\\n');
+   process.exit(255);
+ }
++if (fs.existsSync(${JSON.stringify(createHold)}) && args.at(-1).includes("'info' '--format' '{{.MemTotal}}'")) {
++  fs.writeFileSync(${JSON.stringify(`${createHold}.started`)}, '');
++  while (fs.existsSync(${JSON.stringify(createHold)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
++}
+ if (args.includes('-N')) {
+   const tunnel = spawn(${JSON.stringify(join(box.localVm.binDir, "ssh"))}, args, { stdio: 'inherit' });
+   process.on('SIGTERM', () => tunnel.kill('SIGTERM'));
+@@ -59,7 +64,7 @@ if (args.includes('-N')) {
+   const sshCalls = () => readFileSync(sshLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
+   const boxCommands = () => readFileSync(box.calls, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
+   const script = (calls: unknown[]) => writeFileSync(toolCalls, JSON.stringify(calls));
+-  return { api, bot, row, cooldown, sshCalls, boxCommands, script,
++  return { api, bot, row, cooldown, createHold, sshCalls, boxCommands, script,
+     async close() {
+       try { await fixture.close(); }
+       finally { await box.close(); rmSync(directory, { recursive: true, force: true }); }
+@@ -107,3 +112,17 @@ it.skipIf(process.platform === "win32")("names the box when it is in a cooldown"
+     expect(h.row()).toBeNull();
+   } finally { await h.close(); }
+ }, 30_000);
++
++it.skipIf(process.platform === "win32")("finishes a bot's first Desktop when its turn ends while the Desktop is being made", async () => {
++  const h = await harness();
++  try {
++    writeFileSync(h.createHold, "");
++    h.script([{ name: "get_screen_size", server: "computer", input: {} }]);
++    expect((await h.api("POST", `/api/bots/${h.bot.id}/messages`, { text: "How big is your screen?" })).status).toBe(202);
++    await expect.poll(() => existsSync(`${h.createHold}.started`), { timeout: 15_000, interval: 25 }).toBe(true);
++    expect((await h.api("POST", `/api/bots/${h.bot.id}/interrupt`, {})).status).toBe(200);
++    await expect.poll(async () => (await h.api("GET", "/api/bots?messages=0")).body.bots.find((entry: { id: string }) => entry.id === h.bot.id)?.busy, { timeout: 15_000 }).toBe(false);
++    rmSync(h.createHold);
++    await expect.poll(() => h.row()?.State.Running, { timeout: 15_000, interval: 50 }).toBe(true);
++  } finally { await h.close(); }
++}, 60_000);

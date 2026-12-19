@@ -1,0 +1,199 @@
+From df30b63974f0a3c43e188416644e26049b233103 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 02:06:48 +0000
+Subject: [PATCH] Translated language packs are typed as string maps, so the
+ typechecks stop building a type for every line in them and the server project
+ fits its 4 GB heap again
+
+---
+ apps/mobile/tsconfig.json   | 1 +
+ server/tsconfig.json        | 1 +
+ src/locales/de.d.json.ts    | 2 ++
+ src/locales/es.d.json.ts    | 2 ++
+ src/locales/fr.d.json.ts    | 2 ++
+ src/locales/hi.d.json.ts    | 2 ++
+ src/locales/it.d.json.ts    | 2 ++
+ src/locales/ja.d.json.ts    | 2 ++
+ src/locales/ko.d.json.ts    | 2 ++
+ src/locales/pl.d.json.ts    | 2 ++
+ src/locales/pt-br.d.json.ts | 2 ++
+ src/locales/ru.d.json.ts    | 2 ++
+ src/locales/tr.d.json.ts    | 2 ++
+ src/locales/uk.d.json.ts    | 2 ++
+ src/locales/vi.d.json.ts    | 2 ++
+ src/locales/zh-tw.d.json.ts | 2 ++
+ src/locales/zh.d.json.ts    | 2 ++
+ tsconfig.json               | 1 +
+ 18 files changed, 33 insertions(+)
+ create mode 100644 src/locales/de.d.json.ts
+ create mode 100644 src/locales/es.d.json.ts
+ create mode 100644 src/locales/fr.d.json.ts
+ create mode 100644 src/locales/hi.d.json.ts
+ create mode 100644 src/locales/it.d.json.ts
+ create mode 100644 src/locales/ja.d.json.ts
+ create mode 100644 src/locales/ko.d.json.ts
+ create mode 100644 src/locales/pl.d.json.ts
+ create mode 100644 src/locales/pt-br.d.json.ts
+ create mode 100644 src/locales/ru.d.json.ts
+ create mode 100644 src/locales/tr.d.json.ts
+ create mode 100644 src/locales/uk.d.json.ts
+ create mode 100644 src/locales/vi.d.json.ts
+ create mode 100644 src/locales/zh-tw.d.json.ts
+ create mode 100644 src/locales/zh.d.json.ts
+
+diff --git a/apps/mobile/tsconfig.json b/apps/mobile/tsconfig.json
+index 01457eb9fc4500d8eebc5d8782b0a3d218596033..4cef0116898f7af4042a3a2155c7b97fbf82d51a 100644
+--- a/apps/mobile/tsconfig.json
++++ b/apps/mobile/tsconfig.json
+@@ -16,6 +16,7 @@
+     "skipLibCheck": true,
+     "isolatedModules": true,
+     "resolveJsonModule": true,
++    "allowArbitraryExtensions": true,
+     "allowImportingTsExtensions": true,
+     "types": [
+       "vite/client",
+diff --git a/server/tsconfig.json b/server/tsconfig.json
+index 03e4b032cc311b64cc4c00937ba7bd77c9f20439..c866e5766fd640b6250973ec6987b71596adfcef 100644
+--- a/server/tsconfig.json
++++ b/server/tsconfig.json
+@@ -7,6 +7,7 @@
+     "module": "NodeNext",
+     "moduleResolution": "NodeNext",
+     "allowImportingTsExtensions": true,
++    "allowArbitraryExtensions": true,
+     "strict": true,
+     "noUnusedLocals": true,
+     "noUnusedParameters": true,
+diff --git a/src/locales/de.d.json.ts b/src/locales/de.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/de.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/es.d.json.ts b/src/locales/es.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/es.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/fr.d.json.ts b/src/locales/fr.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/fr.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/hi.d.json.ts b/src/locales/hi.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/hi.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/it.d.json.ts b/src/locales/it.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/it.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/ja.d.json.ts b/src/locales/ja.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/ja.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/ko.d.json.ts b/src/locales/ko.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/ko.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/pl.d.json.ts b/src/locales/pl.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/pl.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/pt-br.d.json.ts b/src/locales/pt-br.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/pt-br.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/ru.d.json.ts b/src/locales/ru.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/ru.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/tr.d.json.ts b/src/locales/tr.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/tr.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/uk.d.json.ts b/src/locales/uk.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/uk.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/vi.d.json.ts b/src/locales/vi.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/vi.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/zh-tw.d.json.ts b/src/locales/zh-tw.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/zh-tw.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/src/locales/zh.d.json.ts b/src/locales/zh.d.json.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d7f1c260d83b73493dbfcd8e4ca9eb1a1e5ed3
+--- /dev/null
++++ b/src/locales/zh.d.json.ts
+@@ -0,0 +1,2 @@
++declare const pack: Readonly<Record<string, string>>;
++export = pack;
+diff --git a/tsconfig.json b/tsconfig.json
+index fe66f710c3d93fe53b2284bf476fdc103b28ae1d..f12ba1b12d2ef7554f379b525681b3e6a22fd050 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -12,6 +12,7 @@
+     "skipLibCheck": true,
+     "isolatedModules": true,
+     "resolveJsonModule": true,
++    "allowArbitraryExtensions": true,
+     "allowImportingTsExtensions": true,
+     "types": ["vite/client", "node"],
+     "noEmit": true,

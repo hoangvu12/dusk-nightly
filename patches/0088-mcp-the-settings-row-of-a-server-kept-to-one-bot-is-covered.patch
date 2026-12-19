@@ -1,4 +1,4 @@
-From 099974b9f7b702d07ba29c6f0f01cb419a0dcd9d Mon Sep 17 00:00:00 2001
+From eb0c7ce40a6fd8aae4f1fe6e0a6bd95508ca54d5 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 19:17:39 +0000
 Subject: [PATCH] MCP: the Settings row of a server kept to one bot is covered

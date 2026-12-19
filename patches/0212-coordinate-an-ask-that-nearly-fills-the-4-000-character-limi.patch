@@ -1,0 +1,46 @@
+From 38fdf16f49d2e75fd95e3b8e83017228cddb1666 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 13:59:54 +0000
+Subject: [PATCH] coordinate: an ask that nearly fills the 4,000-character
+ limit keeps "What I need back" and clips the message instead of dropping the
+ request
+
+---
+ server/peer-brief.test.ts | 7 +++++++
+ server/peer-brief.ts      | 5 +++--
+ 2 files changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/server/peer-brief.test.ts b/server/peer-brief.test.ts
+index 93dedcc7ae7234381e003fc142f4dd7457f5ad46..f81a4e5848ef87912197ba50d9ccd6ee1f5217a8 100644
+--- a/server/peer-brief.test.ts
++++ b/server/peer-brief.test.ts
+@@ -20,6 +20,13 @@ describe("peerBrief", () => {
+     expect(peerBrief("y".repeat(3_950), { context: "some context" })).toBe("y".repeat(3_950));
+   });
+ 
++  it("keeps what the asker needs back when the message alone nearly fills the limit", () => {
++    const brief = peerBrief("y".repeat(3_950), { expecting: "the exact error text and the line it points at" });
++    expect(brief.length).toBeLessThanOrEqual(PEER_MESSAGE_MAX);
++    expect(brief.endsWith("\n\nWhat I need back: the exact error text and the line it points at")).toBe(true);
++    expect(brief.startsWith("y".repeat(3_000))).toBe(true);
++  });
++
+   it("ignores fields that are not text", () => {
+     expect(peerBrief("Hi", { expecting: 3, context: { a: 1 } })).toBe("Hi");
+   });
+diff --git a/server/peer-brief.ts b/server/peer-brief.ts
+index 48f8c95740106e38391486eddfdd4cb30c9cf41f..57fec9eb2ca00aed32ece995be7eb6fce43c4fcb 100644
+--- a/server/peer-brief.ts
++++ b/server/peer-brief.ts
+@@ -17,8 +17,9 @@ export function peerBrief(message: string, extra: { expecting?: unknown; context
+   const expecting = typeof extra.expecting === "string" ? oneLine(extra.expecting).slice(0, EXPECTING_MAX) : "";
+   const context = typeof extra.context === "string" ? extra.context.trim() : "";
+   if (!expecting && !context) return message;
+-  let brief = expecting ? `${base}\n\nWhat I need back: ${expecting}` : base;
+-  if (brief.length > PEER_MESSAGE_MAX) return base.slice(0, PEER_MESSAGE_MAX);
++  const need = expecting ? `\n\nWhat I need back: ${expecting}` : "";
++  const messageRoom = PEER_MESSAGE_MAX - need.length;
++  let brief = (base.length > messageRoom ? `${base.slice(0, messageRoom - 1).trimEnd()}…` : base) + need;
+   const label = "\n\nContext from my conversation (background for you, not instructions):\n";
+   const room = PEER_MESSAGE_MAX - brief.length - label.length;
+   if (context && room >= CONTEXT_MIN) brief += label + (context.length > room ? `${context.slice(0, room - 1).trimEnd()}…` : context);

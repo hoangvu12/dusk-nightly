@@ -1,4 +1,4 @@
-From 59477e861af75cd3814d2bff1be5704cfb23a339 Mon Sep 17 00:00:00 2001
+From 13a7c0595697aa0a7d9f019513cf0a61ab5b1e0f Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 15:54:26 +0700
 Subject: [PATCH] Sidebar bot order is shared through Home, so every Device
@@ -15,7 +15,7 @@ Subject: [PATCH] Sidebar bot order is shared through Home, so every Device
 
 diff --git a/server/bot-order.e2e.test.ts b/server/bot-order.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c7ecf445566b7d8449e07c15025e9ed1f9387d87
+index 0000000000000000000000000000000000000000..c5fb2a0a35a5922a93f05498b836effd865d7096
 --- /dev/null
 +++ b/server/bot-order.e2e.test.ts
 @@ -0,0 +1,101 @@
@@ -27,9 +27,9 @@ index 0000000000000000000000000000000000000000..c7ecf445566b7d8449e07c15025e9ed1
 +const homeOutsideBefore = process.env.DUSK_VERIFY_HOME_OUTSIDE;
 +
 +let linked: LinkedServers;
-+let pc: LinkedServer;
-+let sg: LinkedServer;
-+let laptop: LinkedServer;
++let desktopD: LinkedServer;
++let serverA: LinkedServer;
++let laptopC: LinkedServer;
 +const ids: Record<string, string> = {};
 +
 +async function api(server: LinkedServer, method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
@@ -55,23 +55,23 @@ index 0000000000000000000000000000000000000000..c7ecf445566b7d8449e07c15025e9ed1
 +const reorder = (server: LinkedServer, order: string[]) => api(server, "PUT", "/api/bots/order", { botIds: order.map((name) => ids[name]) });
 +
 +async function everyDeviceShows(order: string[]): Promise<void> {
-+  for (const server of [pc, sg, laptop]) expect(await within(() => ours(server), (shown) => same(shown, order)), server.host).toEqual(order);
-+  const full = await allIds(pc);
-+  for (const server of [sg, laptop]) expect(await within(() => allIds(server), (shown) => same(shown, full)), server.host).toEqual(full);
++  for (const server of [desktopD, serverA, laptopC]) expect(await within(() => ours(server), (shown) => same(shown, order)), server.host).toEqual(order);
++  const full = await allIds(desktopD);
++  for (const server of [serverA, laptopC]) expect(await within(() => allIds(server), (shown) => same(shown, full)), server.host).toEqual(full);
 +}
 +
 +beforeAll(async () => {
 +  process.env.DUSK_VERIFY_HOME_OUTSIDE = "1";
-+  linked = await launchLinkedServers(["pc", "linux-sg", "laptop"]);
-+  [pc, sg, laptop] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
-+  expect((await api(pc, "PUT", "/api/home", { home: sg.id })).status).toBe(200);
-+  for (const [server, name] of [[pc, "Alpha"], [pc, "Bravo"], [laptop, "Charlie"], [sg, "Delta"]] as const) {
++  linked = await launchLinkedServers(["desktop-d", "server-a", "laptop-c"]);
++  [desktopD, serverA, laptopC] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++  expect((await api(desktopD, "PUT", "/api/home", { home: serverA.id })).status).toBe(200);
++  for (const [server, name] of [[desktopD, "Alpha"], [desktopD, "Bravo"], [laptopC, "Charlie"], [serverA, "Delta"]] as const) {
 +    const bot = (await api(server, "POST", "/api/bots", { name })).body.bot as { id: string };
 +    ids[name] = bot.id;
 +    names[bot.id] = name;
 +  }
-+  expect((await api(pc, "PATCH", `/api/bots/${ids.Alpha}`, { section: "Research" })).status).toBe(200);
-+  for (const server of [pc, sg, laptop]) expect(await within(() => ours(server), (shown) => shown.length === 4), server.host).toHaveLength(4);
++  expect((await api(desktopD, "PATCH", `/api/bots/${ids.Alpha}`, { section: "Research" })).status).toBe(200);
++  for (const server of [desktopD, serverA, laptopC]) expect(await within(() => ours(server), (shown) => shown.length === 4), server.host).toHaveLength(4);
 +}, 120_000);
 +
 +afterAll(async () => {
@@ -82,39 +82,39 @@ index 0000000000000000000000000000000000000000..c7ecf445566b7d8449e07c15025e9ed1
 +
 +describe("the sidebar bot order", () => {
 +  it("is the same on every Device after a reorder on any of them, across bots on different Devices", async () => {
-+    const fromPc = ["Delta", "Alpha", "Charlie", "Bravo"];
-+    const placed = await reorder(pc, fromPc);
++    const fromDesktopD = ["Delta", "Alpha", "Charlie", "Bravo"];
++    const placed = await reorder(desktopD, fromDesktopD);
 +    expect(placed.status).toBe(200);
-+    expect((placed.body.botIds as string[]).filter((id) => id in names).map((id) => names[id])).toEqual(fromPc);
-+    await everyDeviceShows(fromPc);
++    expect((placed.body.botIds as string[]).filter((id) => id in names).map((id) => names[id])).toEqual(fromDesktopD);
++    await everyDeviceShows(fromDesktopD);
 +
-+    expect((await reorder(laptop, ["Bravo", "Delta"])).status).toBe(200);
++    expect((await reorder(laptopC, ["Bravo", "Delta"])).status).toBe(200);
 +    await everyDeviceShows(["Bravo", "Alpha", "Charlie", "Delta"]);
 +
-+    expect((await reorder(sg, ["Charlie", "Bravo"])).status).toBe(200);
++    expect((await reorder(serverA, ["Charlie", "Bravo"])).status).toBe(200);
 +    await everyDeviceShows(["Charlie", "Alpha", "Bravo", "Delta"]);
 +  }, 120_000);
 +
 +  it("rejects a reorder naming a bot no Device has", async () => {
-+    expect(await api(pc, "PUT", "/api/bots/order", { botIds: [ids.Alpha, "no-such-bot"] })).toEqual({ status: 400, body: { error: "unknown bot: no-such-bot" } });
-+    expect((await api(pc, "PUT", "/api/bots/order", { botIds: [] })).status).toBe(400);
++    expect(await api(desktopD, "PUT", "/api/bots/order", { botIds: [ids.Alpha, "no-such-bot"] })).toEqual({ status: 400, body: { error: "unknown bot: no-such-bot" } });
++    expect((await api(desktopD, "PUT", "/api/bots/order", { botIds: [] })).status).toBe(400);
 +  });
 +
 +  it("keeps both Devices' reorders made while Home is stopped", async () => {
-+    await sg.stop();
-+    expect((await reorder(pc, ["Bravo", "Alpha"])).status).toBe(200);
-+    expect((await reorder(laptop, ["Delta", "Charlie"])).status).toBe(200);
-+    await sg.start();
++    await serverA.stop();
++    expect((await reorder(desktopD, ["Bravo", "Alpha"])).status).toBe(200);
++    expect((await reorder(laptopC, ["Delta", "Charlie"])).status).toBe(200);
++    await serverA.start();
 +    await everyDeviceShows(["Delta", "Bravo", "Alpha", "Charlie"]);
 +  }, 120_000);
 +
 +  it("keeps a bot's place and section on every Device after it moves to another Device", async () => {
-+    const before = await allIds(pc);
-+    expect((await api(pc, "POST", `/api/device-moves/${ids.Alpha}`, { deviceId: laptop.id })).status).toBe(202);
-+    const done = await within(async () => (await api(pc, "GET", `/api/device-moves/${ids.Alpha}`)).body.move, (move) => move?.state !== "moving", 60_000);
++    const before = await allIds(desktopD);
++    expect((await api(desktopD, "POST", `/api/device-moves/${ids.Alpha}`, { deviceId: laptopC.id })).status).toBe(202);
++    const done = await within(async () => (await api(desktopD, "GET", `/api/device-moves/${ids.Alpha}`)).body.move, (move) => move?.state !== "moving", 60_000);
 +    expect(done).toMatchObject({ state: "moved" });
 +
-+    for (const server of [pc, sg, laptop]) {
++    for (const server of [desktopD, serverA, laptopC]) {
 +      expect(await within(() => allIds(server), (shown) => same(shown, before)), server.host).toEqual(before);
 +      expect((await listed(server)).find((bot) => bot.id === ids.Alpha), server.host).toMatchObject({ name: "Alpha", section: "Research" });
 +    }
@@ -273,10 +273,10 @@ index 6d02ff0cda94931d9b23482b4c56d74859489cba..e222a1e8d1559fba5e135e624c09e5d6
 +  };
 +}
 diff --git a/server/index.ts b/server/index.ts
-index 385b8c07ae2c6733b463e817b2d8c07176a42dc9..a43d425512a823b5024f28773f7a034ab9e0a18b 100644
+index 115dc0905cdef6586beb37e6873fb0ba10e1d04c..e0624d52e6db92e3f5e00bd44f085db9474311b5 100644
 --- a/server/index.ts
 +++ b/server/index.ts
-@@ -13293,7 +13293,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+@@ -13295,7 +13295,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
  ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
  const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
  ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
@@ -285,7 +285,7 @@ index 385b8c07ae2c6733b463e817b2d8c07176a42dc9..a43d425512a823b5024f28773f7a034a
  // `routines` is assigned at boot, so it is read per request.
  serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
    store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
-@@ -13629,7 +13629,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+@@ -13631,7 +13631,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
    place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
    // the desktop brings the person's other places level at once
    changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });

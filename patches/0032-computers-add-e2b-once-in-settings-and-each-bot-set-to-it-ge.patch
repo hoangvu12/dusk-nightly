@@ -1,4 +1,4 @@
-From b856a60a2374a0f8e1ea4a54422a25a12a72cfc3 Mon Sep 17 00:00:00 2001
+From 6e9b411c5c8e3b65b7b7bc4325a612c948fbd8fb Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 09:20:18 +0700
 Subject: [PATCH] Computers: add E2B once in Settings, and each bot set to it
@@ -49,7 +49,7 @@ index 42e5b914d3249e3000e78bdf7de46d99e9a28753..b5e5dc2e5c1a2979d5fddbfa296e6417
    "connector-proxy.ts",
    "mcp-gate.ts",
 diff --git a/scripts/control-dusk.ts b/scripts/control-dusk.ts
-index 129b3350fc76a0829d8f956468394211b27a9f22..26191da15879748f9eb188c21263af6479a9a6ef 100644
+index 605bf5c03bd0106e9b4bbccd2a34343d10e08b77..c6601702cf79298e0eadac3ff3fad7f716d24f5c 100644
 --- a/scripts/control-dusk.ts
 +++ b/scripts/control-dusk.ts
 @@ -193,7 +193,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
@@ -1346,10 +1346,10 @@ index 1d2f2567497f9a0a776a67451131ee90429aba4c..275646d9b2a747ce550a391b3b86d482
              {null}
            </FormDialog>
 diff --git a/src/locales/en.json b/src/locales/en.json
-index ce3af5e6b3f162ce5ae47129062db820c4339504..fdfec2668cff5425f5ccacfb649d0ca668549b07 100644
+index 305f5366654f786bb7cacbb9ba757e0cce281a01..9360409f256873be9c7a53e68112fc832bb174d2 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -6227,6 +6227,11 @@
+@@ -6233,6 +6233,11 @@
    "settings.computers.remove": "Remove",
    "settings.computers.removeTitle": "Remove {name}?",
    "settings.computers.removeHint": "Bots that use it go back to auto. Their desktops on it are left as they are.",

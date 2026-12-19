@@ -1,4 +1,4 @@
-From e617bb3a2ae5c31ab67954040e7aa80421cacdf1 Mon Sep 17 00:00:00 2001
+From 88cad9090a4afcd978b9d1e1b37d57f77523af72 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 21:06:06 +0000
 Subject: [PATCH] With no Home chosen, one online Device keeps the bot list
@@ -85,7 +85,7 @@ index bedb50ec60c16621dbe5e59a80e5f5a3e4dfb566..cd52ae9f39159f8ca83ab1ae48eaad63
        if (path !== "/api/home") return PASS;
        if (method === "GET") return json(res, 200, view());
 diff --git a/server/index.ts b/server/index.ts
-index 9228702f13e5230b861c559a9b3bed2b6b5224d9..3ad79cb80f69283d5f416c3d0a4ccba922238461 100644
+index d19a292094e3e5ca436edad81d9ca0477f6683ac..a5d523ca2d9975e02c8528f59eefa79f78699dab 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -674,7 +674,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
@@ -97,7 +97,7 @@ index 9228702f13e5230b861c559a9b3bed2b6b5224d9..3ad79cb80f69283d5f416c3d0a4ccba9
  import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
  
  let recheckRemoteViewers = () => {};
-@@ -13305,7 +13305,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+@@ -13307,7 +13307,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
  ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
  const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
  ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
@@ -106,7 +106,7 @@ index 9228702f13e5230b861c559a9b3bed2b6b5224d9..3ad79cb80f69283d5f416c3d0a4ccba9
  // `routines` is assigned at boot, so it is read per request.
  serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
    store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
-@@ -13641,7 +13641,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+@@ -13643,7 +13643,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
    place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
    // the desktop brings the person's other places level at once
    changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
@@ -130,10 +130,10 @@ index 40465d12ff1ea40ebd6e6c1e96a9e84a9974750b..d6637dda14f6bae95fc0603f0308a9a2
  /** `GET /api/home`: the Device that holds the shared settings, and this Device's list of Devices. */
  export interface HomeView {
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 17e674eb6e57f5e8cda6e76a015b5747075b8c31..17072d3909cd13107238da2276262021e0b64e05 100644
+index 97edcf56960ac0332be58c40272db71a6fa76db6..c0db60789fde90254e76935ffb2703750bddee2c 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -1951,7 +1951,6 @@
+@@ -1948,7 +1948,6 @@
    "sidebar.bot.unpin": "Unpin",
    "sidebar.bot.offline": "Offline",
    "sidebar.sharedList.home-unreachable": "Home can't be reached, so only this device's bots are listed.",

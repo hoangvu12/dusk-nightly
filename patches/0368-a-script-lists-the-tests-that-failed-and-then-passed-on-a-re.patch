@@ -1,0 +1,297 @@
+From 43bca7ef83d8321e850279be36047e0f50f35310 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 21:39:39 +0000
+Subject: [PATCH] A script lists the tests that failed and then passed on a
+ rerun of the same commit, apart from cancellations, summary gates and setup
+ failures, and proposes retry-list entries with an expiry
+
+---
+ docs/ci.md                                    |   6 +
+ .../testing/ci-retry-candidates.fixture.json  |  43 +++++
+ scripts/testing/ci-retry-candidates.mjs       | 157 ++++++++++++++++++
+ scripts/testing/ci-retry-candidates.test.ts   |  45 +++++
+ 4 files changed, 251 insertions(+)
+ create mode 100644 scripts/testing/ci-retry-candidates.fixture.json
+ create mode 100644 scripts/testing/ci-retry-candidates.mjs
+ create mode 100644 scripts/testing/ci-retry-candidates.test.ts
+
+diff --git a/docs/ci.md b/docs/ci.md
+index 32333c31f2df969ece1560ee3c8ec16f676dab83..a1f5f8c641b1cf82bdacafd688e3710e7e070594 100644
+--- a/docs/ci.md
++++ b/docs/ci.md
+@@ -359,6 +359,12 @@ that passed is still seen. Fix the test, then delete its entry;
+ `scripts/testing/ci-retry-list.test.ts` fails on an entry whose test no longer
+ exists, and on an entry past its `expires` date, so the list cannot grow
+ forever: fix the test, or renew the entry with new evidence and new dates.
++New entries get 60 days. To find candidates, run
++`node scripts/testing/ci-retry-candidates.mjs --repo <owner/repo> --since <date> --until <date>`
++(read-only, through `gh api`): it reads every rerun's earlier attempts and
++lists the tests that failed and then passed on a later attempt of the same
++commit, apart from cancelled runs, summary gates and setup failures, and
++proposes entries for the unlisted ones seen on at least two commits.
+ 
+ Windows runners run the suite about 1.45x slower than Linux. Every test and
+ hook timeout doubles there (`server/testing/host-timeout.ts`): the defaults in
+diff --git a/scripts/testing/ci-retry-candidates.fixture.json b/scripts/testing/ci-retry-candidates.fixture.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..3b5b9d699af1f30318407be10feca38d70c30e9f
+--- /dev/null
++++ b/scripts/testing/ci-retry-candidates.fixture.json
+@@ -0,0 +1,43 @@
++{
++ "/repos/example-org/example-app/actions/runs/101/attempts/1": {"id": 101, "run_attempt": 1, "conclusion": "failure", "run_started_at": "2026-12-09T10:00:00Z", "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
++ "/repos/example-org/example-app/actions/runs/101/attempts/1/jobs?per_page=100&page=1": {"total_count": 3, "jobs": [{"id": 1011, "name": "vitest (ubuntu-latest, shard 1/2)", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "failure"}]}, {"id": 1012, "name": "vitest (windows-latest, shard 2/2)", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "failure"}]}, {"id": 1013, "name": "CI", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}, {"name": "Every required job passed", "conclusion": "failure"}]}]},
++ "/repos/example-org/example-app/actions/jobs/1011/logs": "2026-12-10T10:00:00.1234567Z ##[group]Run pnpm exec vitest run --shard=1/2\n2026-12-10T10:00:00.1234567Z \u001b[31m\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u001b[39m\u001b[1m\u001b[41m Failed Tests 1 \u001b[49m\u001b[22m\u001b[31m\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u001b[39m\n2026-12-10T10:00:00.1234567Z \n2026-12-10T10:00:00.1234567Z \u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m server/alpha.test.ts\u001b[2m > \u001b[22muploads\u001b[2m > \u001b[22mretries a dropped upload\n2026-12-10T10:00:00.1234567Z \u001b[31m\u001b[1mAssertionError\u001b[22m: expected 2 to be 1\u001b[39m\n2026-12-10T10:00:00.1234567Z ##[error]Process completed with exit code 1.\n",
++ "/repos/example-org/example-app/actions/jobs/1012/logs": "2026-12-10T10:00:00.1234567Z ##[group]Run pnpm exec vitest run --shard=1/2\n2026-12-10T10:00:00.1234567Z \u001b[31m\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u001b[39m\u001b[1m\u001b[41m Failed Tests 2 \u001b[49m\u001b[22m\u001b[31m\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u001b[39m\n2026-12-10T10:00:00.1234567Z \n2026-12-10T10:00:00.1234567Z \u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m server/beta.test.ts\u001b[2m > \u001b[22mkeeps the cache warm\n2026-12-10T10:00:00.1234567Z \u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m server/epsilon.test.ts\u001b[2m > \u001b[22mdrops a frame\n2026-12-10T10:00:00.1234567Z \u001b[31m\u001b[1mAssertionError\u001b[22m: expected 2 to be 1\u001b[39m\n2026-12-10T10:00:00.1234567Z ##[error]Process completed with exit code 1.\n",
++ "/repos/example-org/example-app/actions/runs/101/attempts/2": {"id": 101, "run_attempt": 2, "conclusion": "success", "run_started_at": "2026-12-09T10:00:00Z", "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
++ "/repos/example-org/example-app/actions/runs/101/attempts/2/jobs?per_page=100&page=1": {"total_count": 3, "jobs": [{"id": 1014, "name": "vitest (ubuntu-latest, shard 1/2)", "conclusion": "success", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}]}, {"id": 1015, "name": "vitest (windows-latest, shard 2/2)", "conclusion": "success", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}]}, {"id": 1016, "name": "CI", "conclusion": "success", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}]}]},
++ "/repos/example-org/example-app/actions/runs/102/attempts/1": {"id": 102, "run_attempt": 1, "conclusion": "failure", "run_started_at": "2026-12-11T10:00:00Z", "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
++ "/repos/example-org/example-app/actions/runs/102/attempts/1/jobs?per_page=100&page=1": {"total_count": 3, "jobs": [{"id": 1021, "name": "vitest (ubuntu-latest, shard 1/2)", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "failure"}]}, {"id": 1025, "name": "vitest (windows-latest, shard 2/2)", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "failure"}]}, {"id": 1022, "name": "CI", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}, {"name": "Every required job passed", "conclusion": "failure"}]}]},
++ "/repos/example-org/example-app/actions/jobs/1021/logs": "2026-12-10T10:00:00.1234567Z ##[group]Run pnpm exec vitest run --shard=1/2\n2026-12-10T10:00:00.1234567Z \u001b[31m\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u001b[39m\u001b[1m\u001b[41m Failed Tests 3 \u001b[49m\u001b[22m\u001b[31m\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u001b[39m\n2026-12-10T10:00:00.1234567Z \n2026-12-10T10:00:00.1234567Z \u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m server/alpha.test.ts\u001b[2m > \u001b[22muploads\u001b[2m > \u001b[22mretries a dropped upload\n2026-12-10T10:00:00.1234567Z \u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m server/gamma.test.ts\u001b[2m > \u001b[22mnever passes\n2026-12-10T10:00:00.1234567Z \u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m server/alpha.test.ts\u001b[2m > \u001b[22muploads\u001b[2m > \u001b[22mretries a dropped upload\n2026-12-10T10:00:00.1234567Z \u001b[31m\u001b[1mAssertionError\u001b[22m: expected 2 to be 1\u001b[39m\n2026-12-10T10:00:00.1234567Z ##[error]Process completed with exit code 1.\n",
++ "/repos/example-org/example-app/actions/jobs/1025/logs": "2026-12-10T10:00:00.1234567Z ##[group]Run pnpm exec vitest run --shard=1/2\n2026-12-10T10:00:00.1234567Z \u001b[31m\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u001b[39m\u001b[1m\u001b[41m Failed Tests 1 \u001b[49m\u001b[22m\u001b[31m\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u001b[39m\n2026-12-10T10:00:00.1234567Z \n2026-12-10T10:00:00.1234567Z \u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m server/beta.test.ts\u001b[2m > \u001b[22mkeeps the cache warm\n2026-12-10T10:00:00.1234567Z \u001b[31m\u001b[1mAssertionError\u001b[22m: expected 2 to be 1\u001b[39m\n2026-12-10T10:00:00.1234567Z ##[error]Process completed with exit code 1.\n",
++ "/repos/example-org/example-app/actions/runs/102/attempts/2": {"id": 102, "run_attempt": 2, "conclusion": "failure", "run_started_at": "2026-12-11T10:00:00Z", "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
++ "/repos/example-org/example-app/actions/runs/102/attempts/2/jobs?per_page=100&page=1": {"total_count": 3, "jobs": [{"id": 1023, "name": "vitest (ubuntu-latest, shard 1/2)", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "failure"}]}, {"id": 1026, "name": "vitest (windows-latest, shard 2/2)", "conclusion": "success", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}]}, {"id": 1024, "name": "CI", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}, {"name": "Every required job passed", "conclusion": "failure"}]}]},
++ "/repos/example-org/example-app/actions/jobs/1023/logs": "2026-12-10T10:00:00.1234567Z ##[group]Run pnpm exec vitest run --shard=1/2\n2026-12-10T10:00:00.1234567Z \u001b[31m\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u001b[39m\u001b[1m\u001b[41m Failed Tests 1 \u001b[49m\u001b[22m\u001b[31m\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u001b[39m\n2026-12-10T10:00:00.1234567Z \n2026-12-10T10:00:00.1234567Z \u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m server/gamma.test.ts\u001b[2m > \u001b[22mnever passes\n2026-12-10T10:00:00.1234567Z \u001b[31m\u001b[1mAssertionError\u001b[22m: expected 2 to be 1\u001b[39m\n2026-12-10T10:00:00.1234567Z ##[error]Process completed with exit code 1.\n",
++ "/repos/example-org/example-app/actions/runs/103/attempts/1": {"id": 103, "run_attempt": 1, "conclusion": "action_required", "run_started_at": "2026-12-12T10:00:00Z", "head_sha": "cccccccccccccccccccccccccccccccccccccccc"},
++ "/repos/example-org/example-app/actions/runs/103/attempts/1/jobs?per_page=100&page=1": {"total_count": 0, "jobs": []},
++ "/repos/example-org/example-app/actions/runs/103/attempts/2": {"id": 103, "run_attempt": 2, "conclusion": "success", "run_started_at": "2026-12-12T10:00:00Z", "head_sha": "cccccccccccccccccccccccccccccccccccccccc"},
++ "/repos/example-org/example-app/actions/runs/103/attempts/2/jobs?per_page=100&page=1": {"total_count": 1, "jobs": [{"id": 1031, "name": "vitest (ubuntu-latest, shard 1/2)", "conclusion": "success", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}]}]},
++ "/repos/example-org/example-app/actions/runs/104/attempts/1": {"id": 104, "run_attempt": 1, "conclusion": "cancelled", "run_started_at": "2026-12-13T10:00:00Z", "head_sha": "dddddddddddddddddddddddddddddddddddddddd"},
++ "/repos/example-org/example-app/actions/runs/104/attempts/1/jobs?per_page=100&page=1": {"total_count": 2, "jobs": [{"id": 1041, "name": "vitest (ubuntu-latest, shard 1/2)", "conclusion": "cancelled", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "cancelled"}]}, {"id": 1042, "name": "CI", "conclusion": "cancelled", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}]}]},
++ "/repos/example-org/example-app/actions/runs/104/attempts/2": {"id": 104, "run_attempt": 2, "conclusion": "success", "run_started_at": "2026-12-13T10:00:00Z", "head_sha": "dddddddddddddddddddddddddddddddddddddddd"},
++ "/repos/example-org/example-app/actions/runs/104/attempts/2/jobs?per_page=100&page=1": {"total_count": 1, "jobs": [{"id": 1043, "name": "vitest (ubuntu-latest, shard 1/2)", "conclusion": "success", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}]}]},
++ "/repos/example-org/example-app/actions/runs/105/attempts/1": {"id": 105, "run_attempt": 1, "conclusion": "failure", "run_started_at": "2026-12-14T10:00:00Z", "head_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},
++ "/repos/example-org/example-app/actions/runs/105/attempts/1/jobs?per_page=100&page=1": {"total_count": 3, "jobs": [{"id": 1051, "name": "vitest (ubuntu-latest, shard 1/2)", "conclusion": "success", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}]}, {"id": 1052, "name": "macOS smokes (packaged server + Electron)", "conclusion": "cancelled", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}, {"name": "Verify chat app frames stay sealed", "conclusion": "cancelled"}]}, {"id": 1053, "name": "CI", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}, {"name": "Every required job passed", "conclusion": "failure"}]}]},
++ "/repos/example-org/example-app/actions/runs/105/attempts/2": {"id": 105, "run_attempt": 2, "conclusion": "success", "run_started_at": "2026-12-14T10:00:00Z", "head_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},
++ "/repos/example-org/example-app/actions/runs/105/attempts/2/jobs?per_page=100&page=1": {"total_count": 1, "jobs": [{"id": 1054, "name": "macOS smokes (packaged server + Electron)", "conclusion": "success", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}]}]},
++ "/repos/example-org/example-app/actions/runs/106/attempts/1": {"id": 106, "run_attempt": 1, "conclusion": "failure", "run_started_at": "2026-12-15T10:00:00Z", "head_sha": "ffffffffffffffffffffffffffffffffffffffff"},
++ "/repos/example-org/example-app/actions/runs/106/attempts/1/jobs?per_page=100&page=1": {"total_count": 2, "jobs": [{"id": 1061, "name": "vitest (windows-latest, shard 2/2)", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "failure"}, {"name": "Run tests", "conclusion": "success"}]}, {"id": 1062, "name": "CI", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}, {"name": "Every required job passed", "conclusion": "failure"}]}]},
++ "/repos/example-org/example-app/actions/jobs/1061/logs": "2026-12-10T10:00:00.1234567Z ERR_PNPM_FETCH_503\n",
++ "/repos/example-org/example-app/actions/runs/106/attempts/2": {"id": 106, "run_attempt": 2, "conclusion": "success", "run_started_at": "2026-12-15T10:00:00Z", "head_sha": "ffffffffffffffffffffffffffffffffffffffff"},
++ "/repos/example-org/example-app/actions/runs/106/attempts/2/jobs?per_page=100&page=1": {"total_count": 1, "jobs": [{"id": 1063, "name": "vitest (windows-latest, shard 2/2)", "conclusion": "success", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}]}]},
++ "/repos/example-org/example-app/actions/runs/107/attempts/1": {"id": 107, "run_attempt": 1, "conclusion": "failure", "run_started_at": "2026-12-16T10:00:00Z", "head_sha": "0000000000000000000000000000000000000000"},
++ "/repos/example-org/example-app/actions/runs/107/attempts/1/jobs?per_page=100&page=1": {"total_count": 2, "jobs": [{"id": 1071, "name": "vitest (ubuntu-latest, shard 1/2)", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "failure"}]}, {"id": 1072, "name": "CI", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}, {"name": "Every required job passed", "conclusion": "failure"}]}]},
++ "/repos/example-org/example-app/actions/jobs/1071/logs": "2026-12-10T10:00:00.1234567Z \u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m server/delta.test.ts\u001b[2m [ server/delta.test.ts ]\u001b[22m\n2026-12-10T10:00:00.1234567Z Error: Cannot find module './missing'\n2026-12-10T10:00:00.1234567Z ##[error]Process completed with exit code 1.\n",
++ "/repos/example-org/example-app/actions/runs/107/attempts/2": {"id": 107, "run_attempt": 2, "conclusion": "success", "run_started_at": "2026-12-16T10:00:00Z", "head_sha": "0000000000000000000000000000000000000000"},
++ "/repos/example-org/example-app/actions/runs/107/attempts/2/jobs?per_page=100&page=1": {"total_count": 1, "jobs": [{"id": 1073, "name": "vitest (ubuntu-latest, shard 1/2)", "conclusion": "success", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}]}]},
++ "/repos/example-org/example-app/actions/runs/109/attempts/1": {"id": 109, "run_attempt": 1, "conclusion": "failure", "run_started_at": "2026-12-17T10:00:00Z", "head_sha": "2222222222222222222222222222222222222222"},
++ "/repos/example-org/example-app/actions/runs/109/attempts/1/jobs?per_page=100&page=1": {"total_count": 2, "jobs": [{"id": 1091, "name": "vitest (ubuntu-latest, shard 1/2)", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "failure"}]}, {"id": 1092, "name": "CI", "conclusion": "failure", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}, {"name": "Every required job passed", "conclusion": "failure"}]}]},
++ "/repos/example-org/example-app/actions/jobs/1091/logs": "2026-12-10T10:00:00.1234567Z ##[group]Run pnpm exec vitest run --shard=1/2\n2026-12-10T10:00:00.1234567Z \u001b[31m\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u001b[39m\u001b[1m\u001b[41m Failed Tests 1 \u001b[49m\u001b[22m\u001b[31m\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u001b[39m\n2026-12-10T10:00:00.1234567Z \n2026-12-10T10:00:00.1234567Z \u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m server/zeta.test.ts\u001b[2m > \u001b[22msettles a queue\n2026-12-10T10:00:00.1234567Z \u001b[31m\u001b[1mAssertionError\u001b[22m: expected 2 to be 1\u001b[39m\n2026-12-10T10:00:00.1234567Z ##[error]Process completed with exit code 1.\n",
++ "/repos/example-org/example-app/actions/runs/109/attempts/2": {"id": 109, "run_attempt": 2, "conclusion": "success", "run_started_at": "2026-12-17T10:00:00Z", "head_sha": "2222222222222222222222222222222222222222"},
++ "/repos/example-org/example-app/actions/runs/109/attempts/2/jobs?per_page=100&page=1": {"total_count": 1, "jobs": [{"id": 1093, "name": "vitest (ubuntu-latest, shard 1/2)", "conclusion": "success", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@0000000000000000000000000000000000000000", "conclusion": "success"}, {"name": "Run pnpm install --frozen-lockfile", "conclusion": "success"}, {"name": "Run tests", "conclusion": "success"}]}]},
++ "/repos/example-org/example-app/actions/workflows/ci.yml/runs?created=2026-12-05..2026-12-18&per_page=100&page=1": {"total_count": 9, "workflow_runs": [{"id": 101, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "run_attempt": 2}, {"id": 102, "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "run_attempt": 2}, {"id": 103, "head_sha": "cccccccccccccccccccccccccccccccccccccccc", "run_attempt": 2}, {"id": 104, "head_sha": "dddddddddddddddddddddddddddddddddddddddd", "run_attempt": 2}, {"id": 105, "head_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "run_attempt": 2}, {"id": 106, "head_sha": "ffffffffffffffffffffffffffffffffffffffff", "run_attempt": 2}, {"id": 107, "head_sha": "0000000000000000000000000000000000000000", "run_attempt": 2}, {"id": 109, "head_sha": "2222222222222222222222222222222222222222", "run_attempt": 2}, {"id": 108, "head_sha": "1111111111111111111111111111111111111111", "run_attempt": 1}]}
++}
+diff --git a/scripts/testing/ci-retry-candidates.mjs b/scripts/testing/ci-retry-candidates.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d3be57520efbfb26b5d8e8eac3e18008db0bff33
+--- /dev/null
++++ b/scripts/testing/ci-retry-candidates.mjs
+@@ -0,0 +1,157 @@
++import { execFile } from "node:child_process";
++import { resolve } from "node:path";
++import { fileURLToPath } from "node:url";
++import { parseArgs, promisify } from "node:util";
++import { findRetryEntry, loadRetryList } from "./ci-retry-list.mjs";
++
++export const EXPIRES_AFTER_DAYS = 60;
++export const MIN_COMMITS_TO_PROPOSE = 2;
++const SETUP_STEP = /^(Set up job|Run [\w.-]+\/[\w.-]+@|Run pnpm install)/;
++const FAILED = new Set(["failure", "timed_out"]);
++
++/** @param {string} log */
++function failedTests(log) {
++  return log.split("\n").flatMap((raw) => {
++    const line = raw.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").replace(/\u001b\[[0-9;]*m/g, "");
++    const match = /^\s*FAIL\s+(\S+) > (.+?)\s*$/.exec(line);
++    return match ? [{ file: match[1], test: match[2] }] : [];
++  });
++}
++
++/** @param {(path: string) => Promise<any>} api @param {string} path @param {string} key */
++async function pages(api, path, key) {
++  const items = [];
++  for (let page = 1; ; page++) {
++    const body = await api(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
++    items.push(...body[key]);
++    if (body[key].length < 100 || items.length >= body.total_count) return items;
++  }
++}
++
++/** @param {(path: string) => Promise<any>} api @param {{ repo: string, workflow: string, since: string, until: string, gate: string }} options */
++export async function collectReruns(api, { repo, workflow, since, until, gate }) {
++  const runs = await pages(api, `/repos/${repo}/actions/workflows/${workflow}/runs?created=${since}..${until}`, "workflow_runs");
++  const reruns = runs.filter((run) => run.run_attempt > 1);
++  const collected = [];
++  for (const run of reruns) {
++    const attempts = [];
++    for (let number = 1; number <= run.run_attempt; number++) {
++      const attempt = await api(`/repos/${repo}/actions/runs/${run.id}/attempts/${number}`);
++      const jobs = await pages(api, `/repos/${repo}/actions/runs/${run.id}/attempts/${number}/jobs`, "jobs");
++      attempts.push({
++        number,
++        conclusion: attempt.conclusion,
++        created: attempt.run_started_at.slice(0, 10),
++        jobs: await Promise.all(jobs.map(async (job) => {
++          const failed = FAILED.has(job.conclusion) && job.name !== gate;
++          return {
++            name: job.name,
++            conclusion: job.conclusion,
++            gate: job.name === gate,
++            failedStep: job.steps?.find((step) => FAILED.has(step.conclusion))?.name ?? "",
++            tests: failed ? failedTests(await api(`/repos/${repo}/actions/jobs/${job.id}/logs`)) : [],
++          };
++        })),
++      });
++    }
++    collected.push({ id: run.id, sha: run.head_sha, attempts });
++  }
++  return { total: runs.length, runs: collected };
++}
++
++const CATEGORIES = ["listed flaky test", "other named test", "setup step", "other error", "no job ran", "cancelled", "a cancelled job failed the summary gate", "summary gate only", "passed"];
++
++/** @param {{ jobs: any[], conclusion: string }} attempt @param {import("./ci-retry-list.mjs").RetryEntry[]} list */
++function category(attempt, list) {
++  const failed = attempt.jobs.filter((job) => FAILED.has(job.conclusion) && !job.gate);
++  const tests = failed.flatMap((job) => job.tests);
++  if (attempt.jobs.length === 0) return "no job ran";
++  if (tests.some((test) => findRetryEntry(list, test))) return "listed flaky test";
++  if (tests.length) return "other named test";
++  if (failed.some((job) => SETUP_STEP.test(job.failedStep))) return "setup step";
++  if (failed.length) return "other error";
++  if (attempt.conclusion === "cancelled") return "cancelled";
++  if (attempt.jobs.some((job) => job.conclusion === "cancelled")) return "a cancelled job failed the summary gate";
++  return attempt.conclusion === "success" ? "passed" : "summary gate only";
++}
++
++const platform = (jobName) => /\b(ubuntu|windows|macos)/i.exec(jobName)?.[1].toLowerCase() ?? jobName;
++
++/** @param {Awaited<ReturnType<typeof collectReruns>>} collected @param {import("./ci-retry-list.mjs").RetryEntry[]} list @param {string} today */
++export function findFlakes({ runs }, list, today) {
++  const counts = Object.fromEntries(CATEGORIES.map((name) => [name, 0]));
++  const flakes = new Map();
++  for (const run of runs) {
++    for (const [index, attempt] of run.attempts.entries()) {
++      if (index === run.attempts.length - 1) continue;
++      counts[category(attempt, list)]++;
++      for (const job of attempt.jobs) {
++        for (const test of job.tests) {
++          const passedLater = run.attempts.slice(index + 1).some((later) => later.jobs.some((again) => again.name === job.name
++            && (again.conclusion === "success" || (again.tests.length > 0 && !again.tests.some((other) => other.file === test.file && other.test === test.test)))));
++          if (!passedLater) continue;
++          const key = `${test.file} > ${test.test}`;
++          const flake = flakes.get(key) ?? { ...test, attempts: new Set(), shas: new Set(), platforms: new Set(), first: attempt.created, last: attempt.created, listed: Boolean(findRetryEntry(list, test)) };
++          flake.attempts.add(`${run.id}/${attempt.number}`);
++          flake.shas.add(run.sha);
++          flake.platforms.add(platform(job.name));
++          if (attempt.created < flake.first) flake.first = attempt.created;
++          if (attempt.created > flake.last) flake.last = attempt.created;
++          flakes.set(key, flake);
++        }
++      }
++    }
++  }
++  const found = [...flakes.values()].sort((a, b) => b.attempts.size - a.attempts.size || a.file.localeCompare(b.file) || a.test.localeCompare(b.test));
++  const expires = new Date(Date.parse(today) + EXPIRES_AFTER_DAYS * 86_400_000).toISOString().slice(0, 10);
++  const proposals = found.filter((flake) => !flake.listed && flake.shas.size >= MIN_COMMITS_TO_PROPOSE).map((flake) => ({
++    file: flake.file,
++    test: flake.test,
++    owner: "",
++    reason: `Failed ${flake.attempts.size} ${flake.attempts.size === 1 ? "attempt" : "attempts"} on ${flake.shas.size} ${flake.shas.size === 1 ? "commit" : "commits"} (${[...flake.platforms].sort().join(", ")}) between ${flake.first} and ${flake.last}; passed on a later attempt of the same commit.`,
++    since: today,
++    expires,
++  }));
++  return { counts, flakes: found, proposals };
++}
++
++/** @param {ReturnType<typeof findFlakes>} found @param {{ repo: string, workflow: string, since: string, until: string }} options @param {Awaited<ReturnType<typeof collectReruns>>} collected */
++export function report({ counts, flakes, proposals }, { repo, workflow, since, until }, collected) {
++  const earlier = collected.runs.reduce((sum, run) => sum + run.attempts.length - 1, 0);
++  const cell = (text) => String(text).replace(/\|/g, "\\|");
++  return [
++    `${repo} ${workflow}, ${since}..${until}: ${collected.total} runs, ${collected.runs.length} rerun, ${earlier} earlier attempts.`,
++    "",
++    "Earlier attempts by what failed (each attempt once, first match wins):",
++    "",
++    "| What failed | Attempts |",
++    "|---|---:|",
++    ...CATEGORIES.map((name) => `| ${name} | ${counts[name]} |`),
++    "",
++    "Tests that failed, then passed on a later attempt of the same commit:",
++    "",
++    "| Test | Attempts | Commits | Platforms | Listed |",
++    "|---|---:|---:|---|---|",
++    ...flakes.map((flake) => `| \`${cell(flake.file)}\` > ${cell(flake.test)} | ${flake.attempts.size} | ${flake.shas.size} | ${[...flake.platforms].sort().join(", ")} | ${flake.listed ? "yes" : "no"} |`),
++    "",
++    `Proposed scripts/testing/ci-retry-list.json entries, for unlisted tests seen on at least ${MIN_COMMITS_TO_PROPOSE} commits (name an owner before adding one):`,
++    "",
++    JSON.stringify(proposals, null, 2),
++    "",
++  ].join("\n");
++}
++
++const gh = promisify(execFile);
++
++/** @param {string} path */
++async function githubApi(path) {
++  const { stdout } = await gh("gh", ["api", "--allow-escape-sequences", path], { maxBuffer: 512 * 1024 * 1024 });
++  return path.endsWith("/logs") ? stdout : JSON.parse(stdout);
++}
++
++if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
++  const { values } = parseArgs({ options: { repo: { type: "string" }, since: { type: "string" }, until: { type: "string" }, workflow: { type: "string", default: "ci.yml" }, gate: { type: "string", default: "CI" } } });
++  if (!values.repo || !values.since || !values.until) throw new Error("usage: ci-retry-candidates.mjs --repo owner/name --since YYYY-MM-DD --until YYYY-MM-DD [--workflow ci.yml] [--gate CI]");
++  const collected = await collectReruns(githubApi, values);
++  process.stdout.write(report(findFlakes(collected, loadRetryList(), new Date().toISOString().slice(0, 10)), values, collected));
++}
+diff --git a/scripts/testing/ci-retry-candidates.test.ts b/scripts/testing/ci-retry-candidates.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cec341b764628561bd4c8f356ade2fb8903c22c0
+--- /dev/null
++++ b/scripts/testing/ci-retry-candidates.test.ts
+@@ -0,0 +1,45 @@
++import { readFileSync } from "node:fs";
++import { describe, expect, it } from "vitest";
++import { collectReruns, findFlakes, report } from "./ci-retry-candidates.mjs";
++
++const recorded: Record<string, unknown> = JSON.parse(readFileSync(new URL("./ci-retry-candidates.fixture.json", import.meta.url), "utf8"));
++const api = async (path: string) => {
++  if (!(path in recorded)) throw new Error(`not recorded: ${path}`);
++  return recorded[path];
++};
++const options = { repo: "example-org/example-app", workflow: "ci.yml", since: "2026-12-05", until: "2026-12-18", gate: "CI" };
++const list = [{ file: "server/beta.test.ts", test: "keeps the cache warm", owner: "someone", reason: "r", since: "2026-12-01", expires: "2027-03-01" }];
++
++describe("retry-list candidates from reruns", () => {
++  it("finds the tests that failed and then passed on the same commit, and proposes the unlisted ones seen on two commits", async () => {
++    const collected = await collectReruns(api, options);
++    const { counts, flakes, proposals } = findFlakes(collected, list, "2026-12-18");
++
++    expect(flakes.map((flake) => ({ test: `${flake.file} > ${flake.test}`, attempts: flake.attempts.size, commits: flake.shas.size, platforms: [...flake.platforms], listed: flake.listed }))).toEqual([
++      { test: "server/alpha.test.ts > uploads > retries a dropped upload", attempts: 2, commits: 2, platforms: ["ubuntu"], listed: false },
++      { test: "server/beta.test.ts > keeps the cache warm", attempts: 2, commits: 2, platforms: ["windows"], listed: true },
++      { test: "server/epsilon.test.ts > drops a frame", attempts: 1, commits: 1, platforms: ["windows"], listed: false },
++      { test: "server/zeta.test.ts > settles a queue", attempts: 1, commits: 1, platforms: ["ubuntu"], listed: false },
++    ]);
++    expect(proposals).toEqual([{
++      file: "server/alpha.test.ts",
++      test: "uploads > retries a dropped upload",
++      owner: "",
++      reason: "Failed 2 attempts on 2 commits (ubuntu) between 2026-12-09 and 2026-12-11; passed on a later attempt of the same commit.",
++      since: "2026-12-18",
++      expires: "2027-02-16",
++    }]);
++    expect(counts).toEqual({
++      "listed flaky test": 2,
++      "other named test": 1,
++      "setup step": 1,
++      "other error": 1,
++      "no job ran": 1,
++      cancelled: 1,
++      "a cancelled job failed the summary gate": 1,
++      "summary gate only": 0,
++      passed: 0,
++    });
++    expect(report({ counts, flakes, proposals }, options, collected)).toContain("example-org/example-app ci.yml, 2026-12-05..2026-12-18: 9 runs, 8 rerun, 8 earlier attempts.");
++  });
++});

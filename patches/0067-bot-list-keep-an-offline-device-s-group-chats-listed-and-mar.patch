@@ -1,4 +1,4 @@
-From 5c7b87fde6fe63ca21f64482afed00c0982c5987 Mon Sep 17 00:00:00 2001
+From 7ed81e10cf889178636f44bc415239940a6c8507 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:36:26 +0700
 Subject: [PATCH] Bot list: keep an offline Device's group chats listed and
@@ -13,7 +13,7 @@ Subject: [PATCH] Bot list: keep an offline Device's group chats listed and
  5 files changed, 42 insertions(+), 7 deletions(-)
 
 diff --git a/server/device-bots.e2e.test.ts b/server/device-bots.e2e.test.ts
-index e29573a319b915d654a4290d2d09e4223d6c2ac7..5c7dcccbe8d39b25a68c31c67d7886d5ca0e6ca9 100644
+index 15017cac8105ee9d798e77f9bc5f4ad51a5d248a..98d7da93f693ea7d5427e289a26c977500e1ce0b 100644
 --- a/server/device-bots.e2e.test.ts
 +++ b/server/device-bots.e2e.test.ts
 @@ -19,14 +19,17 @@ let gates: string;
@@ -36,13 +36,13 @@ index e29573a319b915d654a4290d2d09e4223d6c2ac7..5c7dcccbe8d39b25a68c31c67d7886d5
  const messages = async (server: RestartableServer, threadId: string): Promise<any[]> => (await api(server, "GET", `/api/threads/${threadId}/messages?limit=200`)).messages ?? [];
  async function newBot(server: RestartableServer, name: string, section?: string): Promise<{ id: string; threadId: string }> {
 @@ -50,8 +53,9 @@ beforeAll(async () => {
-   writer = await newBot(pc, "Writer", "Team");
-   scout = await newBot(sg, "Scout", "Team");
-   await newBot(sg, "Loner");
-+  scouts = (await api(sg, "POST", "/api/groups", { name: "Scouts", memberIds: [scout.id] })).group.id;
+   writer = await newBot(desktopD, "Writer", "Team");
+   scout = await newBot(serverA, "Scout", "Team");
+   await newBot(serverA, "Loner");
++  scouts = (await api(serverA, "POST", "/api/groups", { name: "Scouts", memberIds: [scout.id] })).group.id;
    await vi.waitFor(async () => {
--    if (!await bot(pc, scout.id) || !await bot(sg, writer.id)) throw new Error("the two Devices do not list each other's bots yet");
-+    if (!await bot(pc, scout.id) || !await bot(sg, writer.id) || !await group(pc, scouts)) throw new Error("the two Devices do not list each other's bots yet");
+-    if (!await bot(desktopD, scout.id) || !await bot(serverA, writer.id)) throw new Error("the two Devices do not list each other's bots yet");
++    if (!await bot(desktopD, scout.id) || !await bot(serverA, writer.id) || !await group(desktopD, scouts)) throw new Error("the two Devices do not list each other's bots yet");
    }, POLL);
  }, 120_000);
  
@@ -51,25 +51,25 @@ index e29573a319b915d654a4290d2d09e4223d6c2ac7..5c7dcccbe8d39b25a68c31c67d7886d5
    }, 90_000);
  
 +
-   it("keeps a stopped Device's bots listed as offline, across a restart of pc, and brings them back", async () => {
-     const live = await openSse(`${pc.url}/api/events`);
-     await sg.stop();
+   it("keeps a stopped Device's bots listed as offline, across a restart of desktop-d, and brings them back", async () => {
+     const live = await openSse(`${desktopD.url}/api/events`);
+     await serverA.stop();
 @@ -114,14 +119,17 @@ describe("one bot list across Devices", () => {
        live.close();
      }
-     expect(await bot(pc, scout.id)).toMatchObject({ name: "Scout", section: "Team", deviceOffline: true });
-+    expect(await group(pc, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
-     expect((await api(pc, "GET", `/api/threads/${scout.threadId}/messages`)).status).toBe(502);
+     expect(await bot(desktopD, scout.id)).toMatchObject({ name: "Scout", section: "Team", deviceOffline: true });
++    expect(await group(desktopD, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
+     expect((await api(desktopD, "GET", `/api/threads/${scout.threadId}/messages`)).status).toBe(502);
  
-     await pc.stop();
-     await pc.start();
-     expect(await bot(pc, scout.id)).toMatchObject({ name: "Scout", deviceOffline: true });
-+    expect(await group(pc, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
+     await desktopD.stop();
+     await desktopD.start();
+     expect(await bot(desktopD, scout.id)).toMatchObject({ name: "Scout", deviceOffline: true });
++    expect(await group(desktopD, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
  
-     await sg.start();
-     await expect.poll(async () => (await bot(pc, scout.id))?.deviceOffline, POLL).toBe(false);
-+    await expect.poll(async () => (await group(pc, scouts))?.deviceOffline, POLL).toBe(false);
-     expect((await messages(pc, scout.threadId)).some((message) => message.text === "Check the repos")).toBe(true);
+     await serverA.start();
+     await expect.poll(async () => (await bot(desktopD, scout.id))?.deviceOffline, POLL).toBe(false);
++    await expect.poll(async () => (await group(desktopD, scouts))?.deviceOffline, POLL).toBe(false);
+     expect((await messages(desktopD, scout.threadId)).some((message) => message.text === "Check the repos")).toBe(true);
    }, 120_000);
  });
 diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
@@ -169,10 +169,10 @@ index 668f1d43cef22eadeb5fc217968793c76c475072..f449ee153213544648a0a3c144d19b9e
 +  });
 +});
 diff --git a/src/state/store.tsx b/src/state/store.tsx
-index a4a2e9b912091637ccaa02be51a607bfa1c8b91c..cdc463479ce2ae368285059d426d496ae6de0bf7 100644
+index 43d71a0b56c35f089090831a13fa4f1b9528b684..c8019a768e51e001613be7bb0f9351dc4b0d1d12 100644
 --- a/src/state/store.tsx
 +++ b/src/state/store.tsx
-@@ -193,6 +193,7 @@ export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "spea
+@@ -194,6 +194,7 @@ export interface Group extends Pick<WireGroup, "memberContext" | "queue" | "spea
    bulletin: string;
    description?: string;
    unread: boolean;

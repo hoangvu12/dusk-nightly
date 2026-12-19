@@ -1,4 +1,4 @@
-From 60f32fbef48d6a02a1ce78bade88d13bf675af9a Mon Sep 17 00:00:00 2001
+From 037b046e2c1e8d623aaa4c2b544bfcf29216815f Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:47:27 +0700
 Subject: [PATCH] Home: a Composio key saved on one Device is used on every
@@ -12,7 +12,7 @@ Subject: [PATCH] Home: a Composio key saved on one Device is used on every
  create mode 100644 server/home/composio-key.ts
 
 diff --git a/server/home.e2e.test.ts b/server/home.e2e.test.ts
-index 1a990f087f1ae937272678498779a181684f295e..8850af13408f3c06549a3410c289be2f7e6fe636 100644
+index 077c10bd26c135f270d39916b2555ef743a4170e..6364a4f3c30a70146d5bf00664826b4a252fc334 100644
 --- a/server/home.e2e.test.ts
 +++ b/server/home.e2e.test.ts
 @@ -1,4 +1,4 @@
@@ -22,7 +22,7 @@ index 1a990f087f1ae937272678498779a181684f295e..8850af13408f3c06549a3410c289be2f
  import { dirname, join } from "node:path";
  import { afterAll, beforeAll, describe, expect, it } from "vitest";
 @@ -12,6 +12,7 @@ const NEW_PASSWORD = "while-home-slept-77ab";
- const LAPTOP_PASSWORD = "on-the-laptop-meanwhile-5c8a";
+ const LAPTOP_PASSWORD = "on-the-laptop-c-meanwhile-5c8a";
  const LATER_PASSWORD = "after-the-move-3d0e";
  const SECRET = "vault-secret-value-9b2d";
 +const COMPOSIO_KEY = "ak_composio-test-6e1f";
@@ -38,26 +38,26 @@ index 1a990f087f1ae937272678498779a181684f295e..8850af13408f3c06549a3410c289be2f
  const addLogin = (server: LinkedServer, username: string, password: string) =>
    api(server, "/api/logins", { method: "POST", body: { site: "example.com", username, password, bots: "all" } });
 @@ -123,6 +125,20 @@ describe("Home and shared settings", () => {
-     expect(await loginNames(sg)).toEqual(["owner"]);
+     expect(await loginNames(serverA)).toEqual(["owner"]);
    }, 60_000);
  
 +  it("uses a Composio key saved on one Device on every other, never in plain text there, and drops it everywhere when cleared", async () => {
-+    await pc.stop();
-+    const file = join(pc.dataDir, "config.json");
++    await desktopD.stop();
++    const file = join(desktopD.dataDir, "config.json");
 +    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), composio: { apiKey: COMPOSIO_KEY } }));
-+    await pc.start();
-+    for (const server of [laptop, sg]) expect(await within(() => composioMode(server), (mode) => mode === "self-hosted"), server.host).toBe("self-hosted");
-+    for (const path of [laptop, sg].flatMap((server) => [...filesUnder(dirname(server.dataDir)), server.logPath])) {
++    await desktopD.start();
++    for (const server of [laptopC, serverA]) expect(await within(() => composioMode(server), (mode) => mode === "self-hosted"), server.host).toBe("self-hosted");
++    for (const path of [laptopC, serverA].flatMap((server) => [...filesUnder(dirname(server.dataDir)), server.logPath])) {
 +      expect(readFileSync(path).toString("latin1").includes(COMPOSIO_KEY), path).toBe(false);
 +    }
 +
-+    expect((await api(pc, "/api/config", { method: "PATCH", body: { composio: { apiKey: "" } } })).status).toBe(200);
-+    for (const server of [laptop, sg]) expect(await within(() => composioMode(server), (mode) => mode !== "self-hosted"), server.host).not.toBe("self-hosted");
++    expect((await api(desktopD, "/api/config", { method: "PATCH", body: { composio: { apiKey: "" } } })).status).toBe(200);
++    for (const server of [laptopC, serverA]) expect(await within(() => composioMode(server), (mode) => mode !== "self-hosted"), server.host).not.toBe("self-hosted");
 +  }, 90_000);
 +
    it("keeps a per-Device setting on its own Device", async () => {
-     const before = await threadLimit(laptop);
-     expect((await api(pc, "/api/config", { method: "PATCH", body: { threads: { maxConcurrentPerBot: 3 } } })).status).toBe(200);
+     const before = await threadLimit(laptopC);
+     expect((await api(desktopD, "/api/config", { method: "PATCH", body: { threads: { maxConcurrentPerBot: 3 } } })).status).toBe(200);
 diff --git a/server/home/composio-key.ts b/server/home/composio-key.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..5fa0b56a7451cab2663a68e21edb5b006df8f167
@@ -111,7 +111,7 @@ index 0000000000000000000000000000000000000000..5fa0b56a7451cab2663a68e21edb5b00
 +  timer.unref();
 +}
 diff --git a/server/index.ts b/server/index.ts
-index 39ce099b3b3e6031e7b88877fec8aba85df9b963..e0c4cdd88db0159aaed065cf600473e17520dd5c 100644
+index 5d110073a8b1e85fafea695a57b3f9316cff273d..5f1c8f9d38d69f0d8181fe9738871899921aa48d 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -673,7 +673,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
@@ -123,7 +123,7 @@ index 39ce099b3b3e6031e7b88877fec8aba85df9b963..e0c4cdd88db0159aaed065cf600473e1
  import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
  
  let recheckRemoteViewers = () => {};
-@@ -13629,7 +13629,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+@@ -13631,7 +13631,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
    place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
    // the desktop brings the person's other places level at once
    changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });

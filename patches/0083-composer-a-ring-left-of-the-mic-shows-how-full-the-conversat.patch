@@ -1,4 +1,4 @@
-From f96253a14a0dfcfc64a3361072b6cf8abfe2fb99 Mon Sep 17 00:00:00 2001
+From 5ef02531dc2f6e0b205d95ddf18fc6587fc3fa14 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 15:15:37 +0000
 Subject: [PATCH] Composer: a ring left of the mic shows how full the
@@ -241,10 +241,10 @@ index 0000000000000000000000000000000000000000..03ca16b95198c6d46f5dbb9cb38633dd
 +  );
 +}
 diff --git a/src/locales/de.json b/src/locales/de.json
-index 2b3f3f910c9bd6a7505ae544ccf08d646971cfa5..c521409aefdb38d85e41bb4f655db19dbc24606b 100644
+index 7f8e4cc60fced6dc7250771c0148185c99a55422..2f11870d800ab196a9374d944f7e2cfbe045ad16 100644
 --- a/src/locales/de.json
 +++ b/src/locales/de.json
-@@ -2636,6 +2636,10 @@
+@@ -2631,6 +2631,10 @@
    "composer.dictation.stopHint": "Diktieren stoppen (Esc)",
    "composer.dictation.discard": "Diktat verwerfen",
    "composer.resizeAria": "Größe des Nachrichtenfelds ändern",
@@ -256,10 +256,10 @@ index 2b3f3f910c9bd6a7505ae544ccf08d646971cfa5..c521409aefdb38d85e41bb4f655db19d
    "composer.voice.hint": "Sprechen statt tippen ({key})",
    "composer.voice.stopHint": "Fertig ({key})",
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 9799e021ee4e6c0ad0931268e3e0e67615cccb3c..d65c781b276051fb306f3a2b290486dab50bb466 100644
+index 9d58461772af16798e6d0334b74d4eb63dcfee5b..82b330830fdd502556634605351cbd921998f690 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -2680,6 +2680,10 @@
+@@ -2677,6 +2677,10 @@
    "composer.dictation.stopHint": "Stop dictation (esc)",
    "composer.dictation.discard": "Discard dictation",
    "composer.resizeAria": "Resize message box",
@@ -271,10 +271,10 @@ index 9799e021ee4e6c0ad0931268e3e0e67615cccb3c..d65c781b276051fb306f3a2b290486da
    "composer.voice.hint": "Talk to type ({key})",
    "composer.voice.stopHint": "Done ({key})",
 diff --git a/src/locales/es.json b/src/locales/es.json
-index b177d49418ab0c67d82b7b38e4289054bfd56ba2..a401d92b8ef13ca0533af719c1486a34717f6624 100644
+index 6836a613b7c9d8fa4d946ba260dc822f7247945f..f69fd63afd0da65460a44a100d7f40b42a0f3159 100644
 --- a/src/locales/es.json
 +++ b/src/locales/es.json
-@@ -2595,6 +2595,10 @@
+@@ -2591,6 +2591,10 @@
    "composer.dictation.stopHint": "Detener el dictado (Esc)",
    "composer.dictation.discard": "Descartar el dictado",
    "composer.resizeAria": "Cambiar el tamaño del cuadro de mensaje",
@@ -286,10 +286,10 @@ index b177d49418ab0c67d82b7b38e4289054bfd56ba2..a401d92b8ef13ca0533af719c1486a34
    "composer.voice.hint": "Habla para escribir ({key})",
    "composer.voice.stopHint": "Listo ({key})",
 diff --git a/src/locales/fr.json b/src/locales/fr.json
-index 17cd633e26720f3dcd54ba6e4349e5a44d7c3919..17fb15e37f9b10448a9a9952ebc334e98ca8a35d 100644
+index dd52bf1e1ea26f5da194ce1b958d262250f3a509..3b6af8fb362665ef382f15b5df38ebd4d02c3951 100644
 --- a/src/locales/fr.json
 +++ b/src/locales/fr.json
-@@ -841,6 +841,10 @@
+@@ -837,6 +837,10 @@
    "composer.dictation.stopHint": "Arrêter la dictée (Échap)",
    "composer.dictation.discard": "Annuler la dictée",
    "composer.resizeAria": "Redimensionner la zone de message",
@@ -301,10 +301,10 @@ index 17cd633e26720f3dcd54ba6e4349e5a44d7c3919..17fb15e37f9b10448a9a9952ebc334e9
    "composer.failed.notSent": "Non envoyé : « {text} »",
    "composer.failed.attachment": "Pièce jointe",
 diff --git a/src/locales/hi.json b/src/locales/hi.json
-index a132806d3fd1663fa9bcc171d08af317cecc083d..cf1bb3d9931c2457843fcfbe41bafb5ea3d73e2e 100644
+index 40f43406a34a17d6aab805325406ccee3eea1859..00b2fe1fee46b2fe603ecdab248bc475ea10c9ef 100644
 --- a/src/locales/hi.json
 +++ b/src/locales/hi.json
-@@ -841,6 +841,10 @@
+@@ -837,6 +837,10 @@
    "composer.dictation.stopHint": "श्रुतलेख रोकें (Esc)",
    "composer.dictation.discard": "श्रुतलेख हटाएं",
    "composer.resizeAria": "संदेश बॉक्स का आकार बदलें",
@@ -316,10 +316,10 @@ index a132806d3fd1663fa9bcc171d08af317cecc083d..cf1bb3d9931c2457843fcfbe41bafb5e
    "composer.failed.notSent": "नहीं भेजा गया: “{text}”",
    "composer.failed.attachment": "अटैचमेंट",
 diff --git a/src/locales/it.json b/src/locales/it.json
-index 29130f5523aeb8ebef0c5e431680e3cb940b8b5c..4f3efb87656c856a4ba1ef12b5d9bae6d093587a 100644
+index cc5235a3f2e1310e5441d24fe2ea1163f8d53b46..131585d51b982f4d5deb1ce138c181f2f603b40a 100644
 --- a/src/locales/it.json
 +++ b/src/locales/it.json
-@@ -1790,6 +1790,10 @@
+@@ -1786,6 +1786,10 @@
    "composer.dictation.stopHint": "Interrompi la dettatura (Esc)",
    "composer.dictation.discard": "Scarta la dettatura",
    "composer.resizeAria": "Ridimensiona la casella del messaggio",
@@ -331,10 +331,10 @@ index 29130f5523aeb8ebef0c5e431680e3cb940b8b5c..4f3efb87656c856a4ba1ef12b5d9bae6
    "composer.failed.notSent": "Non inviato: “{text}”",
    "composer.failed.attachment": "Allegato",
 diff --git a/src/locales/ja.json b/src/locales/ja.json
-index 8ae65c16daea149ce0cfd14fcf797e5f76fdb3c5..ac963b8fe5e8bd4f67d0b13af3d4987df2817abe 100644
+index 0790ab55abe58e7b23abe5f86ef3121d3b6b437c..d9ab795222a17a02ec331d8bf72d13830d53995e 100644
 --- a/src/locales/ja.json
 +++ b/src/locales/ja.json
-@@ -1878,6 +1878,10 @@
+@@ -1874,6 +1874,10 @@
    "composer.dictation.stopHint": "音声入力を停止（Esc）",
    "composer.dictation.discard": "音声入力を破棄",
    "composer.resizeAria": "メッセージ欄のサイズを変更",
@@ -346,10 +346,10 @@ index 8ae65c16daea149ce0cfd14fcf797e5f76fdb3c5..ac963b8fe5e8bd4f67d0b13af3d4987d
    "composer.failed.notSent": "未送信: 「{text}」",
    "composer.failed.attachment": "添付ファイル",
 diff --git a/src/locales/ko.json b/src/locales/ko.json
-index be781118bab39c2261679899f765bbfcb4af8882..f24e44a5757a04c18a840ad7dca40b8587e75557 100644
+index f3169587742de3ead074ebd02a05d0dbd1f8f733..e7b01a005e0b06fad293d551cd2d207799e2a466 100644
 --- a/src/locales/ko.json
 +++ b/src/locales/ko.json
-@@ -1975,6 +1975,10 @@
+@@ -1971,6 +1971,10 @@
    "composer.dictation.stopHint": "받아쓰기 중지(Esc)",
    "composer.dictation.discard": "받아쓰기 취소",
    "composer.resizeAria": "메시지 입력란 크기 조정",
@@ -361,10 +361,10 @@ index be781118bab39c2261679899f765bbfcb4af8882..f24e44a5757a04c18a840ad7dca40b85
    "composer.failed.notSent": "보내지 못함: “{text}”",
    "composer.failed.attachment": "첨부 파일",
 diff --git a/src/locales/pl.json b/src/locales/pl.json
-index f4a92cbefe19599f75abbd0794749b91d0a445c9..1953765d6fc35bf28760c24a2954b06e0cb920c5 100644
+index fef8733d080aac359435d30c86840e5d0560dd30..2b189f3cd24a0a76fee83081cee4916970ec6a9c 100644
 --- a/src/locales/pl.json
 +++ b/src/locales/pl.json
-@@ -1828,6 +1828,10 @@
+@@ -1824,6 +1824,10 @@
    "composer.dictation.stopHint": "Zatrzymaj dyktowanie (Esc)",
    "composer.dictation.discard": "Odrzuć dyktowanie",
    "composer.resizeAria": "Zmień rozmiar pola wiadomości",
@@ -376,10 +376,10 @@ index f4a92cbefe19599f75abbd0794749b91d0a445c9..1953765d6fc35bf28760c24a2954b06e
    "composer.failed.notSent": "Nie wysłano: „{text}”",
    "composer.failed.attachment": "Załącznik",
 diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
-index a2ccbec9e2050c120f2c2a60bd0d4b0cb2976fac..3dcf1921100cb6ab6502e2ed51551c84118c7e48 100644
+index 8762b72f87f9e9a31860fe472411832b6ae40778..78a199b9eaee583b430cc51b9a600b2dd737f4e6 100644
 --- a/src/locales/pt-br.json
 +++ b/src/locales/pt-br.json
-@@ -1793,6 +1793,10 @@
+@@ -1789,6 +1789,10 @@
    "composer.dictation.stopHint": "Parar o ditado (Esc)",
    "composer.dictation.discard": "Descartar o ditado",
    "composer.resizeAria": "Redimensionar a caixa de mensagem",
@@ -391,10 +391,10 @@ index a2ccbec9e2050c120f2c2a60bd0d4b0cb2976fac..3dcf1921100cb6ab6502e2ed51551c84
    "composer.failed.notSent": "Não enviada: “{text}”",
    "composer.failed.attachment": "Anexo",
 diff --git a/src/locales/ru.json b/src/locales/ru.json
-index 7d9f356c7dd9f0bdf8c073177f698dbe986ce6d8..d6902f1e6a84ab8654df796f39d71ff1b8c8c8a9 100644
+index dd02449e741c4feb6b9d03cf6cf6b2d503f5d71c..6531355605408b8a283eaf67800276b84caf386d 100644
 --- a/src/locales/ru.json
 +++ b/src/locales/ru.json
-@@ -1862,6 +1862,10 @@
+@@ -1858,6 +1858,10 @@
    "composer.dictation.stopHint": "Остановить диктовку (Esc)",
    "composer.dictation.discard": "Отменить диктовку",
    "composer.resizeAria": "Изменить размер поля сообщения",
@@ -406,10 +406,10 @@ index 7d9f356c7dd9f0bdf8c073177f698dbe986ce6d8..d6902f1e6a84ab8654df796f39d71ff1
    "composer.failed.notSent": "Не отправлено: «{text}»",
    "composer.failed.attachment": "Вложение",
 diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
-index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661ecfba19a 100644
+index 13f9ae38a592ff4aed3e1170484bbf16f3f71e01..8973b3d1ccd6cd9571e9eddc0008d3103060d9af 100644
 --- a/src/locales/source-hashes.json
 +++ b/src/locales/source-hashes.json
-@@ -9903,7 +9903,11 @@
+@@ -9898,7 +9898,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -422,7 +422,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "es": {
        "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
-@@ -19760,7 +19764,11 @@
+@@ -19751,7 +19755,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -435,7 +435,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "fr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -23198,7 +23206,11 @@
+@@ -23185,7 +23193,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -448,7 +448,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "hi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -26634,7 +26646,11 @@
+@@ -26617,7 +26629,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -461,7 +461,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "it": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -32741,7 +32757,11 @@
+@@ -32720,7 +32736,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -474,7 +474,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "ja": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -39034,7 +39054,11 @@
+@@ -39009,7 +39029,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -487,7 +487,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "ko": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -45712,7 +45736,11 @@
+@@ -45683,7 +45707,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -500,7 +500,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "pl": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -51979,7 +52007,11 @@
+@@ -51946,7 +51974,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -513,7 +513,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "pt-br": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -58123,7 +58155,11 @@
+@@ -58086,7 +58118,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -526,7 +526,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "ru": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -64397,7 +64433,11 @@
+@@ -64356,7 +64392,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -539,7 +539,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "tr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -69656,7 +69696,11 @@
+@@ -69611,7 +69651,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -552,7 +552,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "uk": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -73393,7 +73437,11 @@
+@@ -73344,7 +73388,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -565,7 +565,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "vi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -78652,7 +78700,11 @@
+@@ -78599,7 +78647,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -578,7 +578,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "zh": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -86437,7 +86489,11 @@
+@@ -86380,7 +86432,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -591,7 +591,7 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
      },
      "zh-tw": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -92673,7 +92729,11 @@
+@@ -92612,7 +92668,11 @@
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
        "server.computers.autoE2bUnusable": "e44d77ec9587d0e5028f058b1e98143015b262e478c6664d5b30431e34e9f6d3",
@@ -605,10 +605,10 @@ index 432f18cbadb42de59c000d4436453cf94a88ee10..ca4b90843145190b6ae96bbe0843f661
    }
  }
 diff --git a/src/locales/tr.json b/src/locales/tr.json
-index 2d2f9adb8396ed1cd5cd64aefe919d62883aabec..0d1f554a56820b5d17adfb8d6292f56ad4c6c90b 100644
+index b8615b85df612b8a23ffb37968121230064d79aa..7c57d9d72bd1c8428680b404110e17ae0715e976 100644
 --- a/src/locales/tr.json
 +++ b/src/locales/tr.json
-@@ -1510,6 +1510,10 @@
+@@ -1506,6 +1506,10 @@
    "composer.dictation.stopHint": "Dikteyi durdur (Esc)",
    "composer.dictation.discard": "Dikteyi at",
    "composer.resizeAria": "Mesaj kutusunu yeniden boyutlandır",
@@ -620,10 +620,10 @@ index 2d2f9adb8396ed1cd5cd64aefe919d62883aabec..0d1f554a56820b5d17adfb8d6292f56a
    "composer.failed.notSent": "Gönderilemedi: “{text}”",
    "composer.failed.attachment": "Ek",
 diff --git a/src/locales/uk.json b/src/locales/uk.json
-index 3cc223256e741e28282a2473f3526427469f9756..b5dcd38b01a704aed17986fcd54437f1d017447b 100644
+index 354ec532ae789ba906b5c9144ae6d71156bdd887..addf131c259af4f33649ff7cce6a8aac9bebab13 100644
 --- a/src/locales/uk.json
 +++ b/src/locales/uk.json
-@@ -974,6 +974,10 @@
+@@ -970,6 +970,10 @@
    "composer.dictation.stopHint": "Зупинити диктування (Esc)",
    "composer.dictation.discard": "Скасувати диктування",
    "composer.resizeAria": "Змінити розмір поля повідомлення",
@@ -635,10 +635,10 @@ index 3cc223256e741e28282a2473f3526427469f9756..b5dcd38b01a704aed17986fcd54437f1
    "composer.failed.notSent": "Не надіслано: «{text}»",
    "composer.failed.attachment": "Вкладення",
 diff --git a/src/locales/vi.json b/src/locales/vi.json
-index a21a6e6c659eba3b72200773eefb9e7665c579c7..d31ca02081afd92d4b903dee9e6bc1876f2456fa 100644
+index 116429ed862b2d0cc582dc63bd3cdb2935459852..9e5c1ebbb5a85060d1b6d59458aa755c89d851ad 100644
 --- a/src/locales/vi.json
 +++ b/src/locales/vi.json
-@@ -1510,6 +1510,10 @@
+@@ -1506,6 +1506,10 @@
    "composer.dictation.stopHint": "Dừng đọc chính tả (Esc)",
    "composer.dictation.discard": "Bỏ đọc chính tả",
    "composer.resizeAria": "Đổi kích thước ô tin nhắn",
@@ -650,10 +650,10 @@ index a21a6e6c659eba3b72200773eefb9e7665c579c7..d31ca02081afd92d4b903dee9e6bc187
    "composer.failed.notSent": "Chưa gửi: “{text}”",
    "composer.failed.attachment": "Tệp đính kèm",
 diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
-index a57ebd5bc85f22c6e9738e78d88fc26326aa272a..746019367b6feda81df58466cef37475cc6ca023 100644
+index f15eb2314ae68b05e790cc9779fd99604173e5b1..09ca3e0a1a91a85fe6c3c6e47e2fdd6709fe68e2 100644
 --- a/src/locales/zh-tw.json
 +++ b/src/locales/zh-tw.json
-@@ -1701,6 +1701,10 @@
+@@ -1697,6 +1697,10 @@
    "composer.dictation.stopHint": "停止語音輸入（Esc）",
    "composer.dictation.discard": "捨棄語音輸入",
    "composer.resizeAria": "調整訊息框大小",
@@ -665,10 +665,10 @@ index a57ebd5bc85f22c6e9738e78d88fc26326aa272a..746019367b6feda81df58466cef37475
    "composer.voice.transcribing": "正在轉錄…",
    "composer.voice.firstRun.mac": "暫時使用 Mac 內建的語音轉文字",
 diff --git a/src/locales/zh.json b/src/locales/zh.json
-index b84512c378a0b4377605cf762976d91b12eac25d..87c540afffce584ced82cdd962640beeceb8b60c 100644
+index 60130d4e638a42eb9d14ec8165b670c528b8e04f..6afcf0f86c18a0e43a6c3c3808ffca2f8a0afe85 100644
 --- a/src/locales/zh.json
 +++ b/src/locales/zh.json
-@@ -2145,6 +2145,10 @@
+@@ -2141,6 +2141,10 @@
    "composer.dictation.stopHint": "停止听写（Esc）",
    "composer.dictation.discard": "放弃听写",
    "composer.resizeAria": "调整消息框大小",

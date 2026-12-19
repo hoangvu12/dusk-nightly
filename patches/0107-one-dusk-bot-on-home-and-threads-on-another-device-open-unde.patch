@@ -1,4 +1,4 @@
-From e1a90ec846f11d067dbe42d0460955ce03e20463 Mon Sep 17 00:00:00 2001
+From 5bcb7e4f5f8a63717c1f76e12de4f334ae4244fc Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 22:26:25 +0000
 Subject: [PATCH] One dusk bot on Home, and threads on another Device open
@@ -26,41 +26,41 @@ Subject: [PATCH] One dusk bot on Home, and threads on another Device open
  create mode 100644 server/one-dusk-bot.ts
 
 diff --git a/server/child-threads.e2e.test.ts b/server/child-threads.e2e.test.ts
-index 041399f2b4578102989ebf15fd7759ed58f8f5dd..c7e5a1c7c6dcd2e6efe3d248721c1e6ec68a83c7 100644
+index a1bdcc03da0383561c617b94dbda7d64809493e1..479e29729a83f6bce3ff62ae54d92cc22be93fd9 100644
 --- a/server/child-threads.e2e.test.ts
 +++ b/server/child-threads.e2e.test.ts
 @@ -85,24 +85,20 @@ describe("child threads", () => {
-       { tool: "start_thread", arguments: { title: "Count files", message: "Do Count files.", device: "linux-sg" } },
+       { tool: "start_thread", arguments: { title: "Count files", message: "Do Count files.", device: "server-a" } },
      ]);
      const remote = /thread id: ([\w-]+)/.exec(said[2]!)![1]!;
--    const sgHolder = (await bots(sg)).find((bot) => bot.hostsThreads)!.id;
+-    const serverAHolder = (await bots(serverA)).find((bot) => bot.hostsThreads)!.id;
 -
-     await expect.poll(async () => (await childrenOf(pc, parent)).map((child) => [child.title, child.botId]), POLL)
--      .toEqual([["Changelog", helper.id], ["Count files", sgHolder], ["Release notes", helper.id]]);
+     await expect.poll(async () => (await childrenOf(desktopD, parent)).map((child) => [child.title, child.botId]), POLL)
+-      .toEqual([["Changelog", helper.id], ["Count files", serverAHolder], ["Release notes", helper.id]]);
 +      .toEqual([["Changelog", helper.id], ["Count files", helper.id], ["Release notes", helper.id]]);
-     const tree = await childrenOf(pc, parent);
--    expect(tree).toContainEqual({ botId: sgHolder, threadId: remote, title: "Count files" });
+     const tree = await childrenOf(desktopD, parent);
+-    expect(tree).toContainEqual({ botId: serverAHolder, threadId: remote, title: "Count files" });
 +    expect(tree).toContainEqual({ botId: helper.id, threadId: remote, title: "Count files" });
-     await expect.poll(() => childrenOf(sg, parent), POLL).toEqual(tree);
+     await expect.poll(() => childrenOf(serverA, parent), POLL).toEqual(tree);
  
--    const listedOnPc = (await bots(pc)).find((bot) => bot.id === sgHolder)!;
--    expect(listedOnPc).toMatchObject({ hidden: true, hostsThreads: true });
--    expect(listedOnPc.defaultBot).toBeUndefined();
-+    expect((await bots(pc)).filter((bot) => bot.hostsThreads)).toEqual([]);
-     expect((await bots(pc)).filter((bot) => bot.defaultBot).map((bot) => bot.id)).toEqual([helper.id]);
+-    const listedOnDesktopD = (await bots(desktopD)).find((bot) => bot.id === serverAHolder)!;
+-    expect(listedOnDesktopD).toMatchObject({ hidden: true, hostsThreads: true });
+-    expect(listedOnDesktopD.defaultBot).toBeUndefined();
++    expect((await bots(desktopD)).filter((bot) => bot.hostsThreads)).toEqual([]);
+     expect((await bots(desktopD)).filter((bot) => bot.defaultBot).map((bot) => bot.id)).toEqual([helper.id]);
  
-     const chip = (await messages(pc, parent)).find((message) => message.threadRef?.threadId === remote);
--    expect(chip).toMatchObject({ kind: "activity", threadRef: { botId: sgHolder, title: "Count files", device: "linux-sg" }, from: { botId: helper.id } });
--    expect((await fetch(`${pc.url}/api/bots/${sgHolder}/tasks/${remote}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(200);
--    await expect.poll(async () => (await bots(sg)).find((bot) => bot.id === sgHolder)!.threadId, POLL).toBe(remote);
--    expect((await bots(sg)).find((bot) => bot.id === sgHolder)!.mainThreadId).not.toBe(remote);
-+    expect(chip).toMatchObject({ kind: "activity", threadRef: { botId: helper.id, title: "Count files", device: "linux-sg" }, from: { botId: helper.id } });
-+    const opened = await fetch(`${pc.url}/api/bots/${helper.id}/tasks/${remote}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+     const chip = (await messages(desktopD, parent)).find((message) => message.threadRef?.threadId === remote);
+-    expect(chip).toMatchObject({ kind: "activity", threadRef: { botId: serverAHolder, title: "Count files", device: "server-a" }, from: { botId: helper.id } });
+-    expect((await fetch(`${desktopD.url}/api/bots/${serverAHolder}/tasks/${remote}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(200);
+-    await expect.poll(async () => (await bots(serverA)).find((bot) => bot.id === serverAHolder)!.threadId, POLL).toBe(remote);
+-    expect((await bots(serverA)).find((bot) => bot.id === serverAHolder)!.mainThreadId).not.toBe(remote);
++    expect(chip).toMatchObject({ kind: "activity", threadRef: { botId: helper.id, title: "Count files", device: "server-a" }, from: { botId: helper.id } });
++    const opened = await fetch(`${desktopD.url}/api/bots/${helper.id}/tasks/${remote}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
 +    expect(opened.status).toBe(200);
 +    expect(((await opened.json()) as { bot: Bot }).bot).toMatchObject({ id: helper.id, name: helper.name, threadId: remote });
-     expect((await messages(pc, remote)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
+     expect((await messages(desktopD, remote)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
  
-     await Promise.all([pc.stop(), sg.stop()]);
+     await Promise.all([desktopD.stop(), serverA.stop()]);
 diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
 index 0a76653fcf3bfa2fa64f6484b3d94c4fa121efc4..8f0d999aa9383eecb196a76aead9b22c7f84a229 100644
 --- a/server/device-bots/routes.ts
@@ -359,12 +359,12 @@ index e5ce24a83edb3d5ffae473d4128c8744213afd60..fa5067637cd4bddcfd252fd5ff93ea51
    return rest;
  }
 diff --git a/server/device-picker.e2e.test.ts b/server/device-picker.e2e.test.ts
-index 54cb4e1cd3c4802f8e438423d57e4189bed13020..ac4b978cf2701d127c59ae418acffd4b59865f41 100644
+index 7763cf83a16b0d707a0f71f4e55917bc9210e6c7..c885caec2488cbae12403eb4a21f79ff342500ea 100644
 --- a/server/device-picker.e2e.test.ts
 +++ b/server/device-picker.e2e.test.ts
 @@ -10,7 +10,7 @@ let linked: LinkedServers;
- let laptop: LinkedServer;
- let sg: LinkedServer;
+ let laptopC: LinkedServer;
+ let serverA: LinkedServer;
  
 -type ListedBot = { id: string; name: string; threadId: string; description?: string; deviceOffline?: boolean; defaultBot?: unknown; hostsThreads?: true; tasks?: Array<{ threadId: string; title: string }> };
 +type ListedBot = { id: string; name: string; threadId: string; description?: string; deviceOffline?: boolean; defaultBot?: unknown; tasks?: Array<{ threadId: string; title: string }> };
@@ -372,24 +372,24 @@ index 54cb4e1cd3c4802f8e438423d57e4189bed13020..ac4b978cf2701d127c59ae418acffd4b
  
  async function api(server: LinkedServer, method: string, path: string, body?: unknown): Promise<any> {
 @@ -62,8 +62,7 @@ describe("choosing the Device for a new bot or thread", () => {
-     const started = await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: stays.threadId, message: "Count the files\nin the downloads folder." });
-     expect(started).toMatchObject({ status: 201, device: "linux-sg", title: "Count the files" });
+     const started = await api(laptopC, "POST", `/api/bots/${stays.id}/device-threads`, { device: serverA.id, threadId: stays.threadId, message: "Count the files\nin the downloads folder." });
+     expect(started).toMatchObject({ status: 201, device: "server-a", title: "Count the files" });
  
--    const holder = (await bots(sg)).find((bot) => bot.hostsThreads)!;
+-    const holder = (await bots(serverA)).find((bot) => bot.hostsThreads)!;
 -    expect(holder.tasks!.find((task) => task.threadId === started.threadId)).toMatchObject({ title: "Count the files" });
-+    await expect.poll(async () => (await named(sg, "Stays"))?.tasks?.find((task) => task.threadId === started.threadId), POLL).toMatchObject({ title: "Count the files" });
-     expect((await lines(sg, started.threadId)).filter((line) => line.role === "user").map((line) => line.text)).toEqual(["Count the files\nin the downloads folder."]);
++    await expect.poll(async () => (await named(serverA, "Stays"))?.tasks?.find((task) => task.threadId === started.threadId), POLL).toMatchObject({ title: "Count the files" });
+     expect((await lines(serverA, started.threadId)).filter((line) => line.role === "user").map((line) => line.text)).toEqual(["Count the files\nin the downloads folder."]);
  
-     await expect.poll(async () => (await lines(laptop, stays.threadId)).some((line) => line.role === "user" && line.text?.startsWith(`#Count the files on linux-sg finished [thread id: ${started.threadId}]:`)), POLL).toBe(true);
+     await expect.poll(async () => (await lines(laptopC, stays.threadId)).some((line) => line.role === "user" && line.text?.startsWith(`#Count the files on server-a finished [thread id: ${started.threadId}]:`)), POLL).toBe(true);
 @@ -82,7 +81,7 @@ describe("choosing the Device for a new bot or thread", () => {
-     await expect.poll(async () => (await api(laptop, "GET", "/api/devices")).devices.find((device: WireDevice) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
+     await expect.poll(async () => (await api(laptopC, "GET", "/api/devices")).devices.find((device: WireDevice) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
  
-     const refused = await create("Nowhere", sg.id);
--    expect(refused).toMatchObject({ status: 502, error: "linux-sg did not answer." });
-+    expect(refused).toMatchObject({ status: 503, error: "linux-sg is offline, so nothing was changed." });
-     expect(await named(laptop, "Nowhere")).toBeUndefined();
-     expect(await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: stays.threadId, message: "Go" }))
-       .toMatchObject({ status: 503, error: "linux-sg is offline." });
+     const refused = await create("Nowhere", serverA.id);
+-    expect(refused).toMatchObject({ status: 502, error: "server-a did not answer." });
++    expect(refused).toMatchObject({ status: 503, error: "server-a is offline, so nothing was changed." });
+     expect(await named(laptopC, "Nowhere")).toBeUndefined();
+     expect(await api(laptopC, "POST", `/api/bots/${stays.id}/device-threads`, { device: serverA.id, threadId: stays.threadId, message: "Go" }))
+       .toMatchObject({ status: 503, error: "server-a is offline." });
 diff --git a/server/home-index/rows.ts b/server/home-index/rows.ts
 index 2b0aaeda420d4d6bdd2ee7a7c3d35eb349c474fe..3e52289e117d2853ae4fc4bc2f2da345fba0d051 100644
 --- a/server/home-index/rows.ts
@@ -417,7 +417,7 @@ index e1e69da0908ff8c5651a49f935918516c926ce2c..f570445ab0442a08ab4d34f7bac46ad3
  
  export function startHome(deps: { dataDir: string; link: DeviceLink; docs: SharedDoc[]; tookOver?(previousHome: string): Promise<void>; now?(): number }): { routes: RouteHandler; state(): HomeState; home(): string | null } {
 diff --git a/server/index.ts b/server/index.ts
-index a144b7a341fcc4f231dc6aeab26fe5826602c6ce..4fa2e93bb9f6a3a0a97e264d4821d00a80e801d9 100644
+index f4166baf1efbd336b8a073ee41b0631f8e3ddef6..524cb9c5efa68e4fc4d9bb221256db59c18af6e2 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -673,7 +673,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
@@ -452,7 +452,7 @@ index a144b7a341fcc4f231dc6aeab26fe5826602c6ce..4fa2e93bb9f6a3a0a97e264d4821d00a
    if (payload.kind === "config") recheckRemoteViewers(); else if (payload.kind === "notify") notifyPhones(payload.notification, options); else if (payload.kind === "notifications.read") readOnPhones(payload.ids);
    // Close stale email streams before any further workspace data is delivered.
    sessions.recheckMembership();
-@@ -8336,9 +8340,9 @@ async function startOrQueueOpenedThread(
+@@ -8338,9 +8342,9 @@ async function startOrQueueOpenedThread(
    threadId: string,
    text: string,
    unattended: boolean,
@@ -464,7 +464,7 @@ index a144b7a341fcc4f231dc6aeab26fe5826602c6ce..4fa2e93bb9f6a3a0a97e264d4821d00a
    const decision = admit("opened-thread", {}, {
      atCapacity: botAtThreadCapacity(botId, threadId, true),
      groupTurn: Boolean(activeGroupTurnForBot(botId)),
-@@ -13324,7 +13328,9 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+@@ -13326,7 +13330,9 @@ const cloudMoveRoutes = createCloudMoveRoutes();
  ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
  const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
  ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
@@ -477,7 +477,7 @@ index a144b7a341fcc4f231dc6aeab26fe5826602c6ce..4fa2e93bb9f6a3a0a97e264d4821d00a
    store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
 diff --git a/server/one-dusk-bot.e2e.test.ts b/server/one-dusk-bot.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..800afd2249b76f3297a802ad78d6aae619ab1ad4
+index 0000000000000000000000000000000000000000..553c3a225b3e07760fe5dda7b2e7a161d24f5dad
 --- /dev/null
 +++ b/server/one-dusk-bot.e2e.test.ts
 @@ -0,0 +1,102 @@
@@ -491,8 +491,8 @@ index 0000000000000000000000000000000000000000..800afd2249b76f3297a802ad78d6aae6
 +
 +let linked: LinkedServers;
 +let home: LinkedServer;
-+let laptop: LinkedServer;
-+let sg: LinkedServer;
++let laptopC: LinkedServer;
++let serverA: LinkedServer;
 +
 +type Task = { threadId: string; title: string; archivedAt?: number; hostedOn?: string };
 +type Listed = { id: string; name: string; threadId: string; defaultBot?: object; hidden?: boolean; hostsThreads?: true; color?: string; tasks?: Task[] };
@@ -513,8 +513,8 @@ index 0000000000000000000000000000000000000000..800afd2249b76f3297a802ad78d6aae6
 +const texts = async (server: LinkedServer, botId: string, threadId: string) => (await opened(server, botId, threadId)).texts;
 +
 +beforeAll(async () => {
-+  linked = await launchLinkedServers(["home", "laptop", "linux-sg"]);
-+  [home, laptop, sg] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++  linked = await launchLinkedServers(["home", "laptop-c", "server-a"]);
++  [home, laptopC, serverA] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
 +}, 120_000);
 +
 +afterAll(async () => {
@@ -526,59 +526,59 @@ index 0000000000000000000000000000000000000000..800afd2249b76f3297a802ad78d6aae6
 +  let homeDusk: string;
 +
 +  it("keeps an old Device's dusk bot chats under Home's dusk bot, readable from every app, and removes that bot", async () => {
-+    const sgDusk = (await ownRecords(sg)).find((bot) => bot.defaultBot)!;
-+    oldThread = sgDusk.threadId;
-+    expect((await api(sg, "POST", `/api/bots/${sgDusk.id}/messages`, { text: OLD_CHAT, threadId: oldThread })).status).toBeLessThan(300);
-+    await expect.poll(() => texts(sg, sgDusk.id, oldThread), POLL).toContain(OLD_CHAT);
++    const serverADusk = (await ownRecords(serverA)).find((bot) => bot.defaultBot)!;
++    oldThread = serverADusk.threadId;
++    expect((await api(serverA, "POST", `/api/bots/${serverADusk.id}/messages`, { text: OLD_CHAT, threadId: oldThread })).status).toBeLessThan(300);
++    await expect.poll(() => texts(serverA, serverADusk.id, oldThread), POLL).toContain(OLD_CHAT);
 +    homeDusk = (await ownRecords(home)).find((bot) => bot.defaultBot)!.id;
 +
 +    expect((await api(home, "PUT", "/api/home", { home: home.id })).status).toBe(200);
 +
-+    await expect.poll(async () => (await ownRecords(sg)).filter((bot) => bot.defaultBot || bot.id === sgDusk.id), POLL).toEqual([]);
-+    for (const server of [home, laptop, sg]) {
++    await expect.poll(async () => (await ownRecords(serverA)).filter((bot) => bot.defaultBot || bot.id === serverADusk.id), POLL).toEqual([]);
++    for (const server of [home, laptopC, serverA]) {
 +      await expect.poll(async () => (await shown(server)).find((bot) => bot.id === homeDusk)?.tasks?.find((task) => task.threadId === oldThread), POLL)
-+        .toMatchObject({ hostedOn: sg.id, archivedAt: expect.any(Number) });
++        .toMatchObject({ hostedOn: serverA.id, archivedAt: expect.any(Number) });
 +      expect(await opened(server, homeDusk, oldThread)).toMatchObject({ bot: { id: homeDusk, threadId: oldThread }, texts: expect.arrayContaining([OLD_CHAT]) });
 +    }
 +  }, 120_000);
 +
 +  it("leaves a fresh Device joining Home with no dusk bot of its own, also after a restart", async () => {
-+    await expect.poll(async () => (await ownRecords(laptop)).filter((bot) => bot.defaultBot), POLL).toEqual([]);
-+    await laptop.stop();
-+    await laptop.start();
-+    expect((await ownRecords(laptop)).filter((bot) => bot.defaultBot)).toEqual([]);
++    await expect.poll(async () => (await ownRecords(laptopC)).filter((bot) => bot.defaultBot), POLL).toEqual([]);
++    await laptopC.stop();
++    await laptopC.start();
++    expect((await ownRecords(laptopC)).filter((bot) => bot.defaultBot)).toEqual([]);
 +  }, 120_000);
 +
 +  it("shows exactly one dusk bot, Home's, on every app", async () => {
-+    for (const server of [home, laptop, sg]) {
++    for (const server of [home, laptopC, serverA]) {
 +      await expect.poll(async () => (await duskBots(server)).map((bot) => bot.id), POLL).toEqual([homeDusk]);
 +    }
 +  }, 60_000);
 +
 +  it("opens a thread Nova started on another Device as Nova's, from every app, and it still runs there", async () => {
 +    const { bot: nova } = (await api(home, "POST", "/api/bots", { name: "Nova" })).body as { bot: Listed };
-+    const live = await Promise.all([home, laptop].map((server) => openSse(`${server.url}/api/events`)));
-+    const started = await api(home, "POST", `/api/bots/${nova.id}/device-threads`, { device: sg.id, threadId: nova.threadId, message: "UI cards: implement-spec" });
++    const live = await Promise.all([home, laptopC].map((server) => openSse(`${server.url}/api/events`)));
++    const started = await api(home, "POST", `/api/bots/${nova.id}/device-threads`, { device: serverA.id, threadId: nova.threadId, message: "UI cards: implement-spec" });
 +    expect(started.status).toBe(201);
 +    const threadId = started.body.threadId as string;
 +    const novaWithThread = (frame: { kind: string; bot?: Listed }) => frame.kind === "bot" && frame.bot?.id === nova.id && frame.bot.name === "Nova"
-+      && Boolean(frame.bot.tasks?.some((task) => task.threadId === threadId && task.hostedOn === sg.id));
++      && Boolean(frame.bot.tasks?.some((task) => task.threadId === threadId && task.hostedOn === serverA.id));
 +    for (const stream of live) {
 +      await stream.until(novaWithThread, 30_000);
 +      stream.close();
 +    }
 +
-+    for (const server of [home, sg, laptop]) {
++    for (const server of [home, serverA, laptopC]) {
 +      await expect.poll(async () => (await shown(server)).find((bot) => bot.id === nova.id)?.tasks?.find((task) => task.threadId === threadId), POLL)
-+        .toMatchObject({ title: "UI cards: implement-spec", hostedOn: sg.id });
++        .toMatchObject({ title: "UI cards: implement-spec", hostedOn: serverA.id });
 +      const listed = await shown(server);
 +      expect(listed.filter((bot) => bot.tasks?.some((task) => task.threadId === threadId)).map((bot) => bot.id)).toEqual([nova.id]);
 +      expect(listed.filter((bot) => bot.hostsThreads)).toEqual([]);
 +      expect(await opened(server, nova.id, threadId)).toMatchObject({ bot: { id: nova.id, name: "Nova", color: nova.color, threadId }, texts: expect.arrayContaining(["UI cards: implement-spec"]) });
 +    }
 +
-+    const reply = `From the laptop app ${Date.now()}`;
-+    expect((await api(laptop, "POST", `/api/bots/${nova.id}/messages`, { text: reply, threadId })).status).toBeLessThan(300);
++    const reply = `From Laptop C's app ${Date.now()}`;
++    expect((await api(laptopC, "POST", `/api/bots/${nova.id}/messages`, { text: reply, threadId })).status).toBeLessThan(300);
 +    await expect.poll(() => texts(home, nova.id, threadId), POLL).toContain(reply);
 +    expect((await ownRecords(home)).find((bot) => bot.id === nova.id)?.tasks?.map((task) => task.threadId)).not.toContain(threadId);
 +  }, 180_000);
@@ -619,11 +619,11 @@ index 0000000000000000000000000000000000000000..0739e94b21441027c5684a614bb76046
 +  store.deleteBot(own.id);
 +}
 diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
-index 0d159152936a5b58386f4d135d28bc3f899e80a4..c8d3a5ada47c948aa5b2cf97a9e84ea7097581ec 100644
+index aeeacc34ff286c29570ce6eb093a11e1dd78c023..151d87887302f1ecdf324e415b8a59148fd1393a 100644
 --- a/server/remote-thread-persona.e2e.test.ts
 +++ b/server/remote-thread-persona.e2e.test.ts
 @@ -32,7 +32,7 @@ const files = () => ({
-   sgDumps: join(scratch, "sg-dumps"), sgResults: join(scratch, "sg-results.jsonl"), release: join(scratch, "sg-release"),
+   serverADumps: join(scratch, "server-a-dumps"), serverAResults: join(scratch, "server-a-results.jsonl"), release: join(scratch, "server-a-release"),
  });
  
 -type Bot = { id: string; threadId: string; hostsThreads?: true; modelSelection: { instanceId: string; model: string } };
@@ -631,61 +631,61 @@ index 0d159152936a5b58386f4d135d28bc3f899e80a4..c8d3a5ada47c948aa5b2cf97a9e84ea7
  const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
  const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; text?: string }>> =>
    ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
-@@ -57,7 +57,7 @@ async function pcTurn(calls: Array<Record<string, unknown>>, name = "start_threa
- const startOnSg = (title: string, instanceId: string, extra: Record<string, unknown> = {}) =>
-   ({ title, message: `Do ${title}.`, device: "linux-sg", model_selection: { instanceId, model: "claude-opus-5" }, ...extra });
+@@ -57,7 +57,7 @@ async function desktopDTurn(calls: Array<Record<string, unknown>>, name = "start
+ const startOnServerA = (title: string, instanceId: string, extra: Record<string, unknown> = {}) =>
+   ({ title, message: `Do ${title}.`, device: "server-a", model_selection: { instanceId, model: "claude-opus-5" }, ...extra });
  
--const holder = async () => (await bots(sg)).find((bot) => bot.hostsThreads)!;
-+const holder = async () => ((await (await fetch(`${sg.url}/api/bots?messages=0`, { headers: { "x-dusk-own-only": "1" } })).json()) as { bots: Bot[] }).bots.find((bot) => bot.hostsThreads)!;
+-const holder = async () => (await bots(serverA)).find((bot) => bot.hostsThreads)!;
++const holder = async () => ((await (await fetch(`${serverA.url}/api/bots?messages=0`, { headers: { "x-dusk-own-only": "1" } })).json()) as { bots: Bot[] }).bots.find((bot) => bot.hostsThreads)!;
  const threadIdOf = (receipt: string | undefined) => /thread id: ([\w-]+)/.exec(receipt!)![1]!;
  const dumpOf = (title: string) => dumpWith(`Do ${title}.`);
  
-@@ -76,8 +76,8 @@ async function sgResult(fragment: string): Promise<string> {
+@@ -76,8 +76,8 @@ async function serverAResult(fragment: string): Promise<string> {
  }
  
  async function followUp(threadId: string, text: string): Promise<Response> {
--  await runControlDusk(["wait", "--bot", (await holder()).id, "--task", threadId, "--timeout", "60", "--url", sg.url]);
--  return fetch(`${sg.url}/api/bots/${(await holder()).id}/messages`, { method: "POST", ...json({ threadId, text }) });
+-  await runControlDusk(["wait", "--bot", (await holder()).id, "--task", threadId, "--timeout", "60", "--url", serverA.url]);
+-  return fetch(`${serverA.url}/api/bots/${(await holder()).id}/messages`, { method: "POST", ...json({ threadId, text }) });
 +  await expect.poll(async () => (await holder()).tasks.find((task) => task.threadId === threadId)?.busy, { timeout: 60_000 }).toBe(false);
-+  return fetch(`${sg.url}/api/bots/${nova}/messages`, { method: "POST", ...json({ threadId, text }) });
++  return fetch(`${serverA.url}/api/bots/${nova}/messages`, { method: "POST", ...json({ threadId, text }) });
  }
  
  function filesUnder(dir: string): string[] {
 diff --git a/server/remote-threads.e2e.test.ts b/server/remote-threads.e2e.test.ts
-index a27b12cf1f68be984135e62035a1695dba27975f..76fd37e5daad2dafff3a036c84598472bbad8098 100644
+index 5a6ef988fadb098d1d92564a90717690822b9bf6..b8121961e746b1955fcda6a0c2741fe339b6497d 100644
 --- a/server/remote-threads.e2e.test.ts
 +++ b/server/remote-threads.e2e.test.ts
 @@ -25,9 +25,10 @@ const files = () => ({
  type Bot = { id: string; name: string; threadId: string; hostsThreads?: true; tasks: Array<{ threadId: string; title: string; busy?: boolean; modelSelection?: { instanceId: string; model: string } }> };
  
  const bots = async (server: LinkedServer): Promise<Bot[]> => ((await (await fetch(`${server.url}/api/bots?messages=0`)).json()) as { bots: Bot[] }).bots;
--const sgHolder = async () => (await bots(sg)).find((bot) => bot.hostsThreads)!;
-+const sgRecords = async (): Promise<Bot[]> => ((await (await fetch(`${sg.url}/api/bots?messages=0`, { headers: { "x-dusk-own-only": "1" } })).json()) as { bots: Bot[] }).bots;
-+const sgHolder = async () => (await sgRecords()).find((bot) => bot.hostsThreads)!;
- const sgTasks = async () => (await sgHolder()).tasks;
--const sgTitles = async () => ((await bots(sg)).find((bot) => bot.hostsThreads)?.tasks ?? []).map((task) => task.title);
-+const sgTitles = async () => ((await sgRecords()).find((bot) => bot.hostsThreads)?.tasks ?? []).map((task) => task.title);
+-const serverAHolder = async () => (await bots(serverA)).find((bot) => bot.hostsThreads)!;
++const serverARecords = async (): Promise<Bot[]> => ((await (await fetch(`${serverA.url}/api/bots?messages=0`, { headers: { "x-dusk-own-only": "1" } })).json()) as { bots: Bot[] }).bots;
++const serverAHolder = async () => (await serverARecords()).find((bot) => bot.hostsThreads)!;
+ const serverATasks = async () => (await serverAHolder()).tasks;
+-const serverATitles = async () => ((await bots(serverA)).find((bot) => bot.hostsThreads)?.tasks ?? []).map((task) => task.title);
++const serverATitles = async () => ((await serverARecords()).find((bot) => bot.hostsThreads)?.tasks ?? []).map((task) => task.title);
  const messages = async (server: LinkedServer, botId: string, threadId: string): Promise<Array<{ role: string; kind: string; text?: string }>> =>
    ((await runControlDusk(["messages", "--bot", botId, "--task", threadId, "--limit", "200", "--url", server.url])) as { messages: never[] }).messages;
  
 @@ -125,7 +126,7 @@ describe("threads on another device", () => {
-     await expect.poll(() => existsSync(files().sgDumps) ? readdirSync(files().sgDumps).length : 0, { timeout: 30_000 }).toBeGreaterThan(0);
-     const dump = JSON.parse(readFileSync(join(files().sgDumps, readdirSync(files().sgDumps)[0]!), "utf8")) as { argv: string[] };
+     await expect.poll(() => existsSync(files().serverADumps) ? readdirSync(files().serverADumps).length : 0, { timeout: 30_000 }).toBeGreaterThan(0);
+     const dump = JSON.parse(readFileSync(join(files().serverADumps, readdirSync(files().serverADumps)[0]!), "utf8")) as { argv: string[] };
      expect(dump.argv[dump.argv.indexOf("--model") + 1]).toBe(CHOSEN.model);
--    expect((await messages(sg, (await sgHolder()).id, threadId)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
-+    await expect.poll(async () => (await messages(sg, pcBot, threadId).catch(() => [])).filter((message) => message.role === "user").map((message) => message.text), { timeout: 10_000 }).toEqual(["Do Count files."]);
+-    expect((await messages(serverA, (await serverAHolder()).id, threadId)).filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Do Count files."]);
++    await expect.poll(async () => (await messages(serverA, desktopDBot, threadId).catch(() => [])).filter((message) => message.role === "user").map((message) => message.text), { timeout: 10_000 }).toEqual(["Do Count files."]);
  
-     expect((await pcTurn([{ tool: "list_threads" }]))[0]).toContain(`#Count files (on device linux-sg, running) [thread id: ${threadId}]`);
+     expect((await desktopDTurn([{ tool: "list_threads" }]))[0]).toContain(`#Count files (on device server-a, running) [thread id: ${threadId}]`);
  
 @@ -156,7 +157,7 @@ describe("threads on another device", () => {
      writeFileSync(files().release, "");
      for (const title of queued) {
        const task = (await batch()).find((one) => one.title === title)!;
--      await expect.poll(async () => (await messages(sg, (await sgHolder()).id, task.threadId)).some((message) => message.role === "bot" && message.text === "released"), { timeout: 60_000 }).toBe(true);
-+      await expect.poll(async () => (await messages(sg, pcBot, task.threadId)).some((message) => message.role === "bot" && message.text === "released"), { timeout: 60_000 }).toBe(true);
+-      await expect.poll(async () => (await messages(serverA, (await serverAHolder()).id, task.threadId)).some((message) => message.role === "bot" && message.text === "released"), { timeout: 60_000 }).toBe(true);
++      await expect.poll(async () => (await messages(serverA, desktopDBot, task.threadId)).some((message) => message.role === "bot" && message.text === "released"), { timeout: 60_000 }).toBe(true);
      }
      await expect.poll(async () => (await batch()).filter((task) => task.busy).length, { timeout: 60_000 }).toBe(0);
-     await expect.poll(async () => ((await pcTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device linux-sg, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
+     await expect.poll(async () => ((await desktopDTurn([{ tool: "list_threads" }]))[0]!.match(/#Batch \d+ \(on device server-a, done\)/g) ?? []).length, { timeout: 60_000 }).toBe(20);
 diff --git a/server/remote-threads/link-routes.ts b/server/remote-threads/link-routes.ts
 index 0284ea94dd8da68d83a1d27e62261ad20858feab..1281814f4b84aec7bbdba5d6ab2359c709532222 100644
 --- a/server/remote-threads/link-routes.ts
@@ -787,7 +787,7 @@ index 7c9eec91921b7fc7aa96282f754ca31ae1feabae..d7fcff78bd6edfc67ce9ecae6fe3d96c
 +  return { internalRoutes, personas, routes, slotOwner, toolScope, hostedFor, holderId, hosts, keepUnder };
  }
 diff --git a/server/thread-messages.e2e.test.ts b/server/thread-messages.e2e.test.ts
-index 9433fc81814661565299bb2ec2e69dfc0f7c56d1..37b397f86ee37de73df696b4441225fa752834e1 100644
+index 16a30c6fb3fb627ee4e282a641d6f646149d067e..441f9ec84ebf1b07777b4034c2510606320f2f92 100644
 --- a/server/thread-messages.e2e.test.ts
 +++ b/server/thread-messages.e2e.test.ts
 @@ -25,7 +25,7 @@ const file = (name: string) => join(scratch, name);
@@ -800,56 +800,56 @@ index 9433fc81814661565299bb2ec2e69dfc0f7c56d1..37b397f86ee37de73df696b4441225fa
  const activities = async (host: Host, botId: string, threadId: string) => (await history(host, botId, threadId)).filter((line) => line.kind === "activity").map((line) => line.tool?.name ?? "");
  const threadLabel = async (host: Host, threadId: string) => {
 @@ -117,9 +117,9 @@ describe("messages between threads on different devices", () => {
-     expect(await activities("pc", parent.id, parent.threadId)).toContain("Sent a message to #Steer me on linux-sg");
+     expect(await activities("desktopD", parent.id, parent.threadId)).toContain("Sent a message to #Steer me on server-a");
  
-     const line = `From your parent thread ${await threadLabel("pc", parent.threadId)} on pc [thread id: ${parent.threadId}]:\n\nAlso count the folders.`;
--    expect(await userLines("sg", (await holder("sg")).id, steered)).not.toContain(line);
-+    expect(await userLines("sg", helpers.pc.id, steered)).not.toContain(line);
+     const line = `From your parent thread ${await threadLabel("desktopD", parent.threadId)} on desktop-d [thread id: ${parent.threadId}]:\n\nAlso count the folders.`;
+-    expect(await userLines("serverA", (await holder("serverA")).id, steered)).not.toContain(line);
++    expect(await userLines("serverA", helpers.desktopD.id, steered)).not.toContain(line);
      writeFileSync(file("release"), "");
--    await expect.poll(async () => userLines("sg", (await holder("sg")).id, steered), { timeout: 30_000 }).toContain(line);
-+    await expect.poll(async () => userLines("sg", helpers.pc.id, steered), { timeout: 30_000 }).toContain(line);
-     const page = (await (await fetch(`${servers.sg.url}/api/threads/${steered}/messages?limit=200`)).json()) as { messages: Line[] };
+-    await expect.poll(async () => userLines("serverA", (await holder("serverA")).id, steered), { timeout: 30_000 }).toContain(line);
++    await expect.poll(async () => userLines("serverA", helpers.desktopD.id, steered), { timeout: 30_000 }).toContain(line);
+     const page = (await (await fetch(`${servers.serverA.url}/api/threads/${steered}/messages?limit=200`)).json()) as { messages: Line[] };
      expect(page.messages.find((one) => one.text === line)?.peerAsk?.name).toBe(parent.name);
-     await expect.poll(() => readdirSync(file("sg-dumps")).some((name) => readFileSync(join(file("sg-dumps"), name), "utf8").includes("Also count the folders.")), { timeout: 30_000 }).toBe(true);
+     await expect.poll(() => readdirSync(file("serverA-dumps")).some((name) => readFileSync(join(file("serverA-dumps"), name), "utf8").includes("Also count the folders.")), { timeout: 30_000 }).toBe(true);
 @@ -133,7 +133,7 @@ describe("messages between threads on different devices", () => {
-     const [sent] = await pcTurn(parent, [message(steered, "One more: name the biggest file.")]);
-     expect(sent).toBe("Sent to #Steer me on linux-sg. It was not running, so this starts a new turn there.");
+     const [sent] = await desktopDTurn(parent, [message(steered, "One more: name the biggest file.")]);
+     expect(sent).toBe("Sent to #Steer me on server-a. It was not running, so this starts a new turn there.");
      await expect.poll(async () => {
--      const lines = await history("sg", (await holder("sg")).id, steered);
-+      const lines = await history("sg", helpers.pc.id, steered);
+-      const lines = await history("serverA", (await holder("serverA")).id, steered);
++      const lines = await history("serverA", helpers.desktopD.id, steered);
        const asked = lines.findIndex((one) => one.role === "user" && one.text?.endsWith("\n\nOne more: name the biggest file."));
        return asked >= 0 && lines.slice(asked + 1).some((one) => one.role === "bot" && one.kind === "text");
      }, { timeout: 30_000 }).toBe(true);
 @@ -148,8 +148,8 @@ describe("messages between threads on different devices", () => {
  
-     const [leftSaid] = await scripted("sg", [message(right, "I take files A to M.")], () => pcTurn(parent, [message(left, "Agree a split with Right.")]));
-     expect(leftSaid).toBe("Sent to #Right on linux-us. It was not running, so this starts a new turn there.");
--    await expect.poll(async () => userLines("us", (await holder("us")).id, right), { timeout: 30_000 }).toContain(`From your sibling thread #Left on linux-sg [thread id: ${left}]:\n\nI take files A to M.`);
--    expect(await activities("sg", (await holder("sg")).id, left)).toContain("Sent a message to #Right on linux-us");
-+    await expect.poll(async () => userLines("us", helpers.pc.id, right), { timeout: 30_000 }).toContain(`From your sibling thread #Left on linux-sg [thread id: ${left}]:\n\nI take files A to M.`);
-+    expect(await activities("sg", helpers.pc.id, left)).toContain("Sent a message to #Right on linux-us");
+     const [leftSaid] = await scripted("serverA", [message(right, "I take files A to M.")], () => desktopDTurn(parent, [message(left, "Agree a split with Right.")]));
+     expect(leftSaid).toBe("Sent to #Right on server-b. It was not running, so this starts a new turn there.");
+-    await expect.poll(async () => userLines("serverB", (await holder("serverB")).id, right), { timeout: 30_000 }).toContain(`From your sibling thread #Left on server-a [thread id: ${left}]:\n\nI take files A to M.`);
+-    expect(await activities("serverA", (await holder("serverA")).id, left)).toContain("Sent a message to #Right on server-b");
++    await expect.poll(async () => userLines("serverB", helpers.desktopD.id, right), { timeout: 30_000 }).toContain(`From your sibling thread #Left on server-a [thread id: ${left}]:\n\nI take files A to M.`);
++    expect(await activities("serverA", helpers.desktopD.id, left)).toContain("Sent a message to #Right on server-b");
      await quiet();
  
-     const said = await scripted("us", [message(left, "Fine, I take N to Z."), message(parent.threadId, "We split the files.")], () => pcTurn(parent, [message(right, "Answer Left.")]));
+     const said = await scripted("serverB", [message(left, "Fine, I take N to Z."), message(parent.threadId, "We split the files.")], () => desktopDTurn(parent, [message(right, "Answer Left.")]));
 @@ -157,9 +157,9 @@ describe("messages between threads on different devices", () => {
-       "Sent to #Left on linux-sg. It was not running, so this starts a new turn there.",
-       `Sent to ${await threadLabel("pc", parent.threadId)} on pc. It was not running, so this starts a new turn there.`,
+       "Sent to #Left on server-a. It was not running, so this starts a new turn there.",
+       `Sent to ${await threadLabel("desktopD", parent.threadId)} on desktop-d. It was not running, so this starts a new turn there.`,
      ]);
--    await expect.poll(async () => userLines("sg", (await holder("sg")).id, left), { timeout: 30_000 }).toContain(`From your sibling thread #Right on linux-us [thread id: ${right}]:\n\nFine, I take N to Z.`);
-+    await expect.poll(async () => userLines("sg", helpers.pc.id, left), { timeout: 30_000 }).toContain(`From your sibling thread #Right on linux-us [thread id: ${right}]:\n\nFine, I take N to Z.`);
-     await expect.poll(() => userLines("pc", parent.id, parent.threadId), { timeout: 30_000 }).toContain(`From your child thread #Right on linux-us [thread id: ${right}]:\n\nWe split the files.`);
--    expect(await activities("us", (await holder("us")).id, right)).toEqual(expect.arrayContaining(["Sent a message to #Left on linux-sg", `Sent a message to ${await threadLabel("pc", parent.threadId)} on pc`]));
-+    expect(await activities("us", helpers.pc.id, right)).toEqual(expect.arrayContaining(["Sent a message to #Left on linux-sg", `Sent a message to ${await threadLabel("pc", parent.threadId)} on pc`]));
+-    await expect.poll(async () => userLines("serverA", (await holder("serverA")).id, left), { timeout: 30_000 }).toContain(`From your sibling thread #Right on server-b [thread id: ${right}]:\n\nFine, I take N to Z.`);
++    await expect.poll(async () => userLines("serverA", helpers.desktopD.id, left), { timeout: 30_000 }).toContain(`From your sibling thread #Right on server-b [thread id: ${right}]:\n\nFine, I take N to Z.`);
+     await expect.poll(() => userLines("desktopD", parent.id, parent.threadId), { timeout: 30_000 }).toContain(`From your child thread #Right on server-b [thread id: ${right}]:\n\nWe split the files.`);
+-    expect(await activities("serverB", (await holder("serverB")).id, right)).toEqual(expect.arrayContaining(["Sent a message to #Left on server-a", `Sent a message to ${await threadLabel("desktopD", parent.threadId)} on desktop-d`]));
++    expect(await activities("serverB", helpers.desktopD.id, right)).toEqual(expect.arrayContaining(["Sent a message to #Left on server-a", `Sent a message to ${await threadLabel("desktopD", parent.threadId)} on desktop-d`]));
    }, 240_000);
  
    it("a child messages its parent in a room and reports its result there", async () => {
 @@ -185,7 +185,7 @@ describe("messages between threads on different devices", () => {
-     expect(await scripted("sg", [message(stranger, "Hi."), message(helpers.sg.threadId, "Hi.")], () => pcTurn(parent, [message(left, "Say hi around.")])))
-       .toEqual([refusal(stranger), refusal(helpers.sg.threadId)]);
+     expect(await scripted("serverA", [message(stranger, "Hi."), message(helpers.serverA.threadId, "Hi.")], () => desktopDTurn(parent, [message(left, "Say hi around.")])))
+       .toEqual([refusal(stranger), refusal(helpers.serverA.threadId)]);
      await quiet();
--    expect((await userLines("sg", (await holder("sg")).id, stranger)).filter((text) => text.startsWith("From "))).toEqual([]);
-+    expect((await userLines("sg", other.id, stranger)).filter((text) => text.startsWith("From "))).toEqual([]);
-     expect((await userLines("sg", helpers.sg.id, helpers.sg.threadId)).filter((text) => text.startsWith("From "))).toEqual([]);
+-    expect((await userLines("serverA", (await holder("serverA")).id, stranger)).filter((text) => text.startsWith("From "))).toEqual([]);
++    expect((await userLines("serverA", other.id, stranger)).filter((text) => text.startsWith("From "))).toEqual([]);
+     expect((await userLines("serverA", helpers.serverA.id, helpers.serverA.threadId)).filter((text) => text.startsWith("From "))).toEqual([]);
    }, 240_000);
  });
 diff --git a/shared/wire.ts b/shared/wire.ts

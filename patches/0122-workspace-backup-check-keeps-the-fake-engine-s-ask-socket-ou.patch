@@ -1,0 +1,23 @@
+From f0f758a54414eb340f99e0d36fba39c73014e803 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 01:06:22 +0000
+Subject: [PATCH] Workspace backup check keeps the fake engine's ask socket out
+ of the backed-up data folder
+
+---
+ scripts/verify-workspace-backup.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/scripts/verify-workspace-backup.ts b/scripts/verify-workspace-backup.ts
+index 6d18cfed5b142d0db7c587a0415020b97b15c4da..2d9448e49c176dfc69c41bcd73a6c37a5e0f8b6c 100644
+--- a/scripts/verify-workspace-backup.ts
++++ b/scripts/verify-workspace-backup.ts
+@@ -34,7 +34,7 @@ async function restartFixture(fixture: VerificationServer): Promise<ChildProcess
+     TEMP: temp, TMP: temp, TMPDIR: temp, HERMES_HOME: join(home, ".hermes"),
+     DUSK_DATA_DIR: dataDir, DUSK_PORT: new URL(fixture.info.url).port,
+     DUSK_WEBHOOK_PORT: String(Number(new URL(fixture.info.url).port) + 1),
+-    FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_DUMP: fixture.fixtureDumpPath,
++    FAKE_CLAUDE_MODE: "happy",
+     PATH: dirname(process.execPath),
+   });
+   const log = openSync(fixture.info.logPath, "a", 0o600);

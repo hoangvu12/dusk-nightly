@@ -1,4 +1,4 @@
-From 2c3f8f9098b2d4769ff36a531422b7a35b2634be Mon Sep 17 00:00:00 2001
+From 21c4fb1fe722761abe125601dfdd490f6a6d4d1a Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 21:14:29 +0000
 Subject: [PATCH] Where a bot works: the This PC note says the desktop app
@@ -23,10 +23,10 @@ index bf5afc12178cf73752582a966d78616d790a57a4..a019b5d0782efd518415c280717499e6
      expect(patch).toHaveBeenCalledWith({ computer: null });
    });
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 17072d3909cd13107238da2276262021e0b64e05..dafa77cacbbeeb9e2d979491e23a3718416b6f1b 100644
+index c0db60789fde90254e76935ffb2703750bddee2c..bffb0648b559172fe0a8389c6533499fbb7b2fb3 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -9888,7 +9888,7 @@
+@@ -9918,7 +9918,7 @@
    "botPanel.ui.sheetRowsFindMore": "Find more",
    "botPanel.ui.sheetRowsConnectApps": "Connect apps",
    "botPanel.ui.computerSimpleUsingNow": "Right now: {place}",

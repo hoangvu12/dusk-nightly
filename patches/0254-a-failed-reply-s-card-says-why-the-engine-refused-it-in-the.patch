@@ -1,0 +1,411 @@
+From d0fcf69c22813fd6fa6e42d76de15c156db86198 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:23:05 +0000
+Subject: [PATCH] A failed reply's card says why the engine refused it, in the
+ provider's own words with secrets redacted, beside its reference code, and
+ when those words point at the model or the engine's sign-in it names that and
+ opens the bot's model setting or the sign-in
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The card read only "Your bot couldn't finish this reply" while the reason ("This is not a chat model…", "OAuth token has expired") sat in the server log. For a failure whose kind names no cause (other, model), the card now shows the provider's first sentence, as the drivers' providerReason already cuts it (moved to shared/provider-reason.ts so the app reads it too, with a bare leading status code dropped as well): "Text Model 1 was turned down: “…”" with Choose another model, "Claude's sign-in was turned down: “…”" with Sign in, else the quoted words with the kind's usual action, one action only. Raw detail (paths, links, stacks, JSON, exit codes, errno), a bare "… failed", the OpenAI SDK's "status code (no body)" and JavaScript faults keep today's sentence.
+---
+ server/drivers/engine-errors.test.ts          |  3 +-
+ server/drivers/engine-errors.ts               | 41 +--------
+ server/failed-turn-row.ts                     |  2 -
+ shared/provider-reason.ts                     | 37 ++++++++
+ .../FailedReplyCard.engine-reason.test.ts     | 91 +++++++++++++++++++
+ src/components/FailedReplyCard.honest.test.ts |  3 +-
+ src/components/FailedReplyCard.tsx            | 21 +++--
+ .../FailedReplyCard.way-out.test.ts           |  6 +-
+ src/lib/failed-reply.ts                       | 20 ++++
+ src/locales/en.json                           |  3 +
+ 10 files changed, 174 insertions(+), 53 deletions(-)
+ create mode 100644 shared/provider-reason.ts
+ create mode 100644 src/components/FailedReplyCard.engine-reason.test.ts
+
+diff --git a/server/drivers/engine-errors.test.ts b/server/drivers/engine-errors.test.ts
+index c40a97835091dd087020a9f6fd97de374491015e..591fbd38b96994377068cbd82c7b0cc85a0dc5b7 100644
+--- a/server/drivers/engine-errors.test.ts
++++ b/server/drivers/engine-errors.test.ts
+@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
+ import { claudeLimitFacts } from "./claude-limits.ts";
+ import { codexLimitResetsAt } from "./codex-errors.ts";
+ import { failedReplyReason } from "../failed-reply-reason.ts";
+-import { engineFailureKind, engineFailureMessage, errorReplyFailure, httpStatusOf, limitResetFromWords, plainFailureMessage, providerReason, stopCause } from "./engine-errors.ts";
++import { engineFailureKind, engineFailureMessage, errorReplyFailure, httpStatusOf, limitResetFromWords, plainFailureMessage, stopCause } from "./engine-errors.ts";
++import { providerReason } from "../../shared/provider-reason.ts";
+ import { classifyError } from "./retry.ts";
+ 
+ const reason = (text: string) => classifyError({ text }).reason;
+diff --git a/server/drivers/engine-errors.ts b/server/drivers/engine-errors.ts
+index 87a893e1b6a1c497cf2d7bc308b2924421c7341b..652fb31c27062d0c1572e7e48c017e17622c9393 100644
+--- a/server/drivers/engine-errors.ts
++++ b/server/drivers/engine-errors.ts
+@@ -1,11 +1,11 @@
+ // Plain words for an engine's failure, shared by every driver: an account out of credits, a usage or rate limit, an
+ // overloaded or failing service, or any other HTTP refusal names the provider and keeps its own short reason. Each
+ // sentence keeps the words classifyError (retry.ts) reads, so retries, account switching and health codes are unchanged.
+-import { redactSecretsInText } from "../redact.ts";
+ import { hostTimeZone } from "../turn-clock.ts";
+ import { toolCountLimitFromError } from "../tool-count-limit.ts";
+ import { classifyError, USAGE_LIMIT } from "./retry.ts";
+ import { failureOf, type UsageReason } from "../../shared/usage-signals.ts";
++import { providerReason } from "../../shared/provider-reason.ts";
+ import { usageLimitWait } from "./acp/quiet-status.ts";
+ 
+ export type EngineFailureKind = "credits" | "usage_limit" | "rate_limit" | "overloaded" | "server" | "tool_schema" | "tool_count" | "refused" | "network" | "session_id";
+@@ -32,51 +32,12 @@ const MISSING_SESSION_ID = /\bMissingSessionID\b|\bmissing x-opencode-session\b/
+  * drivers' "xAI HTTP 402: …", and Claude Code's "API Error: 529 …". */
+ const STATUS = /\(status (\d{3})\b[^)]*\)|\bHTTP (\d{3})\b|^API Error:? (\d{3})\b/i;
+ 
+-const WRAPPERS = [
+-  /^provider returned a(?: streaming)? completion error:\s*/i,
+-  /^internal error:\s*/i,
+-  /^API error \(status \d{3}[^)]*\):?\s*/i,
+-  /^API Error:?\s*(?:\d{3}\b:?\s*)?/i,
+-  /^[\w.-]+ HTTP \d{3}:?\s*/i,
+-];
+-/** acpRpcError's method context: "(session/prompt, service: session, APIError)". */
+-const ACP_CONTEXT = /\s*\([a-z_]+\/[\w/.-]+(?:, [^()]*)?\)$/i;
+-const REASON_CHARS = 160;
+-
+ export function httpStatusOf(text: string): number | null {
+   const match = STATUS.exec(text.trim());
+   const status = Number(match?.[1] ?? match?.[2] ?? match?.[3]);
+   return Number.isInteger(status) && status >= 400 && status <= 599 ? status : null;
+ }
+ 
+-function jsonMessage(body: string): string | null {
+-  try {
+-    const value = JSON.parse(body);
+-    const message = value?.error?.message ?? value?.message ?? (typeof value?.error === "string" ? value.error : undefined);
+-    return typeof message === "string" ? message : null;
+-  } catch {
+-    return null;
+-  }
+-}
+-
+-/** A status line's own phrase ("Payment Required", "Overloaded"): it says nothing the sentence does not. */
+-const STATUS_PHRASE = /^(?:[A-Z][a-z]+ ?){1,4}$|^\S+$/;
+-
+-/** The provider's own short reason inside a raw error, without the RPC wrapper, status line or method context: its
+- * first sentence, redacted, and null for a bare status phrase, a raw body or nothing at all. */
+-export function providerReason(text: string): string | null {
+-  let reason = text.replace(/\s+/g, " ").trim();
+-  for (const wrapper of WRAPPERS) reason = reason.replace(wrapper, "");
+-  reason = reason.replace(ACP_CONTEXT, "").trim();
+-  if (/^[{[]/.test(reason)) reason = jsonMessage(reason)?.replace(/\s+/g, " ").trim() ?? "";
+-  if (!reason || reason.startsWith("<")) return null;
+-  const first = /^(.{20,}?[.!?])\s/.exec(reason)?.[1];
+-  if (first) reason = first;
+-  if (reason.length > REASON_CHARS) reason = `${reason.slice(0, REASON_CHARS - 1).replace(/\s+\S*$/, "")}…`;
+-  reason = redactSecretsInText(reason).replaceAll('"', "'").replace(/[.\s]+$/, "");
+-  return reason && !STATUS_PHRASE.test(reason) ? reason : null;
+-}
+-
+ /** What a raw engine failure is, from its HTTP status or its words; null when it is none of these. */
+ export function engineFailureKind(text: string, status = httpStatusOf(text)): EngineFailureKind | null {
+   if (MISSING_SESSION_ID.test(text)) return "session_id";
+diff --git a/server/failed-turn-row.ts b/server/failed-turn-row.ts
+index 6ef0c6badf2adc4d9ecbf6debba4c713ff339901..e21869cb64bf4b6a940f8d39253fc93f03d62f8c 100644
+--- a/server/failed-turn-row.ts
++++ b/server/failed-turn-row.ts
+@@ -1,5 +1,3 @@
+-// every failed reply's row is made here: the server's one reading of what stopped it, and a short code the person can
+-// quote to support, logged with the real cause, which no app shows.
+ import { failedTurnTool, withoutEchoedPrompt, type FailedTurnTool } from "../shared/failed-turn.ts";
+ import { redactSecretsInText } from "../shared/redact.ts";
+ import { errorKind, newErrorRef, rowFailureKind } from "../shared/failure-plan.ts";
+diff --git a/shared/provider-reason.ts b/shared/provider-reason.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f27e571413ff34e20e7ded941509c7c46c287a2f
+--- /dev/null
++++ b/shared/provider-reason.ts
+@@ -0,0 +1,37 @@
++import { redactSecretsInText } from "./redact.ts";
++
++const WRAPPERS = [
++  /^provider returned a(?: streaming)? completion error:\s*/i,
++  /^internal error:\s*/i,
++  /^API error \(status \d{3}[^)]*\):?\s*/i,
++  /^API Error:?\s*(?:\d{3}\b:?\s*)?/i,
++  /^[\w.-]+ HTTP \d{3}:?\s*/i,
++  /^\d{3} (?=\S)/,
++];
++const ACP_RPC_METHOD_SUFFIX = /\s*\([a-z_]+\/[\w/.-]+(?:, [^()]*)?\)$/i;
++const REASON_CHARS = 160;
++
++function jsonMessage(body: string): string | null {
++  try {
++    const value = JSON.parse(body);
++    const message = value?.error?.message ?? value?.message ?? (typeof value?.error === "string" ? value.error : undefined);
++    return typeof message === "string" ? message : null;
++  } catch {
++    return null;
++  }
++}
++
++const BARE_STATUS_PHRASE = /^(?:[A-Z][a-z]+ ?){1,4}$|^\S+$/;
++
++export function providerReason(text: string): string | null {
++  let reason = text.replace(/\s+/g, " ").trim();
++  for (const wrapper of WRAPPERS) reason = reason.replace(wrapper, "");
++  reason = reason.replace(ACP_RPC_METHOD_SUFFIX, "").trim();
++  if (/^[{[]/.test(reason)) reason = jsonMessage(reason)?.replace(/\s+/g, " ").trim() ?? "";
++  if (!reason || reason.startsWith("<")) return null;
++  const first = /^(.{20,}?[.!?])\s/.exec(reason)?.[1];
++  if (first) reason = first;
++  if (reason.length > REASON_CHARS) reason = `${reason.slice(0, REASON_CHARS - 1).replace(/\s+\S*$/, "")}…`;
++  reason = redactSecretsInText(reason).replaceAll('"', "'").replace(/[.\s]+$/, "");
++  return reason && !BARE_STATUS_PHRASE.test(reason) ? reason : null;
++}
+diff --git a/src/components/FailedReplyCard.engine-reason.test.ts b/src/components/FailedReplyCard.engine-reason.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1c878d4e8c34dc9eb866be4e2942dc155c9be496
+--- /dev/null
++++ b/src/components/FailedReplyCard.engine-reason.test.ts
+@@ -0,0 +1,91 @@
++// @vitest-environment happy-dom
++import { act, createElement } from "react";
++import { createRoot } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import type { Bot, InstanceInfo, Message } from "@/state/store";
++
++const fixture = vi.hoisted(() => {
++  vi.stubGlobal("fetch", () => new Promise(() => {}));
++  return { dispatch: vi.fn(), bots: [] as Bot[], instances: [] as InstanceInfo[] };
++});
++vi.mock("@/state/store", async (importOriginal) => {
++  const original = await importOriginal<typeof import("@/state/store")>();
++  return { ...original, useStore: () => ({ state: { ...original.initialState, config: {}, instances: fixture.instances, bots: fixture.bots }, dispatch: fixture.dispatch }) };
++});
++vi.mock("./DesktopCapabilities", async (importOriginal) => ({
++  ...await importOriginal<typeof import("./DesktopCapabilities")>(),
++  useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: true, platform: "darwin" }, localComputer: { available: true } }, ready: true }),
++}));
++vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
++
++const { FailedReplyCard } = await import("./FailedReplyCard");
++const { trailingRows } = await import("@/lib/failed-reply");
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++
++const T0 = Date.now();
++const engine = (instanceId: string, driverKind: string, displayName: string, model: { id: string; label: string }): InstanceInfo => ({
++  instanceId, driverKind, displayName, access: "subscription", snapshot: { state: "available", authenticated: true },
++  models: { default: model.id, options: [model] },
++} as unknown as InstanceInfo);
++const pi = engine("pi", "pi", "pi", { id: "text-model-1", label: "Text Model 1" });
++const claude = engine("claude", "claudeAgent", "Claude", { id: "sonnet", label: "Sonnet" });
++
++const ask: Message = { id: "ask", role: "user", kind: "text", at: T0 + 1, text: "hi" };
++let seq = 0;
++const failed = (cause: string, patch: Partial<NonNullable<Message["tool"]>> = {}): Message => ({
++  id: `failed-${++seq}`, role: "bot", kind: "activity", at: T0 + 2, tool: { name: `error: ${cause}`, ok: false, errorRef: "D-7F3K", ...patch },
++});
++
++let root: ReturnType<typeof createRoot> | null = null;
++const show = async (on: InstanceInfo, message: Message) => {
++  fixture.instances = [on];
++  fixture.bots = [{ id: "echo", name: "Echo", modelSelection: { instanceId: on.instanceId, model: on.models.default } } as Bot];
++  document.body.innerHTML = "";
++  root = createRoot(document.body.appendChild(document.createElement("div")));
++  await act(async () => { root!.render(createElement(FailedReplyCard, { rows: trailingRows([ask, message]), botId: "echo", threadId: "main", onRetry: vi.fn() })); });
++  const card = document.querySelector("[data-chat-error]")!;
++  return { text: card.textContent ?? "", buttons: [...card.querySelectorAll<HTMLButtonElement>("button:not([aria-label])")] };
++};
++const labels = (buttons: HTMLButtonElement[]) => buttons.map((button) => button.textContent);
++
++beforeEach(() => fixture.dispatch.mockClear());
++afterEach(async () => { await act(async () => root?.unmount()); root = null; });
++
++describe("a failure card says why the engine refused, in the provider's own words", () => {
++  it("names the model the provider refused, beside the reference code, and opens the bot's model setting", async () => {
++    const { text, buttons } = await show(pi, failed("400 This is not a chat model and thus not supported in the v1/chat/completions endpoint. Did you mean to use v1/completions?"));
++    expect(text).toContain("This is not a chat model and thus not supported in the v1/chat/completions endpoint");
++    expect(text).toContain("Text Model 1");
++    expect(text).toContain("Ref D-7F3K");
++    expect(text).not.toContain("Your bot couldn't finish this reply");
++    expect(labels(buttons)).toEqual(["Choose another model"]);
++    await act(async () => buttons[0]!.click());
++    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "toggleSettings", open: true, section: "model", botId: "echo" }));
++  });
++
++  it("says a login the engine still reads as signed in has expired, and opens the engine's sign-in", async () => {
++    const { text, buttons } = await show(claude, failed('API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired. Please obtain a new token or refresh your existing token."}}',
++      { reason: "signed_out", setup: true }));
++    expect(text).toContain("OAuth token has expired");
++    expect(text).not.toContain("authentication_error");
++    expect(labels(buttons)).toEqual(["Sign in"]);
++    await act(async () => buttons[0]!.click());
++    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "toggleAppSettings", open: true, section: "engines" }));
++  });
++
++  it("never shows a secret the provider's words carry", async () => {
++    const { text } = await show(pi, failed('API Error: 400 {"error":{"message":"Unknown model for key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"}}', { reason: "model_not_found" }));
++    expect(text).toContain("Unknown model for key");
++    expect(text).not.toContain("abcdefghijklmnop");
++  });
++
++  it("keeps today's sentence when the engine said nothing useful", async () => {
++    for (const cause of ["pi turn failed", "TypeError: Cannot read properties of undefined (reading 'id')", "request to https://api.example.com/v1/chat failed, reason: socket hang up"]) {
++      const { text, buttons } = await show(pi, failed(cause));
++      expect(text, cause).toContain("Your bot couldn't finish this reply. Try again.");
++      expect(text).toContain("Ref D-7F3K");
++      expect(labels(buttons)).toEqual(["Try again"]);
++    }
++  });
++});
+diff --git a/src/components/FailedReplyCard.honest.test.ts b/src/components/FailedReplyCard.honest.test.ts
+index b0ad139f182a20f0807b8a23cb656cfdf64d3571..222761adcbfec82fd6246e68c5d439997b669aa4 100644
+--- a/src/components/FailedReplyCard.honest.test.ts
++++ b/src/components/FailedReplyCard.honest.test.ts
+@@ -25,7 +25,8 @@ const { trailingRows } = await import("@/lib/failed-reply");
+ 
+ (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+ 
+-fixture.instances = [{ instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", snapshot: { state: "available", authenticated: true } } as InstanceInfo];
++fixture.instances = [{ instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", snapshot: { state: "available", authenticated: true },
++  models: { default: "sonnet", options: [{ id: "sonnet", label: "Sonnet" }] } } as InstanceInfo];
+ fixture.bots = [{ id: "echo", name: "Echo", modelSelection: { instanceId: "claude", model: "sonnet" } } as Bot];
+ 
+ // no_ai closes by itself once the bot answers on an AI of its own, as here; its card has its own test
+diff --git a/src/components/FailedReplyCard.tsx b/src/components/FailedReplyCard.tsx
+index 5c11cd36a99488ba20fe8ac5ec824514233aed27..e6ca641482d38535396254821dad26eef6a64818 100644
+--- a/src/components/FailedReplyCard.tsx
++++ b/src/components/FailedReplyCard.tsx
+@@ -2,13 +2,13 @@ import { createContext, useMemo, useState } from "react";
+ import { t } from "@/lib/i18n";
+ import { botEngine, claudeUpdateTarget, signedInChatGpt } from "@/lib/failed-turn";
+ import { modelSelectionForPick } from "@/lib/model-choices";
+-import { blockerDetail, canOfferSignIn, ownAiInstead, currentFailureWords, failedReplyDetail, failedReplyKind, failedReplyTitle, mostActionable, ownKeyCommand, restartAlreadyDid, trailingRows } from "@/lib/failed-reply";
++import { blockerDetail, canOfferSignIn, engineRefusal, ownAiInstead, currentFailureWords, failedReplyDetail, failedReplyKind, failedReplyTitle, mostActionable, ownKeyCommand, restartAlreadyDid, trailingRows, type EngineRefusal } from "@/lib/failed-reply";
+ import { statusActivity } from "@/lib/activity-runs";
+ import { lowerFirst } from "@/lib/lower-first";
+ import { resetTime } from "@/lib/limit-resets";
+ import { providerName } from "@/lib/simple-model-menu";
+ import { openPlaceAction, placeRowViewFor, usePlaceSeat, worksOnSimpleLabel } from "@/lib/place-view";
+-import { useStore, type Message, type ModelSelection } from "@/state/store";
++import { useStore, type InstanceInfo, type Message, type ModelSelection } from "@/state/store";
+ import { failedTurnCause } from "../../shared/failed-turn";
+ import { failurePlan, type FailureAction } from "../../shared/failure-plan";
+ import { openExternalLink } from "@/lib/app-links";
+@@ -57,6 +57,12 @@ function modelLabel(engine: { models: { options: readonly { id: string; label?:
+   return engine?.models.options.find((option) => option.id === model)?.label || model || t("failedReply.yourAi");
+ }
+ 
++function refusalLine(refusal: EngineRefusal, engine: InstanceInfo | undefined, engineName: string, model: string | undefined): string {
++  if (refusal.setting === "model" && model) return t("failedReply.refusedModel", { model: modelLabel(engine, model), words: refusal.words });
++  if (refusal.setting === "sign_in") return t("failedReply.refusedSignIn", { engine: engineName, words: refusal.words });
++  return t("failedReply.refusedSaid", { words: refusal.words });
++}
++
+ export function foldedNoticeIds(rows: TrailingRows | null): ReadonlySet<string> {
+   return new Set(rows?.notices.map((m) => m.id) ?? []);
+ }
+@@ -239,12 +245,15 @@ export function FailedReplyCard({ rows, group = false, botId: ownBotId, threadId
+     actions.push({ label: t("chat.rescue.switchAi"), onClick: () => openBotSettings(dispatch, "model", { botId: rescue.botId }) });
+     actions.push({ label: t("chat.rescue.connect"), onClick: () => dispatch(openEngines) });
+   } else {
++    const refusal = engineRefusal(lead.kind, cause);
++    const kind = refusal?.setting === "sign_in" ? "signed_out" : refusal?.setting === "model" ? "model_not_found" : lead.kind;
++    if (refusal) detail = refusalLine(refusal, lead.engine, engineName, lead.bot?.modelSelection.model || lead.engine?.models.default);
+     const offer = (action: FailureAction | undefined): CardAction | null => {
+       if (action === "retry") return retry ? { label: t("failedReply.tryAgain"), onClick: retry } : null;
+       if (action === "continue_after_reset") return resume ?? null;
+       if (action === "sign_in") {
+         // Connect an AI, opened on this AI's card; an AI the flow can't sign in opens at its place in settings
+-        const tile = (canOfferSignIn(lead.kind, lead.engine) || signInNotice) && lead.engine && aiTileOf(lead.engine);
++        const tile = (canOfferSignIn(kind, lead.engine) || signInNotice) && lead.engine && aiTileOf(lead.engine);
+         return { label: t("chat.notice.signIn"), onClick: switchChatGpt ?? (() => tile ? setConnecting(tile) : dispatch(openEngines)) };
+       }
+       if (action === "verify_account") return { label: t("failedReply.verifyAccount"), onClick: () => void openExternalLink(verifyPage(tool.verifyUrl)) };
+@@ -255,12 +264,12 @@ export function FailedReplyCard({ rows, group = false, botId: ownBotId, threadId
+       if (action === "open_folder") return leadBotId ? { label: t("botPanel.page.folder"), onClick: () => openBotSettings(dispatch, "access", { botId: leadBotId, page: "folder" }) } : null;
+       if (action === "set_up_engine") return { label: t("failedReply.setUp", { engine: engineName }), onClick: () => dispatch(openEngines) };
+       if (action === "new_chat") return !group && leadBotId ? { label: t("failedReply.newChat"), onClick: () => { close(); dispatch({ type: "newTask", botId: leadBotId }); } } : null;
+-      if (action === "switch_ai") return leadBotId ? { label: t(lead.kind === "region_blocked" ? "failedReply.chooseModel" : "chat.rescue.switchAi"), onClick: () => openBotSettings(dispatch, "model", { botId: leadBotId }) } : null;
++      if (action === "switch_ai") return leadBotId ? { label: t(lead.kind === "region_blocked" || refusal?.setting === "model" ? "failedReply.chooseModel" : "chat.rescue.switchAi"), onClick: () => openBotSettings(dispatch, "model", { botId: leadBotId }) } : null;
+       return null;
+     };
+-    const plan = failurePlan(lead.kind);
++    const plan = failurePlan(kind);
+     const first = offer(plan.action) ?? offer(plan.instead);
+-    const after = first && offer(plan.after);
++    const after = !refusal && first && offer(plan.after);
+     if (first) actions.push(first);
+     if (after) actions.push(after);
+   }
+diff --git a/src/components/FailedReplyCard.way-out.test.ts b/src/components/FailedReplyCard.way-out.test.ts
+index c33a994bf305656f32d01be78af6f9c938636596..d581f53d31e29bc702430cec24e68736b9328ecf 100644
+--- a/src/components/FailedReplyCard.way-out.test.ts
++++ b/src/components/FailedReplyCard.way-out.test.ts
+@@ -92,11 +92,11 @@ describe("a refusal a setting fixes", () => {
+ describe("the card says what really stopped the reply", () => {
+   const text = () => document.querySelector("[data-chat-error]")?.textContent ?? "";
+ 
+-  it("says its kind's one sentence, never the cause, with the code support finds the cause by", async () => {
+-    await show(failed("The workspace was restored from a backup before this finished.", { errorRef: "D-7F3K" }), vi.fn());
++  it("says its kind's one sentence, never a raw cause, with the code support finds the cause by", async () => {
++    await show(failed("request to https://api.example.com/v1/messages failed, reason: socket hang up", { errorRef: "D-7F3K" }), vi.fn());
+     expect(text()).toContain("Your bot couldn't finish this reply. Try again.");
+     expect(text()).toContain("Ref D-7F3K");
+-    expect(text()).not.toContain("restored from a backup");
++    expect(text()).not.toContain("socket hang up");
+   });
+ 
+   it("a turn a restart cut says so, and Try again warns before it can repeat what already ran", async () => {
+diff --git a/src/lib/failed-reply.ts b/src/lib/failed-reply.ts
+index b16561fec0421f670315886f1b55e4c2978fb5be..b371b31522125dbd3227e0c82e8811d015dd21ac 100644
+--- a/src/lib/failed-reply.ts
++++ b/src/lib/failed-reply.ts
+@@ -11,6 +11,8 @@ import { isCancelledTranscriptRow } from "../../shared/client-cancel";
+ import { freeFallback } from "../../shared/ai-ranking";
+ import { errorKind, rowFailureKind, type ErrorKind, type FailureKind } from "../../shared/failure-plan";
+ import { failureOf, type UsageReason } from "../../shared/usage-signals";
++import { providerReason } from "../../shared/provider-reason";
++import { rawDetailIn } from "../../shared/raw-detail";
+ 
+ export type FailedReplyKind = FailureKind;
+ 
+@@ -100,6 +102,24 @@ export function plainFailureWords(cause: string): string | null {
+   return kind === "busy" || kind === "no_reply" ? t(WORDS[kind], { engine: t("failedReply.yourAi") }) : null;
+ }
+ 
++const DRIVER_QUOTED_PROVIDER_WORDS = /\b(?:says|error): "([^"]+)"/;
++const BARE_FAILED = /^[\w .-]{0,30}\bfailed$/i;
++const OPENAI_NO_BODY = /^status code \(no body\)$/i;
++const JS_ERROR_NAME = /^(?:Type|Reference|Syntax|Range)Error\b/;
++const SIGN_IN_WORDS = /\b(?:log(?:ged)? ?(?:in|out)|login|sign(?:ed)? ?(?:in|out)|oauth|unauthori[sz]ed|authenticat\w*|(?:token|session|credentials?) (?:has |have |is )?(?:expired|invalid|revoked))\b/i;
++const MODEL_WORD = /\bmodels?\b/i;
++const KINDS_WITHOUT_OWN_CAUSE: ReadonlySet<ErrorKind> = new Set(["other", "model"]);
++
++export type EngineRefusal = { words: string; setting?: "model" | "sign_in" };
++
++export function engineRefusal(kind: FailedReplyKind, cause: string): EngineRefusal | null {
++  if (!KINDS_WITHOUT_OWN_CAUSE.has(errorKind(kind))) return null;
++  const words = providerReason(DRIVER_QUOTED_PROVIDER_WORDS.exec(cause)?.[1] ?? cause);
++  if (!words || rawDetailIn(words) || [BARE_FAILED, OPENAI_NO_BODY, JS_ERROR_NAME].some((pattern) => pattern.test(words))) return null;
++  const setting = SIGN_IN_WORDS.test(words) ? "sign_in" : MODEL_WORD.test(words) || errorKind(kind) === "model" ? "model" : undefined;
++  return setting ? { words, setting } : { words };
++}
++
+ /** Most actionable first: when bots fail for different reasons, the card says the one a person can fix. */
+ const PRIORITY: ErrorKind[] = ["repeating", "no_ai", "signed_out", "account_check", "key_rejected", "ai_setup", "folder", "out_of_credit", "plan", "usage_limit", "refused", "model", "region", "chat_full", "computer",
+   "interrupted", "busy", "no_reply", "other"];
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 886c65f80d4d1b331f1e5e68be5a24b58a004b26..910435ccc1b1ec4de477d180ea83e0cf35154c58 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -8515,6 +8515,9 @@
+   "failedReply.folder": "This bot's folder was moved or deleted. Pick a folder to keep going.",
+   "failedReply.updateKey": "Update key",
+   "failedReply.seePlan": "See your plan",
++  "failedReply.refusedSaid": "“{words}”",
++  "failedReply.refusedModel": "{model} was turned down: “{words}”",
++  "failedReply.refusedSignIn": "{engine}'s sign-in was turned down: “{words}”",
+   "secretCard.title": "Secrets",
+   "secretCard.saved": "Saved · {label}",
+   "secretCard.usedOnce": "Used once · {label}",

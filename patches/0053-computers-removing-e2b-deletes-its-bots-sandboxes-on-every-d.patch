@@ -1,4 +1,4 @@
-From cc7cc5f0f18942d3d26737ae7f656b9de062d77d Mon Sep 17 00:00:00 2001
+From d2b2ecaa9be4aa1c4fbf40e58c52908955d10604 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 14:01:36 +0700
 Subject: [PATCH] Computers: removing E2B deletes its bots' sandboxes on every
@@ -76,7 +76,7 @@ index 696cd8581568b999170610ab0042165ca294f63a..755ebb8f58ed195626f39758fb0726ec
        const url = new URL("files", address.url);
 diff --git a/server/e2b-removal.e2e.test.ts b/server/e2b-removal.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..bdd80033f4f9a71d500473d9a74d7d03c221a3db
+index 0000000000000000000000000000000000000000..feab0a0fa0f5deef4f741ad5fa7a4e5a386edd57
 --- /dev/null
 +++ b/server/e2b-removal.e2e.test.ts
 @@ -0,0 +1,79 @@
@@ -94,8 +94,8 @@ index 0000000000000000000000000000000000000000..bdd80033f4f9a71d500473d9a74d7d03
 +
 +let fake: Awaited<ReturnType<typeof startFakeE2b>>;
 +let linked: LinkedServers;
-+let pc: LinkedServer;
-+let laptop: LinkedServer;
++let desktopD: LinkedServer;
++let laptopC: LinkedServer;
 +const ENV_KEYS = ["DUSK_E2B_API_URL", "DUSK_VERIFY_HOME_OUTSIDE"] as const;
 +const envBefore = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
 +
@@ -132,9 +132,9 @@ index 0000000000000000000000000000000000000000..bdd80033f4f9a71d500473d9a74d7d03
 +  beforeAll(async () => {
 +    fake = await startFakeE2b({ apiKey: KEY });
 +    Object.assign(process.env, { DUSK_E2B_API_URL: fake.endpoints.apiUrl, DUSK_VERIFY_HOME_OUTSIDE: "1" });
-+    linked = await launchLinkedServers(["pc", "laptop"], { pathFirst: sshDir() });
-+    [pc, laptop] = linked.servers as [LinkedServer, LinkedServer];
-+    expect((await api(pc, "/api/home", { method: "PUT", body: { home: pc.id } })).status).toBe(200);
++    linked = await launchLinkedServers(["desktop-d", "laptop-c"], { pathFirst: sshDir() });
++    [desktopD, laptopC] = linked.servers as [LinkedServer, LinkedServer];
++    expect((await api(desktopD, "/api/home", { method: "PUT", body: { home: desktopD.id } })).status).toBe(200);
 +  }, 120_000);
 +
 +  afterAll(async () => {
@@ -144,17 +144,17 @@ index 0000000000000000000000000000000000000000..bdd80033f4f9a71d500473d9a74d7d03
 +  }, 60_000);
 +
 +  it("deletes the sandboxes its bots made on every Device, not only on the one it was removed from", async () => {
-+    const added = await api<{ computer: WireComputer }>(pc, "/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B", address: "", secret: KEY } });
++    const added = await api<{ computer: WireComputer }>(desktopD, "/api/computers", { method: "POST", body: { kind: "e2b", name: "E2B", address: "", secret: KEY } });
 +    expect(added.status, JSON.stringify(added.body)).toBe(201);
 +    const computer = added.body.computer;
-+    expect(await within(() => api<{ computers: WireComputer[] }>(laptop, "/api/computers").then((answer) => answer.body.computers), (list) => list.length > 0)).toEqual([computer]);
++    expect(await within(() => api<{ computers: WireComputer[] }>(laptopC, "/api/computers").then((answer) => answer.body.computers), (list) => list.length > 0)).toEqual([computer]);
 +
-+    await sandboxFor(pc, computer, "On PC");
-+    await sandboxFor(laptop, computer, "On Laptop");
-+    await sandboxFor(laptop, computer, "Also on Laptop");
++    await sandboxFor(desktopD, computer, "On Desktop D");
++    await sandboxFor(laptopC, computer, "On Laptop C");
++    await sandboxFor(laptopC, computer, "Also on Laptop C");
 +    expect(fake.sandboxes.size).toBe(3);
 +
-+    const removed = await api(pc, `/api/computers/${computer.id}`, { method: "DELETE" });
++    const removed = await api(desktopD, `/api/computers/${computer.id}`, { method: "DELETE" });
 +    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
 +    expect([...fake.sandboxes.values()].map((sandbox) => sandbox.state)).toEqual([]);
 +  }, 180_000);

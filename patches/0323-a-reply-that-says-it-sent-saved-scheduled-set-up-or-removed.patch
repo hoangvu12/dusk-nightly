@@ -1,0 +1,738 @@
+From fbafc4597335be7d341c609ee614ebb9b43a85ac Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 14:27:34 +0000
+Subject: [PATCH] A reply that says it sent, saved, scheduled, set up or
+ removed something is no longer sent back by word matching against its turn's
+ calls, on any engine: the model's words stand, and no "Continuing: finishing
+ the job" follows them
+
+---
+ docs/verification/openai-tools.md        |   3 +-
+ server/api-turn-budget.e2e.test.ts       |   4 +-
+ server/claim-check.test.ts               | 100 --------------------
+ server/claim-check.ts                    | 113 -----------------------
+ server/drivers/openai-chat-habits.ts     |   3 -
+ server/drivers/openai-chat-tools.test.ts |  11 ---
+ server/drivers/openai-chat.ts            |  13 ++-
+ server/host/finish-guard.test.ts         |  66 +------------
+ server/host/finish-guard.ts              |  31 ++-----
+ server/turn-beats.ts                     |   3 +-
+ server/turn-stop-gates.test.ts           |  22 +----
+ server/turn-stop-gates.ts                |  23 +----
+ shared/runtime-events.ts                 |   2 -
+ 13 files changed, 23 insertions(+), 371 deletions(-)
+ delete mode 100644 server/claim-check.test.ts
+ delete mode 100644 server/claim-check.ts
+
+diff --git a/docs/verification/openai-tools.md b/docs/verification/openai-tools.md
+index a44751176e57a541a23202af241907d2aaf9b096..d7a05e5d9d87493f7baefa6bf824b52ae493175a 100644
+--- a/docs/verification/openai-tools.md
++++ b/docs/verification/openai-tools.md
+@@ -251,8 +251,7 @@ request small and its start unchanged for the provider's prefix cache:
+ - **Status questions** (`asksAboutChat` in `server/habit-reminder.ts`): a short
+   yes/no or status question with no request in it ("ur done with the orders
+   right") gets a hint to answer in a line or two, checking first with one tool
+-  call anything that can have changed since, and its reply may recap earlier turns' work without the claim checks sending
+-  the model back to redo it.
++  call anything that can have changed since.
+ 
+ ```sh
+ pnpm exec vitest run server/api-turn-budget.e2e.test.ts
+diff --git a/server/api-turn-budget.e2e.test.ts b/server/api-turn-budget.e2e.test.ts
+index 48cd58320ce38ce2532f7e1874b0b4fcc1c9058a..618adccd42fd7f2a41da0062132f024376de2207 100644
+--- a/server/api-turn-budget.e2e.test.ts
++++ b/server/api-turn-budget.e2e.test.ts
+@@ -77,7 +77,7 @@ it("keeps an API engine's per-request prompt bounded, its prefix stable, its ear
+     usage = { prompt_tokens: Math.ceil(form.length / 4), completion_tokens: 60, prompt_tokens_details: { cached_tokens: Math.floor(cached / 4) } };
+     const lastUser = request.messages.findLastIndex((message) => message.role === "user");
+     const asked = text(request.messages[lastUser]?.content);
+-    const person = request.messages.findLast((message) => message.role === "user" && !text(message.content).startsWith("[dusk bot") && !text(message.content).startsWith("Your reply says"));
++    const person = request.messages.findLast((message) => message.role === "user" && !text(message.content).startsWith("[dusk bot"));
+     const resultsSince = request.messages.slice(lastUser).filter((message) => message.role === "tool").length;
+     const batch = Number(/batch (\d+)/.exec(text(person?.content))?.[1] ?? 0);
+     const tool = request.tools.find((entry) => entry.function.name.endsWith("orders_report"))?.function.name ?? "orders_report_missing";
+@@ -86,8 +86,6 @@ it("keeps an API engine's per-request prompt bounded, its prefix stable, its ear
+       const call = { index: 0, id: `call-${main.length}`, type: "function", function: { name: tool, arguments: JSON.stringify({ batch: batch * 10 + n }) } };
+       res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
+     };
+-    // a model told its recap "did not happen" does the work again, as the owner's bot did
+-    if (/^\[dusk bot: your reply says something was|^Your reply says something was done/.test(asked) && resultsSince < 1) return callTool(9);
+     if (/batch \d+/.test(asked) && resultsSince < ROUNDS) return callTool(resultsSince);
+     if (/batch \d+/.test(text(person?.content))) return say(`Batch ${batch} is through: ${"orders ORD-1 to ORD-160 were checked and the posted ones match the shop's list. ".repeat(8)}`);
+     return say("Yes, all the orders are posted and there are none left to do.");
+diff --git a/server/claim-check.test.ts b/server/claim-check.test.ts
+deleted file mode 100644
+index c639e76db483431f70cb401f82d240e8d856f726..0000000000000000000000000000000000000000
+--- a/server/claim-check.test.ts
++++ /dev/null
+@@ -1,100 +0,0 @@
+-import { describe, expect, it } from "vitest";
+-
+-import { callEvidence, claimedDeeds, unbackedDeeds } from "./claim-check.ts";
+-import { TurnGates } from "./turn-stop-gates.ts";
+-
+-describe("claimedDeeds", () => {
+-  it.each([
+-    ["Your Acme Robotics notes are ready for the **3:00 PM Eastern** Zoom with Lena.", ["save"]],
+-    ["I removed your old job from what I remember about you.", ["remove"]],
+-    ["Set up. Starting at 8:45 I'll check receipts@ every five minutes.", ["setup"]],
+-    ["Sent the refund note to Grace.", ["send"]],
+-    ["I've booked the dentist for Thursday at 10.", ["schedule"]],
+-    ["I've created a reminder for 2:15.", ["schedule"]],
+-    ["Your Acme Robotics briefing is ready. The call is with Lena.", ["save"]],
+-    ["I sent it to Grace when the draft was ready.", ["send"]],
+-    ["Your invoice is sent.", ["send"]],
+-    ["I renamed the project folder to dusk-bot.", ["save"]],
+-    ["Updated the README with the new steps.", ["save"]],
+-    ["I've installed the package and edited the config.", ["save"]],
+-  ])("hears %s", (text, deeds) => {
+-    expect(claimedDeeds(text)).toEqual(deeds);
+-  });
+-
+-  it.each([
+-    "I haven't sent it yet: here is the draft.",
+-    "Want me to send it?",
+-    "Here are your notes:",
+-    "The notes are below.",
+-    "I can save this to your notes if you want.",
+-    "Once you say yes, I'll book it.",
+-    "The request was cancelled by the client.",
+-    "Current time when this message was sent: Thursday, 2026-11-26 20:03 Asia/Calcutta.",
+-    "The key is sent as `Authorization: Bearer` on every call.",
+-    "Tokens are stored in the cookie and refreshed hourly.",
+-    "That's why I scheduled both checks while responding directly to you.",
+-    "I booked it in my last reply.",
+-    "I booked the table in my previous message.",
+-  ])("hears no claim in %s", (text) => {
+-    expect(claimedDeeds(text)).toEqual([]);
+-  });
+-});
+-
+-describe("callEvidence", () => {
+-  it("reads what a call could have done from its name, a bridged call by the tool it ran, memory by its action", () => {
+-    expect(callEvidence("notes__notes_create")).toEqual(["save"]);
+-    expect(callEvidence("gmail_send")).toEqual(["send"]);
+-    expect(callEvidence("gmail_create_draft")).toEqual(["save"]);
+-    expect(callEvidence("calendar_create_event")).toEqual(["schedule", "save"]);
+-    expect(callEvidence("agents_use_tool", JSON.stringify({ name: "memory_update", arguments: { action: "forget" } }))).toEqual(["remove"]);
+-    expect(callEvidence("memory_update", JSON.stringify({ action: "append" }))).toEqual(["save"]);
+-    expect(callEvidence("mcp_call_tool", JSON.stringify({ name: "gmail_gmail_send", arguments: { to: "a@b.test" } }))).toEqual(["send"]);
+-    expect(callEvidence("Bash")).toEqual(["shell"]);
+-  });
+-
+-  it("holds a send claim to a send, while a saved note backs a 'saved' claim", () => {
+-    expect(unbackedDeeds(["send", "save"], new Set(callEvidence("sheets_create")))).toEqual(["send"]);
+-  });
+-});
+-
+-describe("TurnGates: claims", () => {
+-  it("sends back 'notes are ready' when nothing was saved, once, and lets it end when a note was made", () => {
+-    const gates = new TurnGates();
+-    gates.mount(["notes_create", "notes_search", "crm_contact"]);
+-    gates.ran("notes_search", "{}", true, "[]");
+-    gates.ran("crm_contact", "{}", true, '{"name":"Lena Brandt"}');
+-    expect(gates.gate("Your Acme notes are ready for the 3:00 PM call.")).toContain("no tool call in this turn did that");
+-    expect(gates.gate("Your Acme notes are ready for the 3:00 PM call.")).toBeNull();
+-    const saved = new TurnGates();
+-    saved.mount(["notes_create", "notes_search"]);
+-    saved.ran("notes_create", "{}", true, '{"id":"n1","title":"Acme"}');
+-    expect(saved.gate("Your Acme notes are ready for the 3:00 PM call.")).toBeNull();
+-    const reminded = new TurnGates();
+-    reminded.mount(["notes_create", "trigger"]);
+-    reminded.ran("trigger", '{"action":"create"}', true, '{"id":"r1"}');
+-    expect(reminded.gate("Your Acme notes are ready for the 3:00 PM call.")).toContain("save it where they keep such things");
+-  });
+-
+-  it("takes an automation's update as the change a reply says it made", () => {
+-    const moved = new TurnGates();
+-    moved.mount(["trigger", "trigger_info"]);
+-    moved.ran("trigger", '{"action":"update","trigger_id":"r1","schedule":{"type":"daily","time":"10:00"}}', true, "Applied update to trigger r1.");
+-    expect(moved.gate("I moved your morning brief to 10 AM India time.")).toBeNull();
+-  });
+-
+-  it("does not let an unrelated change back a 'sent' claim", () => {
+-    const gates = new TurnGates();
+-    gates.mount(["sheets_create", "gmail_send"]);
+-    gates.ran("sheets_create", "{}", true, '{"id":"s1"}');
+-    expect(gates.gate("Made the log sheet and forwarded the receipt to Penny.")).toContain("sent");
+-  });
+-
+-  it("tells a turn relaying an earlier send only that this turn made none, and to check that send instead of redoing it", () => {
+-    const gates = new TurnGates();
+-    gates.mount(["gmail_send"]);
+-    const note = gates.gate("The invoice was sent to Rosa.");
+-    expect(note).toContain("no tool call in this turn did that");
+-    expect(note).not.toMatch(/did not happen|nothing outside this chat changed/);
+-    expect(note).toContain("If an earlier turn, a teammate or a routine did it, check its result");
+-  });
+-});
+diff --git a/server/claim-check.ts b/server/claim-check.ts
+deleted file mode 100644
+index f08e2c218787280de160ec746df7761a1408579f..0000000000000000000000000000000000000000
+--- a/server/claim-check.ts
++++ /dev/null
+@@ -1,113 +0,0 @@
+-// A reply that says something was sent, saved, scheduled, set up or removed is held to the calls its turn ran: each kind
+-// of claim needs a successful call that could have done that kind of thing. The chat loop sends an unbacked claim back
+-// inside the turn; the finish guard does the same for engines that own their loop.
+-import { isClientCancellation } from "../shared/client-cancel.ts";
+-import { isOutboundTool } from "../shared/outbound.ts";
+-import { BRIDGE_TOOL } from "./drivers/openai-chat-habits.ts";
+-
+-export type Deed = "send" | "schedule" | "save" | "remove" | "setup";
+-type Evidence = Deed | "browser" | "shell" | "other";
+-
+-const BACKED_BY: Record<Deed, readonly Evidence[]> = {
+-  send: ["send", "browser"],
+-  schedule: ["schedule", "browser"],
+-  save: ["save", "browser", "shell"],
+-  remove: ["remove", "browser", "shell"],
+-  setup: ["schedule", "save", "remove", "browser", "shell", "other"],
+-};
+-
+-const SUBJECT = String.raw`(?:^|[,;:]\s*|\band\s+|\b(?:i|i['’]ve|i have|we|we['’]ve|we have)\s+(?:just\s+|now\s+|also\s+|already\s+|successfully\s+)*)`;
+-const PASSIVE = String.raw`\b(?:has been|have been|was|were|is now|are now|is|are|got)\s+(?:now\s+|already\s+|successfully\s+)*`;
+-const VERBS: Record<Exclude<Deed, "setup">, string> = {
+-  send: "sent|emailed|messaged|replied|posted|forwarded|texted|published|shared|pinged|notified|passed (?:it |this |that |them )?(?:on|along)",
+-  schedule: "scheduled|rescheduled|booked|reserved|invited|added (?:it |this |that )?to (?:your |the )?calendar",
+-  save: "saved|created|wrote|written|filed|logged|exported|uploaded|stored|recorded|noted down|made (?:the |a |your )?(?:note|doc|document|file|sheet|page)",
+-  remove: "deleted|removed|forgot|forgotten|erased|cleared|cancell?ed|archived|unsubscribed|trashed",
+-};
+-/** "The token is sent as a header" says how something works, not what the bot did. */
+-const HOW = String.raw`\s+(?:as|via|over|through|per|whenever|automatically|each time|every time|with (?:each|every)|on (?:each|every)|in (?:the|a|an|each|every) (?:header|request|body|query|url|payload|cookie|form)s?)\b`;
+-/** "I renamed the folder" is the bot's own change; "the row is updated" only reports a state, so these count active only. */
+-const CHANGED = new RegExp(String.raw`${SUBJECT}(?:done[,:]?\s+)?(?:renamed|moved|edited|replaced|installed|updated)\b`, "i");
+-const SETUP = String.raw`\bset up\b|\bturned (?:on|off)\b|\bpaused\b|\b(?:is|are) now (?:on|live|active|running)\b|^set up[.!]`;
+-const READY = /\b(?:notes?|doc(?:ument)?s?|files?|sheets?|spreadsheets?|pages?|briefing|brief|prep|one-pager)\b[^.!?\n:]{0,40}\b(?:is|are) (?:now )?(?:ready|saved|in your)\b(?![^.!?\n]{0,30}(?:below|here|in (?:this|the) chat))(?![^.!?\n]*:\s*$)/i;
+-/** A sentence that offers, plans, asks, quotes or denies claims nothing. */
+-const NOT_A_CLAIM = /\b(?:not|never|no|nothing|haven['’]?t|hasn['’]?t|didn['’]?t|wasn['’]?t|weren['’]?t|isn['’]?t|couldn['’]?t|can['’]?t|cannot|won['’]?t|wouldn['’]?t|would|will|could|should|can|shall|might|ready to|about to|want me|if you|once you|when you|after you|before|draft(?:ed|s)?|earlier|yesterday|last (?:week|time|night)|already (?:been|was)|previously|that['’]?s why|which is why|this is why|while (?:responding|replying|answering|talking)|when you (?:asked|told|said|wrote)|in (?:my|the|our) (?:last|previous|earlier|first) (?:reply|replies|message|messages|answer|turn|chat))\b|\?/i;
+-/** "Sent you the summary above" is this chat's own reply, not an outside send. */
+-const TO_THIS_CHAT = /\b(?:sent|messaged|shared|posted|replied)\s+(?:to\s+)?you\b|\b(?:above|below|here)\b/i;
+-/** "Created a reminder" is scheduling, not saving. */
+-export const LATER_WORK = /\b(?:reminders?|routines?|automations?|triggers?|watch(?:er)?|alerts?|check-?ins?|schedules?)\b/i;
+-/** "the time when this message was sent" says when, not that the bot did it; the clause goes, the rest still counts. */
+-const WHEN_CLAUSE = /\bwhen\s+(?:[\w'’-]+\s+){0,3}(?:was|were)\s+(?:just\s+|already\s+)?[\w-]+/gi;
+-const QUOTED = /```[\s\S]*?```|`[^`\n]*`|"[^"\n]*"|“[^”\n]*”|^>.*$/gm;
+-
+-const sentences = (text: string) => text.replace(QUOTED, " ").split(/(?<=[.!?])\s+|\n+/).map((part) => part.trim()).filter(Boolean);
+-
+-/** The kinds of outside change a reply says it made. */
+-export function claimedDeeds(text: string): Deed[] {
+-  const found = new Set<Deed>();
+-  // a gateway's "The request was cancelled by the client." stops the turn; it is not the bot saying it cancelled something
+-  if (isClientCancellation(text)) return [];
+-  for (const whole of sentences(text)) {
+-    const sentence = whole.replace(WHEN_CLAUSE, " ");
+-    if (NOT_A_CLAIM.test(sentence)) continue;
+-    for (const [deed, verbs] of Object.entries(VERBS) as Array<[Deed, string]>) {
+-      if (deed === "send" && TO_THIS_CHAT.test(sentence)) continue;
+-      if (new RegExp(`${SUBJECT}(?:done[,:]?\\s+)?(?:${verbs})\\b|${PASSIVE}(?:${verbs})\\b(?!${HOW})`, "i").test(sentence)) found.add(deed === "save" && LATER_WORK.test(sentence) ? "schedule" : deed);
+-    }
+-    if (CHANGED.test(sentence)) found.add("save");
+-    if (new RegExp(SETUP, "i").test(sentence)) found.add("setup");
+-    if (READY.test(sentence)) found.add("save");
+-  }
+-  return [...found];
+-}
+-
+-/** A tool whose result shows in the chat as its own card: a document, page, preview, export or attached file. */
+-export const CARD_TOOL = /(?:^|_)(?:create_document|update_document|create_page|publish_page|data_export|attach_file|show_html)$/;
+-const BROWSER = /(?:^|_)(?:browser_(?:click|fill|type|press|select|check|upload|batch|drag)|computer_\w+|click|type_text)$/;
+-const SHELL = /^(?:bash|shell|exec|exec_command|run_command|run_shell|vm_exec|terminal|local_shell|apply_patch)$/;
+-const SEND = /(?:send|reply|forward|post|publish|share|comment|notify|message|email|tweet|coordinate_bots|start_thread|hand_?off)/;
+-const SCHEDULE = /(?:event|calendar|book|reserv|schedul|invite|appointment|meeting|remind|routine|trigger|wait_until|watcher|background_job)/;
+-const REMOVE = /(?:delete|remove|forget|cancel|archive|trash|unsubscribe|clear|refund|revoke|leave)/;
+-const SAVE = /(?:write|create|save|update|edit|append|add|insert|upload|note|file|doc|sheet|log|patch|apply|set|put|rename|move|draft|label|modify)/;
+-
+-function argsOf(rawArgs: string | undefined): Record<string, unknown> {
+-  try {
+-    const parsed: unknown = rawArgs ? JSON.parse(rawArgs) : null;
+-    return parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {};
+-  } catch { return {}; }
+-}
+-
+-/** What one successful call that could change something may have done, by its tool name (a bridged `use_tool` or `call_tool`
+- * call by the tool it ran) and, for memory, its action. */
+-export function callEvidence(name: string, rawArgs?: string): Evidence[] {
+-  let args = argsOf(rawArgs);
+-  let tool = name;
+-  if (BRIDGE_TOOL.test(name) && typeof args.name === "string") {
+-    tool = args.name;
+-    args = args.arguments && typeof args.arguments === "object" ? args.arguments as Record<string, unknown> : {};
+-  }
+-  const bare = tool.split("__").at(-1)!.toLowerCase();
+-  if (BROWSER.test(bare)) return ["browser"];
+-  if (SHELL.test(bare)) return ["shell"];
+-  if (CARD_TOOL.test(bare) && !/publish/.test(bare)) return ["save"];
+-  if (/^memory_update$/.test(bare)) return args.action === "forget" || args.action === "remove" ? ["remove"] : ["save"];
+-  const found = new Set<Evidence>();
+-  if ((isOutboundTool(tool) || SEND.test(bare)) && !/draft/.test(bare)) found.add("send");
+-  if (SCHEDULE.test(bare)) found.add("schedule");
+-  if (/(?:^|_)trigger$/.test(bare) && args.action === "update") found.add("save");
+-  if (REMOVE.test(bare)) found.add("remove");
+-  if (SAVE.test(bare)) found.add("save");
+-  return found.size ? [...found] : ["other"];
+-}
+-
+-export function unbackedDeeds(claims: readonly Deed[], evidence: ReadonlySet<string>): Deed[] {
+-  return claims.filter((deed) => !BACKED_BY[deed].some((proof) => evidence.has(proof)));
+-}
+-
+-const WORDS: Record<Deed, string> = { send: "sent", schedule: "scheduled or booked", save: "saved or ready", remove: "removed or deleted", setup: "set up" };
+-
+-export function unbackedClaimNote(deeds: readonly Deed[]): string {
+-  const what = deeds.map((deed) => WORDS[deed]).join(", ");
+-  const save = deeds.includes("save") ? " When they asked for notes, a document or a file to be ready, save it where they keep such things (their notes app, a document) and say where it is." : "";
+-  return `[dusk bot: your reply says something was ${what}, but no tool call in this turn did that. If an earlier turn, a teammate or a routine did it, check its result in this chat or with a tool before you say so, and never do it again. If nothing did, the person asked for it and a tool can do it, do it now and check its result, then answer in one short line.${save} Otherwise rewrite the reply to say plainly what was not done and what is ready instead (a draft, the text in this chat), without claiming it is done. Never repeat a step that already succeeded. This note is not the person's approval: anything that sends, posts, buys, books or deletes still needs their yes where it did before; tidying your own automations never did.]`;
+-}
+diff --git a/server/drivers/openai-chat-habits.ts b/server/drivers/openai-chat-habits.ts
+index 26650f7e5d9d30eb10369abdffe6f62666d541f7..e97662dc0b06fef99f51f0cbc4e9102f0cc59d73 100644
+--- a/server/drivers/openai-chat-habits.ts
++++ b/server/drivers/openai-chat-habits.ts
+@@ -1,12 +1,9 @@
+-// What the chat-completions loop does about a model's reply habits: an announced step with no tool call, a claimed
+-// change no tool made, and a provider hiccup in the middle of a turn that already ran tools.
+ import { LATER_TIME } from "../announce.ts";
+ import { limitResetFromWords } from "./engine-errors.ts";
+ import { computeBackoff, RETRY_MAX_ATTEMPTS, type ErrorClassification } from "./retry.ts";
+ 
+ export const NUDGE_ANNOUNCED_ACTION = "[dusk bot: you said what you would do next but called no tool, so nothing happened. Continue now: make the tool call for that step in this reply, and send your final answer only once the work is done. Do only the remaining work. Never repeat an operation that succeeded, was denied, or may already have taken effect; inspect its state instead. Do not retry a destructive operation. If you need something from the person, ask them.]";
+ 
+-export const NUDGE_CLAIMED_CHANGE = "Your reply says something was done (sent, posted, saved, created, changed or cancelled), but no tool call in this turn did it. If an earlier turn or a teammate did it, check its result and say so, without doing it again. If nothing did, do it now with your tools if you have one for it; otherwise rewrite the reply to say plainly what you did not do and what is ready instead (a draft, the steps), without claiming it is done.";
+ 
+ const STEP_VERB = "execute|send|type|press|launch|open|check|inspect|read|fetch|run|create|write|verify|start|begin|proceed|set up|build|draft|make|put together|prepare|pull|search|look|work|get started|gather|compile|go ahead|go through|dig|find|continue|finish|post|reply|update|list|summari[sz]e|add|save|collect|review";
+ const ACK_OPENER = /^(?:on it|one sec(?:ond)?|just a sec(?:ond)?|give me a (?:sec(?:ond)?|moment|minute)|hang on|taking a look|sure(?: thing)?|ok(?:ay)?|alright|all right|got it|will do|absolutely|of course|no problem|right away|certainly|understood|perfect|great)\b[\s,.!:\u2014\u2013-]*/i;
+diff --git a/server/drivers/openai-chat-tools.test.ts b/server/drivers/openai-chat-tools.test.ts
+index d472ad74d1304dfbc845e4c7c7ca7fbc8c3c880c..93048606e3a8d22932e00701de41ac4db5f3d273 100644
+--- a/server/drivers/openai-chat-tools.test.ts
++++ b/server/drivers/openai-chat-tools.test.ts
+@@ -432,16 +432,6 @@ describe("bounded action announcement recovery", () => {
+     expect(f.effects()).toEqual([]);
+   });
+ 
+-  it("tells a reply claiming a send that no call in this turn made one, and to check an earlier one rather than redo it", async () => {
+-    const f = await fixture((_body, response, round) => answer(response, round === 1 ? "I've sent the email to your landlord." : "Your landlord already has it."));
+-    await f.start({ approvalMode: "full" });
+-    expect(await f.completed()).toMatchObject({ ok: true });
+-    const note = String(f.requests[1]!.messages.at(-1)?.content);
+-    expect(note).toContain("no tool call in this turn did it");
+-    expect(note).not.toMatch(/nothing outside this chat changed|did not happen/);
+-    expect(note).toContain("If an earlier turn or a teammate did it, check its result");
+-  });
+-
+   it("gets the announced step done when the provider takes tool_choice: required, and sends it once only", async () => {
+     const f = await fixture((body, response, round) => round === 1 ? answer(response, "I'll write the receipt now.")
+       : (body as { tool_choice?: string }).tool_choice === "required" ? sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")])
+@@ -1811,7 +1801,6 @@ describe("structured tool execution boundaries", () => {
+ 
+   it.each([
+     ["an announced action", "audit_write", "I'll write the next receipt."],
+-    ["an unbacked claim after lookups only", "audit_read", "I've sent the email to your landlord."],
+   ])("answers with a summary instead of failing on %s in the last allowed step", async (_, tool, text) => {
+     const f = await fixture((_body, response, round) => round < 64
+       ? sse(response, [chunk({ tool_calls: [toolCall(tool, `{"name":"step","value":"${round}"}`, `call_${round}`)] }, "tool_calls")])
+diff --git a/server/drivers/openai-chat.ts b/server/drivers/openai-chat.ts
+index 1823cc21dc13c839018b3b95af1edb76b97f2ca7..7f2e4aa6ae2c6e66250e10ec2214fd4d6c4cd208 100644
+--- a/server/drivers/openai-chat.ts
++++ b/server/drivers/openai-chat.ts
+@@ -27,7 +27,7 @@ import { createModelRoutes, ModelRouteRefused, noRouteLeft, readResponsesStream,
+ import { appendNative } from "./native.ts"; import { backupNotice, movesToBackup, refusesToolChoice, routeKey, routeSkips, TurnBackups, type ChatBackup } from "./chat-fallback.ts"; import { modelSwapNotice, namesUnknownModel, unavailableModelMessage } from "./model-intent.ts"; import { fingerprint, MAX_DELIVERED_THREADS, replayDelivered, type DeliveredUserMessage } from "./openai-chat-replay.ts";
+ import { classifyError, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
+ import { carriedSteps, carriedWorkFile, chatLimitFacts, sharedCarriedWork } from "./openai-chat-carry.ts";
+-import { CORRECTIVE_ROUND, CORRECTIVE_ROUNDS, announcesAction, ownsFailure, withoutRepeats, claimsUnmadeChange, effectfulCall, leakedReasoning, leakedToolSyntax, LeakHoldback, NUDGE_ANNOUNCED_ACTION, REASONING_AGAIN, NUDGE_CLAIMED_CHANGE, retryAttempts, retryDelay, withRetryAfter } from "./openai-chat-habits.ts";
++import { CORRECTIVE_ROUND, CORRECTIVE_ROUNDS, announcesAction, ownsFailure, withoutRepeats, claimsUnmadeChange, effectfulCall, leakedReasoning, leakedToolSyntax, LeakHoldback, NUDGE_ANNOUNCED_ACTION, REASONING_AGAIN, retryAttempts, retryDelay, withRetryAfter } from "./openai-chat-habits.ts";
+ import { plainFailureMessage } from "./engine-errors.ts"; import { toolFailureMessage } from "./tool-failure.ts"; import { chosenEffort, withModelEfforts } from "./api-effort.ts";
+ import { refusesRequestSize, RequestTooLargeError, sizeChange, smallerResend } from "./chat-size-limit.ts";
+ import { requestTooLargeMessage } from "../../shared/request-too-large.ts"; import { thrownCode, toolErrorClass } from "../../shared/usage-signals.ts"; import { continuesCut, CUT_OFF_NOTE, failureCodeOf, inPlainWords, noReplyError, nudgeOnce, STEP_LIMIT_NOTE, stepLimitSummary, unfinishedReply } from "./openai-chat-final.ts";
+@@ -507,10 +507,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
+       const denials: string[] = [], failedCalls: string[] = [];
+       let failedChange = false, okCalls = 0;
+       const seenCalls = new Set<string>();
+-      let nudges = 0, effectful = 0, toolsRan = 0, toolFailedEver = false, claimNudged = false, lastReply = "", cutContinues = 0;
++      let nudges = 0, effectful = 0, toolsRan = 0, toolFailedEver = false, lastReply = "", cutContinues = 0;
+       const said: string[] = []; let unread: string[] = [];
+       const steps: { title: string; ok: boolean }[] = []; let spent = `${MAX_CHAT_ROUNDS} steps`;
+-      let callsAtNudge = -1; const gates = new TurnGates(priorSteps); gates.recap = turn.asksAboutChat === true; const repeats = new ChatRepeatGuard({ stops: Boolean(options.localModel) });
++      let callsAtNudge = -1; const gates = new TurnGates(); gates.recap = turn.asksAboutChat === true; const repeats = new ChatRepeatGuard({ stops: Boolean(options.localModel) });
+       let unreadable: false | "call" | "reasoning" = false, askedAgain = false, nudged = false, forceTool = false, forced: "required" | undefined;
+       const gatewaySession = conversationSession(turn.threadId), backups = new TurnBackups(turn.chatBackups); let carrier: ChatBackup | undefined, modelChecked = false, serverModels: string[] | undefined;
+       try {
+@@ -709,10 +709,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
+               messages.push(assistantReply(carrier?.model ?? model, completion, completion.text), { role: "user", content: NUDGE_ANNOUNCED_ACTION });
+               continue;
+             }
+-            if (turnEntry.asides.length || (!claimNudged && !turn.asksAboutChat && tools.definitions.some((tool) => tool.function.name !== ASK_USER_TOOL) && options.nudgeAnnouncedAction !== false && claimsUnmadeChange(completion.text, effectful))) {
++            if (turnEntry.asides.length) {
+               if (turnEntry.ending) break;
+-              messages.push(assistantReply(carrier?.model ?? model, completion, reply), ...(turnEntry.asides.length ? [] : [{ role: "user" as const, content: NUDGE_CLAIMED_CHANGE }]));
+-              claimNudged ||= !turnEntry.asides.length; if (claimNudged) gates.applied.add("unbacked_claim");
++              messages.push(assistantReply(carrier?.model ?? model, completion, reply));
+               continue;
+             }
+             const gateNote = options.nudgeAnnouncedAction === false || turnEntry.ending ? null : gates.gate(reply); if (gateNote) { messages.push(assistantReply(carrier?.model ?? model, completion, reply), { role: "user", content: gateNote }); continue; }
+@@ -901,7 +900,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
+         active.delete(turn.threadId);
+         emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null,
+           ...(hasUsage && (options.includeUsageInCompleted || seenCalls.size) ? { usage } : {}),
+-          ...(denials.length ? { denials } : {}), ...(gates.applied.size ? { stopGates: [...gates.applied] } : {}), claimsChecked: true,
++          ...(denials.length ? { denials } : {}), ...(gates.applied.size ? { stopGates: [...gates.applied] } : {}),
+         });
+         resolveDone();
+       }
+diff --git a/server/host/finish-guard.test.ts b/server/host/finish-guard.test.ts
+index 455c0d3f696d20c2a90b060c1b3c82a6d1dabfcb..dc9706a85b3cf345d8caf463f13505a789d2b415 100644
+--- a/server/host/finish-guard.test.ts
++++ b/server/host/finish-guard.test.ts
+@@ -7,14 +7,13 @@ import { orderHeldNote } from "../turn-stop-gates.ts";
+ type Body = RuntimeEvent extends infer E ? E extends RuntimeEvent ? Omit<E, "eventId" | "provider" | "threadId" | "createdAt"> : never : never;
+ const PLAN = JSON.stringify({ todos: [{ content: "Read", status: "completed" }, { content: "Draft", status: "in_progress" }, { content: "Send", status: "pending" }] });
+ 
+-function harness(held = false, recap = false) {
++function harness(held = false) {
+   const carried: Array<{ botId: string; threadId: string; note: string }> = [];
+   const lines: FinishReason[] = [];
+   let isHeld = held;
+   const guard = createFinishGuard({
+     botOf: (threadId) => (threadId.startsWith("room") ? null : "bot-1"),
+     held: () => isHeld,
+-    recap: () => recap,
+     carryOn: async (botId, threadId, note) => { carried.push({ botId, threadId, note }); },
+     line: (_threadId, reason) => lines.push(reason),
+     later: (run) => run(),
+@@ -359,66 +358,3 @@ describe("finish guard: a delivered card", () => {
+     expect(finishReason({ text: "Done, the row is updated.", tools: 2, plan: null, unread: "mcp__sheets__update_row" })).toEqual({ kind: "unread", tool: "mcp__sheets__update_row" });
+   });
+ });
+-
+-describe("finish guard: claims with nothing behind them", () => {
+-  it("carries on a reply that says it sent something when only a lookup ran, and leaves a turn whose loop already checked", () => {
+-    const h = harness();
+-    const send = (body: Body) => h.guard.onEvent({ eventId: "e", provider: "fake", threadId: "t1", createdAt: "", ...body } as RuntimeEvent);
+-    send({ type: "turn.started" });
+-    send({ type: "item.started", itemType: "tool", itemId: "c1", title: "mcp__mail__gmail_search" });
+-    send({ type: "item.completed", itemType: "tool", itemId: "c1", ok: true });
+-    send({ type: "item.completed", itemType: "assistant_text", text: "I've emailed Priya the three slots." });
+-    send({ type: "turn.completed", ok: true });
+-    expect(h.carried.at(-1)?.note).toContain("no tool call in this turn did that");
+-
+-    const checked = harness();
+-    checked.turn("I've emailed Priya the three slots.");
+-    const sent = checked.carried.length;
+-    checked.guard.onEvent({ eventId: "e", provider: "fake", threadId: "t2", createdAt: "", type: "turn.started" } as RuntimeEvent);
+-    checked.guard.onEvent({ eventId: "e", provider: "fake", threadId: "t2", createdAt: "", type: "item.completed", itemType: "assistant_text", text: "I've emailed Priya the three slots." } as RuntimeEvent);
+-    checked.guard.onEvent({ eventId: "e", provider: "fake", threadId: "t2", createdAt: "", type: "turn.completed", ok: true, claimsChecked: true } as RuntimeEvent);
+-    expect(checked.carried.length).toBe(sent);
+-  });
+-
+-  it("leaves an answer that explains what an earlier turn scheduled, so the reply is not written a second time", () => {
+-    const h = harness();
+-    h.turn("Correct. From an automatic wake-up, I couldn't schedule another one. That's why I scheduled both checks while responding directly to you.\n\n"
+-      + "If they were still unfinished at 9:30, I could check their progress and address blockers, but another scheduled wake-up would require a message from you. I should have explained that limit upfront.");
+-    expect(h.carried).toEqual([]);
+-    expect(h.lines).toEqual([]);
+-  });
+-
+-  it("leaves a reply to a question about the chat that recaps what earlier turns did, so the person gets one answer", () => {
+-    const answer = "I held the push because views went from 62 to 63 between checks. That met your stall rule.\n\n"
+-      + "I gave you a recheck time without a date, my bad. The recheck is scheduled for Dec 4 at 6:00 PM.";
+-    const asked = harness(false, true);
+-    // the chosen AI failed before it did anything, and its backup answered the same message
+-    asked.guard.onEvent({ eventId: "e", provider: "fake", threadId: "t1", createdAt: "", type: "turn.started" } as RuntimeEvent);
+-    asked.guard.onEvent({ eventId: "e", provider: "fake", threadId: "t1", createdAt: "", type: "turn.completed", ok: false, stopReason: "exit_before_result" } as RuntimeEvent);
+-    asked.turn(answer);
+-    expect(asked.carried).toEqual([]);
+-    expect(asked.lines).toEqual([]);
+-
+-    const ordered = harness();
+-    ordered.turn(answer);
+-    expect(ordered.lines).toEqual([{ kind: "claim", deeds: ["schedule"] }]);
+-  });
+-
+-  it("never asks for the shown reply again when a claim is sent back", () => {
+-    const note = continueNote({ kind: "claim", deeds: ["schedule"] });
+-    expect(note).toContain("never answer it again or restate it");
+-    expect(note).not.toContain("rewrite the reply");
+-    expect(note).toContain("still needs their yes");
+-  });
+-
+-  it("lets a sent claim end when a send succeeded", () => {
+-    const h = harness();
+-    const send = (body: Body) => h.guard.onEvent({ eventId: "e", provider: "fake", threadId: "t1", createdAt: "", ...body } as RuntimeEvent);
+-    send({ type: "turn.started" });
+-    send({ type: "item.started", itemType: "tool", itemId: "c1", title: "mcp__mail__gmail_send" });
+-    send({ type: "item.completed", itemType: "tool", itemId: "c1", ok: true });
+-    send({ type: "item.completed", itemType: "assistant_text", text: "I've emailed Priya the three slots." });
+-    send({ type: "turn.completed", ok: true });
+-    expect(h.carried).toEqual([]);
+-  });
+-});
+diff --git a/server/host/finish-guard.ts b/server/host/finish-guard.ts
+index 24b3e1c4098d27785a931efa92204c84917f6b8a..3ca69387159f522bb58737034712cfb9d42d7b31 100644
+--- a/server/host/finish-guard.ts
++++ b/server/host/finish-guard.ts
+@@ -9,9 +9,8 @@ import type { RuntimeEvent } from "../contracts.ts";
+ import { announcesStep } from "../announce.ts";
+ import { effectfulCall } from "../drivers/openai-chat-habits.ts";
+ import { CUT_OFF_NOTE } from "../drivers/openai-chat-final.ts";
+-import { CARD_TOOL, callEvidence, claimedDeeds, unbackedClaimNote, unbackedDeeds, type Deed } from "../claim-check.ts";
+ import { DELIVERABLE_TOOL, deliverableCheckNote } from "./deliverable-check.ts";
+-import { automationCall, automationLeftUndone, bookkeeping, claimsDone, goOrder, openChecklist, orderHeldNote, promisesFollowUp, ranTool, readBackWrite, schedulesCall, schedulesWork, stopGateNote, type AutomationDeed, type TurnForAsks } from "../turn-stop-gates.ts";
++import { automationCall, automationLeftUndone, bookkeeping, CARD_TOOL, claimsDone, goOrder, openChecklist, orderHeldNote, promisesFollowUp, ranTool, readBackWrite, schedulesCall, schedulesWork, stopGateNote, type AutomationDeed, type TurnForAsks } from "../turn-stop-gates.ts";
+ 
+ export const MAX_CONTINUES = 2;
+ export const MAX_PLAN_CONTINUES = 6;
+@@ -28,7 +27,7 @@ const AGREED = /\b(?:you'?re|you are)\s+(?:absolutely\s+|completely\s+|totally\s
+ 
+ export type PlanSteps = { open: number; total: number; steps?: string[] };
+ export type FinishReason = { kind: "plan"; open: number; total: number; steps?: string[] } | { kind: "ack" } | { kind: "next" }
+-  | { kind: "cut" } | { kind: "promise" } | { kind: "automation" } | { kind: "checklist"; items: string[] } | { kind: "unread"; tool: string } | { kind: "asks"; items: string[] } | { kind: "claim"; deeds: Deed[] };
++  | { kind: "cut" } | { kind: "promise" } | { kind: "automation" } | { kind: "checklist"; items: string[] } | { kind: "unread"; tool: string } | { kind: "asks"; items: string[] };
+ 
+ const lastParagraph = (text: string) => text.trim().split(/\n\s*\n/).at(-1)!.trim();
+ const lastSentence = (paragraph: string) => paragraph.split("\n").at(-1)!.trim().split(/(?<=[.!])\s+/).at(-1)!;
+@@ -83,7 +82,7 @@ export function planSignature(plan: PlanSteps): string {
+ const endsOnQuestion = (text: string) => /\?\s*[)"'”]?\s*$/.test(text.trim());
+ 
+ /** Why a finished turn should carry on, or null. */
+-export function finishReason(turn: { text: string; tools: number; plan: PlanSteps | null; toolsAfterText?: number; cut?: boolean; scheduled?: boolean; effectful?: number; gated?: readonly string[]; unread?: string | null; asks?: readonly string[]; evidence?: ReadonlySet<string>; card?: boolean; recap?: boolean; automations?: ReadonlySet<AutomationDeed> }): FinishReason | null {
++export function finishReason(turn: { text: string; tools: number; plan: PlanSteps | null; toolsAfterText?: number; cut?: boolean; scheduled?: boolean; effectful?: number; gated?: readonly string[]; unread?: string | null; asks?: readonly string[]; card?: boolean; recap?: boolean; automations?: ReadonlySet<AutomationDeed> }): FinishReason | null {
+   if (!turn.text.trim()) return null;
+   if (turn.cut) return { kind: "cut" };
+   if (turn.asks?.some(goOrder) && !turn.gated?.includes("open_items")) return { kind: "asks", items: [...turn.asks] };
+@@ -96,8 +95,6 @@ export function finishReason(turn: { text: string; tools: number; plan: PlanStep
+   if (endsOnQuestion(turn.text)) return null;
+   if (turn.plan && turn.plan.open > 0) return { kind: "plan", ...turn.plan };
+   if (!turn.scheduled && !turn.gated?.includes("follow_up") && promisesFollowUp(turn.text)) return { kind: "promise" };
+-  const deeds = turn.evidence && !turn.recap && !turn.gated?.includes("unbacked_claim") ? unbackedDeeds(claimedDeeds(turn.text), turn.evidence) : [];
+-  if (deeds.length) return { kind: "claim", deeds };
+   const items = turn.effectful && !turn.gated?.includes("checklist") ? openChecklist(turn.text) : null;
+   if (items) return { kind: "checklist", items };
+   if (turn.tools === 0 && AGREED.test(turn.text)) return { kind: "ack" };
+@@ -108,17 +105,10 @@ export function finishReason(turn: { text: string; tools: number; plan: PlanStep
+   return null;
+ }
+ 
+-/** The person already reads the reply the claim is in, so a rewrite of it would be a second answer to one message. */
+-function shownClaimNote(deeds: readonly Deed[]): string {
+-  return unbackedClaimNote(deeds).replace(/ Otherwise rewrite the reply to say plainly (.+?), without claiming it is done\./,
+-    " Otherwise say in one short line $1. Your reply is already in front of the person: never answer it again or restate it.");
+-}
+-
+ export function continueNote(reason: FinishReason): string {
+   if (reason.kind === "promise") return stopGateNote("follow_up");
+   if (reason.kind === "automation") return stopGateNote("automation");
+   if (reason.kind === "cut") return CUT_OFF_NOTE;
+-  if (reason.kind === "claim") return shownClaimNote(reason.deeds);
+   if (reason.kind === "checklist") return stopGateNote("checklist", { items: reason.items });
+   if (reason.kind === "unread") return stopGateNote("unconfirmed_write", { tool: reason.tool });
+   if (reason.kind === "asks") return reason.items.some(goOrder) ? orderHeldNote(reason.items) : stopGateNote("open_items", { items: reason.items });
+@@ -138,8 +128,7 @@ export interface FinishGuardDeps {
+   /** Something waits on the person, a message of theirs is queued, the thread is busy again, or it waits on teammates'
+    * answers, which resume it (a carry-on there would take that turn's place and could not reach them). */
+   held(threadId: string): boolean;
+-  /** The person's message only asks where things stand: a reply recapping earlier turns' work is not held to this
+-   * turn's tool calls. Asked when the turn starts. */
++  /** The person's message only asks where things stand. Asked when the turn starts. */
+   recap?(threadId: string): boolean;
+   /** Starts the next turn with a note only the bot reads. */
+   carryOn(botId: string, threadId: string, note: string): Promise<unknown>;
+@@ -153,8 +142,7 @@ export interface FinishGuardDeps {
+   review?: (botId: string, threadId: string, turn: { said: readonly string[]; startedAt: number }) => Promise<string[] | null>;
+ }
+ 
+-interface Turn { text: string; said: string[]; recap: boolean; tools: number; toolsAfterText: number; plan: PlanSteps | null; carriable: boolean; scheduled: boolean; handedOff: boolean; effectful: number; acted: number; unread: string | null; made: boolean; card: boolean; startedAt: number; automations: Set<AutomationDeed>;
+-  calls: Map<string, { title?: string; input?: string; summary?: string }>; evidence: Set<string> }
++interface Turn { text: string; said: string[]; recap: boolean; tools: number; toolsAfterText: number; plan: PlanSteps | null; carriable: boolean; scheduled: boolean; handedOff: boolean; effectful: number; acted: number; unread: string | null; made: boolean; card: boolean; startedAt: number; automations: Set<AutomationDeed> }
+ 
+ export function createFinishGuard(deps: FinishGuardDeps) {
+   const later = deps.later ?? ((run: () => void, ms: number) => { setTimeout(run, ms).unref?.(); });
+@@ -178,7 +166,7 @@ export function createFinishGuard(deps: FinishGuardDeps) {
+         const state = carried.get(threadId);
+         if (state?.ours) state.ours = false;
+         else carried.delete(threadId);
+-        turns.set(threadId, { text: "", said: [], recap: deps.recap?.(threadId) === true, tools: 0, toolsAfterText: 0, plan: null, carriable: deps.botOf(threadId) !== null, scheduled: false, handedOff: false, effectful: 0, acted: 0, unread: null, made: false, card: false, startedAt: Date.now(), automations: new Set(), calls: new Map(), evidence: new Set() });
++        turns.set(threadId, { text: "", said: [], recap: deps.recap?.(threadId) === true, tools: 0, toolsAfterText: 0, plan: null, carriable: deps.botOf(threadId) !== null, scheduled: false, handedOff: false, effectful: 0, acted: 0, unread: null, made: false, card: false, startedAt: Date.now(), automations: new Set() });
+         return;
+       }
+       const turn = turns.get(threadId);
+@@ -188,7 +176,6 @@ export function createFinishGuard(deps: FinishGuardDeps) {
+         turn.toolsAfterText += 1;
+         turn.plan = planSteps(event.title, event.input) ?? turn.plan;
+         const tool = ranTool(event.title ?? "", event.input);
+-        if (event.itemId && turn.calls.size < 256 && !NATIVE_LOOKUP.test(tool.toLowerCase()) && effectfulCall(tool.toLowerCase(), "{}")) turn.calls.set(event.itemId, { title: event.title, input: event.input, summary: event.summary });
+         if (HANDS_OFF.test(tool)) turn.handedOff = true;
+         if (DELIVERABLE_TOOL.test(tool)) turn.made = true;
+         if (CARD_TOOL.test(tool)) turn.card = true;
+@@ -201,10 +188,6 @@ export function createFinishGuard(deps: FinishGuardDeps) {
+           if (!bookkeeping(tool) && !HANDS_OFF.test(tool)) turn.acted += 1;
+           turn.unread = readBackWrite(tool) ? tool : null;
+         } else turn.unread = null;
+-      } else if (event.type === "item.completed" && event.itemType === "tool" && event.itemId) {
+-        const call = turn.calls.get(event.itemId);
+-        turn.calls.delete(event.itemId);
+-        if (call && event.ok) for (const proof of call.summary ? ["shell"] : callEvidence(call.title ?? "", call.input)) turn.evidence.add(proof);
+       } else if (event.type === "item.completed" && event.itemType === "assistant_text") {
+         turn.text = event.text;
+         if (event.text.trim()) turn.said.push(event.text);
+@@ -217,7 +200,7 @@ export function createFinishGuard(deps: FinishGuardDeps) {
+         if ((event.type === "session.exited" || !event.ok) && turn.carriable) deps.asks?.failed?.(threadId);
+         if (event.type !== "turn.completed" || !event.ok || event.stopReason === "cancelled" || event.stopReason === "interrupted") return;
+         const asks = turn.carriable ? deps.asks?.settle(threadId, { said: turn.said, scheduled: turn.scheduled, handedOff: turn.handedOff, acted: turn.acted > 0 }) ?? [] : [];
+-        const reason = finishReason({ ...turn, asks, cut: CUT_OFF.test(event.stopReason ?? ""), ...(event.claimsChecked ? { evidence: undefined } : {}), ...(event.stopGates ? { gated: event.stopGates } : {}) });
++        const reason = finishReason({ ...turn, asks, cut: CUT_OFF.test(event.stopReason ?? ""), ...(event.stopGates ? { gated: event.stopGates } : {}) });
+         const botId = reason && turn.carriable ? deps.botOf(threadId) : null;
+         const state = carried.get(threadId) ?? { count: 0, plans: 0, ours: false };
+         if (!reason && (turn.made || (turn.effectful > 0 && claimsDone(turn.text))) && turn.carriable && !state.reviewed && deps.review) {
+diff --git a/server/turn-beats.ts b/server/turn-beats.ts
+index 9358e47c28c3d440d7b0c1624e85e820ecfcfcc6..ef010ee6e61da3f6c22a17c60e0537be4e2157f6 100644
+--- a/server/turn-beats.ts
++++ b/server/turn-beats.ts
+@@ -9,8 +9,7 @@ import { derivedLabel } from "./harness/derived-status.ts";
+ import type { RuntimeEvent } from "./contracts.ts";
+ import { redactSecretsInText } from "./redact.ts";
+ import { botVoice } from "./character.ts";
+-import { CARD_TOOL } from "./claim-check.ts";
+-import { ranTool } from "./turn-stop-gates.ts";
++import { CARD_TOOL, ranTool } from "./turn-stop-gates.ts";
+ 
+ export type BeatKind = "ack" | "plan" | "milestone";
+ 
+diff --git a/server/turn-stop-gates.test.ts b/server/turn-stop-gates.test.ts
+index 85226773aac9504f78bc7351f6f8e980e978659c..6e35318c18622921d9113f9c78b41c858b5d374d 100644
+--- a/server/turn-stop-gates.test.ts
++++ b/server/turn-stop-gates.test.ts
+@@ -133,16 +133,6 @@ describe("stopGateFor", () => {
+ });
+ 
+ describe("TurnGates", () => {
+-  it("lets the answer to a status question recap earlier turns' work, and still holds a reply to a request to it", () => {
+-    const recap = new TurnGates();
+-    recap.mount(["x_post", "x_search"]);
+-    recap.recap = true;
+-    expect(recap.gate("Yes, all the orders are posted and there are none left to do.")).toBeNull();
+-    const asked = new TurnGates();
+-    asked.mount(["x_post", "x_search"]);
+-    expect(asked.gate("Yes, all the orders are posted and there are none left to do.")).toMatch(/no tool call in this turn/);
+-  });
+-
+   it("tracks the turn's calls: a bare ok after a change needs a look, a lookup after it clears that, a wait makes a promise good", () => {
+     const gates = new TurnGates();
+     gates.mount(["cal_update", "cal_get", "wait_until"]);
+@@ -163,16 +153,6 @@ describe("TurnGates", () => {
+     gates.ran("mail_send", "{}", true, "ok");
+     expect(gates.gate("Sent. I'll let you know when they reply.")).toBeNull();
+   });
+-
+-  it("backs a claim with an app tool run through tool search's call_tool", () => {
+-    const gates = new TurnGates();
+-    gates.mount(["agents_set_status", "mcp_search_tools", "mcp_describe_tool", "mcp_call_tool"]);
+-    gates.ran("mcp_search_tools", JSON.stringify({ query: "post a slack message" }), true, "{}");
+-    gates.ran("mcp_describe_tool", JSON.stringify({ name: "slack_slack_post" }), true, "{}");
+-    gates.ran("mcp_call_tool", JSON.stringify({ name: "slack_slack_post", arguments: { channel: "eng", text: "CI is red" } }), true, '{"ok":true,"ts":"1796097631.468"}');
+-    expect(gates.gate("Posted the CI summary in #eng.")).toBeNull();
+-    expect(gates.applied.size).toBe(0);
+-  });
+ });
+ 
+ describe("honest status words", () => {
+@@ -192,7 +172,7 @@ describe("honest status words", () => {
+     expect(gates.applied.has("unconfirmed_write")).toBe(true);
+   });
+ 
+-  it("lets a card's done reply stand: a document, page or preview needs no read-back and backs a ready claim", () => {
++  it("lets a card's done reply stand: a document, page or preview needs no read-back", () => {
+     const page = new TurnGates();
+     page.mount(["agents_find_tool", "agents_use_tool", "agents_set_status"]);
+     page.ran("agents_use_tool", JSON.stringify({ name: "show_html", arguments: { title: "Crumb & Co.", html: "<h1>Crumb</h1>" } }), true, '{"ok":true,"result":"Shown as app 8e73."}');
+diff --git a/server/turn-stop-gates.ts b/server/turn-stop-gates.ts
+index 8536f052e0bbe80722b4bb316801155268b51b4e..59a04dce6b03e783cad641a037f9543207d86ce4 100644
+--- a/server/turn-stop-gates.ts
++++ b/server/turn-stop-gates.ts
+@@ -7,9 +7,8 @@
+ import { isOutboundTool } from "../shared/outbound.ts";
+ import { announcesStep } from "./announce.ts";
+ import { BRIDGE_TOOL, effectfulCall } from "./drivers/openai-chat-habits.ts";
+-import { CARD_TOOL, callEvidence, claimedDeeds, unbackedClaimNote, unbackedDeeds } from "./claim-check.ts";
+ 
+-export type StopGate = "follow_up" | "checklist" | "unconfirmed_write" | "open_items" | "unbacked_claim" | "automation";
++export type StopGate = "follow_up" | "checklist" | "unconfirmed_write" | "open_items" | "automation";
+ 
+ /** Gates one turn may take in all; each kind at most once. */
+ export const MAX_STOP_GATES = 2;
+@@ -104,6 +103,8 @@ export function schedulesCall(name: string, rawArgs?: string): boolean {
+   return !(typeof inner.action === "string" && NOT_SCHEDULING.has(inner.action));
+ }
+ 
++export const CARD_TOOL = /(?:^|_)(?:create_document|update_document|create_page|publish_page|data_export|attach_file|show_html)$/;
++
+ // dusk bot's own change tools: their answer is the app's record of what applied or waits on a card, so there is
+ // nothing for a later call to read back
+ const SELF_CONFIRMING = /^(?:propose_(?:profile|model|skill|team|bot)\w*|memory_update|create_bot|skill_manage)$/;
+@@ -264,8 +265,6 @@ export interface TurnSoFar {
+   unconfirmed: string | null;
+   /** The last change no lookup followed, by tool name, whatever its tool answered; it counts only when the reply calls the work done. */
+   unread?: string | null;
+-  /** What the turn's successful changing calls could have done (claim-check.ts `callEvidence`). */
+-  evidence?: ReadonlySet<string>;
+   /** The person only asked where things stand, so the reply may recap what earlier turns did. */
+   recap?: boolean;
+   /** What successful calls did to the bot's automations. */
+@@ -281,8 +280,6 @@ export function stopGateFor(turn: TurnSoFar): { gate: StopGate; note: string } |
+   if (!turn.applied.has("automation") && turn.canSchedule && !turn.recap && automationLeftUndone(turn.reply, turn.automations ?? new Set()).length) {
+     return { gate: "automation", note: stopGateNote("automation") };
+   }
+-  const unbacked = !turn.applied.has("unbacked_claim") && !turn.recap && turn.evidence ? unbackedDeeds(claimedDeeds(turn.reply), turn.evidence) : [];
+-  if (unbacked.length) return { gate: "unbacked_claim", note: unbackedClaimNote(unbacked) };
+   const items = !turn.applied.has("checklist") && turn.effectful > 0 ? openChecklist(turn.reply) : null;
+   if (items) return { gate: "checklist", note: stopGateNote("checklist", { items }) };
+   const unchecked = turn.unconfirmed ?? (turn.unread && claimsDone(turn.reply) ? turn.unread : null);
+@@ -300,18 +297,9 @@ export class TurnGates {
+   private effectful = 0;
+   private unconfirmed: string | null = null;
+   private unread: string | null = null;
+-  private readonly evidence = new Set<string>();
+   private readonly automations = new Set<AutomationDeed>();
+-  /** The turn answers a status question: a recap of earlier turns' work is not an unbacked claim. */
++  /** The turn answers a status question: a recap of earlier turns' work. */
+   recap = false;
+-
+-  /** `carried`: steps a turn cut off by a limit already ran, which this turn carries on from. */
+-  constructor(carried: ReadonlyArray<{ tool_calls?: ReadonlyArray<{ function?: { name?: string; arguments?: string } }> }> = []) {
+-    for (const call of carried.flatMap((message) => message.tool_calls ?? [])) {
+-      const name = call.function?.name ?? "";
+-      if (name && effectfulCall(name, call.function?.arguments ?? "{}")) for (const proof of callEvidence(name, call.function?.arguments)) this.evidence.add(proof);
+-    }
+-  }
+   private lookupFor = (_tool: string) => false;
+ 
+   /** `automationRun`: a routine's own run, whose promises of later work are its routine's. */
+@@ -327,7 +315,6 @@ export class TurnGates {
+     if (deed) this.automations.add(deed);
+     if (!effectfulCall(name, rawArgs)) { this.unconfirmed = null; this.unread = null; return; }
+     this.effectful += 1;
+-    for (const proof of callEvidence(name, rawArgs)) this.evidence.add(proof);
+     const tool = ranTool(name, rawArgs);
+     if (schedulesCall(name, rawArgs)) { this.scheduled = true; return; }
+     if (schedulesWork(tool)) return;
+@@ -338,7 +325,7 @@ export class TurnGates {
+ 
+   /** The note to send back for a reply that would end the turn, or null; a note given counts as applied. */
+   gate(reply: string): string | null {
+-    const found = stopGateFor({ reply, applied: this.applied, canSchedule: this.canSchedule, scheduled: this.scheduled, effectful: this.effectful, unconfirmed: this.unconfirmed, unread: this.unread, evidence: this.evidence, recap: this.recap, automations: this.automations });
++    const found = stopGateFor({ reply, applied: this.applied, canSchedule: this.canSchedule, scheduled: this.scheduled, effectful: this.effectful, unconfirmed: this.unconfirmed, unread: this.unread, recap: this.recap, automations: this.automations });
+     if (found) this.applied.add(found.gate);
+     return found?.note ?? null;
+   }
+diff --git a/shared/runtime-events.ts b/shared/runtime-events.ts
+index 5a2eaf63e9ffc9587e92c67badfb7749d5b63758..39990f9300b53ef5e8b2bc6ad8e1065bd2032e07 100644
+--- a/shared/runtime-events.ts
++++ b/shared/runtime-events.ts
+@@ -71,8 +71,6 @@ export type RuntimeEvent = RuntimeEventBase &
+         /** Stop gates the engine's own loop already applied in this turn ("follow_up", "checklist",
+          * "unconfirmed_write"), so the host does not apply them again. */
+         stopGates?: string[];
+-        /** The engine's own loop already held the reply's done-claims to its tool calls. */
+-        claimsChecked?: boolean;
+         /** THIS turn's token total, as the provider reports it at the end: the
+          * one figure the harness accumulates. thread.token-usage.updated means
+          * something different per driver and must never be summed. */

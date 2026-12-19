@@ -1,4 +1,4 @@
-From 3517e0a2fd7d2e1664f0ad66a2bee54c0e3e0b12 Mon Sep 17 00:00:00 2001
+From 646fbe52bedbf52a06c6d4412afc19a4c690a798 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 14:08:47 +0000
 Subject: [PATCH] This PC on Windows uses winuse in the desktop app's own
@@ -81,7 +81,7 @@ index a6cb3420aeae5df3fd0b198be041f3f0e6dcfe99..772ccdb5ecb6a1a71c47587b5fb73341
    };
  }
 diff --git a/server/index.ts b/server/index.ts
-index a43d425512a823b5024f28773f7a034ab9e0a18b..3cda2a522706f3ae3945809cca4537ec35a900f6 100644
+index e0624d52e6db92e3f5e00bd44f085db9474311b5..412dcbd0ca43a7e0f51f4eb9a0dbd04f60a4edb0 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -673,7 +673,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
@@ -102,7 +102,7 @@ index a43d425512a823b5024f28773f7a034ab9e0a18b..3cda2a522706f3ae3945809cca4537ec
            providerSupportsLocal: caps?.localComputerMcp === true }) && Boolean(desktopComputer.connection());
        } else if (surface === "browser") {
          ready = browserSelectable(bot);
-@@ -8989,7 +8989,7 @@ async function beginTurn(
+@@ -8991,7 +8991,7 @@ async function beginTurn(
  
        const integrations: NonNullable<Parameters<typeof instance.adapter.sendTurn>[0]["integrations"]> = {};
        let browser: Awaited<ReturnType<typeof browserIntegration>> = null; let browserMissing: BrowserMissing | null = null;
@@ -111,13 +111,13 @@ index a43d425512a823b5024f28773f7a034ab9e0a18b..3cda2a522706f3ae3945809cca4537ec
        const selectedSkills = selectBundledSkills(
          providerText,
          [
-@@ -12951,6 +12951,7 @@ function configStatus() {
+@@ -12953,6 +12953,7 @@ function configStatus() {
      profile: CLOUD_TEAM ? NOBODY_PROFILE : { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "", aboutMe: cfg.profile?.aboutMe ?? "", ...(cfg.profile?.avatarUrl ? { avatarUrl: cfg.profile.avatarUrl } : {}),
        ...(cfg.profile?.accountName ? { accountName: cfg.profile.accountName } : {}), ...(cfg.profile?.accountFace ? { accountFace: cfg.profile.accountFace } : {}) },
      managedPolicy: managedPolicy.summary(), offersThisComputer: offersThisComputer(desktopComputer.granted()),
 +    ...(winuseRunsThisComputer({ cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.driverWorkingOrStarting() }) ? { thisComputerWinuse: { installed: Boolean(winuseExe()) } } : {}),
      ...(CLOUD_HOME ? { cloudHome: true } : {}), ...(CLOUD_TEAM ? { team: { id: CLOUD_TEAM.id, name: CLOUD_TEAM.name, ...(CLOUD_HOME ? { cloudPage: `${CLOUD_HOME.adminOrigin}/cloud` } : {}) } } : {}),
-     language: appLanguage() ?? "", computerName: cfg.computerName ?? "", talkingStyle: talkingStyleOf(cfg.talkingStyle),
+     language: appLanguage() ?? "", computerName: cfg.computerName ?? "", talkingStyle: talkingStyleOf(cfg.talkingStyle), spokenProgress: spokenProgressOf(cfg.spokenProgress), voiceInput: cfg.voiceInput ?? null,
      rooms: { turnTimeoutMinutes: roomTurnTimeoutMinutes(cfg), postsPerTurn: roomPostsPerTurn(cfg) },
 diff --git a/server/winuse.e2e.test.ts b/server/winuse.e2e.test.ts
 index c97a7f19d225ed753c86b1036342e081939dfccf..2c4fd8aa28e2b68331d827555aeb81784b271b80 100644
@@ -524,10 +524,10 @@ index 5afcd2a9b5b721ce113ddd7926ee6fdebfee0e3a..56ccbfa6653f11efd2871307973359cb
  }
  
 diff --git a/src/locales/de.json b/src/locales/de.json
-index 1ddfa3ec2165c20d16ab9b539e6ab036f45e8b0b..2b3f3f910c9bd6a7505ae544ccf08d646971cfa5 100644
+index ae0709348ec287b52a719221e23c072c0dffcf87..7f8e4cc60fced6dc7250771c0148185c99a55422 100644
 --- a/src/locales/de.json
 +++ b/src/locales/de.json
-@@ -5022,6 +5022,7 @@
+@@ -5017,6 +5017,7 @@
    "computer.problem.localNotReady": "Bots können diesen Computer noch nicht benutzen. Starte {app} neu und versuche es noch einmal.",
    "computer.problem.localNeedsApp": "Nur die {app}-App auf diesem Computer kann einen Bot ihn benutzen lassen. Öffne die App hier, um ihn zu benutzen.",
    "computer.problem.localWindows": "Bots können diesen PC gerade nicht benutzen. Starte {app} neu, und wenn das nicht hilft, öffne Einstellungen → Updates → Diagnose.",
@@ -536,10 +536,10 @@ index 1ddfa3ec2165c20d16ab9b539e6ab036f45e8b0b..2b3f3f910c9bd6a7505ae544ccf08d64
    "computer.problem.localRemoteServer": "Bots auf deinem eigenen Server können diesen Computer nicht nutzen. Wechsle zurück zu diesem Computer, um ihn zu nutzen.",
    "computer.problem.oldImage": "Update bereit",
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 4d648443678ad986637d6829f4b31cbee303f7fa..9799e021ee4e6c0ad0931268e3e0e67615cccb3c 100644
+index 5ea77f1901a83450185b066029cb9b2f92c555b9..9d58461772af16798e6d0334b74d4eb63dcfee5b 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -5228,6 +5228,7 @@
+@@ -5233,6 +5233,7 @@
    "computer.problem.localNotReady": "Bots can't use this computer yet. Restart {app} and try again.",
    "computer.problem.localNeedsApp": "Only the {app} app on this computer can let a bot use it. Open the app here to use it.",
    "computer.problem.localWindows": "Bots can't use this PC right now. Restart {app}, and if that doesn't help, open settings → updates → diagnostics.",
@@ -548,10 +548,10 @@ index 4d648443678ad986637d6829f4b31cbee303f7fa..9799e021ee4e6c0ad0931268e3e0e676
    "computer.problem.localRemoteServer": "Bots on your own server can't use this computer. Switch back to this computer to use it.",
    "computer.problem.oldImage": "Update ready",
 diff --git a/src/locales/es.json b/src/locales/es.json
-index 31b8eab6b018adb1712d9114c5b278f5fe9a7329..b177d49418ab0c67d82b7b38e4289054bfd56ba2 100644
+index abe5ec4af22e0c8b1e2d7d6bbcbdf3da355d2ecb..6836a613b7c9d8fa4d946ba260dc822f7247945f 100644
 --- a/src/locales/es.json
 +++ b/src/locales/es.json
-@@ -4981,6 +4981,7 @@
+@@ -4977,6 +4977,7 @@
    "computer.problem.localNotReady": "Los bots todavía no pueden usar este equipo. Reinicia {app} y vuelve a intentarlo.",
    "computer.problem.localNeedsApp": "Solo la app de {app} en este equipo puede dejar que un bot lo use. Abre la app aquí para usarlo.",
    "computer.problem.localWindows": "Los bots no pueden usar este PC ahora mismo. Reinicia {app} y, si no se arregla, abre Ajustes → Updates → Diagnóstico.",
@@ -560,10 +560,10 @@ index 31b8eab6b018adb1712d9114c5b278f5fe9a7329..b177d49418ab0c67d82b7b38e4289054
    "computer.problem.localRemoteServer": "Los bots de tu propio servidor no pueden usar este equipo. Vuelve a este equipo para usarlo.",
    "computer.problem.oldImage": "Actualización disponible",
 diff --git a/src/locales/fr.json b/src/locales/fr.json
-index 4d3bad39a14df281bb14de2be542e748990795cb..17cd633e26720f3dcd54ba6e4349e5a44d7c3919 100644
+index ff6661b09c47454106f5cbb8ad53443584438973..dd52bf1e1ea26f5da194ce1b958d262250f3a509 100644
 --- a/src/locales/fr.json
 +++ b/src/locales/fr.json
-@@ -2280,6 +2280,7 @@
+@@ -2276,6 +2276,7 @@
    "computer.problem.localNotReady": "Les bots ne peuvent pas encore utiliser cet ordinateur. Redémarrez {app} et réessayez.",
    "computer.problem.localNeedsApp": "Seule l'app {app} sur cet ordinateur peut laisser un bot l'utiliser. Ouvrez l'app ici pour l'utiliser.",
    "computer.problem.localWindows": "Les bots ne peuvent pas utiliser ce PC pour le moment. Redémarrez {app} et, si cela ne suffit pas, ouvrez Paramètres → Updates → Diagnostic.",
@@ -572,10 +572,10 @@ index 4d3bad39a14df281bb14de2be542e748990795cb..17cd633e26720f3dcd54ba6e4349e5a4
    "place.view.vm.short": "Séparé de votre écran",
    "place.view.browserOff.short": "Désactivé",
 diff --git a/src/locales/hi.json b/src/locales/hi.json
-index 467807c79675f24fe812707d683c891d7850a5d4..a132806d3fd1663fa9bcc171d08af317cecc083d 100644
+index c24256b6ef8e5b60443f0c356c1f619169abf75b..40f43406a34a17d6aab805325406ccee3eea1859 100644
 --- a/src/locales/hi.json
 +++ b/src/locales/hi.json
-@@ -2280,6 +2280,7 @@
+@@ -2276,6 +2276,7 @@
    "computer.problem.localNotReady": "बॉट अभी इस कंप्यूटर का इस्तेमाल नहीं कर सकते। {app} को फिर से शुरू करें और दोबारा कोशिश करें।",
    "computer.problem.localNeedsApp": "सिर्फ़ इस कंप्यूटर पर मौजूद {app} ऐप ही किसी बॉट को इसका इस्तेमाल करने दे सकता है। इसे इस्तेमाल करने के लिए यहाँ ऐप खोलें।",
    "computer.problem.localWindows": "बॉट अभी इस PC का इस्तेमाल नहीं कर सकते। {app} को फिर से शुरू करें, और अगर इससे बात न बने तो सेटिंग्स → Updates → डायग्नोस्टिक्स खोलें।",
@@ -584,10 +584,10 @@ index 467807c79675f24fe812707d683c891d7850a5d4..a132806d3fd1663fa9bcc171d08af317
    "place.view.vm.short": "आपकी स्क्रीन से अलग",
    "place.view.browserOff.short": "बंद है",
 diff --git a/src/locales/it.json b/src/locales/it.json
-index 7f5b1f69bae936a134c27561a011ac87308b9b3b..29130f5523aeb8ebef0c5e431680e3cb940b8b5c 100644
+index 139a7f1f87570b645d8512b67cbb706fd4bee972..cc5235a3f2e1310e5441d24fe2ea1163f8d53b46 100644
 --- a/src/locales/it.json
 +++ b/src/locales/it.json
-@@ -5092,6 +5092,7 @@
+@@ -5088,6 +5088,7 @@
    "computer.problem.localNotReady": "I bot non possono ancora usare questo computer. Riavvia {app} e riprova.",
    "computer.problem.localNeedsApp": "Solo l'app {app} su questo computer può farlo usare a un bot. Apri l'app qui per usarlo.",
    "computer.problem.localWindows": "Al momento i bot non possono usare questo PC. Riavvia {app} e, se non basta, apri Impostazioni → Updates → Diagnostica.",
@@ -596,10 +596,10 @@ index 7f5b1f69bae936a134c27561a011ac87308b9b3b..29130f5523aeb8ebef0c5e431680e3cb
    "ask.header.asks": "{name} chiede",
    "ask.settled.chose": "Hai scelto:",
 diff --git a/src/locales/ja.json b/src/locales/ja.json
-index 786e6c6bbe3cf8086a1e6e3292cfeb3b13eef4bb..8ae65c16daea149ce0cfd14fcf797e5f76fdb3c5 100644
+index e10a5a455b06f0b87f4c9afb9f14591f7e2ac799..0790ab55abe58e7b23abe5f86ef3121d3b6b437c 100644
 --- a/src/locales/ja.json
 +++ b/src/locales/ja.json
-@@ -5280,6 +5280,7 @@
+@@ -5276,6 +5276,7 @@
    "computer.problem.localNotReady": "ボットはまだこのコンピューターを使えません。{app} を再起動して、もう一度お試しください。",
    "computer.problem.localNeedsApp": "ボットにこのコンピューターを使わせることができるのは、ここにある {app} アプリだけです。使うには、ここでアプリを開いてください。",
    "computer.problem.localWindows": "ボットは今この PC を使えません。{app} を再起動し、それでも直らない場合は「設定 → Updates → 診断情報」を開いてください。",
@@ -608,10 +608,10 @@ index 786e6c6bbe3cf8086a1e6e3292cfeb3b13eef4bb..8ae65c16daea149ce0cfd14fcf797e5f
    "ask.header.asks": "{name}からの質問",
    "ask.settled.chose": "選んだ回答:",
 diff --git a/src/locales/ko.json b/src/locales/ko.json
-index c161929c2d70fdada25980897d95583f2daf6725..be781118bab39c2261679899f765bbfcb4af8882 100644
+index 3ad6d803ec7ddd2490e62be214805f45ba0d7fef..f3169587742de3ead074ebd02a05d0dbd1f8f733 100644
 --- a/src/locales/ko.json
 +++ b/src/locales/ko.json
-@@ -3727,6 +3727,7 @@
+@@ -3723,6 +3723,7 @@
    "computer.problem.localNotReady": "아직 봇이 이 컴퓨터를 쓸 수 없어요. {app}을 다시 시작한 뒤 다시 시도하세요.",
    "computer.problem.localNeedsApp": "이 컴퓨터의 {app} 앱만 봇이 이 컴퓨터를 쓰게 할 수 있어요. 쓰려면 여기서 앱을 여세요.",
    "computer.problem.localWindows": "지금은 봇이 이 PC를 쓸 수 없어요. {app}을 다시 시작하고, 그래도 안 되면 설정 → 업데이트 → 진단을 여세요.",
@@ -620,10 +620,10 @@ index c161929c2d70fdada25980897d95583f2daf6725..be781118bab39c2261679899f765bbfc
    "computer.problem.localRemoteServer": "내 서버에 있는 봇은 이 컴퓨터를 쓸 수 없어요. 쓰려면 이 컴퓨터로 돌아오세요.",
    "computer.problem.oldImage": "업데이트 준비됨",
 diff --git a/src/locales/pl.json b/src/locales/pl.json
-index b7b3b35ded89aa39a3dc2a1f06672f31c0476773..f4a92cbefe19599f75abbd0794749b91d0a445c9 100644
+index 824e886fbb60f7300e503e1ff04eff847117b0dc..fef8733d080aac359435d30c86840e5d0560dd30 100644
 --- a/src/locales/pl.json
 +++ b/src/locales/pl.json
-@@ -5253,6 +5253,7 @@
+@@ -5249,6 +5249,7 @@
    "computer.problem.localNotReady": "Boty nie mogą jeszcze korzystać z tego komputera. Uruchom ponownie {app} i spróbuj jeszcze raz.",
    "computer.problem.localNeedsApp": "Tylko aplikacja {app} na tym komputerze może pozwolić botowi z niego korzystać. Otwórz tu aplikację, aby z niego korzystać.",
    "computer.problem.localWindows": "Boty nie mogą teraz korzystać z tego komputera PC. Uruchom ponownie {app}, a jeśli to nie pomoże, otwórz Ustawienia → Updates → Diagnostyka.",
@@ -632,10 +632,10 @@ index b7b3b35ded89aa39a3dc2a1f06672f31c0476773..f4a92cbefe19599f75abbd0794749b91
    "ask.header.asks": "{name} pyta",
    "ask.settled.chose": "Wybrano:",
 diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
-index ae7b7ca4c3ab16e4b34ba1b1213798cadd398c97..a2ccbec9e2050c120f2c2a60bd0d4b0cb2976fac 100644
+index 7a262b1b5963d361d23e111d30455c2f4e2e712d..8762b72f87f9e9a31860fe472411832b6ae40778 100644
 --- a/src/locales/pt-br.json
 +++ b/src/locales/pt-br.json
-@@ -5130,6 +5130,7 @@
+@@ -5126,6 +5126,7 @@
    "computer.problem.localNotReady": "Os bots ainda não podem usar este computador. Reinicie o {app} e tente de novo.",
    "computer.problem.localNeedsApp": "Só o app {app} neste computador pode deixar um bot usá-lo. Abra o app aqui para usá-lo.",
    "computer.problem.localWindows": "Os bots não podem usar este PC agora. Reinicie o {app} e, se não resolver, abra Configurações → Updates → Diagnóstico.",
@@ -644,10 +644,10 @@ index ae7b7ca4c3ab16e4b34ba1b1213798cadd398c97..a2ccbec9e2050c120f2c2a60bd0d4b0c
    "ask.header.asks": "{name} pergunta",
    "ask.settled.chose": "Você escolheu:",
 diff --git a/src/locales/ru.json b/src/locales/ru.json
-index 0c870f42441ebd5d9837919e3d993d5bc6992fc4..7d9f356c7dd9f0bdf8c073177f698dbe986ce6d8 100644
+index ad126c776dfa7bba226ebd590b752efea872e46e..dd02449e741c4feb6b9d03cf6cf6b2d503f5d71c 100644
 --- a/src/locales/ru.json
 +++ b/src/locales/ru.json
-@@ -5261,6 +5261,7 @@
+@@ -5257,6 +5257,7 @@
    "computer.problem.localNotReady": "Боты пока не могут пользоваться этим компьютером. Перезапустите {app} и попробуйте ещё раз.",
    "computer.problem.localNeedsApp": "Разрешить боту пользоваться этим компьютером может только приложение {app} на нём. Откройте приложение здесь, чтобы им пользоваться.",
    "computer.problem.localWindows": "Сейчас боты не могут пользоваться этим ПК. Перезапустите {app}, а если это не поможет, откройте Настройки → Updates → Диагностика.",
@@ -656,10 +656,10 @@ index 0c870f42441ebd5d9837919e3d993d5bc6992fc4..7d9f356c7dd9f0bdf8c073177f698dbe
    "ask.header.asks": "{name} спрашивает",
    "ask.settled.chose": "Вы выбрали:",
 diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
-index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf94a88ee10 100644
+index ae426ed6f6e848ef33a5f611693a761bb9753fcd..13f9ae38a592ff4aed3e1170484bbf16f3f71e01 100644
 --- a/src/locales/source-hashes.json
 +++ b/src/locales/source-hashes.json
-@@ -9902,7 +9902,8 @@
+@@ -9897,7 +9897,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -669,7 +669,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "es": {
        "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
-@@ -19758,7 +19759,8 @@
+@@ -19749,7 +19750,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -679,7 +679,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "fr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -23195,7 +23197,8 @@
+@@ -23182,7 +23184,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -689,7 +689,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "hi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -26630,7 +26633,8 @@
+@@ -26613,7 +26616,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -699,7 +699,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "it": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -32736,7 +32740,8 @@
+@@ -32715,7 +32719,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -709,7 +709,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "ja": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -39028,7 +39033,8 @@
+@@ -39003,7 +39008,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -719,7 +719,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "ko": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -45705,7 +45711,8 @@
+@@ -45676,7 +45682,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -729,7 +729,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "pl": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -51971,7 +51978,8 @@
+@@ -51938,7 +51945,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -739,7 +739,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "pt-br": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -58114,7 +58122,8 @@
+@@ -58077,7 +58085,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -749,7 +749,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "ru": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -64387,7 +64396,8 @@
+@@ -64346,7 +64355,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -759,7 +759,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "tr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -69645,7 +69655,8 @@
+@@ -69600,7 +69610,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -769,7 +769,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "uk": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -73381,7 +73392,8 @@
+@@ -73332,7 +73343,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -779,7 +779,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "vi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -78639,7 +78651,8 @@
+@@ -78586,7 +78598,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -789,7 +789,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "zh": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -86423,7 +86436,8 @@
+@@ -86366,7 +86379,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -799,7 +799,7 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
      },
      "zh-tw": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -92658,7 +92672,8 @@
+@@ -92597,7 +92611,8 @@
        "server.computers.autoUnreachable": "4388b743f8a036735122fa67762790234c5b284fb5d84ba4be29cc8b22fec229",
        "server.computers.autoCooldown": "2d9b42cc9c219be1fe1be4ae3d3ecead43a6cef8325f25552e1a85c2522c6f27",
        "server.computers.autoFull": "bc3e6873e4bcd6d56103a0481685f729a14fa963bf810fef854cc4e5380f0b93",
@@ -810,10 +810,10 @@ index b5e9df3d4d3fa7774fb3bcd7a6ee5d5f4e24dc36..432f18cbadb42de59c000d4436453cf9
    }
  }
 diff --git a/src/locales/tr.json b/src/locales/tr.json
-index 0481c7dbd7c3fad6177e88700886165940ad84e1..2d2f9adb8396ed1cd5cd64aefe919d62883aabec 100644
+index a1d0eecbfb4b1db1249ee0337f34c4c4b9fb94ab..b8615b85df612b8a23ffb37968121230064d79aa 100644
 --- a/src/locales/tr.json
 +++ b/src/locales/tr.json
-@@ -4185,6 +4185,7 @@
+@@ -4181,6 +4181,7 @@
    "computer.problem.localNotReady": "Botlar bu bilgisayarı henüz kullanamaz. {app}'u yeniden başlatıp tekrar deneyin.",
    "computer.problem.localNeedsApp": "Bir botun bu bilgisayarı kullanmasına yalnızca buradaki {app} uygulaması izin verebilir. Kullanmak için uygulamayı burada açın.",
    "computer.problem.localWindows": "Botlar şu anda bu PC'yi kullanamıyor. {app}'u yeniden başlatın; işe yaramazsa Ayarlar → Updates → Tanılama bölümünü açın.",
@@ -822,10 +822,10 @@ index 0481c7dbd7c3fad6177e88700886165940ad84e1..2d2f9adb8396ed1cd5cd64aefe919d62
    "cloudBuy.color.slate": "Arduvaz",
    "cloudBuy.extra.defaultName": "Cloud {number}",
 diff --git a/src/locales/uk.json b/src/locales/uk.json
-index 63af4ab1b02fefb6551e629eabf8b2cc128860b2..3cc223256e741e28282a2473f3526427469f9756 100644
+index 5d47466a7f1b9fb7b4c3cc6163f47f2db80a2205..354ec532ae789ba906b5c9144ae6d71156bdd887 100644
 --- a/src/locales/uk.json
 +++ b/src/locales/uk.json
-@@ -2581,6 +2581,7 @@
+@@ -2577,6 +2577,7 @@
    "computer.problem.localNotReady": "Боти поки не можуть користуватися цим комп’ютером. Перезапустіть {app} і спробуйте ще раз.",
    "computer.problem.localNeedsApp": "Дозволити боту користуватися цим комп’ютером може лише застосунок {app} на ньому. Відкрийте застосунок тут, щоб ним користуватися.",
    "computer.problem.localWindows": "Зараз боти не можуть користуватися цим ПК. Перезапустіть {app}, а якщо це не допоможе, відкрийте Налаштування → Updates → Діагностика.",
@@ -834,10 +834,10 @@ index 63af4ab1b02fefb6551e629eabf8b2cc128860b2..3cc223256e741e28282a2473f3526427
    "place.view.vm.short": "Окремо від вашого екрана",
    "place.view.browserOff.short": "Вимкнено",
 diff --git a/src/locales/vi.json b/src/locales/vi.json
-index 8b5c7c6ea1a5961e3aff3a11078a53b92420ec26..a21a6e6c659eba3b72200773eefb9e7665c579c7 100644
+index 67c0eb494b34a7693dcd5e5083be30a6097603c6..116429ed862b2d0cc582dc63bd3cdb2935459852 100644
 --- a/src/locales/vi.json
 +++ b/src/locales/vi.json
-@@ -4185,6 +4185,7 @@
+@@ -4181,6 +4181,7 @@
    "computer.problem.localNotReady": "Bot chưa dùng được máy tính này. Hãy khởi động lại {app} rồi thử lại.",
    "computer.problem.localNeedsApp": "Chỉ ứng dụng {app} trên máy tính này mới cho bot dùng nó được. Hãy mở ứng dụng ở đây để dùng.",
    "computer.problem.localWindows": "Hiện bot không dùng được PC này. Hãy khởi động lại {app}, nếu vẫn không được thì mở Cài đặt → Updates → Chẩn đoán.",
@@ -846,10 +846,10 @@ index 8b5c7c6ea1a5961e3aff3a11078a53b92420ec26..a21a6e6c659eba3b72200773eefb9e76
    "cloudBuy.color.slate": "Xám đá",
    "cloudBuy.extra.defaultName": "Cloud {number}",
 diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
-index 353c131e0d66b09e0d2af82610d4b47363b63785..a57ebd5bc85f22c6e9738e78d88fc26326aa272a 100644
+index 0191474a0b5cb56c27caff667bf196206720a174..f15eb2314ae68b05e790cc9779fd99604173e5b1 100644
 --- a/src/locales/zh-tw.json
 +++ b/src/locales/zh-tw.json
-@@ -3186,6 +3186,7 @@
+@@ -3182,6 +3182,7 @@
    "computer.problem.localNotReady": "機器人目前還無法使用這台電腦。請重新啟動 {app} 後再試一次。",
    "computer.problem.localNeedsApp": "只有這台電腦上的 {app} 應用程式能讓機器人使用它。請在這裡開啟應用程式來使用。",
    "computer.problem.localWindows": "機器人目前無法使用這台 PC。請重新啟動 {app}；若仍無法解決，請開啟「設定 → Updates → 診斷資訊」。",
@@ -858,10 +858,10 @@ index 353c131e0d66b09e0d2af82610d4b47363b63785..a57ebd5bc85f22c6e9738e78d88fc263
    "computer.problem.oldImage": "更新已就緒",
    "computer.problem.publicViewer": "私人桌面的檢視器對網路公開；請更換它",
 diff --git a/src/locales/zh.json b/src/locales/zh.json
-index e096c233fb8a006d6762755892903217bcf529bd..b84512c378a0b4377605cf762976d91b12eac25d 100644
+index 068f498dd2116bc81875964f7807c30bb93a126c..60130d4e638a42eb9d14ec8165b670c528b8e04f 100644
 --- a/src/locales/zh.json
 +++ b/src/locales/zh.json
-@@ -4055,6 +4055,7 @@
+@@ -4051,6 +4051,7 @@
    "computer.problem.localNotReady": "机器人暂时还不能使用这台电脑。请重启 {app} 后再试一次。",
    "computer.problem.localNeedsApp": "只有这台电脑上的 {app} 应用才能让机器人使用它。请在这里打开应用来使用。",
    "computer.problem.localWindows": "机器人现在无法使用这台 PC。请重启 {app}；如果仍不行，请打开「设置 → 更新 → 诊断信息」。",
@@ -870,10 +870,10 @@ index e096c233fb8a006d6762755892903217bcf529bd..b84512c378a0b4377605cf762976d91b
    "computer.problem.localRemoteServer": "你自己的服务器上的机器人无法使用这台电脑。请切换回「这台电脑」后再使用。",
    "computer.problem.oldImage": "更新已就绪",
 diff --git a/src/state/config-status.ts b/src/state/config-status.ts
-index 2b1ca725e7b8c9e22a3081845b260c0f1c0afbcd..37b05a028bef1be3d9d29e6f10c4bae5f428ba5d 100644
+index ca833429756327ba2414c0faa410ccc4ce8db1fa..08dc3257a48090c9d9dc1344fc25b0e000dbfb4e 100644
 --- a/src/state/config-status.ts
 +++ b/src/state/config-status.ts
-@@ -162,6 +162,9 @@ export interface ConfigStatus {
+@@ -168,6 +168,9 @@ export interface ConfigStatus {
    /** False on a Linux server the desktop app did not launch: it has no screen to offer as "this computer". Absent from
     * older servers. */
    offersThisComputer?: boolean;

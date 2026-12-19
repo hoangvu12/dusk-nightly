@@ -1,0 +1,36 @@
+From 04c3db388f2259387580cfd6f5076a1c672ce92f Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 08:29:01 +0000
+Subject: [PATCH] A Grok Bot marketplace import gives the bot its recipe
+ description as its soul
+
+---
+ server/package-import.test.ts | 1 +
+ shared/grok-marketplace.ts    | 2 +-
+ 2 files changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/server/package-import.test.ts b/server/package-import.test.ts
+index 5f47fc8c1ffccc7f7b5aac311ec562dc80a7ce63..922474d5546a91b7982703efcc5b976a019bfcf5 100644
+--- a/server/package-import.test.ts
++++ b/server/package-import.test.ts
+@@ -228,6 +228,7 @@ describe("importing a whole team", () => {
+     if (result.alreadyAdded) throw new Error("unexpected");
+     const bot = app.store.bot(result.bots[0]!.id)!;
+     expect(bot).toMatchObject({ name: "bot builder", title: "bot designer", color: "pink" });
++    expect(bot.soul?.trim()).toBe(source.profile.description);
+     expect(app.skills.listSkills(bot.id).map((skill) => skill.name).sort()).toEqual(["design-a-bot", "quick-setup", "routine-check"]);
+     expect(app.workspace.readMemoryRaw(bot.id)).toContain(source.memory[0]!.content);
+     expect(app.workspace.readMemoryTopic(bot.id, "grok-bot-log.md")).toContain(source.memory[3]!.content);
+diff --git a/shared/grok-marketplace.ts b/shared/grok-marketplace.ts
+index ef89baebf760227c84499116399e3fafcdc20683..cf479a1d040b11526c04503d4124f28af1c722f8 100644
+--- a/shared/grok-marketplace.ts
++++ b/shared/grok-marketplace.ts
+@@ -204,7 +204,7 @@ export function grokMarketplacePackage(
+         key: agentKey,
+         name,
+         ...(title ? { title } : {}),
+-        ...(description ? { description: clip(description, 4_000) } : {}),
++        ...(description ? { description: clip(description, 4_000), soul: clip(description, 4_000) } : {}),
+         appearance: { color },
+         ...(skills.length ? { skills: skills.map((skill) => skill.name) } : {}),
+         ...(Object.keys(seed).length ? { seed: { memory: seed } } : {}),

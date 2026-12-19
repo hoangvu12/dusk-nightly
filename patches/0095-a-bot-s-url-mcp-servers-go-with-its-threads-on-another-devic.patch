@@ -1,4 +1,4 @@
-From 9f34306afb14adffb89873db0bbcfef15d4b1843 Mon Sep 17 00:00:00 2001
+From 5711f0c9a9f80fb51750bd6594dc2ba67ae06687 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 20:53:57 +0000
 Subject: [PATCH] A bot's URL MCP servers go with its threads on another Device
@@ -11,10 +11,10 @@ Subject: [PATCH] A bot's URL MCP servers go with its threads on another Device
  4 files changed, 56 insertions(+), 11 deletions(-)
 
 diff --git a/server/index.ts b/server/index.ts
-index 7b4a2eb2038c3d627cae39beda109028842b8326..f5527b142788ca0b3c730bd90ca7ae762ccad885 100644
+index 8c6e65e75aa2e118edf91a18092905257ca2815f..96f8b2266e575d05256f0497870418c4753bd741 100644
 --- a/server/index.ts
 +++ b/server/index.ts
-@@ -9004,12 +9004,13 @@ async function beginTurn(
+@@ -9006,12 +9006,13 @@ async function beginTurn(
          skills,
        );
        if (phoneOffered) integrations.phone = phoneIntegration(bot.id, threadId, dispatchClaimId);
@@ -31,7 +31,7 @@ index 7b4a2eb2038c3d627cae39beda109028842b8326..f5527b142788ca0b3c730bd90ca7ae76
          attachCustomMcp(integrations, custom, cfg, { botId: bot.id, threadId });
          if (integrations.custom && routineGuard.dryRun(routines?.runForThread(threadId) ?? null)) integrations.custom = testRunMounts(integrations.custom);
          if (Object.keys(custom).length) Object.assign(integrations, chatAppsMcp.turnMounts(custom, toolScope));
-@@ -13300,7 +13301,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+@@ -13302,7 +13303,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
  ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
  const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
  ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
@@ -41,7 +41,7 @@ index 7b4a2eb2038c3d627cae39beda109028842b8326..f5527b142788ca0b3c730bd90ca7ae76
  serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
    store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
 diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
-index 05ee3787c84707b2219d2ec4f22c6a83611db653..0d159152936a5b58386f4d135d28bc3f899e80a4 100644
+index f280bcd69ccbc90f44bb53a3096cdcbd91ce1b6f..aeeacc34ff286c29570ce6eb093a11e1dd78c023 100644
 --- a/server/remote-thread-persona.e2e.test.ts
 +++ b/server/remote-thread-persona.e2e.test.ts
 @@ -7,9 +7,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -58,41 +58,41 @@ index 05ee3787c84707b2219d2ec4f22c6a83611db653..0d159152936a5b58386f4d135d28bc3f
  const REMEMBERED = "The person's sister Odalys lives in Lisbon.";
  const SKILL = "When asked for a haiku, count syllables on your fingers first.";
 @@ -242,6 +245,35 @@ describe("a bot's thread on another device", () => {
-     expect(await sgResult("Forbidden note")).toContain('"ok":false');
+     expect(await serverAResult("Forbidden note")).toContain('"ok":false');
    }, 90_000);
  
 +  it("gets the bot's own link MCP servers from its device, not the other device's, and no command or other bot's server", async () => {
 +    const almanac = await startFakeHttpMcp({ tools: [{ name: "read_notes", inputSchema: { type: "object", properties: {} } }], requireHeader: { name: "x-almanac-key", value: ALMANAC_KEY } });
-+    const sgOwn = await startFakeHttpMcp();
++    const serverAOwn = await startFakeHttpMcp();
 +    try {
-+      const { bot: vega } = await (await fetch(`${pc.url}/api/bots`, { method: "POST", ...json({ name: "Vega" }) })).json() as { bot: Bot };
++      const { bot: vega } = await (await fetch(`${desktopD.url}/api/bots`, { method: "POST", ...json({ name: "Vega" }) })).json() as { bot: Bot };
 +      const add = async (server: LinkedServer, body: Record<string, unknown>) => {
 +        expect((await fetch(`${server.url}/api/mcp/servers`, { method: "POST", ...json(body) })).status).toBe(201);
 +        expect((await fetch(`${server.url}/api/mcp/servers/${body.name}`, { method: "PATCH", ...json({ enabled: true }) })).status).toBe(200);
 +      };
-+      await add(pc, { name: "almanac", type: "http", url: almanac.url, headers: { "X-Almanac-Key": ALMANAC_KEY } });
-+      await add(pc, { name: "pcnotes", command: process.execPath, args: ["--experimental-strip-types", "--no-warnings", FAKE_MCP] });
-+      await add(pc, { name: "vegas", type: "http", url: almanac.url, headers: { "X-Almanac-Key": ALMANAC_KEY }, bot: vega.id });
-+      await add(sg, { name: "sgown", type: "http", url: sgOwn.url });
-+      const sgList = async () => ((await (await fetch(`${sg.url}/api/mcp/servers`)).json()) as { servers: Array<{ name: string; url?: string; command?: string }> }).servers
++      await add(desktopD, { name: "almanac", type: "http", url: almanac.url, headers: { "X-Almanac-Key": ALMANAC_KEY } });
++      await add(desktopD, { name: "desknotes", command: process.execPath, args: ["--experimental-strip-types", "--no-warnings", FAKE_MCP] });
++      await add(desktopD, { name: "vegas", type: "http", url: almanac.url, headers: { "X-Almanac-Key": ALMANAC_KEY }, bot: vega.id });
++      await add(serverA, { name: "serverown", type: "http", url: serverAOwn.url });
++      const serverAList = async () => ((await (await fetch(`${serverA.url}/api/mcp/servers`)).json()) as { servers: Array<{ name: string; url?: string; command?: string }> }).servers
 +        .map(({ name, url, command }) => ({ name, url, command }));
-+      const before = await sgList();
++      const before = await serverAList();
 +
 +      await startAs("Reader", {}, [{ server: "almanac", name: "read_notes", input: {} }]);
 +      const { mcpConfig } = JSON.parse(await dumpOf("Reader")) as { mcpConfig: { mcpServers: Record<string, unknown> } };
 +      expect(Object.keys(mcpConfig.mcpServers)).toContain("almanac");
-+      for (const absent of ["pcnotes", "vegas", "sgown"]) expect(Object.keys(mcpConfig.mcpServers)).not.toContain(absent);
-+      expect(await sgResult('"server":"almanac"')).toContain("remote execution recorded");
++      for (const absent of ["desknotes", "vegas", "serverown"]) expect(Object.keys(mcpConfig.mcpServers)).not.toContain(absent);
++      expect(await serverAResult('"server":"almanac"')).toContain("remote execution recorded");
 +      expect(almanac.calls).toHaveLength(1);
-+      expect(await sgList()).toEqual(before);
++      expect(await serverAList()).toEqual(before);
 +    } finally {
-+      await Promise.all([almanac.close(), sgOwn.close()]);
++      await Promise.all([almanac.close(), serverAOwn.close()]);
 +    }
 +  }, 120_000);
 +
    it("shows a refusal for late memory and results when the bot moved", async () => {
      const { bot, threadId } = await startAs("Travelling", {}, [{ name: "Bash", input: { command: "true" }, hold: true }, { server: "agents", name: "memory_update", input: { action: "append", text: "Late garden note" } }]);
-     const route = `${pc.url}/api/device-moves/${bot.id}`;
+     const route = `${desktopD.url}/api/device-moves/${bot.id}`;
 diff --git a/server/remote-threads/persona.ts b/server/remote-threads/persona.ts
 index e54686c30eb987f5c7d3d50f3511e71e9fe1dd75..979ab3be176bfd37133a0290494953aae38cafd5 100644
 --- a/server/remote-threads/persona.ts

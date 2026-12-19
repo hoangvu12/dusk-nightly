@@ -1,4 +1,4 @@
-From 4cba1ba7daa931b484fb420fa29b28c0286b8b71 Mon Sep 17 00:00:00 2001
+From 7675bf14f417ed898789ad90c6a9a4af864ee7e9 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 05:12:48 +0000
 Subject: [PATCH] Coordination: run each remote assignment as the named
@@ -79,30 +79,30 @@ index 641e22f48b5abd7a65064a6e2d23db5a6897aaa4..a1f4e221079a1f9102b453ab86c4ed67
    return { text: `${opened}${timing} Its result resumes you here automatically: end your turn, and do not wait for it or check on it in this turn.` };
  }
 diff --git a/server/remote-thread-persona.e2e.test.ts b/server/remote-thread-persona.e2e.test.ts
-index d00ae48019ca5016c755d518f476e98bd5639634..e344f04bfaf2356f4dcac42163b5bb1d265f177a 100644
+index 63dec14ba68f65cc2b301d3f32c44b4d36002e62..b07cf6ee28ae3104c5eeba43c7d06a0be86b7bbf 100644
 --- a/server/remote-thread-persona.e2e.test.ts
 +++ b/server/remote-thread-persona.e2e.test.ts
 @@ -36,9 +36,9 @@ const memoryText = async (server: LinkedServer, botId: string): Promise<string>
    ((await (await fetch(`${server.url}/api/bots/${botId}/memory?notes`)).json()) as { notes: Array<{ text: string }> }).notes.map((note) => note.text).join("\n");
  const json = (body: unknown) => ({ headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
  
--async function pcTurn(calls: Array<Record<string, unknown>>): Promise<string[]> {
-+async function pcTurn(calls: Array<Record<string, unknown>>, name = "start_thread"): Promise<string[]> {
+-async function desktopDTurn(calls: Array<Record<string, unknown>>): Promise<string[]> {
++async function desktopDTurn(calls: Array<Record<string, unknown>>, name = "start_thread"): Promise<string[]> {
    const { tools, results } = files();
 -  writeFileSync(tools, JSON.stringify(calls.map((input) => ({ server: "agents", name: "start_thread", input }))));
 +  writeFileSync(tools, JSON.stringify(calls.map((input) => ({ server: "agents", name, input }))));
    const count = () => existsSync(results) ? readFileSync(results, "utf8").split("\n").filter(Boolean).length : 0;
    const before = count();
-   const main = (await bots(pc)).find((bot) => bot.id === nova)!.threadId;
+   const main = (await bots(desktopD)).find((bot) => bot.id === nova)!.threadId;
 @@ -86,7 +86,7 @@ beforeAll(async () => {
    const configs: Array<[LinkedServer, Record<string, unknown>]> = [
-     [pc, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results }) }],
-     [sg, {
+     [desktopD, { claude: fake({ FAKE_CLAUDE_TOOL_CALLS_FILE: tools, FAKE_CLAUDE_TOOL_RESULTS: results }) }],
+     [serverA, {
 -      claude: fake({ FAKE_CLAUDE_TOOL_CALLS: "[]" }),
-+      claude: onSg([]),
-       quiet: onSg([]),
-       writer: onSg([remember(WRITTEN)]),
-       writerA: onSg(writerNotes("A").map(remember)),
++      claude: onServerA([]),
+       quiet: onServerA([]),
+       writer: onServerA([remember(WRITTEN)]),
+       writerA: onServerA(writerNotes("A").map(remember)),
 @@ -153,6 +153,18 @@ describe("a bot's thread on another device", () => {
      for (const carried of [INSTRUCTION, REMEMBERED, SKILL, "You are Nova"]) expect(dump).not.toContain(carried);
    }, 180_000);
@@ -110,17 +110,17 @@ index d00ae48019ca5016c755d518f476e98bd5639634..e344f04bfaf2356f4dcac42163b5bb1d
 +  it("coordinates as each named teammate on the other device", async () => {
 +    const ids = [];
 +    for (const name of ["Luna", "Sol"]) {
-+      const created = await fetch(`${pc.url}/api/bots`, { method: "POST", ...json({ name }) });
++      const created = await fetch(`${desktopD.url}/api/bots`, { method: "POST", ...json({ name }) });
 +      ids.push(((await created.json()) as { bot: Bot }).bot.id);
 +    }
-+    const [receipt] = await pcTurn([{ bot_ids: ids, device: "linux-sg", message: "Review the garden." }], "coordinate_bots");
++    const [receipt] = await desktopDTurn([{ bot_ids: ids, device: "server-a", message: "Review the garden." }], "coordinate_bots");
 +    expect(receipt?.match(/Started thread/g)).toHaveLength(2);
-+    await expect.poll(() => readdirSync(files().sgDumps).map((name) => readFileSync(join(files().sgDumps, name), "utf8"))
++    await expect.poll(() => readdirSync(files().serverADumps).map((name) => readFileSync(join(files().serverADumps, name), "utf8"))
 +      .filter((dump) => dump.includes("Review the garden.")).map((dump) => /You are (Luna|Sol|Nova)/.exec(dump)?.[1]).sort(), { timeout: 15_000 }).toEqual(["Luna", "Sol"]);
 +  }, 90_000);
 +
    it("with the bot's device offline, runs from its copy and reports its memory note as not saved", async () => {
-     await pcTurn([startOnSg("Tidy the shed", "away")]);
+     await desktopDTurn([startOnServerA("Tidy the shed", "away")]);
      expect(await dumpOf("Tidy the shed")).toContain(INSTRUCTION);
 diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
 index f8ad08b57b83205c948989700d5f0ca508a704b5..5743819ea686ed40b524a33b0fb08cb4fee0fca7 100644

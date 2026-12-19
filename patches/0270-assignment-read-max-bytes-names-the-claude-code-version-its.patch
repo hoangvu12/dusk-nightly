@@ -1,0 +1,23 @@
+From 114c4312256fc5117c66feb28acce6fd67691164 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:18:02 +0000
+Subject: [PATCH] ASSIGNMENT_READ_MAX_BYTES names the Claude Code version its
+ ~25k-token MCP result limit was seen in (2.1.326)
+
+---
+ server/host/assignment-control.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/server/host/assignment-control.ts b/server/host/assignment-control.ts
+index b9e5a1de2a07251ff2e1b85010236ccfc87fa608..0085e0b50e9e22715b8000d41147bf440327feba 100644
+--- a/server/host/assignment-control.ts
++++ b/server/host/assignment-control.ts
+@@ -7,7 +7,7 @@ import { AUTHORITY } from "../provenance-label.ts";
+ import { composeRestart } from "../runtime/envelope.ts";
+ import type { BotRecord, Message } from "../store.ts";
+ 
+-/** Claude Code saves an MCP result over about 25k tokens to a file instead of showing it; bytes, because CJK text runs
++/** Claude Code (seen in 2.1.326) saves an MCP result over about 25k tokens to a file instead of showing it; bytes, because CJK text runs
+  * near one token per character. */
+ export const ASSIGNMENT_READ_MAX_BYTES = 30_000;
+ const ITEM_MAX_CHARS = 2_000;

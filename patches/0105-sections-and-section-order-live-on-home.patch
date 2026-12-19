@@ -1,4 +1,4 @@
-From 0872da4db42b6709b453c90180be15daf6a48d99 Mon Sep 17 00:00:00 2001
+From a6c6c6b0a75d159eaa68c935c61c462fd58776e7 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 22:04:15 +0000
 Subject: [PATCH] Sections and section order live on Home
@@ -267,7 +267,7 @@ index 0000000000000000000000000000000000000000..e5438052990cf894a0b41b46691d6ac7
 +  };
 +}
 diff --git a/server/index.ts b/server/index.ts
-index 66ad8e4d0f57d46521aecda68785c924bffdf7c0..54b8af6aea25881221dd4457d56bc0c15017b3da 100644
+index 491167c85fa40eb26b232076cbfa32040b92c159..2797d9c0c6f28d40906024b4853993764340cc42 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -673,7 +673,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
@@ -279,8 +279,8 @@ index 66ad8e4d0f57d46521aecda68785c924bffdf7c0..54b8af6aea25881221dd4457d56bc0c1
  import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
  
  let recheckRemoteViewers = () => {};
-@@ -13428,7 +13428,7 @@ const serverUpdates = serverUpdatesFor({ desktopManaged: DESKTOP_MANAGED, manage
-   ownHome.owner, ownHome.takesMove, () => updateHolds(), workspaceMaintenance);
+@@ -13430,7 +13430,7 @@ const serverUpdates = serverUpdatesFor({ desktopManaged: DESKTOP_MANAGED, manage
+   ownHome.owner, ownHome.takesMove, () => updateHolds(), workspaceMaintenance, () => { restartRequested = true; gracefulShutdown(); });
  const teamMoveIn = CLOUD_TEAM ? createTeamMoveIn({ team: CLOUD_TEAM, dataDir: DATA_DIR, sessions, store, routines: () => routines, library: () => readSkillLibraryIndex(), starters: threadStarters }) : null; const cloudSendOwner = (auth: RequestAuth) => teamMoveIn ? teamMoveIn.owner(auth) : (CLOUD_HOME && auth.kind === "session" && auth.scopes.includes("admin")) || ownHome.owner(auth) ? { person: actorKey(auth as RequestAuth & { kind: "session" }), name: cfg.profile?.name?.trim() || "User" } : null; const botMoves = CLOUD_PERSONAL ? createBotMoves({ store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)) }) : null; ROUTES.push(createBotMoveRoutes({ moves: botMoves, enabled: CLOUD_PERSONAL })); if (teamMoveIn) { ROUTES.unshift(teamMoveIn.guard); ROUTES.push(teamMoveIn.routes); teamOwners.backfill(teamMoveIn.list()); } ROUTES.push(createDeciderRoutes({ decider, extractor, config: () => cfg }), createTtsRoutes({ config: () => cfg }), localVoiceRoutes({ busy: () => store.bots.some((bot) => botHasActiveTurn(bot.id)), prefetch: DESKTOP_MANAGED || Boolean(CLOUD_HOME) }), createVoiceRoutes({ instance: (id) => registry.get(id), helper: () => helperSelection(cfg), fallbacks: () => [...new Set([...store.bots.map((bot) => bot.modelSelection.instanceId), ...connectedOnly(registry.instances(), instanceConfigs(cfg)).map((instance) => instance.instanceId)])], refusal: (instance) => policyModelRefusal(instance), refusedSmall: (id) => quickFallback.refused(id) }), createHelperSuggestionRoutes({ notNow: proactive.suggestionNotNow }), createWatchSuggestionRoutes({ answer: proactive.answerWatch }), createOfferRoutes({ answer: offers.answer }), createProactiveStopRoutes({ sender: (threadId, messageId) => { const line = store.messagesFor(threadId).find((one) => one.id === messageId)?.automation; const routine = line ? routines?.listRoutines().find((one) => one.id === line.routineId) : undefined; return routine && line ? { routineId: routine.id, name: line.name, botId: routine.botId } : null; }, pause: (id) => { try { routines?.update(id, { enabled: false }); } catch (error) { console.error(`routines: could not pause ${id}: ${error instanceof Error ? error.message : String(error)}`); } }, rule: (rule, text, actor) => proactive.prefs.rule(rule, text, actor), tell: (botId, threadId, name) => routineGuard.tell(botId, threadId, serverLine(conversationLanguage(threadId), "server.routine.stopped", { routine: name }), true) }), createSetupRequestRoutes({ store, language: () => appLanguage() ?? Intl.DateTimeFormat().resolvedOptions().locale, sendRefusal: cloudGuestSendRefusal, presser: (auth) => setupPresser(sharedMembership(), auth, messageSender(auth)), canSetUp: (botId, threadId) => registry.get(store.projectBotForTask(botId, threadId)?.modelSelection.instanceId ?? "")?.adapter.capabilities.agentsMcp === true, send: (auth, botId, threadId, text) => acceptDirectSend({ botId, threadId, text, sender: messageSender(auth), trigger: usageTriggerFor(auth), personPresent: auth.kind === "session" || DESKTOP_MANAGED }) }), createNotificationRoutes(undefined, threadShown, CLOUD_TEAM ? (auth, entry) => teamOwners.routing.notificationReaches(teamOwners.viewer(auth), entry) : undefined, broadcast), serverUpdates.routes, createFeedbackRoutes({ installId: ENVIRONMENT_ID, appVersion: serverVersion(), platform: `${process.platform} ${process.arch}, ${CLOUD_TEAM ? "Team Cloud" : CLOUD_HOME ? "My Cloud" : DESKTOP_MANAGED ? "desktop app" : "self-hosted server"}`, send: devsReportSender(bugReportEndpoint(process.env, CLOUD_HOME?.adminOrigin)) }), createTimeZoneRoutes({ adopts: adoptsOwnerTimeZone({ cloudHome: Boolean(CLOUD_HOME), desktop: DESKTOP_MANAGED, env: process.env }), dataDir: DATA_DIR, changed: () => routines?.rescheduleLocalTimes() }), createCloudSendRoutes({ appVersion: serverVersion(), ...(CLOUD_TEAM ? { refusal: personalMoveRefusal(CLOUD_TEAM), scope: (auth) => teamMoveIn?.scope(auth) ?? null } : {}), bots: () => store.bots, messagesTail: (threadId, limit) => store.messagesTail(threadId, limit), skills: (bot) => listSkills(bot.id), logins, config: () => cfg, lineLanguage: personLanguages.forLine, chats: { store, dataDir: DATA_DIR, owner: cloudSendOwner, ...(CLOUD_OWNER_KEY ? { ownerKey: CLOUD_OWNER_KEY } : {}), stamped: (threadId) => ownerOnlyCache.delete(threadId), instanceExists: (id) => Boolean(registry.get(id)), approvalSupported: (selection, mode) => supportsApprovalMode(selection, mode) }, cloudHome: Boolean(CLOUD_HOME), ownHome: ownHome.owner, automations: { routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits }, connectionsMoved: (language) => cloudConnections.moved(language), connections: () => cloudConnections.connections(), connectionFingerprints: (nonce) => cloudConnections.fingerprints(nonce), vault: { sealer, owner: cloudSendOwner, keepSecret: (secret) => { savedSecrets.adopt(secret); }, keepFile: (file) => secretCards.keepMovedFile(file), bot: (id) => Boolean(store.bot(id)) }, move: { dataDir: DATA_DIR, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, claudeCodeSkills: () => (homeSettings.lastRead().claudeUserSkills ? claudeCodeSkillInputs() : []), instanceExists: (id) => Boolean(registry.get(id)), owner: cloudSendOwner, ownRoutine: (routine, person) => { cloudRoutineAuthors?.record(routine.id, routine); cloudRoutineAuthors?.wrote(routine.id, person); }, arrived: () => ownerOnlyCache.clear(), aboutMe: () => cfg.profile?.aboutMe ?? "", saveAboutMe: (text) => { saveConfig({ profile: { ...cfg.profile, aboutMe: text } }); Object.assign(cfg, loadConfig()); broadcast({ kind: "config", ...configStatus() }); } } }), cloudConnections.routes, createTodayRoutes({ visibleFor: (auth) => visibleTo(viewerFor(auth)), ...(teamOwners.asks ? { asks: teamOwners.asks, messages: teamMessages.needsYou } : {}), sources: () => ({ bots: store.bots, groups: store.groups, routines, parked: parkedOnPerson(), engines: registry.instances().map((instance) => ({ instanceId: instance.instanceId, snapshot: registry.lastSnapshot(instance.instanceId) })) }) }), createInboxRoutes(teamMessages));
  if (CLOUD_TEAM) teamHost.adoptServerProfile(sessions.list().flatMap((session) => session.email ? [session.email] : []));
 -ROUTES.push(createSidebarSectionRoutes({ store, teamComputers, maxBots: MAX_WORKSPACE_BOTS, assertTeamComputerChangeIdle: prepareTeamComputerChange, wireBot }), createPresenceRoutes({ isOwner: ownerOrAdmin, heard: (auth, language) => personLanguages.heard(auth.kind === "session" ? actorKey(auth) : THIS_COMPUTER, language), sawChat: (auth, threadId) => { if (ownerOrAdmin(auth) && store.botByThread(threadId)) sawThread(threadId); }, active: (source, zone, language) => { routineHost.wakingHours.note(); return proactive.brief.active(source, zone, language); }, ...(CLOUD_TEAM ? { member: (auth) => { noAiNotice.flush(); return teamMessages.arrived(auth); } } : {}) }), createMeRoutes({ team: CLOUD_TEAM, session: (auth) => (auth.kind === "session" ? auth.session : null), profile: teamHost.memberProfile, save: teamHost.saveMemberProfile, seed: teamHost.seedMemberProfile, seeded: teamHost.seededFields, changed: () => broadcast({ kind: "config", ...configStatus() }) }), createTeamPhoneRoutes({ team: CLOUD_TEAM, sessions, publicBase: (req, auth) => publicUrl() ?? (auth.kind === "session" ? requestOrigin(req) : null) }),
@@ -288,7 +288,7 @@ index 66ad8e4d0f57d46521aecda68785c924bffdf7c0..54b8af6aea25881221dd4457d56bc0c1
    createTeamConnectionRoutes({ host: teamConnections, cfg: () => cfg, composio, policy: managedPolicy, publicOrigin: CLOUD_HOME?.publicOrigin ?? null, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }) }), createSignInCardRoutes({ settle: signInSettle.settle, saveLogin: (botId, threadId, messageId, body, auth) => CLOUD_TEAM && !auth.scopes.includes("admin") ? Promise.resolve({ status: 403 as const, body: { error: memberLoginRefusal(CLOUD_TEAM) } }) : saveLoginFromCard(botId, threadId, messageId, body), saveTarget: signInSaveTarget, threadVisible: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), sealer }));
  ROUTES.push(createRoomHoldRoutes({
    group: (id) => store.group(id),
-@@ -13654,13 +13654,13 @@ async function saveConfigAsApp(patch: Record<string, unknown>): Promise<{ ok: tr
+@@ -13656,13 +13656,13 @@ async function saveConfigAsApp(patch: Record<string, unknown>): Promise<{ ok: tr
    return { ok: false, status: done.status, error: typeof error === "string" ? error.slice(0, 300) : "could not save" };
  }
  let settingsChangedSoon: NodeJS.Timeout | null = null;
@@ -304,7 +304,7 @@ index 66ad8e4d0f57d46521aecda68785c924bffdf7c0..54b8af6aea25881221dd4457d56bc0c1
  const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
    refusal: ownerControl }); const duskManage = createDuskManage({ bot: (id) => store.bot(id) ?? undefined, bots: () => store.bots, botsElsewhere: () => deviceBots.botsElsewhere(), refusal: ownerControl, frozen: () => moveFreeze.frozen(), route: answerAsOwner, config: () => cfg as unknown as Record<string, unknown>,
      engines: async () => selectableInstances(await registry.describe()), decided: ({ asked, ...row }) => appendDecision(DATA_DIR, { ...row, decision: asked === "allow" ? "user-approved" : "auto-approved", source: asked === "allow" ? "user" : asked === "allowed-by-full-access" ? "full-access" : "level" }) }); const botSkillManage = createBotSkillManage({ bots: () => store.bots, refusal: ownerControl });
-@@ -13669,7 +13669,7 @@ onConfigSaved(() => { setImmediate(() => settingsSync.touch()); });
+@@ -13671,7 +13671,7 @@ onConfigSaved(() => { setImmediate(() => settingsSync.touch()); });
  onAccountChoice(() => settingsSync.touch());
  ROUTES.push(createSettingsSyncRoutes({ sync: settingsSync, team: Boolean(CLOUD_TEAM),
    owners: (auth) => Boolean(CLOUD_HOME && auth.kind === "session" && auth.scopes.includes("admin")) || ownHome.owner(auth),
@@ -410,7 +410,7 @@ index 550d16de4bd908fc5eafd26c4a7859b349784023..d850d04660ee0995af5dfff449969c22
 +
 +export const FILE_SECTIONS: SectionList = { read: readSections, add: ensureSections, change: changeEmptySection };
 diff --git a/server/settings-sync.ts b/server/settings-sync.ts
-index ac431c98819d3e6c2945bcfc7c0c3cb3ac5eaf2c..56c79ed920177b6745232bf540623c232b18f925 100644
+index 18eac4dad94801a61707ae5ae9c7d0d8a3ca746d..9fd637cddc1731281df5d25d29cec1cd911300ba 100644
 --- a/server/settings-sync.ts
 +++ b/server/settings-sync.ts
 @@ -21,6 +21,8 @@ import { SYNCED_UI_PREFS } from "../shared/synced-prefs.ts";
@@ -524,7 +524,7 @@ index ac431c98819d3e6c2945bcfc7c0c3cb3ac5eaf2c..56c79ed920177b6745232bf540623c23
      }
 diff --git a/server/shared-settings.e2e.test.ts b/server/shared-settings.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..682886ae1fd9f77612aaa599a2201a1fa5bc0af2
+index 0000000000000000000000000000000000000000..b1ef6e511bb9a1423d21798625e8ca0c1426e64b
 --- /dev/null
 +++ b/server/shared-settings.e2e.test.ts
 @@ -0,0 +1,112 @@
@@ -541,9 +541,9 @@ index 0000000000000000000000000000000000000000..682886ae1fd9f77612aaa599a2201a1f
 +const EMPTY_SECTION = "Research-7f3a";
 +
 +let linked: LinkedServers;
-+let pc: LinkedServer;
-+let laptop: LinkedServer;
-+let sg: LinkedServer;
++let desktopD: LinkedServer;
++let laptopC: LinkedServer;
++let serverA: LinkedServer;
 +let writerId: string;
 +
 +async function api<T = any>(server: LinkedServer, path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
@@ -572,73 +572,73 @@ index 0000000000000000000000000000000000000000..682886ae1fd9f77612aaa599a2201a1f
 +const holding = (server: LinkedServer, text: string) => filesUnder(server.dataDir).filter((path) => readFileSync(path).toString("utf8").includes(text));
 +
 +beforeAll(async () => {
-+  linked = await launchLinkedServers(["pc", "laptop", "linux-sg"]);
-+  [pc, laptop, sg] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
-+  expect((await api<HomeView>(pc, "/api/home", { method: "PUT", body: { home: pc.id } })).status).toBe(200);
-+  for (const server of [laptop, sg]) {
++  linked = await launchLinkedServers(["desktop-d", "laptop-c", "server-a"]);
++  [desktopD, laptopC, serverA] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++  expect((await api<HomeView>(desktopD, "/api/home", { method: "PUT", body: { home: desktopD.id } })).status).toBe(200);
++  for (const server of [laptopC, serverA]) {
 +    const deadline = Date.now() + 20_000;
 +    for (;;) {
 +      const { body } = await api<HomeView>(server, "/api/home");
-+      if (body.home === pc.id && body.reachable) break;
++      if (body.home === desktopD.id && body.reachable) break;
 +      if (Date.now() > deadline) throw new Error(`${server.host} did not follow Home: ${JSON.stringify(body)}`);
 +      await new Promise((resolve) => setTimeout(resolve, 250));
 +    }
 +  }
-+  await runControlDusk(["new-bot", "--name", "Writer", "--url", laptop.url]);
-+  writerId = (await api<{ bots: Array<{ id: string; name: string }> }>(laptop, "/api/bots?messages=0")).body.bots.find((bot) => bot.name === "Writer")!.id;
++  await runControlDusk(["new-bot", "--name", "Writer", "--url", laptopC.url]);
++  writerId = (await api<{ bots: Array<{ id: string; name: string }> }>(laptopC, "/api/bots?messages=0")).body.bots.find((bot) => bot.name === "Writer")!.id;
 +}, 120_000);
 +
 +afterAll(async () => {
 +  await linked?.close();
 +}, 60_000);
 +
-+it("a section order and sections changed on the Laptop are read back on Linux SG straight from Home", async () => {
-+  expect((await setPref(laptop, ORDER_PREF, ORDER)).body).toMatchObject({ ok: true });
-+  expect((await prefs(sg))[ORDER_PREF]?.value).toBe(ORDER);
++it("a section order and sections changed on Laptop C are read back on Server A straight from Home", async () => {
++  expect((await setPref(laptopC, ORDER_PREF, ORDER)).body).toMatchObject({ ok: true });
++  expect((await prefs(serverA))[ORDER_PREF]?.value).toBe(ORDER);
 +
-+  expect((await api(laptop, "/api/sidebar-sections", { method: "POST", body: { name: EMPTY_SECTION } })).status).toBe(200);
-+  expect((await sections(sg)).body.sections).toContain(EMPTY_SECTION);
++  expect((await api(laptopC, "/api/sidebar-sections", { method: "POST", body: { name: EMPTY_SECTION } })).status).toBe(200);
++  expect((await sections(serverA)).body.sections).toContain(EMPTY_SECTION);
 +
-+  expect((await api(laptop, "/api/sidebar-sections", { method: "POST", body: { name: "Clients", botIds: [writerId] } })).status).toBe(200);
-+  expect((await sections(sg)).body.sections).toContain("Clients");
++  expect((await api(laptopC, "/api/sidebar-sections", { method: "POST", body: { name: "Clients", botIds: [writerId] } })).status).toBe(200);
++  expect((await sections(serverA)).body.sections).toContain("Clients");
 +
-+  const renamed = await api(sg, "/api/sidebar-sections?section=Clients", { method: "PATCH", body: { name: "Customers" } });
++  const renamed = await api(serverA, "/api/sidebar-sections?section=Clients", { method: "PATCH", body: { name: "Customers" } });
 +  expect(renamed.status).toBe(200);
-+  expect(await sectionOf(laptop, writerId)).toBe("Customers");
-+  const onHome = (await sections(pc)).body.sections;
++  expect(await sectionOf(laptopC, writerId)).toBe("Customers");
++  const onHome = (await sections(desktopD)).body.sections;
 +  expect(onHome).toContain("Customers");
 +  expect(onHome).not.toContain("Clients");
 +}, 60_000);
 +
 +it("keeps Home's section list and section order only in Home's data folder", async () => {
-+  for (const server of [laptop, sg]) {
++  for (const server of [laptopC, serverA]) {
 +    expect(holding(server, EMPTY_SECTION), server.host).toEqual([]);
 +    expect(holding(server, "order-marker-51c2"), server.host).toEqual([]);
 +  }
-+  expect(holding(pc, EMPTY_SECTION).length).toBeGreaterThan(0);
-+  expect(holding(pc, "order-marker-51c2").length).toBeGreaterThan(0);
++  expect(holding(desktopD, EMPTY_SECTION).length).toBeGreaterThan(0);
++  expect(holding(desktopD, "order-marker-51c2").length).toBeGreaterThan(0);
 +}, 30_000);
 +
-+it("with Home stopped, the Laptop says the shared settings are unavailable and keeps its own settings and bots", async () => {
-+  await pc.stop();
++it("with Home stopped, Laptop C says the shared settings are unavailable and keeps its own settings and bots", async () => {
++  await desktopD.stop();
 +  try {
-+    const listed = await sections(laptop);
++    const listed = await sections(laptopC);
 +    expect(listed.status).toBe(503);
 +    expect(listed.body.error).toMatch(/Home is unavailable/);
-+    expect((await prefs(laptop))[ORDER_PREF]).toBeUndefined();
-+    const refused = await setPref(laptop, ORDER_PREF, "[]");
++    expect((await prefs(laptopC))[ORDER_PREF]).toBeUndefined();
++    const refused = await setPref(laptopC, ORDER_PREF, "[]");
 +    expect(refused.status).toBe(503);
 +    expect(refused.body.error).toMatch(/Home is unavailable/);
-+    expect((await api(laptop, "/api/sidebar-sections?section=Customers", { method: "PATCH", body: { name: "Buyers" } })).status).toBe(503);
++    expect((await api(laptopC, "/api/sidebar-sections?section=Customers", { method: "PATCH", body: { name: "Buyers" } })).status).toBe(503);
 +
-+    expect((await setPref(laptop, "dusk-skin", "paper")).body).toMatchObject({ ok: true });
-+    expect((await prefs(laptop))["dusk-skin"]?.value).toBe("paper");
-+    expect(await sectionOf(laptop, writerId)).toBe("Customers");
++    expect((await setPref(laptopC, "dusk-skin", "paper")).body).toMatchObject({ ok: true });
++    expect((await prefs(laptopC))["dusk-skin"]?.value).toBe("paper");
++    expect(await sectionOf(laptopC, writerId)).toBe("Customers");
 +  } finally {
-+    await pc.start();
++    await desktopD.start();
 +  }
-+  await expect.poll(async () => (await sections(laptop)).status, { timeout: 20_000 }).toBe(200);
-+  expect((await prefs(laptop))[ORDER_PREF]?.value).toBe(ORDER);
++  await expect.poll(async () => (await sections(laptopC)).status, { timeout: 20_000 }).toBe(200);
++  expect((await prefs(laptopC))[ORDER_PREF]?.value).toBe(ORDER);
 +}, 90_000);
 diff --git a/server/store.ts b/server/store.ts
 index 04e57ae7e4922e535053fa8a1200d510dd59eb1b..eb82d8a64aa5549455d4465e1727546b8a4005bf 100644

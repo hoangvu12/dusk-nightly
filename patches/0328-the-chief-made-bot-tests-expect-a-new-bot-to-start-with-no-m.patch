@@ -1,0 +1,37 @@
+From 3b297130fd34a91ece8a219947aa8f37691b0a87 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 15:04:40 +0000
+Subject: [PATCH] The Chief-made bot tests expect a new bot to start with no
+ MCP servers unless its role names some
+
+---
+ server/comms.test.ts                     | 2 +-
+ server/full-access-workflows.e2e.test.ts | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/server/comms.test.ts b/server/comms.test.ts
+index 5110b591f353af14204b562453a8906b637106c0..2b3765988029f69c698a8e108a716e06f8a59a6c 100644
+--- a/server/comms.test.ts
++++ b/server/comms.test.ts
+@@ -551,7 +551,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
+       // A bot a Chief creates starts with the Chief's own connected apps, never more.
+       const atlas = (await api("GET", "/api/bots")).body.bots.find((bot: any) => bot.id === chief.id);
+       expect(operator.composio).toEqual(atlas.composio);
+-      expect(operator.mcpServers).toEqual(atlas.mcpServers);
++      expect(operator.mcpServers).toEqual([]);
+       expect(notice.teamSetupRequest.undo.created).toEqual([operator.id]);
+       expect(work.some((message: any) => message.text?.includes("Review the new onboarding flow."))).toBe(true);
+     },
+diff --git a/server/full-access-workflows.e2e.test.ts b/server/full-access-workflows.e2e.test.ts
+index 48c9c338a688817f8cfc28de574e7ab3978b8251..61b9328957d54b0206a68b8f0e77f56f3fb90614 100644
+--- a/server/full-access-workflows.e2e.test.ts
++++ b/server/full-access-workflows.e2e.test.ts
+@@ -174,7 +174,7 @@ it("applies requested Full Access workflows through MCP without duplicate approv
+     const mira = (await bots()).find(bot => bot.name === "Mira");
+     expect(mira).toMatchObject({ section: "Research", approvalMode: "full", autoApprove: false });
+     const apps = (bot: any) => ({ composio: bot.composio, connectorTools: bot.connectorTools, connectorScopes: bot.connectorScopes, mcpServers: bot.mcpServers });
+-    for (const made of [mira, (await bots()).find(bot => bot.name === "Theo")]) expect(apps(made)).toEqual(apps(updatedChief));
++    for (const made of [mira, (await bots()).find(bot => bot.name === "Theo")]) expect(apps(made)).toEqual({ ...apps(updatedChief), mcpServers: [] });
+     const routine = (await api("GET", "/api/routines")).routines.find((item: any) => item.name === "Monthly fixture report");
+     expect(routine).toMatchObject({ botId: chief.id, enabled: true, schedule: placed });
+     expect((await api("GET", `/api/bots/${chief.id}/skills`)).skills).toEqual(expect.arrayContaining([expect.objectContaining({ name: "fixture-totals-check", enabled: true })]));

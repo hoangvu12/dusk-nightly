@@ -1,0 +1,1373 @@
+From f2b4f26518deb5ffce01b940b90716b598db0f5d Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 23:12:33 +0000
+Subject: [PATCH] What a chat started that still runs sits in the composer's
+ own frame, with a Running tab for the bot's background jobs, lines joining
+ nested rows, a list that scrolls inside the card, a pill drawn like Jump to
+ latest beside it, and plain wording and no Stop on the parent for a wait on
+ its own work
+
+---
+ src/components/ChatView.tsx            |   8 +-
+ src/components/Composer.tsx            |  12 +-
+ src/components/Sidebar.tsx             |   8 +-
+ src/components/SidebarBotActivity.tsx  |   8 +-
+ src/components/SidebarThreadRow.tsx    |   7 +-
+ src/components/SidebarTiles.tsx        |   4 +-
+ src/components/StartedWork.dom.test.ts |  64 +++++--
+ src/components/StartedWork.tsx         | 229 +++++++++++++++++--------
+ src/components/sidebar-preview.ts      |   3 +-
+ src/lib/started-work.test.ts           |  46 ++++-
+ src/lib/started-work.ts                |  57 ++++--
+ src/locales/de.json                    |   3 +
+ src/locales/en.json                    |   3 +
+ src/locales/es.json                    |   3 +
+ src/locales/fr.json                    |   3 +
+ src/locales/hi.json                    |   3 +
+ src/locales/it.json                    |   3 +
+ src/locales/ja.json                    |   3 +
+ src/locales/ko.json                    |   3 +
+ src/locales/pl.json                    |   3 +
+ src/locales/pt-br.json                 |   3 +
+ src/locales/ru.json                    |   3 +
+ src/locales/source-hashes.json         |  45 +++++
+ src/locales/tr.json                    |   3 +
+ src/locales/uk.json                    |   3 +
+ src/locales/vi.json                    |   3 +
+ src/locales/zh-tw.json                 |   3 +
+ src/locales/zh.json                    |   3 +
+ src/state/store.tsx                    |   8 +-
+ 29 files changed, 420 insertions(+), 127 deletions(-)
+
+diff --git a/src/components/ChatView.tsx b/src/components/ChatView.tsx
+index 2a634602a26333438ae5b5435a8e757e2f25b357..1e04bb37aba001551c40511ead23220a804ef6e2 100644
+--- a/src/components/ChatView.tsx
++++ b/src/components/ChatView.tsx
+@@ -157,7 +157,7 @@ import { latestFailure, latestReply, type TranscriptSnapshot } from "@/lib/trans
+ import { pendingApprovals } from "./PendingApproval";
+ import { SettledChangeEvent, showsSettledChange } from "./ApprovalCard";
+ import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
+-import { JumpToLatestButton } from "./JumpToLatestButton"; import { StartedWorkPill } from "./StartedWork";
++import { JumpToLatestButton } from "./JumpToLatestButton"; import { StartedWorkPill } from "./StartedWork"; import { teammatesWorkingLabel } from "@/lib/started-work";
+ import { UsageBanner } from "./native/UsageMeter";
+ import { mayTakeOver, useRescueGrace } from "@/lib/rescue-grace";
+ import { answeringModel } from "@/lib/thread-backup";
+@@ -1297,7 +1297,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
+             </button>
+           )}
+           {!phone && !simpleHead && <ChatHeadRole bot={bot} />}<ParentThread bot={bot} drawLink={!simpleHead} /><span role="status" className="sr-only" data-chathead-status>{bot.busy ? t("sidebar.preview.working") : ""}</span>{!simpleHead && privateChat && <TeamPrivateHeader />}{!simpleHead && ownHelper && <TeamOwnHelperHeader />}{!simpleHead && sharedChat && team && <TeamSharedHeader team={team} onlyPeopleAdded={bot.onlyPeopleAdded} />}
+-          {!simpleHead && !bot.busy && bot.waitingForTeammates && <span className="truncate text-[12px] text-ink-secondary" role="status">{t("chat.teammatesWorking")}</span>}
++          {!simpleHead && !bot.busy && bot.waitingForTeammates && <span className="truncate text-[12px] text-ink-secondary" role="status">{teammatesWorkingLabel(state.bots, bot)}</span>}
+           {remoteClient && awayFromMainThread(profile) && (
+             <button
+               type="button"
+@@ -1313,7 +1313,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
+           data-chathead-controls
+           className={cn("flex shrink-0 items-center gap-2", !phone && HEAD_LAYOUT[narrowHead ? "narrow" : "wide"].controls)}
+         >
+-          {!simpleHead && (bot.busy || bot.waitingForTeammates) && !stopCut && (
++          {!simpleHead && (bot.busy || (bot.waitingForTeammates && !bot.waitingOnStarted)) && !stopCut && (
+             <button
+               onClick={() => dispatch({ type: "interrupt", botId: bot.id, threadId: bot.threadId })}
+               className={cn(
+@@ -1456,7 +1456,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
+             wordsAtOnce
+             simple
+             className={cn(!statusSlot && presenceUnderBubble && SIMPLE_STACKED)}
+-            label={networkWait ? t("mobile.chat.waitingForConnection") : compacting ? t("chat.compacting") : teammatesWorking ? t("chat.teammatesWorking") : importing && !turnBusy ? importing : undefined}
++            label={networkWait ? t("mobile.chat.waitingForConnection") : compacting ? t("chat.compacting") : teammatesWorking ? teammatesWorkingLabel(state.bots, bot) : importing && !turnBusy ? importing : undefined}
+             visible={presenceVisible}
+             {...now}
+             // advanced mode lists the running turn's steps in the chat itself, so the line unfolds nothing
+diff --git a/src/components/Composer.tsx b/src/components/Composer.tsx
+index 093a133adff2844100cc1499045a293eec6ab6af..e717dd2b80297b4989976e16224afee904325b78 100644
+--- a/src/components/Composer.tsx
++++ b/src/components/Composer.tsx
+@@ -98,7 +98,7 @@ import {
+   QueuedComposerMessages,
+   composerCanSteerQueuedMessages,
+ } from "./ComposerQueuedMessages";
+-import { StartedWorkCard } from "./StartedWork";
++import { StartedWorkCard, useStartedWorkJoined } from "./StartedWork";
+ import { liveCallEnabled, voiceCallsEnabled, skillAuthoringEnabled, composerStopEnabled } from "@/lib/feature-flags";
+ import { mentionChoicesForQuery, mentionQueryAt } from "@/lib/mentions"; import { mentionPicksFor, refsForSend, restoreMentionPicks, restoreRefPicks } from "@/lib/mention-picks"; import { useCardMention, useRefMentions } from "@/lib/mention-refs";
+ import { serializeThreadRefs, threadTokenFromPaste, threadTokenSpacing } from "@/lib/thread-refs";
+@@ -288,7 +288,7 @@ export const Composer = memo(function Composer({
+   const multiline = simpleDock && (stacked || Boolean(replyTo) || Boolean(quote));
+   const [composing, setComposing] = useState(false);
+   const pillContentRef = useRef<HTMLDivElement>(null);
+-  const pillHeight = usePillHeight(shellRef, pillContentRef, simpleDock, multiline, composing || resizing);
++  const pillHeight = usePillHeight(shellRef, pillContentRef, simpleDock, multiline, composing || resizing), joinedPanel = useStartedWorkJoined(threadId);
+   useSlideOnChange(() => inputRef.current?.parentElement, stacked, simpleDock);
+   const [dragOver, setDragOver] = useState(false);
+   const draftIdRef = useRef(draftId);
+@@ -601,7 +601,7 @@ export const Composer = memo(function Composer({
+   const calling = callTarget !== undefined && (onCall === callTarget || (isLiveCallRunning(media.phase) && media.botId === callTarget));
+   // a Stop pressed here takes the button away at once: the turn reads as over before the server says so
+   const stopPressed = Boolean(useStopPress(threadId || undefined));
+-  const stoppable = (busy || Boolean(!group && bot?.waitingForTeammates)) && !stopPressed;
++  const stoppable = (busy || Boolean(!group && bot?.waitingForTeammates && !bot.waitingOnStarted)) && !stopPressed;
+   const live = liveCallEnabled() || voiceCallsEnabled();
+   // the composer never shows Stop (the owner's rule): only send and voice, even while the bot works
+   const stopInSlot = false;
+@@ -949,7 +949,7 @@ export const Composer = memo(function Composer({
+           />
+         )}
+       </AnimatePresence>
+-      <div className="pointer-events-auto relative w-full">
++      <div className="group/dock pointer-events-auto relative w-full">
+         {keyGate.warning(send)}
+         <ComposerFailedSends sends={failedSends} onRetry={retryFailedSend} onEdit={editFailedSend} onDismiss={(failed) => forgetFailedComposerSend(draftId, failed.id)} />
+         <SlashCommandMenu listRef={commandListRef} motion={commandMotion} commands={commandCandidates} highlight={highlight}
+@@ -983,7 +983,6 @@ export const Composer = memo(function Composer({
+           uploadFile={uploadFile}
+         />
+         <NotesWaitingLine botId={group ? undefined : bot?.id} />
+-        {!group && <StartedWorkCard threadId={threadId} botId={bot?.id} />}
+         <QueuedComposerMessages
+           items={queuedMessages}
+           oneThreadPerBot={state.config?.cloudStarter === true}
+@@ -998,6 +997,7 @@ export const Composer = memo(function Composer({
+           }}
+           onEdit={locked ? undefined : editQueued}
+         />
++        {!group && <StartedWorkCard threadId={threadId} botId={bot?.id} joined={simpleDock} />}
+         <div className="relative">
+           {/* Plain canvas behind the composer and the strip below it, from the composer's top edge, so the transcript
+               ends at the composer with no fade. */}
+@@ -1007,7 +1007,7 @@ export const Composer = memo(function Composer({
+             className={cn("pointer-events-none absolute -left-5 -right-5 top-0 bg-app", simpleDock ? "-bottom-4" : "-bottom-3")}
+           />
+         <div ref={shellRef} data-tour="composer" data-multiline={multiline ? "" : undefined} data-drag-over={simpleDock && dragOver ? "" : undefined}
+-          style={pillHeight === undefined ? undefined : { height: pillHeight }} className={cn("@container/composer relative z-[1]", singleRow ? "flex items-end gap-2" : simpleDock ? cn(SIMPLE_COMPOSER, multiline ? "rounded-[18px]" : "rounded-[22px]") : cn("rounded-2xl px-2 py-1.5", ELEVATED_FLOAT))}>
++          style={pillHeight === undefined ? undefined : { height: pillHeight }} className={cn("@container/composer relative z-[1]", singleRow ? "flex items-end gap-2" : simpleDock ? cn(SIMPLE_COMPOSER, multiline ? "rounded-[18px]" : "rounded-[22px]", joinedPanel && "rounded-t-none") : cn("rounded-2xl px-2 py-1.5", ELEVATED_FLOAT))}>
+         {simpleDock && !locked && <ComposerResizeEdge shellRef={shellRef} inputRef={inputRef} onResizing={setResizing} />}
+         <div ref={pillContentRef} className={singleRow ? cn("flex min-h-[48px] min-w-0 flex-1 flex-col justify-center rounded-[24px] p-2", ELEVATED_FLOAT) : simpleDock ? "flex shrink-0 flex-col" : "contents"}>
+         {replyTo && <ComposerReplyStrip message={replyTo} fallbackName={bot?.name} onClear={onClearReply} />}
+diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx
+index 3ec7e9b0e21e5871308f9d507bd5794df91c64e4..aa8dbe3c308d2b1bececc48f69c89c4f99f68531 100644
+--- a/src/components/Sidebar.tsx
++++ b/src/components/Sidebar.tsx
+@@ -319,7 +319,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+     !iconOnly && "max-md:rounded-2xl max-md:py-2.5",
+     simpleRow ? rowSurface(selected) : selected ? "bg-raised" : "hover:bg-raised/50",
+   );
+-  const { waiting, working, teammateWait, queued } = sidebarBotStatus(bot, pendingQueued);
++  const { waiting, working, teammateWait, teammateWaitLabel, queued } = sidebarBotStatus(bot, pendingQueued);
+   // grok's expanded row shows no corner dot while working: the mascot works and the preview says what it does
+   const rowActivity = working ? (simpleRow ? null : "working") : teammateWait ? "teammate" : queued && !waiting ? "queued" : null;
+   const { unread } = useBotUnread(bot);
+@@ -329,7 +329,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+   const bold = simpleRow && unread && !waiting;
+   const shown = useMemo(() => withNewerPreview(visible, bot.previewMessages), [visible, bot.previewMessages]);
+   const mainLine = useMainThreadLine(bot, simpleRow && awayFromMainThread(bot) && !lastLine(bot, shown, instances), instances);
+-  const preview = waiting ? simpleRow ? grokWaiting(waitingLine(bot, shown, instances)) : t("sidebar.preview.waiting") : teammateWait ? t("sidebar.preview.waitingOnTeammate") : simpleRow && working ? workingLabel ?? lastLine(bot, shown, instances) : queued ? t("task.queued") : botPreview(bot, shown, instances) || mainLine;
++  const preview = waiting ? simpleRow ? grokWaiting(waitingLine(bot, shown, instances)) : t("sidebar.preview.waiting") : teammateWait ? teammateWaitLabel : simpleRow && working ? workingLabel ?? lastLine(bot, shown, instances) : queued ? t("task.queued") : botPreview(bot, shown, instances) || mainLine;
+   // grok names a row with what it is doing: "Manager, Main Bot, Needs attention", "Koder, Working", "Content, Unread activity"
+   const grokName = [bot.name, main ? t("sidebar.grok.mainBot") : "", waiting ? t("sidebar.grok.needsAttention") : working ? t("sidebar.grok.working") : unread ? t("sidebar.grok.unreadActivity") : ""].filter(Boolean).join(", ");
+   const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall);
+@@ -365,7 +365,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+         )}
+         {!simpleRow && waiting && <span data-testid="waiting-dot" role="status" aria-label={t("sidebar.preview.waiting")} title={t("sidebar.preview.waiting")}
+           className={cn("absolute -right-0.5 -bottom-0.5 flex items-center justify-center overflow-hidden rounded-full border-2 border-panel bg-warning font-black text-panel", iconOnly ? "size-5 text-[14px]" : "size-4 text-[12px]")}><span aria-hidden="true">!</span></span>}
+-        {!simpleRow && teammateWait && <span data-testid="teammate-wait-dot" role="status" aria-label={t("sidebar.preview.waitingOnTeammate")} title={t("sidebar.preview.waitingOnTeammate")}
++        {!simpleRow && teammateWait && <span data-testid="teammate-wait-dot" role="status" aria-label={teammateWaitLabel} title={teammateWaitLabel}
+           className={cn("absolute -right-0.5 -bottom-0.5 rounded-full border-2 border-panel bg-accent", iconOnly ? "size-3" : "size-2.5")} />}
+         {!simpleRow && !teammateWait && !waiting && !working && queued && <span data-testid="queued-dot" role="status" aria-label={t("task.queued")} title={t("task.queued")}
+           className={cn("absolute -right-0.5 -bottom-0.5 rounded-full border-2 border-panel bg-ink-secondary", iconOnly ? "size-3" : "size-2.5")} />}
+@@ -487,7 +487,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+           simpleRow && !renaming && !deleting ? grokName : !renaming && iconOnly
+             ? deleting
+               ? t("sidebar.bot.deletingAria", { name: bot.name })
+-              : `${bot.name}${bot.title?.trim() ? ` · ${bot.title.trim()}` : ""}${bot.chiefOfStaff ? ` · ${t("sidebar.bot.chiefOfStaff")}` : ""}${onLiveCall ? ` · ${t("call.live.badge")}` : ""}${waiting ? ` · ${t("sidebar.preview.waiting")}` : working ? ` · ${t("chat.activity.working")}` : teammateWait ? ` · ${t("sidebar.preview.waitingOnTeammate")}` : queued ? ` · ${t("task.queued")}` : ""}${unread ? ` · ${t("task.unread")}` : ""}`
++              : `${bot.name}${bot.title?.trim() ? ` · ${bot.title.trim()}` : ""}${bot.chiefOfStaff ? ` · ${t("sidebar.bot.chiefOfStaff")}` : ""}${onLiveCall ? ` · ${t("call.live.badge")}` : ""}${waiting ? ` · ${t("sidebar.preview.waiting")}` : working ? ` · ${t("chat.activity.working")}` : teammateWait ? ` · ${teammateWaitLabel}` : queued ? ` · ${t("task.queued")}` : ""}${unread ? ` · ${t("task.unread")}` : ""}`
+             : undefined
+         }
+         aria-busy={deleting || undefined} aria-keyshortcuts={drag?.steps() ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
+diff --git a/src/components/SidebarBotActivity.tsx b/src/components/SidebarBotActivity.tsx
+index 6325ae316a2ae327a41611ef2ea94dd10b38f1a0..249c247ea4d0d95279c0d755bb079f33c57033d0 100644
+--- a/src/components/SidebarBotActivity.tsx
++++ b/src/components/SidebarBotActivity.tsx
+@@ -3,6 +3,7 @@ import type { Bot, Group, Task } from "@/state/store";
+ import { cn } from "@/lib/cn";
+ import { roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
+ import { t } from "@/lib/i18n";
++import { waitLabel } from "@/lib/started-work";
+ import { isArchived, orderedSidebarThreads } from "./SidebarThreadRow";
+ import { apartThread } from "../../shared/wire";
+ 
+@@ -10,7 +11,7 @@ export function sidebarBotActivityTasks(bot: Bot, queued: Record<string, unknown
+   const tasks = bot.tasks ?? [{
+     threadId: bot.threadId, title: t("task.newShort"), createdAt: 0,
+     busy: bot.busy, activity: bot.activity, unread: bot.unread,
+-    waitingForTeammates: bot.waitingForTeammates,
++    waitingForTeammates: bot.waitingForTeammates, waitingOnStarted: bot.waitingOnStarted,
+   }];
+   return tasks.map((task) => ({ ...task, queued: Boolean(queued[task.threadId]?.length) }))
+     .filter((task) => !apartThread(task))
+@@ -23,7 +24,8 @@ export function sidebarBotStatus(bot: Bot, queued: Record<string, unknown[]>) {
+   const waiting = bot.activity === "waiting-on-you" || tasks.some((task) => task.activity === "waiting-on-you");
+   const working = !waiting && (Boolean(bot.busy) || tasks.some((task) => task.busy || task.activity === "working"));
+   const teammateWait = !waiting && !working && (Boolean(bot.waitingForTeammates) || tasks.some((task) => Boolean(task.waitingForTeammates)));
+-  return { waiting, working, teammateWait, queued: tasks.some((task) => task.queued) };
++  const onTeammate = Boolean(bot.waitingForTeammates && !bot.waitingOnStarted) || tasks.some((task) => task.waitingForTeammates && !task.waitingOnStarted);
++  return { waiting, working, teammateWait, teammateWaitLabel: t(onTeammate ? "sidebar.preview.waitingOnTeammate" : "ambient.status.waiting"), queued: tasks.some((task) => task.queued) };
+ }
+ 
+ /** Must derive each thread's state exactly as GroupThreadList's sidebar rows do. */
+@@ -68,7 +70,7 @@ export function attentionRowStatus(task: AttentionThread["task"]): { active: boo
+   const teammateWait = !waiting && task.waitingForTeammates === true;
+   const working = !waiting && !teammateWait && (task.busy || task.activity === "working");
+   const active = waiting || teammateWait || working || task.queued || task.unread === true;
+-  const label = waiting ? t("task.waiting") : working ? t("chat.activity.working") : teammateWait ? t("task.waitingOnTeammate") : task.queued ? t("task.queued") : t("task.unread");
++  const label = waiting ? t("task.waiting") : working ? t("chat.activity.working") : teammateWait ? waitLabel(task, "task.waitingOnTeammate") : task.queued ? t("task.queued") : t("task.unread");
+   const Icon = waiting ? CircleAlert : working ? Loader2 : teammateWait || task.queued ? Clock3 : BellDot;
+   const colorClass = cn(working && "animate-spin text-success", (waiting || teammateWait) && "text-warning");
+   return { active, Icon, colorClass, label };
+diff --git a/src/components/SidebarThreadRow.tsx b/src/components/SidebarThreadRow.tsx
+index cceec2c6b12e302aa321c8dfda9fa839f381e79b..4c3515edc8c7ac406118e2e7ac078825dc8b5462 100644
+--- a/src/components/SidebarThreadRow.tsx
++++ b/src/components/SidebarThreadRow.tsx
+@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
+ import { MENU_SHEET } from "./menu-recipe";
+ import { useHeldMenuMotion } from "./MenuMotion";
+ import { t } from "@/lib/i18n";
++import { waitLabel } from "@/lib/started-work";
+ import { nextRename } from "@/lib/rename";
+ import { isTickable, opensRowMenuFromKey } from "@/lib/bulk-select";
+ import { threadRefUrl } from "@/lib/thread-refs";
+@@ -19,7 +20,7 @@ import { localizedTaskTitle } from "@/lib/task-title";
+ 
+ export { isSnoozed, orderedThreadList };
+ 
+-type ThreadRowTask = Pick<Task, "threadId" | "title" | "sharedChat" | "projectId" | "busy" | "activity" | "unread" | "openedBy" | "closedBy" | "archivedAt" | "snoozedUntil" | "waitingForTeammates" | "link" | "turnStartedAt"> & {
++type ThreadRowTask = Pick<Task, "threadId" | "title" | "sharedChat" | "projectId" | "busy" | "activity" | "unread" | "openedBy" | "closedBy" | "archivedAt" | "snoozedUntil" | "waitingForTeammates" | "waitingOnStarted" | "link" | "turnStartedAt"> & {
+   queued?: boolean;
+   pinned?: boolean;
+   createdAt?: number;
+@@ -229,7 +230,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId,
+   const finishing = useRef(false);
+   const menuRef = useRef<HTMLDivElement>(null);
+   const actionRef = useRef<HTMLButtonElement>(null);
+-  const status = task.activity === "waiting-on-you" ? t("task.waiting") : isWaitingOnTeammate(task) ? t("task.waitingOnTeammate") : isWorking(task) ? activityLabel ?? t("chat.activity.working") : task.queued ? t("task.queued") : null;
++  const status = task.activity === "waiting-on-you" ? t("task.waiting") : isWaitingOnTeammate(task) ? waitLabel(task, "task.waitingOnTeammate") : isWorking(task) ? activityLabel ?? t("chat.activity.working") : task.queued ? t("task.queued") : null;
+   const byline = threadByline(task);
+   const updatedAt = threadRecency(task);
+   const updatedStamp = formatUpdatedAt(updatedAt);
+@@ -316,7 +317,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId,
+       {!renaming && <span className={cn("flex shrink-0 items-center gap-2 px-1", panel && "pt-2.5")} onClick={choose} onContextMenu={contextMenu}>
+         {updatedLabel && <time dateTime={new Date(updatedAt).toISOString()} className="shrink-0 tabular-nums text-[10px] text-ink-secondary">{updatedLabel}</time>}
+         {task.pinned === true && <Pin size={11} className="shrink-0 text-ink-secondary" aria-label={t("sidebar.bot.pin")} />}
+-        {task.activity === "waiting-on-you" ? <span className="shrink-0 text-[10px] font-medium text-warning">{t("task.waiting")}</span> : isWaitingOnTeammate(task) ? <Clock3 size={11} className="shrink-0 text-ink-secondary" aria-label={t("task.waitingOnTeammate")} /> : isWorking(task) && !panel ? <Loader2 size={11} className="shrink-0 animate-spin text-success" aria-label={activityLabel ?? t("chat.activity.working")} /> : task.queued ? <span className="shrink-0 text-[10px] text-ink-secondary">{t("task.queued")}</span> : null}
++        {task.activity === "waiting-on-you" ? <span className="shrink-0 text-[10px] font-medium text-warning">{t("task.waiting")}</span> : isWaitingOnTeammate(task) ? <Clock3 size={11} className="shrink-0 text-ink-secondary" aria-label={waitLabel(task, "task.waitingOnTeammate")} /> : isWorking(task) && !panel ? <Loader2 size={11} className="shrink-0 animate-spin text-success" aria-label={activityLabel ?? t("chat.activity.working")} /> : task.queued ? <span className="shrink-0 text-[10px] text-ink-secondary">{t("task.queued")}</span> : null}
+         {task.unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={t("task.unread")} />}
+       </span>}
+       {!selectMode && <button ref={actionRef} type="button" aria-label={t("task.actions", { title: displayTitle })} aria-expanded={Boolean(menu)}
+diff --git a/src/components/SidebarTiles.tsx b/src/components/SidebarTiles.tsx
+index 5c483ffecaeb3a7948f5f05214654562d28f73a6..8f918b56fccc24e09522890c463987fc435d927c 100644
+--- a/src/components/SidebarTiles.tsx
++++ b/src/components/SidebarTiles.tsx
+@@ -29,11 +29,11 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
+   const remoteClient = typeof window !== "undefined" && window.duskDesktop?.remoteClient?.active === true;
+   const [renaming, setRenaming] = useState(false);
+   const visible = useVisibleMessages(bot);
+-  const { waiting, working, teammateWait, queued } = sidebarBotStatus(bot, pendingQueued);
++  const { waiting, working, teammateWait, teammateWaitLabel, queued } = sidebarBotStatus(bot, pendingQueued);
+   const { unread, noticing } = useBotUnread(bot);
+   const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall);
+   const tooltip = botTooltip(bot, instances);
+-  const status = waiting ? t("sidebar.preview.waiting") : working ? t("chat.activity.working") : teammateWait ? t("sidebar.preview.waitingOnTeammate") : queued ? t("task.queued") : "";
++  const status = waiting ? t("sidebar.preview.waiting") : working ? t("chat.activity.working") : teammateWait ? teammateWaitLabel : queued ? t("task.queued") : "";
+   const label = [bot.name, bot.chiefOfStaff ? t("sidebar.bot.chiefOfStaff") : "", onLiveCall ? t("call.live.badge") : "", status, unread ? t("task.unread") : ""].filter(Boolean).join(" · ");
+   const reorder = pinnedCircleDragHandlers(bot.id, { drag, dragging, prevId, nextId });
+   const open = () => openBotRow(dispatch, bot, selected);
+diff --git a/src/components/StartedWork.dom.test.ts b/src/components/StartedWork.dom.test.ts
+index e6b106060b4ecd52fae4a2624bfb0dc775814450..f4ec06cb37e559b296a383b5c0417212def59029 100644
+--- a/src/components/StartedWork.dom.test.ts
++++ b/src/components/StartedWork.dom.test.ts
+@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import type { Action, AppState, Bot, Task } from "@/state/store";
+ 
+ const { BotEditorStore, initialState } = await import("@/state/store");
+-const { StartedWorkCard, StartedWorkPill } = await import("./StartedWork");
++const { StartedWorkCard, StartedWorkPill, useStartedWorkJoined } = await import("./StartedWork");
+ 
+ const task = (threadId: string, createdAt: number, extra: Partial<Task> = {}): Task => ({ threadId, title: threadId, createdAt, ...extra });
+ const bot = (id: string, name: string, tasks: Task[]): Bot => ({
+@@ -15,12 +15,18 @@ const bot = (id: string, name: string, tasks: Task[]): Bot => ({
+ } as unknown as Bot);
+ const under = (botId: string, threadId: string) => ({ parent: { botId, threadId } });
+ 
+-const fleet = (ended: readonly string[] = []): Bot[] => {
++const JOBS: NonNullable<Task["jobs"]> = [
++  { id: "j1", label: "install", startedAt: 1, state: "ended" },
++  { id: "j2", label: "test watch", startedAt: 2, state: "running" },
++  { id: "j3", label: "dev server", startedAt: 3, state: "running" },
++];
++
++const fleet = (ended: readonly string[] = [], jobs?: Task["jobs"]): Bot[] => {
+   const subagent = (threadId: string, createdAt: number, parent = "chat") =>
+     task(threadId, createdAt, { ...under("scout", parent), subagent: { status: ended.includes(threadId) ? "done" : "running" } });
+   return [
+     bot("scout", "Scout", [
+-      task("chat", 1),
++      task("chat", 1, { jobs }),
+       task("old notes", 2, { ...under("scout", "chat"), subagent: { status: "done" } }),
+       subagent("tests", 3),
+       task("lint", 4, { ...under("scout", "chat"), subagent: { status: "failed" } }),
+@@ -41,11 +47,17 @@ function show(bots: Bot[]) {
+   const value = { state, dispatch: (action: Action) => { sent.push(action); }, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
+   flushSync(() => root.render(createElement(BotEditorStore, { value, children: [
+     createElement(StartedWorkPill, { key: "pill", threadId: "chat", jumpShown: false, jump: null }),
+-    createElement(StartedWorkCard, { key: "card", threadId: "chat", botId: "scout" }),
++    createElement(StartedWorkCard, { key: "card", threadId: "chat", botId: "scout", joined: true }),
++    createElement(Frame, { key: "frame" }),
+   ] })));
+ }
++const Frame = () => createElement("i", { "data-joined": String(useStartedWorkJoined("chat")) });
++const joined = () => host.querySelector<HTMLElement>("[data-joined]")!.dataset.joined;
+ const click = (element: Element | null | undefined) => flushSync(() => (element as HTMLElement).click());
+ const pill = () => host.querySelector<HTMLElement>("[data-started-pill]");
++const openPill = (tab = "agents") => click(pill()!.querySelector(`[data-started-tab="${tab}"]`)!.closest("button"));
++const tabs = () => [...host.querySelectorAll<HTMLElement>('[data-started-work] [role="tab"]')].map((tab) => `${tab.textContent}${tab.getAttribute("aria-selected") === "true" ? " (chosen)" : ""}`);
++const jobs = () => [...host.querySelectorAll<HTMLElement>("[data-started-job]")].map((row) => `${row.querySelector("span[title]")!.textContent}: ${row.dataset.state}`);
+ const card = () => host.querySelector<HTMLElement>("[data-started-work]");
+ const rows = () => [...host.querySelectorAll<HTMLElement>("[data-started-row]")].map((row) => `${"  ".repeat(Number(row.dataset.depth))}${row.dataset.startedRow}: ${row.dataset.state}`);
+ const finished = () => host.querySelector<HTMLElement>("[data-started-finished]");
+@@ -75,14 +87,16 @@ describe("what a chat started that still runs", () => {
+     show(fleet());
+     expect(card()).toBeNull();
+     expect(pill()!.textContent).toBe("Subagents4");
+-    click(pill());
++    expect(joined()).toBe("false");
++    openPill();
+     expect(rows()).toEqual(["tests: working", "port: working", "  port checks: working", "review: working"]);
++    expect(joined()).toBe("true");
+     await vi.waitFor(() => expect(pill()).toBeNull());
+   });
+ 
+   it("keeps what has ended behind a count that opens", () => {
+     show(fleet());
+-    click(pill());
++    openPill();
+     expect(finished()!.textContent).toBe("2 finished");
+     expect(finished()!.getAttribute("aria-expanded")).toBe("false");
+     click(finished());
+@@ -92,7 +106,7 @@ describe("what a chat started that still runs", () => {
+ 
+   it("opens a row's thread, and stops a thread but offers no stop for an engine's subagent", () => {
+     show(fleet());
+-    click(pill());
++    openPill();
+     click(host.querySelector('[data-started-row="review"] button'));
+     expect(sent).toContainEqual({ type: "switchTask", botId: "helper", threadId: "review" });
+     click(named("Stop port"));
+@@ -102,7 +116,7 @@ describe("what a chat started that still runs", () => {
+ 
+   it("moves a branch behind the count as it ends, and goes once nothing runs", async () => {
+     show(fleet());
+-    click(pill());
++    openPill();
+     show(fleet(["tests"]));
+     await vi.waitFor(() => expect(rows()).toEqual(["port: working", "  port checks: working", "review: working"]));
+     expect(finished()!.textContent).toBe("3 finished");
+@@ -113,8 +127,38 @@ describe("what a chat started that still runs", () => {
+ 
+   it("folds back to the pill from its header", async () => {
+     show(fleet());
+-    click(pill());
+-    click(card()!.querySelector('button[aria-expanded="true"]'));
++    openPill();
++    click(card()!.querySelector("[data-started-fold]"));
+     await vi.waitFor(() => expect(pill()!.textContent).toBe("Subagents4"));
++    await vi.waitFor(() => expect(joined()).toBe("false"));
++  });
++
++  it("counts the background commands beside the subagents and opens on the one picked, each under its own tab", () => {
++    show(fleet([], JOBS));
++    expect([...pill()!.querySelectorAll("[data-started-tab]")].map((tab) => `${(tab as HTMLElement).dataset.startedTab} ${tab.textContent}`)).toEqual(["agents 4", "jobs 2"]);
++    openPill("jobs");
++    expect(tabs()).toEqual(["Subagents4", "Running2 (chosen)"]);
++    expect(jobs()).toEqual(["test watch: running", "dev server: running"]);
++    expect(rows()).toEqual([]);
++    expect(finished()!.textContent).toBe("1 finished");
++    click(finished());
++    expect(jobs()[2]).toBe("install: ended");
++    expect(card()!.querySelectorAll('[aria-label^="Stop"]')).toHaveLength(0);
++    click(host.querySelector('[data-started-work] [role="tab"]'));
++    expect(tabs()).toEqual(["Subagents4 (chosen)", "Running2"]);
++    expect(rows()).toHaveLength(4);
++    expect(jobs()).toEqual([]);
++  });
++
++  it("shows the commands alone when only they run, and goes when the last one ends", async () => {
++    const all = ["tests", "port", "port checks", "review"];
++    show(fleet(all, JOBS));
++    expect(pill()!.textContent).toBe("Running2");
++    openPill("jobs");
++    expect(tabs()).toEqual([]);
++    expect(jobs()).toHaveLength(2);
++    show(fleet(all, JOBS.map((job) => ({ ...job, state: "ended" as const }))));
++    await vi.waitFor(() => expect(card()).toBeNull());
++    await vi.waitFor(() => expect(pill()).toBeNull());
+   });
+ });
+diff --git a/src/components/StartedWork.tsx b/src/components/StartedWork.tsx
+index 9a01785c77cce49b6aa3bad6c55da7d685ac697c..4f09106bcc5960a092455ddee7590aa0a229d4e0 100644
+--- a/src/components/StartedWork.tsx
++++ b/src/components/StartedWork.tsx
+@@ -1,36 +1,60 @@
+ import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+ import { AnimatePresence, motion } from "motion/react";
+-import { CheckCircle2, ChevronDown, ChevronUp, CircleAlert, Clock3, Loader2, Split, Square, type GlyphIcon } from "../icons";
++import { CheckCircle2, ChevronDown, ChevronUp, CircleAlert, Clock3, Loader2, Split, Square, SquareTerminal, type GlyphIcon } from "../icons";
+ import { cn } from "@/lib/cn";
+ import { t } from "@/lib/i18n";
+ import { BENCHO, DURATION, EASE_OUT, SPRING_SETTLE } from "@/lib/motion-presets";
+ import { pacedOut, pacedSeconds, pacedSpring } from "@/lib/motion-speed";
+-import { startedWork, stillRunning, type StartedRow, type StartedState, type StartedWork } from "@/lib/started-work";
++import { startedJobs, startedWork, stillRunning, type StartedJob, type StartedList, type StartedRow, type StartedState } from "@/lib/started-work";
+ import { localizedTaskTitle } from "@/lib/task-title";
+ import { formatElapsed } from "@/lib/working-time";
+ import { openThread, useStore } from "@/state/store";
+ import { RollingText } from "./ui/RollingText";
++import { SegmentedTabs } from "./ui/SegmentedTabs";
+ import { MotionDiv, useMotionReduced } from "./ui/SheetMotion";
+ 
+-const opened = new Set<string>();
++type Tab = "agents" | "jobs";
++
++const openTab = new Map<string, Tab>();
+ const cardMounted = new Set<string>();
++const cardDrawn = new Set<string>();
+ const watchers = new Set<() => void>();
+ const watch = (changed: () => void) => {
+   watchers.add(changed);
+   return () => { watchers.delete(changed); };
+ };
++const told = () => { for (const changed of watchers) changed(); };
++
++function open(threadId: string, tab: Tab | null) {
++  if ((openTab.get(threadId) ?? null) === tab) return;
++  if (tab) openTab.set(threadId, tab); else openTab.delete(threadId);
++  told();
++}
+ 
+ function mark(threads: Set<string>, threadId: string, on: boolean) {
+   if (threads.has(threadId) === on) return;
+   if (on) threads.add(threadId); else threads.delete(threadId);
+-  for (const changed of watchers) changed();
++  told();
+ }
+ 
+ const useMarked = (threads: Set<string>, threadId: string) => useSyncExternalStore(watch, () => threads.has(threadId), () => false);
+ 
+-function useStartedWork(threadId: string): StartedWork {
++export const useStartedWorkJoined = (threadId: string): boolean => useMarked(cardDrawn, threadId);
++
++const TABS: Record<Tab, { Icon: GlyphIcon; title: () => string }> = {
++  agents: { Icon: Split, title: () => t("startedWork.title") },
++  jobs: { Icon: SquareTerminal, title: () => t("startedWork.running") },
++};
++
++function usePanel(threadId: string) {
+   const { state } = useStore();
+-  return useMemo(() => startedWork(state.bots, threadId), [state.bots, threadId]);
++  const opened = useSyncExternalStore(watch, () => openTab.get(threadId) ?? null, () => null);
++  return useMemo(() => {
++    const agents = startedWork(state.bots, threadId), jobs = startedJobs(state.bots, threadId);
++    const tabs: Tab[] = [...(agents.running ? ["agents" as const] : []), ...(jobs.running ? ["jobs" as const] : [])];
++    const tab = opened && tabs.includes(opened) ? opened : tabs[0];
++    return { agents, jobs, tabs, tab, running: { agents: agents.running, jobs: jobs.running }, shown: opened !== null && tab !== undefined };
++  }, [state.bots, threadId, opened]);
+ }
+ 
+ function useSize<T extends HTMLElement>(side: "offsetWidth" | "offsetHeight") {
+@@ -66,8 +90,7 @@ function useMotion() {
+       travel: (distance: number) => reduced ? 0 : distance,
+       fold: reduced ? { duration: 0, opacity: fade } : { duration: pacedSeconds(BENCHO.dur.base), ease, opacity: fade },
+       row: reduced ? fade : { duration: pacedSeconds(BENCHO.dur.base), ease },
+-      float: reduced ? fade : { duration: pacedSeconds(DURATION.base), ease },
+-      glide: reduced ? { duration: 0 } : pacedSpring(SPRING_SETTLE),
++      glide: reduced ? null : pacedSpring(SPRING_SETTLE),
+       leave,
+     };
+   }, [reduced]);
+@@ -83,30 +106,46 @@ const STATE: Record<StartedState, { Icon: GlyphIcon; iconClass: string; label: (
+ 
+ const ICON = 14;
+ const ICON_SLOT = "flex size-4 shrink-0 items-center justify-center";
++const ROW_INSET = 8;
+ const NEST_STEP = 24;
++const TRUNK = ROW_INSET + 8;
++const ELBOW_REACH = NEST_STEP - 8 - 4;
++const BRANCH_LINE = "pointer-events-none absolute border-edge";
+ const LINE = "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-focus touch:min-h-11";
++const ROW = "relative flex min-w-0 items-center rounded-lg pr-1";
+ const TRAILING_SLOT = "flex size-7 shrink-0 items-center justify-center";
+-const BODY_CAP = 208;
++const QUIET_BUTTON = "rounded-lg text-ink-secondary outline-none hover:bg-ink/[0.06] hover:text-ink focus-visible:ring-2 focus-visible:ring-focus";
++const TIME = "shrink-0 px-1 text-[12px] tabular-nums";
++
++function BranchLines({ row }: { row: StartedRow }) {
++  if (!row.depth) return null;
++  const trunk = (level: number) => TRUNK + (level - 1) * NEST_STEP;
++  return <>
++    {row.openLevels.map((level) => <span key={level} aria-hidden="true" className={cn(BRANCH_LINE, "inset-y-0 border-s-[0.5px]")} style={{ insetInlineStart: trunk(level) }} />)}
++    <span aria-hidden="true" className={cn(BRANCH_LINE, "top-0 h-1/2 rounded-es-md border-b-[0.5px] border-s-[0.5px]")} style={{ insetInlineStart: trunk(row.depth), width: ELBOW_REACH }} />
++    {!row.lastOfParent && <span aria-hidden="true" className={cn(BRANCH_LINE, "inset-y-0 border-s-[0.5px]")} style={{ insetInlineStart: trunk(row.depth) }} />}
++  </>;
++}
+ 
+-function Row({ row, parentBotId, now }: { row: StartedRow; parentBotId: string | undefined; now: number }) {
++function AgentRow({ row, parentBotId, now }: { row: StartedRow; parentBotId: string | undefined; now: number }) {
+   const { state, dispatch } = useStore();
+   const { Icon, iconClass, label } = STATE[row.state];
+   const title = localizedTaskTitle(row.title);
+   const running = stillRunning(row.state);
+   const said = row.state === "needs-you" || row.state === "failed" ? label() : running ? formatElapsed(now - row.since) : null;
+   return (
+-    <div data-started-row={row.threadId} data-state={row.state} data-depth={row.depth}
+-      className="flex min-w-0 items-center rounded-lg pr-1 hover:bg-ink/[0.04]" style={{ paddingInlineStart: row.depth * NEST_STEP }}>
++    <div data-started-row={row.threadId} data-state={row.state} data-depth={row.depth} className={cn(ROW, "hover:bg-ink/[0.04]")} style={{ paddingInlineStart: row.depth * NEST_STEP }}>
++      <BranchLines row={row} />
+       <button type="button" title={t("chat.openThread", { title })} onClick={() => openThread(dispatch, { botId: row.botId, threadId: row.threadId }, state)}
+         className={cn(LINE, "flex-1", running ? "text-ink" : "text-ink-tertiary")}>
+         <span className={ICON_SLOT}><Icon size={ICON} aria-label={label()} className={iconClass} /></span>
+         <span dir="auto" className="min-w-0 truncate">{title}</span>
+         {row.botId !== parentBotId && <span className="min-w-0 shrink-[2] truncate text-ink-tertiary">{row.botName}</span>}
+       </button>
+-      {said && <span className={cn("shrink-0 px-1 text-[12px] tabular-nums", row.state === "needs-you" ? "font-medium text-warning" : "text-ink-tertiary")}>{said}</span>}
++      {said && <span className={cn(TIME, row.state === "needs-you" ? "font-medium text-warning" : "text-ink-tertiary")}>{said}</span>}
+       {row.kind === "thread" && running
+         ? <button type="button" aria-label={t("ambient.stop", { name: title })} title={t("chat.stop")} onClick={() => dispatch({ type: "interrupt", botId: row.botId, threadId: row.threadId })}
+-            className={cn(TRAILING_SLOT, "rounded-lg text-ink-secondary outline-none hover:bg-ink/[0.06] hover:text-ink focus-visible:ring-2 focus-visible:ring-focus")}>
++            className={cn(TRAILING_SLOT, QUIET_BUTTON)}>
+             <Square size={12} fill="currentColor" aria-hidden="true" />
+           </button>
+         : <span aria-hidden="true" className={TRAILING_SLOT} />}
+@@ -114,74 +153,113 @@ function Row({ row, parentBotId, now }: { row: StartedRow; parentBotId: string |
+   );
+ }
+ 
+-function Title({ running, Chevron }: { running: number; Chevron: GlyphIcon }) {
+-  return <>
+-    <span className={ICON_SLOT}><Split size={ICON} aria-hidden="true" className="text-ink-secondary" /></span>
+-    <span className="font-medium text-ink">{t("startedWork.title")}</span>
+-    <RollingText text={String(running)} className="font-medium text-ink-secondary" />
+-    <span aria-hidden="true" className={cn(TRAILING_SLOT, "ml-auto text-ink-tertiary")}><Chevron size={ICON} /></span>
+-  </>;
++function JobRow({ job, now }: { job: StartedJob; now: number }) {
++  const running = job.state === "running";
++  return (
++    <div data-started-job={job.id} data-state={job.state} className={ROW}>
++      <span className={cn(LINE, "flex-1", running ? "text-ink" : "text-ink-tertiary")}>
++        <span className={ICON_SLOT}><SquareTerminal size={ICON} aria-hidden="true" className={running ? "text-ink-secondary" : undefined} /></span>
++        <span dir="auto" className="min-w-0 truncate" title={job.label}>{job.label}</span>
++      </span>
++      {running && <span className={cn(TIME, "text-ink-tertiary")}>{formatElapsed(now - job.startedAt)}</span>}
++      <span aria-hidden="true" className={TRAILING_SLOT} />
++    </div>
++  );
+ }
+ 
+-function Card({ work, threadId, botId }: { work: StartedWork; threadId: string; botId: string | undefined }) {
++function Rows<Row>({ list, keyOf, children }: { list: StartedList<Row>; keyOf: (row: Row) => string; children: (row: Row) => ReactNode }) {
+   const played = useMotion();
+   const [finishedOpen, setFinishedOpen] = useState(false);
+   const [listRef, listHeight] = useSize<HTMLDivElement>("offsetHeight");
+-  const now = useSecondsClock();
+   const listed = [
+-    ...work.active.map((row) => ({ key: row.threadId, row })),
+-    ...(work.finished.length ? [{ key: "finished", row: null }] : []),
+-    ...(finishedOpen ? work.finished.map((row) => ({ key: row.threadId, row })) : []),
++    ...list.active.map((row) => ({ key: keyOf(row), row })),
++    ...(list.finished.length ? [{ key: "finished", row: null }] : []),
++    ...(finishedOpen ? list.finished.map((row) => ({ key: keyOf(row), row })) : []),
+   ];
++  return (
++    <MotionDiv initial={false} animate={{ height: listHeight ?? "auto" }} transition={played.fold} className="scroll-fade-list max-h-[min(20rem,40dvh)] overflow-y-auto overscroll-contain">
++      <div ref={listRef} role="list" className="relative flex flex-col">
++        <AnimatePresence initial={false} mode="popLayout">
++          {listed.map(({ key, row }) => (
++            <motion.div key={key} role="listitem" layout="position"
++              initial={{ opacity: 0, y: played.travel(-4) }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: played.leave }} transition={played.row}>
++              {row ? children(row) : (
++                <button type="button" data-started-finished="" aria-expanded={finishedOpen} onClick={() => setFinishedOpen((shown) => !shown)}
++                  className={cn(LINE, "pr-1 text-ink-tertiary hover:bg-ink/[0.04]")}>
++                  <span className={ICON_SLOT}><CheckCircle2 size={ICON} aria-hidden="true" /></span>
++                  <RollingText text={t("startedWork.finished", { count: list.finished.length })} />
++                  <span aria-hidden="true" className={cn(TRAILING_SLOT, "ml-auto")}>
++                    <ChevronDown size={12} className={cn("transition-transform duration-150 motion-reduce:transition-none", finishedOpen && "rotate-180")} />
++                  </span>
++                </button>
++              )}
++            </motion.div>
++          ))}
++        </AnimatePresence>
++      </div>
++    </MotionDiv>
++  );
++}
++
++function TabLabel({ tab, running, named = true }: { tab: Tab; running: number; named?: boolean }) {
++  const { Icon, title } = TABS[tab];
++  return <span data-started-tab={tab} className="flex items-center gap-1.5">
++    <span className={ICON_SLOT}><Icon size={ICON} aria-label={named ? undefined : title()} className="text-ink-secondary" /></span>
++    {named && <span className="font-medium text-ink">{title()}</span>}
++    <RollingText text={String(running)} className={cn("font-medium", named ? "text-ink-secondary" : "text-ink")} />
++  </span>;
++}
++
++function Card({ panel, threadId, botId }: { panel: ReturnType<typeof usePanel>; threadId: string; botId: string | undefined }) {
++  const played = useMotion();
++  const now = useSecondsClock();
++  const fold = () => open(threadId, null);
++  const tab = panel.tab ?? "agents";
+   return (
+     <div className="p-1.5">
+-      <button type="button" aria-expanded="true" onClick={() => mark(opened, threadId, false)} className={cn(LINE, "pr-1 hover:bg-ink/[0.04]")}>
+-        <Title running={work.running} Chevron={ChevronDown} />
+-      </button>
+-      <MotionDiv initial={false} animate={{ height: listHeight === null ? "auto" : Math.min(listHeight, BODY_CAP) }} transition={played.fold}
+-        className="scroll-fade-list overflow-y-auto overscroll-contain">
+-        <div ref={listRef} role="list" className="relative flex flex-col">
+-          <AnimatePresence initial={false} mode="popLayout">
+-            {listed.map(({ key, row }) => (
+-              <motion.div key={key} role="listitem" layout="position"
+-                initial={{ opacity: 0, y: played.travel(-4) }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: played.leave }} transition={played.row}>
+-                {row ? <Row row={row} parentBotId={botId} now={now} /> : (
+-                  <button type="button" data-started-finished="" aria-expanded={finishedOpen} onClick={() => setFinishedOpen((shown) => !shown)}
+-                    className={cn(LINE, "pr-1 text-ink-tertiary hover:bg-ink/[0.04]")}>
+-                    <span className={ICON_SLOT}><CheckCircle2 size={ICON} aria-hidden="true" /></span>
+-                    <RollingText text={t("startedWork.finished", { count: work.finished.length })} />
+-                    <span aria-hidden="true" className={cn(TRAILING_SLOT, "ml-auto")}>
+-                      <ChevronDown size={12} className={cn("transition-transform duration-150 motion-reduce:transition-none", finishedOpen && "rotate-180")} />
+-                    </span>
+-                  </button>
+-                )}
+-              </motion.div>
+-            ))}
+-          </AnimatePresence>
++      {panel.tabs.length > 1 ? (
++        <div className="flex min-h-8 items-center gap-2 px-1 touch:min-h-11">
++          <SegmentedTabs tabs={panel.tabs.map((value) => ({ value, label: <TabLabel tab={value} running={panel.running[value]} /> }))}
++            value={tab} onChange={(next) => open(threadId, next)} label={t("startedWork.title")} slide={played.glide} />
++          <button type="button" data-started-fold="" aria-label={t("chat.showLess")} onClick={fold} className={cn(TRAILING_SLOT, QUIET_BUTTON, "ml-auto text-ink-tertiary")}><ChevronDown size={ICON} aria-hidden="true" /></button>
+         </div>
+-      </MotionDiv>
++      ) : (
++        <button type="button" data-started-fold="" aria-expanded="true" onClick={fold} className={cn(LINE, "pr-1 hover:bg-ink/[0.04]")}>
++          <TabLabel tab={tab} running={panel.running[tab]} />
++          <span aria-hidden="true" className={cn(TRAILING_SLOT, "ml-auto text-ink-tertiary")}><ChevronDown size={ICON} /></span>
++        </button>
++      )}
++      {tab === "agents"
++        ? <Rows key="agents" list={panel.agents} keyOf={(row) => row.threadId}>{(row) => <AgentRow row={row} parentBotId={botId} now={now} />}</Rows>
++        : <Rows key="jobs" list={panel.jobs} keyOf={(job) => job.id}>{(job) => <JobRow job={job} now={now} />}</Rows>}
+     </div>
+   );
+ }
+ 
+-export function StartedWorkCard({ threadId, botId }: { threadId: string; botId: string | undefined }) {
+-  const work = useStartedWork(threadId);
+-  const open = useMarked(opened, threadId);
++const JOINED = "rounded-t-[22px] border-ink/[0.12] group-has-[.composer-pill:hover]/dock:border-ink/[0.24] group-has-[.composer-pill:focus-within]/dock:border-ink/[0.24]";
++const TUCKED = "mx-3 -mb-3 rounded-t-2xl border-ink/10 pb-3";
++
++export function StartedWorkCard({ threadId, botId, joined }: { threadId: string; botId: string | undefined; joined: boolean }) {
++  const panel = usePanel(threadId);
+   const played = useMotion();
++  const none = panel.tabs.length === 0;
+   useEffect(() => {
+-    if (!work.running) mark(opened, threadId, false);
+-  }, [work.running, threadId]);
++    if (none) open(threadId, null);
++  }, [none, threadId]);
+   useEffect(() => {
+     mark(cardMounted, threadId, true);
+-    return () => mark(cardMounted, threadId, false);
++    return () => { mark(cardMounted, threadId, false); mark(cardDrawn, threadId, false); };
+   }, [threadId]);
++  useLayoutEffect(() => {
++    if (panel.shown && joined) mark(cardDrawn, threadId, true);
++  }, [panel.shown, joined, threadId]);
+   return (
+-    <AnimatePresence initial={false}>
+-      {open && work.running > 0 && (
++    <AnimatePresence initial={false} onExitComplete={() => mark(cardDrawn, threadId, false)}>
++      {panel.shown && (
+         <MotionDiv key="card" data-started-work="" role="region" aria-label={t("startedWork.title")}
+           initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={played.fold}
+-          className="relative z-[1] mx-3 -mb-3 overflow-hidden rounded-t-2xl border-[0.5px] border-b-0 border-ink/10 bg-composer pb-3">
+-          <Card work={work} threadId={threadId} botId={botId} />
++          className={cn("relative z-[1] overflow-hidden border-[0.5px] border-b-0 bg-composer", joined ? JOINED : TUCKED)}>
++          <Card panel={panel} threadId={threadId} botId={botId} />
+         </MotionDiv>
+       )}
+     </AnimatePresence>
+@@ -190,26 +268,33 @@ export function StartedWorkCard({ threadId, botId }: { threadId: string; botId:
+ 
+ const PAIR_GAP = 8;
+ const JUMP_WIDTH = 32;
++const PILL_PART = "flex h-7 items-center rounded-full outline-none hover:bg-ink/[0.06] focus-visible:ring-2 focus-visible:ring-focus";
+ 
+ export function StartedWorkPill({ threadId, jump, jumpShown }: { threadId: string; jump: ReactNode; jumpShown: boolean }) {
+-  const work = useStartedWork(threadId);
+-  const open = useMarked(opened, threadId);
++  const panel = usePanel(threadId);
+   const played = useMotion();
+-  const [pillRef, pillWidth] = useSize<HTMLButtonElement>("offsetWidth");
+-  const shown = useMarked(cardMounted, threadId) && work.running > 0 && !open;
++  const [pillRef, pillWidth] = useSize<HTMLDivElement>("offsetWidth");
++  const shown = useMarked(cardMounted, threadId) && panel.tabs.length > 0 && !panel.shown;
+   const paired = shown && jumpShown;
++  const glide = played.glide ?? { duration: 0 };
+   return <>
+-    <MotionDiv className="relative z-10" initial={false} animate={{ x: paired ? -((pillWidth ?? 0) + PAIR_GAP) / 2 : 0 }} transition={played.glide}>{jump}</MotionDiv>
++    <MotionDiv className="relative z-10" initial={false} animate={{ x: paired ? -((pillWidth ?? 0) + PAIR_GAP) / 2 : 0 }} transition={glide}>{jump}</MotionDiv>
+     <AnimatePresence>
+       {shown && (
+-        <MotionDiv key="pill" className="relative z-10" initial={{ opacity: 0, y: played.travel(8) }} animate={{ opacity: 1, y: 0 }}
+-          exit={{ opacity: 0, y: played.travel(8), transition: played.leave }} transition={played.float}>
++        <MotionDiv key="pill" className="relative z-10" initial={false} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: played.travel(8), transition: played.leave }}>
+           <div className="absolute bottom-2 left-1/2 -translate-x-1/2">
+-            <MotionDiv initial={false} animate={{ x: paired ? (JUMP_WIDTH + PAIR_GAP) / 2 : 0 }} transition={played.glide}>
+-              <button ref={pillRef} type="button" data-started-pill="" aria-expanded="false" onClick={() => mark(opened, threadId, true)}
+-                className="pointer-events-auto flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full bg-composer pl-2.5 pr-0.5 text-[13px] shadow-[0_1px_3px_rgb(28_28_28/0.12)] inset-ring-[0.5px] inset-ring-ink/[0.12] transition-colors duration-[120ms] ease-out hover:bg-[color-mix(in_srgb,var(--color-composer),var(--color-ink)_6%)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+-                <Title running={work.running} Chevron={ChevronUp} />
+-              </button>
++            <MotionDiv initial={false} animate={{ x: paired ? (JUMP_WIDTH + PAIR_GAP) / 2 : 0 }} transition={glide}>
++              <div ref={pillRef} data-started-pill="" role="group" aria-label={t("startedWork.title")}
++                className="chat-jump pointer-events-auto flex h-8 items-center gap-0.5 whitespace-nowrap rounded-full bg-composer p-0.5 text-[13px] text-ink shadow-[0_1px_3px_rgb(28_28_28/0.12)]">
++                {panel.tabs.map((tab) => (
++                  <button key={tab} type="button" aria-expanded="false" onClick={() => open(threadId, tab)} className={cn(PILL_PART, "px-2")}>
++                    <TabLabel tab={tab} running={panel.running[tab]} named={panel.tabs.length === 1} />
++                  </button>
++                ))}
++                <button type="button" aria-label={t("usage.page.more")} aria-expanded="false" onClick={() => open(threadId, panel.tab ?? "agents")} className={cn(PILL_PART, "w-7 justify-center text-ink-tertiary")}>
++                  <ChevronUp size={ICON} aria-hidden="true" />
++                </button>
++              </div>
+             </MotionDiv>
+           </div>
+         </MotionDiv>
+diff --git a/src/components/sidebar-preview.ts b/src/components/sidebar-preview.ts
+index 43783ab19b8242f191bc167ea9a6f3f839f7b04e..7648115847cca8b4c531bd2fd02947df023fb6c2 100644
+--- a/src/components/sidebar-preview.ts
++++ b/src/components/sidebar-preview.ts
+@@ -5,6 +5,7 @@ import { peerLine } from "@/lib/peer-message";
+ import { isReceipt } from "@/lib/receipts"; import { hiddenChatLine } from "@/lib/hidden-chat-line";
+ import { activityPreview, botEngine, failedTurnCause, STATUS_MARKER } from "@/lib/failed-turn";
+ import { t } from "@/lib/i18n";
++import { waitLabel } from "@/lib/started-work";
+ import { sidebarConnectorPreview, sidebarGoalRunPreview } from "@/lib/sidebar-layout";
+ import { withoutCitationMarkers } from "@/lib/citations";
+ import { plainPreviewText } from "@/lib/plain-preview";
+@@ -50,7 +51,7 @@ export function withNewerPreview(messages: Message[], previewMessages: Message[]
+ 
+ export function botPreview(bot: Bot, visible: Message[], instances: InstanceInfo[]): string {
+   if (bot.activity === "waiting-on-you") return t("sidebar.preview.waiting");
+-  if (bot.waitingForTeammates) return t("sidebar.preview.waitingOnTeammate");
++  if (bot.waitingForTeammates) return waitLabel(bot, "sidebar.preview.waitingOnTeammate");
+   if (bot.busy) return t("sidebar.preview.working");
+   return lastLine(bot, visible, instances);
+ }
+diff --git a/src/lib/started-work.test.ts b/src/lib/started-work.test.ts
+index a5bf5d6cb81cd257ade706b5a57fb2d8c6e15236..68d9031eb4cc8e3b08a2bdb8c023faff346c0ddc 100644
+--- a/src/lib/started-work.test.ts
++++ b/src/lib/started-work.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, it } from "vitest";
+ import type { Bot, Task } from "@/state/store";
+-import { startedWork, withStartedWorkWaits } from "./started-work";
++import { startedJobs, startedWork, teammatesWorkingLabel, waitLabel, withStartedWorkWaits } from "./started-work";
+ 
+ const task = (threadId: string, createdAt: number, extra: Partial<Task> = {}): Task => ({ threadId, title: threadId, createdAt, ...extra });
+ const bot = (id: string, tasks: Task[], extra: Partial<Bot> = {}): Bot => ({ id, name: id, threadId: tasks[0]!.threadId, tasks, ...extra } as Bot);
+@@ -35,11 +35,40 @@ describe("startedWork", () => {
+     expect(since).toMatchObject({ port: 900, tests: 3 });
+   });
+ 
++  it("says where each nested row sits among its siblings, so the lines joining a branch can be drawn", () => {
++    const tree = bot("tree", [
++      task("root", 1),
++      task("a", 2, { ...under("tree", "root"), busy: true }),
++      task("a1", 3, { ...under("tree", "a"), busy: true }),
++      task("a1x", 4, { ...under("tree", "a1"), busy: true }),
++      task("a2", 5, { ...under("tree", "a"), busy: true }),
++      task("b", 6, { ...under("tree", "root"), busy: true }),
++    ]);
++    expect(startedWork([tree], "root").active.map((row) => `${row.threadId} ${row.lastOfParent ? "last" : "more"} [${row.openLevels.join(",")}]`))
++      .toEqual(["a last []", "a1 more []", "a1x last [1]", "a2 last []", "b last []"]);
++  });
++
+   it("has nothing for a conversation that started nothing", () => {
+     expect(startedWork([scout, helper], "unrelated")).toEqual({ active: [], finished: [], running: 0 });
+   });
+ });
+ 
++describe("startedJobs", () => {
++  it("lists a conversation's running commands oldest first, and the ended ones apart, newest first", () => {
++    const jobs = [
++      { id: "j1", label: "install", startedAt: 1, state: "ended" as const },
++      { id: "j2", label: "watch", startedAt: 2, state: "running" as const },
++      { id: "j3", label: "build", startedAt: 3, state: "ended" as const },
++      { id: "j4", label: "serve", startedAt: 4, state: "running" as const },
++    ];
++    const work = startedJobs([bot("scout", [task("chat", 1, { jobs }), task("other", 2)])], "chat");
++    expect(work.active.map((job) => job.id)).toEqual(["j2", "j4"]);
++    expect(work.finished.map((job) => job.id)).toEqual(["j3", "j1"]);
++    expect(work.running).toBe(2);
++    expect(startedJobs([bot("scout", [task("chat", 1, { jobs }), task("other", 2)])], "other")).toEqual({ active: [], finished: [], running: 0 });
++  });
++});
++
+ describe("withStartedWorkWaits", () => {
+   const waitingOf = (bots: Bot[]) => bots.flatMap((each) => (each.tasks ?? []).filter((one) => one.waitingForTeammates).map((one) => one.threadId));
+ 
+@@ -51,6 +80,21 @@ describe("withStartedWorkWaits", () => {
+     expect(shown.bots[0]!.waitingForTeammates).toBe(true);
+   });
+ 
++  it("words the wait for its own started work plainly, and keeps the teammate wording for a hand-off the server reports", () => {
++    const scout = bot("scout", [task("chat", 1), task("one", 2, { ...under("scout", "chat"), subagent: { status: "running" } }), task("two", 3, { ...under("scout", "chat"), busy: true })]);
++    const own = withStartedWorkWaits({ bots: [scout] }).bots;
++    expect(waitLabel(own[0]!, "task.waitingOnTeammate")).toBe("Waiting");
++    expect(waitLabel(own[0]!.tasks![0]!, "task.waitingOnTeammate")).toBe("Waiting");
++    expect(teammatesWorkingLabel(own, own[0]!)).toBe("Working on 2 things");
++    const single = withStartedWorkWaits({ bots: [bot("scout", [task("chat", 1), task("one", 2, { ...under("scout", "chat"), busy: true })])] }).bots;
++    expect(teammatesWorkingLabel(single, single[0]!)).toBe("Working on 1 thing");
++
++    const handed = bot("scout", [task("chat", 1, { waitingForTeammates: true }), task("one", 2, { ...under("scout", "chat"), busy: true })], { waitingForTeammates: true });
++    const shown = withStartedWorkWaits({ bots: [handed] }).bots;
++    expect(waitLabel(shown[0]!, "task.waitingOnTeammate")).toBe("Waiting on teammate");
++    expect(teammatesWorkingLabel(shown, shown[0]!)).toBe("Teammates working");
++  });
++
+   it("leaves a conversation that is working, or asking the person, as it is", () => {
+     const scout = bot("scout", [task("chat", 1, { busy: true }), task("asked", 2, { activity: "waiting-on-you" }),
+       task("a", 3, { ...under("scout", "chat"), busy: true }), task("b", 4, { ...under("scout", "asked"), busy: true })], { busy: true });
+diff --git a/src/lib/started-work.ts b/src/lib/started-work.ts
+index 716cb7590cf66ef63ab09d8aeb177a34872c0e97..cdc1dd390774a7d3a66b82c70643c68b69c23bb6 100644
+--- a/src/lib/started-work.ts
++++ b/src/lib/started-work.ts
+@@ -1,5 +1,7 @@
+ import type { Bot, Task } from "@/state/store";
++import type { LocaleKey } from "@/locales";
+ import { childThreads, threadParent } from "./child-threads";
++import { t } from "./i18n";
+ 
+ export type StartedState = "working" | "waiting" | "needs-you" | "done" | "failed";
+ 
+@@ -12,14 +14,18 @@ export interface StartedRow {
+   state: StartedState;
+   depth: number;
+   since: number;
++  lastOfParent: boolean;
++  openLevels: number[];
+ }
+ 
+-export interface StartedWork {
+-  active: StartedRow[];
+-  finished: StartedRow[];
++export interface StartedList<Row> {
++  active: Row[];
++  finished: Row[];
+   running: number;
+ }
+ 
++export type StartedWork = StartedList<StartedRow>;
++
+ export const stillRunning = (state: StartedState): boolean => state !== "done" && state !== "failed";
+ 
+ function ownState(task: Task): StartedState {
+@@ -33,7 +39,7 @@ const NEEDS_YOU = 0, RUNNING = 1, ENDED = 2;
+ const urgency = (state: StartedState) => state === "needs-you" ? NEEDS_YOU : stillRunning(state) ? RUNNING : ENDED;
+ 
+ interface Branch {
+-  row: StartedRow;
++  row: Omit<StartedRow, "lastOfParent" | "openLevels">;
+   createdAt: number;
+   urgency: number;
+   children: Branch[];
+@@ -56,16 +62,28 @@ function branches(bots: readonly Bot[], threadId: string, depth: number): Branch
+   }).sort((a, b) => a.urgency - b.urgency || (a.urgency === ENDED ? b.createdAt - a.createdAt : a.createdAt - b.createdAt));
+ }
+ 
+-const rows = (branch: Branch): StartedRow[] => [branch.row, ...branch.children.flatMap(rows)];
++function rows(branch: Branch, lastOfParent = true, openLevels: number[] = []): StartedRow[] {
++  const below = branch.row.depth === 0 || lastOfParent ? openLevels : [...openLevels, branch.row.depth];
++  return [{ ...branch.row, lastOfParent, openLevels }, ...branch.children.flatMap((child, index) => rows(child, index === branch.children.length - 1, below))];
++}
+ 
+ export function startedWork(bots: readonly Bot[], threadId: string): StartedWork {
+   const roots = branches(bots, threadId, 0);
+-  const active = roots.filter((branch) => branch.urgency !== ENDED).flatMap(rows);
+-  return { active, finished: roots.filter((branch) => branch.urgency === ENDED).flatMap(rows), running: active.filter((row) => stillRunning(row.state)).length };
++  const active = roots.filter((branch) => branch.urgency !== ENDED).flatMap((branch) => rows(branch));
++  return { active, finished: roots.filter((branch) => branch.urgency === ENDED).flatMap((branch) => rows(branch)), running: active.filter((row) => stillRunning(row.state)).length };
++}
++
++export type StartedJob = NonNullable<Task["jobs"]>[number];
++
++export function startedJobs(bots: readonly Bot[], threadId: string): StartedList<StartedJob> {
++  const jobs = bots.flatMap((bot) => bot.tasks ?? []).find((task) => task.threadId === threadId)?.jobs ?? [];
++  const active = jobs.filter((job) => job.state === "running");
++  return { active, finished: jobs.filter((job) => job.state === "ended").reverse(), running: active.length };
+ }
+ 
+-const idle = (owner: Pick<Bot, "busy" | "activity" | "waitingForTeammates">) =>
+-  !owner.busy && owner.activity !== "working" && owner.activity !== "waiting-on-you" && !owner.waitingForTeammates;
++type Waiter = Pick<Bot, "busy" | "activity" | "waitingForTeammates" | "waitingOnStarted">;
++
++const idle = (owner: Waiter) => !owner.busy && owner.activity !== "working" && owner.activity !== "waiting-on-you" && !owner.waitingForTeammates;
+ 
+ function withWaits(bots: Bot[]): Bot[] {
+   const tasks = new Map(bots.flatMap((bot) => (bot.tasks ?? []).map((task) => [task.threadId, task] as const)));
+@@ -74,17 +92,14 @@ function withWaits(bots: Bot[]): Bot[] {
+     if (task.routineRunId || task.archivedAt !== undefined || !stillRunning(ownState(task))) continue;
+     for (let above = threadParent(task); above && !waiting.has(above.threadId); above = threadParent(tasks.get(above.threadId) ?? {})) waiting.add(above.threadId);
+   }
+-  if (!waiting.size) return bots;
++  const waits = (threadId: string, owner: Waiter) => waiting.has(threadId) && idle(owner);
++  const marked = { waitingForTeammates: true, waitingOnStarted: true } as const;
+   let changed = false;
+   const next = bots.map((bot) => {
+-    const waits = (bot.tasks ?? []).some((task) => waiting.has(task.threadId) && idle(task)) || (waiting.has(bot.threadId) && idle(bot));
+-    if (!waits) return bot;
++    const own = waits(bot.threadId, bot);
++    if (!own && !(bot.tasks ?? []).some((task) => waits(task.threadId, task))) return bot;
+     changed = true;
+-    return {
+-      ...bot,
+-      ...(waiting.has(bot.threadId) && idle(bot) ? { waitingForTeammates: true } : {}),
+-      ...(bot.tasks ? { tasks: bot.tasks.map((task) => waiting.has(task.threadId) && idle(task) ? { ...task, waitingForTeammates: true } : task) } : {}),
+-    };
++    return { ...bot, ...(own ? marked : {}), ...(bot.tasks ? { tasks: bot.tasks.map((task) => waits(task.threadId, task) ? { ...task, ...marked } : task) } : {}) };
+   });
+   return changed ? next : bots;
+ }
+@@ -96,3 +111,11 @@ export function withStartedWorkWaits<S extends { bots: Bot[] }>(state: S): S {
+   if (!bots) waited.set(state.bots, bots = withWaits(state.bots));
+   return bots === state.bots ? state : { ...state, bots };
+ }
++
++export const waitLabel = (owner: Pick<Bot, "waitingOnStarted">, onTeammate: LocaleKey): string => t(owner.waitingOnStarted ? "ambient.status.waiting" : onTeammate);
++
++export function teammatesWorkingLabel(bots: readonly Bot[], bot: Pick<Bot, "threadId" | "waitingOnStarted">): string {
++  if (!bot.waitingOnStarted) return t("chat.teammatesWorking");
++  const count = startedWork(bots, bot.threadId).running;
++  return t(count === 1 ? "startedWork.working.one" : "startedWork.working.many", { count });
++}
+diff --git a/src/locales/de.json b/src/locales/de.json
+index c25e0ca70a03959784850ce621d69ffbc0c15d6c..4080a57e4320a6912447916471b15892092d0b28 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -451,6 +451,9 @@
+   "threads.subagent.failed": "Der Subagent hat vorzeitig aufgehört. Du kannst seine Arbeit lesen, aber hier nicht schreiben.",
+   "startedWork.title": "Subagenten",
+   "startedWork.finished": "{count} fertig",
++  "startedWork.running": "Läuft",
++  "startedWork.working.one": "Arbeitet an {count} Sache",
++  "startedWork.working.many": "Arbeitet an {count} Sachen",
+   "server.rooms.held": "{bot} ist angehalten (von dir gestoppt). Erwähne ihn mit @ oder schreib „resume“",
+   "server.rooms.finishedNoSummary": "{bot} ist ohne Zusammenfassung fertig geworden",
+   "server.rooms.finishedNoSummaryAsking": "{bot} ist ohne Zusammenfassung fertig geworden, ich frage nach einem kurzen Ergebnis",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 55f5c236e5459d8516b64d45f2ace88b4a3d2098..bc84fe46d4a79ccd5bc860ff047a7f1a61d0e446 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -455,6 +455,9 @@
+   "threads.subagent.failed": "The subagent stopped early. You can read its work but not write here.",
+   "startedWork.title": "Subagents",
+   "startedWork.finished": "{count} finished",
++  "startedWork.running": "Running",
++  "startedWork.working.one": "Working on {count} thing",
++  "startedWork.working.many": "Working on {count} things",
+   "server.rooms.held": "{bot} is held (stopped by you): @mention it or say resume",
+   "server.rooms.finishedNoSummary": "{bot} finished without a summary",
+   "server.rooms.finishedNoSummaryAsking": "{bot} finished without a summary, asking for a short result",
+diff --git a/src/locales/es.json b/src/locales/es.json
+index 0751b34eff7b105ac5e719259ae053086ea2059e..eb75db306676e0090ab4c10654a9f6b9a5a55e50 100644
+--- a/src/locales/es.json
++++ b/src/locales/es.json
+@@ -403,6 +403,9 @@
+   "threads.subagent.failed": "El subagente se detuvo antes de terminar. Puedes leer su trabajo, pero no escribir aquí.",
+   "startedWork.title": "Subagentes",
+   "startedWork.finished": "{count} terminados",
++  "startedWork.running": "En curso",
++  "startedWork.working.one": "Trabajando en {count} cosa",
++  "startedWork.working.many": "Trabajando en {count} cosas",
+   "server.rooms.held": "{bot} está en pausa (lo detuviste tú). Menciónalo con @ o escribe «resume»",
+   "server.rooms.finishedNoSummary": "{bot} terminó sin un resumen",
+   "server.rooms.finishedNoSummaryAsking": "{bot} terminó sin un resumen; le pido un resultado breve",
+diff --git a/src/locales/fr.json b/src/locales/fr.json
+index e15462a70761ba16f4821830f4ef1e163a6e9f28..1881648c7b27ec6b589b1a666ae92a5f1b7520d2 100644
+--- a/src/locales/fr.json
++++ b/src/locales/fr.json
+@@ -208,6 +208,9 @@
+   "threads.subagent.failed": "Le sous-agent s’est arrêté avant la fin. Tu peux lire son travail, mais pas écrire ici.",
+   "startedWork.title": "Sous-agents",
+   "startedWork.finished": "{count} terminés",
++  "startedWork.running": "En cours",
++  "startedWork.working.one": "Travaille sur {count} tâche",
++  "startedWork.working.many": "Travaille sur {count} tâches",
+   "server.rooms.held": "{bot} est en pause (arrêté par vous). Mentionnez-le avec @ ou écrivez « resume »",
+   "server.rooms.finishedNoSummary": "{bot} a terminé sans résumé",
+   "server.rooms.finishedNoSummaryAsking": "{bot} a terminé sans résumé : je lui demande un bref résultat",
+diff --git a/src/locales/hi.json b/src/locales/hi.json
+index b76f769253ffbbe3a6a3094483bdcee4ead6a73f..683ad264e548fe4ae6d5181da7b258e5c69a2584 100644
+--- a/src/locales/hi.json
++++ b/src/locales/hi.json
+@@ -208,6 +208,9 @@
+   "threads.subagent.failed": "सबएजेंट बीच में रुक गया। आप उसका काम पढ़ सकते हैं, पर यहाँ लिख नहीं सकते।",
+   "startedWork.title": "सबएजेंट",
+   "startedWork.finished": "{count} पूरे",
++  "startedWork.running": "चल रहे",
++  "startedWork.working.one": "{count} काम चल रहा है",
++  "startedWork.working.many": "{count} काम चल रहे हैं",
+   "server.rooms.held": "{bot} रोका गया है (आपने रोका)। @ से उसका ज़िक्र करें या “resume” लिखें",
+   "server.rooms.finishedNoSummary": "{bot} ने बिना सारांश के काम पूरा किया",
+   "server.rooms.finishedNoSummaryAsking": "{bot} ने बिना सारांश के काम पूरा किया; छोटा नतीजा माँगा जा रहा है",
+diff --git a/src/locales/it.json b/src/locales/it.json
+index 04785f3370877cef73daca80532bddd4e9820311..355e18b112ed3e6bc9d8fe5fa88d685bfc2ba666 100644
+--- a/src/locales/it.json
++++ b/src/locales/it.json
+@@ -246,6 +246,9 @@
+   "threads.subagent.failed": "Il subagente si è fermato prima di finire. Puoi leggere il suo lavoro, ma non scrivere qui.",
+   "startedWork.title": "Subagenti",
+   "startedWork.finished": "{count} finiti",
++  "startedWork.running": "In corso",
++  "startedWork.working.one": "Al lavoro su {count} cosa",
++  "startedWork.working.many": "Al lavoro su {count} cose",
+   "server.rooms.held": "{bot} è in pausa (fermato da te). Menzionalo con @ o scrivi «resume»",
+   "server.rooms.finishedNoSummary": "{bot} ha finito senza un riepilogo",
+   "server.rooms.finishedNoSummaryAsking": "{bot} ha finito senza un riepilogo: gli chiedo un breve risultato",
+diff --git a/src/locales/ja.json b/src/locales/ja.json
+index 4cc3d1b7a86f3281adb615dc303887f6550cc4be..35b3d8e4203e5a3f5b278f396dcf4108428b8811 100644
+--- a/src/locales/ja.json
++++ b/src/locales/ja.json
+@@ -247,6 +247,9 @@
+   "threads.subagent.failed": "サブエージェントは途中で止まりました。作業内容は読めますが、ここには書き込めません。",
+   "startedWork.title": "サブエージェント",
+   "startedWork.finished": "{count} 件完了",
++  "startedWork.running": "実行中",
++  "startedWork.working.one": "{count} 件を作業中",
++  "startedWork.working.many": "{count} 件を作業中",
+   "server.rooms.held": "{bot} は保留中です（あなたが停止しました）。@ でメンションするか「resume」と送ってください",
+   "server.rooms.finishedNoSummary": "{bot} は要約なしで終了しました",
+   "server.rooms.finishedNoSummaryAsking": "{bot} は要約なしで終了しました。短い結果を求めています",
+diff --git a/src/locales/ko.json b/src/locales/ko.json
+index 04ccdaa5163a1cc27e8ca463520eae8c95ff0526..88cd8ed08fb5f4b9cbcb4e2cf8bdb673e514cadc 100644
+--- a/src/locales/ko.json
++++ b/src/locales/ko.json
+@@ -274,6 +274,9 @@
+   "threads.subagent.failed": "서브에이전트가 도중에 멈췄어요. 작업 내용은 읽을 수 있지만 여기에 쓸 수는 없어요.",
+   "startedWork.title": "서브에이전트",
+   "startedWork.finished": "{count}개 완료",
++  "startedWork.running": "실행 중",
++  "startedWork.working.one": "{count}개 작업 중",
++  "startedWork.working.many": "{count}개 작업 중",
+   "server.rooms.held": "{bot}은(는) 보류 중이에요(회원님이 멈췄어요). @로 멘션하거나 “resume”이라고 입력하세요",
+   "server.rooms.finishedNoSummary": "{bot}이(가) 요약 없이 끝냈어요",
+   "server.rooms.finishedNoSummaryAsking": "{bot}이(가) 요약 없이 끝냈어요. 짧은 결과를 요청하는 중이에요",
+diff --git a/src/locales/pl.json b/src/locales/pl.json
+index b29056611a6e7e4c34e6f331e6ca6534ee9ddb29..25624e2dbf81ea7c2cae6150c1983e866d259f6a 100644
+--- a/src/locales/pl.json
++++ b/src/locales/pl.json
+@@ -247,6 +247,9 @@
+   "threads.subagent.failed": "Subagent zatrzymał się przed końcem. Możesz przeczytać jego pracę, ale nie możesz tu pisać.",
+   "startedWork.title": "Subagenci",
+   "startedWork.finished": "Ukończone: {count}",
++  "startedWork.running": "Uruchomione",
++  "startedWork.working.one": "W toku: {count}",
++  "startedWork.working.many": "W toku: {count}",
+   "server.rooms.held": "{bot} jest wstrzymany (zatrzymany przez ciebie). Wspomnij go przez @ albo napisz „resume”",
+   "server.rooms.finishedNoSummary": "{bot} skończył bez podsumowania",
+   "server.rooms.finishedNoSummaryAsking": "{bot} skończył bez podsumowania; proszę o krótki wynik",
+diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
+index f8d15c3409b472cfa9323679f411ab59e90e62e3..9522e7321e756ce2fe678ee4663a53767f9c7e60 100644
+--- a/src/locales/pt-br.json
++++ b/src/locales/pt-br.json
+@@ -239,6 +239,9 @@
+   "threads.subagent.failed": "O subagente parou antes de terminar. Você pode ler o trabalho dele, mas não escrever aqui.",
+   "startedWork.title": "Subagentes",
+   "startedWork.finished": "{count} concluídos",
++  "startedWork.running": "Em execução",
++  "startedWork.working.one": "Trabalhando em {count} coisa",
++  "startedWork.working.many": "Trabalhando em {count} coisas",
+   "server.rooms.held": "{bot} está em pausa (parado por você). Mencione-o com @ ou digite “resume”",
+   "server.rooms.finishedNoSummary": "{bot} terminou sem um resumo",
+   "server.rooms.finishedNoSummaryAsking": "{bot} terminou sem um resumo; pedindo um resultado curto",
+diff --git a/src/locales/ru.json b/src/locales/ru.json
+index 2f0af659ad7a93996e022f95b72485b7a50a4515..37e7ba3fc3e4050160bf50c616bc151caa046a2d 100644
+--- a/src/locales/ru.json
++++ b/src/locales/ru.json
+@@ -247,6 +247,9 @@
+   "threads.subagent.failed": "Субагент остановился раньше времени. Его работу можно читать, но писать здесь нельзя.",
+   "startedWork.title": "Субагенты",
+   "startedWork.finished": "Завершено: {count}",
++  "startedWork.running": "Выполняется",
++  "startedWork.working.one": "В работе: {count}",
++  "startedWork.working.many": "В работе: {count}",
+   "server.rooms.held": "{bot} приостановлен (вы его остановили). Упомяните его через @ или напишите «resume»",
+   "server.rooms.finishedNoSummary": "{bot} закончил без итога",
+   "server.rooms.finishedNoSummaryAsking": "{bot} закончил без итога, прошу краткий результат",
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index 95efbb998a124b30d186bc01ac41d39e7564e759..373b12bce46f1202ce478e4d965739c342726ae5 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -9894,6 +9894,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9",
+       "settings.needsYouTop.title": "88fbde8671155607c81aaadccea0d558f2755b3de8a4170e9c060001a40c2792",
+@@ -19751,6 +19754,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9",
+       "settings.needsYouTop.title": "88fbde8671155607c81aaadccea0d558f2755b3de8a4170e9c060001a40c2792",
+@@ -23190,6 +23196,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
+     },
+@@ -26624,6 +26633,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
+     },
+@@ -32725,6 +32737,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
+     },
+@@ -39011,6 +39026,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
+     },
+@@ -45682,6 +45700,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
+     },
+@@ -51942,6 +51963,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9",
+       "needsYou.title": "74b6abdf59690fdffec2059089487cd63658249da5301cbf065e9977518fbd8f"
+@@ -58080,6 +58104,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
+     },
+@@ -64347,6 +64374,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
+     },
+@@ -69603,6 +69633,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
+     },
+@@ -73338,6 +73371,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
+     },
+@@ -78594,6 +78630,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
+     },
+@@ -86372,6 +86411,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9",
+       "settings.needsYouTop.title": "88fbde8671155607c81aaadccea0d558f2755b3de8a4170e9c060001a40c2792",
+@@ -92608,6 +92650,9 @@
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "startedWork.title": "88296ab3d6665a8e2999e36693b616af3c2262be9a91616d2c27d16f9b3786b0",
+       "startedWork.finished": "9a41ee95f8364a9967ad98ecf57d15efb4452c2edc258a2dc837b2efddfa8f55",
++      "startedWork.running": "f4ccae29e1bb0c20a124570a1b43f4347ea94bba9f84ffdfddd9c7445b126128",
++      "startedWork.working.one": "d0717f3ea48763533329a140436f6a5b24edaaca2a789dc8a430ef85be7a8e4e",
++      "startedWork.working.many": "bfdb352d0fe99337f4cf0ad70e84556479ec185069ef944c7a8b6be06e7a1dcf",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+       "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9",
+       "settings.needsYouTop.title": "88fbde8671155607c81aaadccea0d558f2755b3de8a4170e9c060001a40c2792",
+diff --git a/src/locales/tr.json b/src/locales/tr.json
+index c73db1f662f4fc551c43cb0e48c7e7ae09fde215..0777580bd869a40a27bde0c28a705fea83d841fc 100644
+--- a/src/locales/tr.json
++++ b/src/locales/tr.json
+@@ -241,6 +241,9 @@
+   "threads.subagent.failed": "Alt ajan erken durdu. Çalışmasını okuyabilirsin ama buraya yazamazsın.",
+   "startedWork.title": "Alt ajanlar",
+   "startedWork.finished": "{count} bitti",
++  "startedWork.running": "Çalışanlar",
++  "startedWork.working.one": "{count} iş üzerinde çalışıyor",
++  "startedWork.working.many": "{count} iş üzerinde çalışıyor",
+   "server.rooms.held": "{bot} beklemede (siz durdurdunuz). @ ile ondan bahsedin veya “resume” yazın",
+   "server.rooms.finishedNoSummary": "{bot} özet olmadan bitirdi",
+   "server.rooms.finishedNoSummaryAsking": "{bot} özet olmadan bitirdi; kısa bir sonuç isteniyor",
+diff --git a/src/locales/uk.json b/src/locales/uk.json
+index fe58e84f525b257a37de459c5f599204f4327dbb..6f48bc53bbe6553d6fd276b629e0d9d4d37124ff 100644
+--- a/src/locales/uk.json
++++ b/src/locales/uk.json
+@@ -209,6 +209,9 @@
+   "threads.subagent.failed": "Субагент зупинився раніше. Його роботу можна читати, але писати тут не можна.",
+   "startedWork.title": "Субагенти",
+   "startedWork.finished": "Завершено: {count}",
++  "startedWork.running": "Виконується",
++  "startedWork.working.one": "У роботі: {count}",
++  "startedWork.working.many": "У роботі: {count}",
+   "server.rooms.held": "{bot} призупинений (ви його зупинили). Згадайте його через @ або напишіть «resume»",
+   "server.rooms.finishedNoSummary": "{bot} завершив без підсумку",
+   "server.rooms.finishedNoSummaryAsking": "{bot} завершив без підсумку, прошу короткий результат",
+diff --git a/src/locales/vi.json b/src/locales/vi.json
+index 96b1e7867e27af89720db7856b92b273982aa36c..2c4837927ee55f896ad07fac98879b1624cbf0c2 100644
+--- a/src/locales/vi.json
++++ b/src/locales/vi.json
+@@ -241,6 +241,9 @@
+   "threads.subagent.failed": "Tác tử phụ đã dừng giữa chừng. Bạn có thể đọc công việc của nó nhưng không thể viết ở đây.",
+   "startedWork.title": "Tác tử phụ",
+   "startedWork.finished": "{count} đã xong",
++  "startedWork.running": "Đang chạy",
++  "startedWork.working.one": "Đang làm {count} việc",
++  "startedWork.working.many": "Đang làm {count} việc",
+   "server.rooms.held": "{bot} đang tạm dừng (do bạn dừng). Hãy nhắc bằng @ hoặc gõ “resume”",
+   "server.rooms.finishedNoSummary": "{bot} đã xong mà không có tóm tắt",
+   "server.rooms.finishedNoSummaryAsking": "{bot} đã xong mà không có tóm tắt; đang xin một kết quả ngắn",
+diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
+index c330c12526c1a65c3a3ac89f5d05c52212179e44..a6a50607a851b71f71c0ee42a8c25eb6e94cb45e 100644
+--- a/src/locales/zh-tw.json
++++ b/src/locales/zh-tw.json
+@@ -273,6 +273,9 @@
+   "threads.subagent.failed": "子代理提前停止了。你可以閱讀它的工作內容，但不能在這裡輸入。",
+   "startedWork.title": "子代理",
+   "startedWork.finished": "{count} 個已完成",
++  "startedWork.running": "執行中",
++  "startedWork.working.one": "正在處理 {count} 項",
++  "startedWork.working.many": "正在處理 {count} 項",
+   "server.rooms.held": "{bot} 已暫停（由你停止）。用 @ 提及它，或輸入「resume」",
+   "server.rooms.finishedNoSummary": "{bot} 結束了，但沒有摘要",
+   "server.rooms.finishedNoSummaryAsking": "{bot} 結束了，但沒有摘要；正在請它給出簡短結果",
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index f92046f5b297f093c7366925c0721e570ce6ad2b..fbfc731c4e035e52ca3c2eeea3e33b78724b4ba6 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -297,6 +297,9 @@
+   "threads.subagent.failed": "子代理提前停止了。你可以阅读它的工作内容，但不能在这里输入。",
+   "startedWork.title": "子代理",
+   "startedWork.finished": "{count} 个已完成",
++  "startedWork.running": "运行中",
++  "startedWork.working.one": "正在处理 {count} 项",
++  "startedWork.working.many": "正在处理 {count} 项",
+   "server.rooms.held": "{bot} 已暂停（由你停止）。用 @ 提及它，或输入「resume」",
+   "server.rooms.finishedNoSummary": "{bot} 结束了，但没有总结",
+   "server.rooms.finishedNoSummaryAsking": "{bot} 结束了，但没有总结；正在请它给出简短结果",
+diff --git a/src/state/store.tsx b/src/state/store.tsx
+index 7f4b1cced6ce5aef32793cbde08121e943a27bc1..d0e97d0c3617983355ef4c80a97806be5300366d 100644
+--- a/src/state/store.tsx
++++ b/src/state/store.tsx
+@@ -240,8 +240,8 @@ export interface ModelSelection {
+   variant?: string;
+ }
+ 
+-export interface Task extends Pick<WireTask, "private" | "setupRequest" | "inbox" | "openAsks" | "backup" | "compacting" | "fallback" | "background" | "parent" | "subagent"> {
+-  waitingForTeammates?: boolean; sharedChat?: true;
++export interface Task extends Pick<WireTask, "private" | "setupRequest" | "inbox" | "openAsks" | "backup" | "compacting" | "fallback" | "background" | "parent" | "subagent" | "jobs"> {
++  waitingForTeammates?: boolean; waitingOnStarted?: true; sharedChat?: true;
+   threadId: string;
+   routineRunId?: string;
+   projectId?: string;
+@@ -300,7 +300,7 @@ export interface TaskUsage {
+ 
+ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" | "access" | "yourAccess" | "onlyPeopleAdded"> {
+   toolScope?: ToolScope;
+-  waitingForTeammates?: boolean;
++  waitingForTeammates?: boolean; waitingOnStarted?: true;
+   id: string;
+   threadId: string;
+   mainThreadId?: string;
+@@ -406,7 +406,7 @@ export function currentTaskBot(bot: Bot, threadId = bot.threadId): Bot {
+     unread: task.unread ?? bot.unread,
+     pinnedMessageId: task.pinnedMessageId,
+     turnStartedAt: task.turnStartedAt ?? null,
+-    waitingForTeammates: task.waitingForTeammates ?? false,
++    waitingForTeammates: task.waitingForTeammates ?? false, waitingOnStarted: task.waitingOnStarted,
+   };
+ }
+ 

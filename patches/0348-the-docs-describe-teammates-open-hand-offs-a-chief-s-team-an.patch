@@ -1,0 +1,115 @@
+From 9a1aabdd6947f1a768613dda73df759ca05d73b7 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 17:30:15 +0000
+Subject: [PATCH] The docs describe teammates, open hand-offs, a Chief's team
+ and the questions it may answer as read live with list_bots,
+ assignment_status and list_threads, not listed in every prompt
+
+---
+ docs/cloud-pro.md                                |  4 ++--
+ docs/self-hosting.md                             |  2 +-
+ docs/team-cloud.md                               | 13 ++++++-------
+ docs/verification/routines.md                    |  3 ++-
+ docs/verification/shared-workspace-governance.md |  2 +-
+ 5 files changed, 12 insertions(+), 12 deletions(-)
+
+diff --git a/docs/cloud-pro.md b/docs/cloud-pro.md
+index ee0c8cca9f0f35ed81eab62bd272003753b7174e..d7cfe8704585c8e6778bf18855c4c9ce7c36def7 100644
+--- a/docs/cloud-pro.md
++++ b/docs/cloud-pro.md
+@@ -199,8 +199,8 @@ keys named until then are settled, in two tiers:
+   their folder. A device that only ever wrote a line counts too.
+ - **Proven:** only a key with proof it was the owner's: a device of theirs
+   still paired at that start, or one that answered a card (on a Cloud home
+-  only the owner's devices can). Only proven keys' words reach memory capture,
+-  recall and the recent-work brief.
++  only the owner's devices can). Only proven keys' words reach memory capture
++  and recall.
+ 
+ This is honest about what cannot be known. A guest the owner unpaired before
+ the upgrade (or whose session expired) cannot be told apart from an owner's
+diff --git a/docs/self-hosting.md b/docs/self-hosting.md
+index 1045002515d380ec49ea6409580c6ca15c8ad815..9805dc8d8a50850583a80208fe24388158a68f0f 100644
+--- a/docs/self-hosting.md
++++ b/docs/self-hosting.md
+@@ -722,7 +722,7 @@ alone.
+ - **Departments.** A department (sidebar section) is listed to a user only when it
+   holds a bot or room they can see.
+ - **Bots working together.** A bot reaches any teammate, in any department
+-  (`coordinate_bots`, its roster and `list_bots`, @mentions, a Chief's team),
++  (`coordinate_bots`, `list_bots`, @mentions, a Chief's team),
+   but only when exactly the same people can see both: otherwise one bot's
+   thread could carry the other's answers to people who cannot see it. Bots nobody restricted all
+   share "everyone", so nothing changes until an admin restricts one. A bot a
+diff --git a/docs/team-cloud.md b/docs/team-cloud.md
+index a3edbce4d7aa97658f6211912ceb67b17b7218f7..cbb8ee9da925aa15d7d494e753818f670aea9b99 100644
+--- a/docs/team-cloud.md
++++ b/docs/team-cloud.md
+@@ -411,7 +411,7 @@ whose inbox a bot's own asks reach; who may chat with the bot is its sharing's (
+ 
+ **One Chief of Staff per person.** A crowned bot that someone owns is that person's Chief; a team has at most one per
+ person (crowning a second hands the role over, and moving a Chief to someone who has one is refused). Its authority is
+-exactly the bots that person owns, in every department: they are its team in its roster, and it retries their threads
++exactly the bots that person owns, in every department: they are its team, and it retries their threads
+ and changes their setup. The person's private
+ chat with it is their inbox (below). A crowned bot nobody owns is the workspace's one Chief, as on any other server.
+ The app offers no crown on a team, so this is reached only through the API (`PATCH /api/bots/<id>` with `chiefOfStaff`).
+@@ -421,8 +421,8 @@ from reaching a bot everyone sees (`sameAudience`), so today it cannot hand work
+ 
+ **Every bot reaches every bot.** Departments are folders, not walls. Any bot can ask, hand work to or @mention any
+ other bot on the team, in any sidebar section, someone's Chief included, with nothing to set up (`canReach` in
+-`server/peer-roster.ts`). Each bot's roster lists them all; a Chief's lists its own team
+-first and everyone else as reachable. Reaching a bot gives no authority over it: supervision,
++`server/peer-roster.ts`). Each bot's `list_bots` shows them all, read live; a Chief's marks the ones that report to
++someone else. Reaching a bot gives no authority over it: supervision,
+ the inbox, setup changes and automations follow ownership and departments as above (`hasAuthority`, `canManage`).
+ Only three things narrow reach: a bot's own peers list (a person can open it again in the bot's settings, under
+ Permissions), archived bots, and the audience rule below (a bot shared with different people). A turn in someone's
+@@ -552,8 +552,7 @@ person's own answer. What only the person can do is asked for exactly, once, whi
+ bot's question tool, the bot's own choices as buttons, and anything else as a card with a reply field in place of its
+ `NEEDS INPUT:` line (docs/runtime-contract.md). It waits however long they take. Its copy reaches their inbox with the
+ same buttons, and the conversation that handed the work on gets no chip about it when that conversation is the inbox
+-itself. An ask left for a day is said in words the next time the person talks in their inbox (a line in the bot's reply, no new
+-card), and a Chief also says so in its other chats about the questions it may answer. A line the person types while the bot waits on its own question card answers that card, as a tap would, and so
++itself. A Chief sees the questions it may answer, with since when, in `list_threads`. A line the person types while the bot waits on its own question card answers that card, as a tap would, and so
+ does a reply to the card or to its copy, an answer their Chief or another bot passes on with `coordinate_bots`
+ (`answers`, the question's assignment id), and anything the bot that handed the work on sends to that thread later. A question whose work ended, or that the bot replaced with a newer one, closes,
+ and its copy, Needs you and the overview follow; a restart posts nothing again.
+@@ -614,8 +613,8 @@ the composer on screen. Each person is tagged by their whole name, and by their
+ it (`shared/person-mention.ts`). A tag a bot shares is the person's: "@Ben" reaches Ben even with a bot called Ben, and
+ that bot is not told it was named; only a longer bot name ("@Ben Bot") reaches a bot. A bot made or renamed with a
+ person's name says so once in its own chat, and the Chief's `create_bot` result warns (`server/host/bot-name-clash.ts`).
+-Deleting a Chief of Staff offers to archive it instead, which keeps its chats. A bot's turn is told the team's people (names and admin roles; not the person it talks
+-with), that `message_person` reaches their inbox, and that a tag already did. Needs you lists the inbox's messages the
++Deleting a Chief of Staff offers to archive it instead, which keeps its chats. `message_person` takes a person's name and,
++when nobody has it, lists the team's people. Needs you lists the inbox's messages the
+ person has not opened and that still wait (`kind: "message"`); the app opens the inbox on the person's first arrival of
+ the day when something waits there. The state is ids, names and short excerpts, in `person-inbox.json`; a member who
+ leaves takes their inbox with them.
+diff --git a/docs/verification/routines.md b/docs/verification/routines.md
+index 1656d6dadbe75252594b5ce32723e63090a05917..97601da51cc445aaaf5bc9f9e3ff94f061a26ff6 100644
+--- a/docs/verification/routines.md
++++ b/docs/verification/routines.md
+@@ -130,7 +130,8 @@ conversation is silently deleted or filed.
+ 
+ An unconfirmed proposal is not an active routine. A run marked **Waiting** is
+ not necessarily asking the user for approval: its attention text can explain
+-that work it handed to teammates is still outstanding — the job runtime has
++that work it handed to teammates is still open (the bot reads it with
++`assignment_status`, not from its prompt) — the job runtime has
+ assignments open for the run's thread (docs/runtime-contract.md §9), and the
+ run completes when their results have resumed it as a routine turn. Status,
+ result and scheduled/manual trigger must agree with the saved server record.
+diff --git a/docs/verification/shared-workspace-governance.md b/docs/verification/shared-workspace-governance.md
+index 92555ab0eded5f28f905ad1bb976bf91ff7c65cb..28ea76c4c902bf7b09c04fea289fffb28eab2db3 100644
+--- a/docs/verification/shared-workspace-governance.md
++++ b/docs/verification/shared-workspace-governance.md
+@@ -27,7 +27,7 @@ prompt or dialog: visibility is access control and the log is a record.
+     that becomes visible arrives whole with a transcript page;
+   - rooms need every bot visible; teams need a visible bot or room;
+   - bots reach teammates only with exactly the same audience
+-    (`peerAllowed` in `server/peer-roster.ts`, used by rosters, `list_bots`,
++    (`peerAllowed` in `server/peer-roster.ts`, used by `list_bots`,
+     `coordinate_bots` hand-offs, @mentions and the Chief's team);
+   - admins, the owner on this machine and a session-less local service see
+     everything; members never receive a bot's audience list.

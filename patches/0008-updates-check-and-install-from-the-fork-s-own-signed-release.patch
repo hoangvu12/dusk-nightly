@@ -1,4 +1,4 @@
-From a75a4d7d2d288bceae7e6c8827cf71edafa45ec6 Mon Sep 17 00:00:00 2001
+From 426659d609f769d3bef007117beedc4178913bca Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:04:14 +0000
 Subject: [PATCH] Updates: check and install from the fork's own signed
@@ -19,10 +19,11 @@ Subject: [PATCH] Updates: check and install from the fork's own signed
  server/cli-update.test.ts                 |  27 +++--
  server/cli-update.ts                      |  18 ++--
  server/fork-release-feed.test.ts          | 122 ++++++++++++++++++++++
+ server/self-update.test.ts                |   8 +-
  server/update-check.test.ts               |   6 +-
  server/update-check.ts                    |  21 ++--
  shared/update-guard.ts                    |   7 +-
- 17 files changed, 277 insertions(+), 159 deletions(-)
+ 18 files changed, 281 insertions(+), 163 deletions(-)
  create mode 100644 electron/fork-release-feed.node-test.mjs
  create mode 100644 server/fork-release-feed.test.ts
 
@@ -525,19 +526,19 @@ index 41393876881268c8acabc1be2fda18178a3a260b..c2a1a641981cba9bd589b4a15cf2b358
    const signature = signRelease({ kind: "desktop", name: "dusk bot", version, sha256, signedAt: now }, signingKey);
    // a key the apps do not pin would announce a release nobody hears about: refuse it here
 diff --git a/server/cli-update.test.ts b/server/cli-update.test.ts
-index 5e486e3d5be96468f409674d3dfdc39ae0986b11..401f85e8001849206509850a5cd490539654a56c 100644
+index cc1e0b443b829d01ad491e42b80372ca161e202a..76052ca8705fb4184ce72adf1b569f4561cf5033 100644
 --- a/server/cli-update.test.ts
 +++ b/server/cli-update.test.ts
 @@ -5,7 +5,7 @@ import { join, sep } from "node:path";
  import { afterEach, describe, expect, it, vi } from "vitest";
  
  import { signRelease } from "../apps/cloud-service/src/release-signing.ts";
--import { detectInstall, EXIT_UPDATE_AVAILABLE, npmInstallOf, parseUpdateArgs, runUpdate, serverChanges, type UpdateArgs, type UpdateProbes } from "./cli-update.ts";
-+import { detectInstall, EXIT_UPDATE_AVAILABLE, npmInstallOf, parseUpdateArgs, RELEASE_FEED, runUpdate, serverChanges, type UpdateArgs, type UpdateProbes } from "./cli-update.ts";
+-import { detectInstall, EXIT_UPDATE_AVAILABLE, npmInstallOf, parseUpdateArgs, progressText, rollbackNpm, runUpdate, serverChanges, type UpdateArgs, type UpdateProbes } from "./cli-update.ts";
++import { detectInstall, EXIT_UPDATE_AVAILABLE, npmInstallOf, parseUpdateArgs, progressText, RELEASE_FEED, rollbackNpm, runUpdate, serverChanges, type UpdateArgs, type UpdateProbes } from "./cli-update.ts";
+ import { readSelfUpdate } from "./self-update-state.ts";
  
  const pair = generateKeyPairSync("ed25519");
- const kid = "rel-test";
-@@ -35,14 +35,13 @@ function feed(opts: { sums?: string; cli?: object | null; tamperSums?: boolean;
+@@ -36,14 +36,13 @@ function feed(opts: { sums?: string; cli?: object | null; tamperSums?: boolean;
    const manifest = {
      v: 1, version: "0.2.33", sha256sums: sha(sums),
      signature: signRelease({ kind: "desktop", name: "dusk bot", version: "0.2.33", sha256: sha(sums), signedAt: 1 }, key),
@@ -557,16 +558,16 @@ index 5e486e3d5be96468f409674d3dfdc39ae0986b11..401f85e8001849206509850a5cd49053
    };
    return vi.fn(async (url: string | URL | Request) => {
      const body = files[String(url)];
-@@ -150,7 +149,7 @@ describe("duskbot update for each install", () => {
-       `duskbot update downloads 0.2.33, checks it against the signed release and installs it into ${root.prefix}.`,
+@@ -159,7 +158,7 @@ describe("duskbot update for each install", () => {
+       `duskbot update downloads 0.2.33, checks it against the signed release and installs it into ${root.prefix}. Automatic updates are on: a server started with duskbot serve (or its service) installs new versions itself while no bot is working. duskbot update --no-auto turns them off.`,
      ].join("\n"));
      expect(p.run).not.toHaveBeenCalled();
 -    expect((p.value.fetch as ReturnType<typeof vi.fn>).mock.calls.map(call => String(call[0]))).toEqual([`${FEED}/latest.json`, `${FEED}/changelog.json`]);
 +    expect((p.value.fetch as ReturnType<typeof vi.fn>).mock.calls.map(call => String(call[0]))).toEqual([`${FEED}/feed/latest.json`, `${FEED}/feed/changelog.json`]);
    });
  
-   it("npm --yes: downloads, checks and installs into the prefix it runs from", async () => {
-@@ -196,17 +195,17 @@ describe("duskbot update for each install", () => {
+   it("npm --yes: downloads, checks, installs beside the live copy, test-starts it and swaps it in", async () => {
+@@ -261,17 +260,17 @@ describe("duskbot update for each install", () => {
      const tampered = probes({ serverRoot: root.serverRoot, fetch: feed({ tamperSums: true }) as unknown as typeof fetch });
      expect(await runUpdate(args({ yes: true }), tampered.value)).toBe(1);
      expect(tampered.err).toEqual(["The release checksums don't match the signed release, so nothing was installed."]);
@@ -587,7 +588,7 @@ index 5e486e3d5be96468f409674d3dfdc39ae0986b11..401f85e8001849206509850a5cd49053
      const missing = probes({ serverRoot: npmRoot().serverRoot, fetch: feed({ cli: null, sums: `${sha("dmg")}  DuskBot-0.2.33-arm64.dmg\n` }) as unknown as typeof fetch });
      expect(await runUpdate(args({ yes: true }), missing.value)).toBe(1);
      expect(missing.err).toEqual(["The server package for 0.2.33 isn't published, so nothing was installed. See https://dusk.bot/docs/your-own-server"]);
-@@ -226,7 +225,7 @@ describe("duskbot update for each install", () => {
+@@ -291,7 +290,7 @@ describe("duskbot update for each install", () => {
    });
  
    it("trusts extra keys only with a feed of its own", async () => {
@@ -596,7 +597,7 @@ index 5e486e3d5be96468f409674d3dfdc39ae0986b11..401f85e8001849206509850a5cd49053
      expect(await runUpdate(args({ check: true }), p.value)).toBe(1);
      expect(p.err[0]).toMatch(/signature check/);
    });
-@@ -251,10 +250,10 @@ describe("duskbot update for each install", () => {
+@@ -316,10 +315,10 @@ describe("duskbot update for each install", () => {
      ["docker", ["/.dockerenv"], {}, "This server runs in a container and is updated from the host. In the folder with its compose file, run: docker compose pull dusk && docker compose up -d"],
      ["docker", ["/.dockerenv"], { DUSK_COMPOSE_IMAGE: "ghcr.io/duskbotai/duskbot:v0.2.31" }, "This server runs in a container pinned to ghcr.io/duskbotai/duskbot:v0.2.31. On the host, set DUSK_IMAGE to ghcr.io/duskbotai/duskbot:v0.2.33, then run: docker compose up -d"],
      ["podman", ["/run/.containerenv"], {}, "This server runs in a container and is updated from the host. In the folder with its compose file, run: podman compose pull dusk && podman compose up -d"],
@@ -610,12 +611,12 @@ index 5e486e3d5be96468f409674d3dfdc39ae0986b11..401f85e8001849206509850a5cd49053
      const p = probes({ markers: [...markers], env: { DUSK_RELEASE_FEED: FEED, DUSK_RELEASE_PUBLIC_KEYS: `${kid}:${x}`, ...env } });
      expect(detectInstall(p.value)).toBe(kind);
 diff --git a/server/cli-update.ts b/server/cli-update.ts
-index 767e73572d56f9fe9dbd34ddcf7efa7ff7ff9502..82f4b4365e2efe3a3db9a1f2f16973c3442375a2 100644
+index 6a5863fa407128a542c421ea9aa86f199239358c..22ccaec0453453851a023301c8c7a2a79da9a322 100644
 --- a/server/cli-update.ts
 +++ b/server/cli-update.ts
-@@ -13,9 +13,9 @@ import { pipeline } from "node:stream/promises";
- import { parseReleaseKeys } from "../apps/cloud-service/src/release-signing.ts";
+@@ -15,9 +15,9 @@ import { dataDirFor } from "../electron/legacy-names.mjs";
  import { cloudHomeConfigured } from "./cloud-home.ts";
+ import { automaticOff, updateSelfUpdate } from "./self-update-state.ts";
  import { LAUNCHD_LABEL, SYSTEMD_UNIT_NAME } from "./service-unit.ts";
 -import { DESKTOP_RELEASE_KEYS, installKind, LINKED_MARKER, newerVersion, OFFICIAL_SERVER_IMAGE, tracksOfficialLatest, verifiedDesktopRelease } from "./update-check.ts";
 +import { DESKTOP_RELEASE_KEYS, installKind, LINKED_MARKER, newerVersion, OFFICIAL_SERVER_IMAGE, RELEASES_PAGE, tracksOfficialLatest, verifiedDesktopRelease } from "./update-check.ts";
@@ -625,7 +626,7 @@ index 767e73572d56f9fe9dbd34ddcf7efa7ff7ff9502..82f4b4365e2efe3a3db9a1f2f16973c3
  export const CHANGELOG_PAGE = "https://dusk.bot/changelog";
  export const SERVER_DOCS = "https://dusk.bot/docs/your-own-server";
  const ISSUES = "https://github.com/DuskBotAI/duskbot";
-@@ -217,7 +217,7 @@ export interface UpdateReport {
+@@ -228,7 +228,7 @@ export interface UpdateReport {
  function actionFor(install: UpdateInstall, latest: string, probes: UpdateProbes): UpdateReport["action"] {
    switch (install) {
      case "desktop":
@@ -634,7 +635,7 @@ index 767e73572d56f9fe9dbd34ddcf7efa7ff7ff9502..82f4b4365e2efe3a3db9a1f2f16973c3
      case "managed":
        return { kind: "managed", message: "dusk cloud keeps this server up to date for you. Nothing to do." };
      case "docker":
-@@ -242,7 +242,7 @@ function actionFor(install: UpdateInstall, latest: string, probes: UpdateProbes)
+@@ -253,7 +253,7 @@ function actionFor(install: UpdateInstall, latest: string, probes: UpdateProbes)
        return { kind: "command", command, message: `This server runs from a git checkout. In ${dirname(probes.serverRoot)}, run: ${command}, then restart the server.` };
      }
      default:
@@ -643,7 +644,16 @@ index 767e73572d56f9fe9dbd34ddcf7efa7ff7ff9502..82f4b4365e2efe3a3db9a1f2f16973c3
    }
  }
  
-@@ -303,7 +303,7 @@ async function installNpm(probes: UpdateProbes, feed: ReturnType<typeof feedOf>,
+@@ -321,7 +321,7 @@ export interface SignedRelease { feed: ReturnType<typeof feedOf>; manifest: unkn
+ 
+ export async function fetchSignedRelease(probes: UpdateProbes): Promise<SignedRelease> {
+   const feed = feedOf(probes.env);
+-  const manifestText = await getText(probes, `${feed.base}/latest.json`, "dusk.bot");
++  const manifestText = await getText(probes, `${feed.base}/feed/latest.json`, "dusk.bot");
+   if (manifestText.status === 404) throw new UpdateError("dusk.bot has no release to compare with right now. Try again later.");
+   let manifest: unknown;
+   try { manifest = JSON.parse(manifestText.text); } catch (error) { throw new UpdateError("The release information from dusk.bot couldn't be read. Try again later.", error); }
+@@ -364,7 +364,7 @@ export async function stageNpm(probes: UpdateProbes, release: SignedRelease, say
      throw new UpdateError(`Installing into ${where.prefix} needs more rights than this account has. Run it again as the account that installed duskbot, or with sudo: sudo "$(command -v duskbot)" update --yes`);
    }
    // the hashes of every file in the release, as signed
@@ -652,7 +662,7 @@ index 767e73572d56f9fe9dbd34ddcf7efa7ff7ff9502..82f4b4365e2efe3a3db9a1f2f16973c3
    if (sums.status === 404) throw new UpdateError(`The checksums for ${latest} aren't published yet, so nothing was installed. Try again later.`);
    if (createHash("sha256").update(sums.bytes).digest("hex") !== sumsSha) {
      throw new UpdateError("The release checksums don't match the signed release, so nothing was installed.");
-@@ -314,12 +314,12 @@ async function installNpm(probes: UpdateProbes, feed: ReturnType<typeof feedOf>,
+@@ -375,12 +375,12 @@ export async function stageNpm(probes: UpdateProbes, release: SignedRelease, say
      if (match) lines.set(match[2]!, match[1]!);
    }
    const listed = cliPackageOf(manifest, latest);
@@ -667,17 +677,15 @@ index 767e73572d56f9fe9dbd34ddcf7efa7ff7ff9502..82f4b4365e2efe3a3db9a1f2f16973c3
    const expected = lines.get(name);
    if (!expected) throw new UpdateError(`The server package for ${latest} isn't published, so nothing was installed. See ${SERVER_DOCS}`);
    if (listed?.sha256 && listed.sha256 !== expected) throw new UpdateError("The release names a server package that doesn't match its checksums, so nothing was installed.");
-@@ -387,8 +387,8 @@ export async function runUpdate(args: UpdateArgs, probes: UpdateProbes): Promise
-   try {
+@@ -528,7 +528,7 @@ export async function runUpdate(args: UpdateArgs, probes: UpdateProbes): Promise
      const feed = feedOf(probes.env);
-     const [manifestText, changelogText] = await Promise.all([
--      getText(probes, `${feed.base}/latest.json`, "dusk.bot"),
+     const [release, changelogText] = await Promise.all([
+       fetchSignedRelease(probes),
 -      getText(probes, `${feed.base}/changelog.json`, "dusk.bot").catch(() => null),
-+      getText(probes, `${feed.base}/feed/latest.json`, "dusk.bot"),
 +      getText(probes, `${feed.base}/feed/changelog.json`, "dusk.bot").catch(() => null),
      ]);
-     if (manifestText.status === 404) throw new UpdateError("dusk.bot has no release to compare with right now. Try again later.");
-     let manifest: unknown;
+     const latest = release.latest;
+     report.latest = latest;
 diff --git a/server/fork-release-feed.test.ts b/server/fork-release-feed.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..24f839fd5e68d5124109c397039dab87540c9101
@@ -806,6 +814,26 @@ index 0000000000000000000000000000000000000000..24f839fd5e68d5124109c397039dab87
 +    }
 +  });
 +});
+diff --git a/server/self-update.test.ts b/server/self-update.test.ts
+index 210e6a163add727d4999fbb8b595f12b40e74a1e..55840eaf1987e85e57622a01bddf2558ade7a481 100644
+--- a/server/self-update.test.ts
++++ b/server/self-update.test.ts
+@@ -18,11 +18,11 @@ const sha = (data: string | Buffer) => createHash("sha256").update(data).digest(
+ const tgz = Buffer.from("the 0.2.47 package");
+ const sums = `${sha(tgz)}  duskbot-0.2.47.tgz\n`;
+ const files: Record<string, string | Buffer> = {
+-  [`${FEED}/latest.json`]: JSON.stringify({ v: 1, version: "0.2.47", sha256sums: sha(sums),
++  [`${FEED}/feed/latest.json`]: JSON.stringify({ v: 1, version: "0.2.47", sha256sums: sha(sums),
+     signature: signRelease({ kind: "desktop", name: "dusk bot", version: "0.2.47", sha256: sha(sums), signedAt: 1 }, signingKey),
+-    cli: { version: "0.2.47", url: `${FEED}/0.2.47/duskbot-0.2.47.tgz`, sha256: sha(tgz) } }),
+-  [`${FEED}/0.2.47/SHA256SUMS`]: sums,
+-  [`${FEED}/0.2.47/duskbot-0.2.47.tgz`]: tgz,
++    cli: { version: "0.2.47", url: `${FEED}/v0.2.47/duskbot-0.2.47.tgz`, sha256: sha(tgz) } }),
++  [`${FEED}/v0.2.47/SHA256SUMS`]: sums,
++  [`${FEED}/v0.2.47/duskbot-0.2.47.tgz`]: tgz,
+ };
+ 
+ const dirs: string[] = [];
 diff --git a/server/update-check.test.ts b/server/update-check.test.ts
 index 7da86845cb14257c0df73a03036fab179a6ad511..4bf81f9f7433ad101584491260d9315b95893a66 100644
 --- a/server/update-check.test.ts

@@ -1,4 +1,4 @@
-From bcff0dfcaa4cf72d748e22853ac84b476955b948 Mon Sep 17 00:00:00 2001
+From 17ccf58861a697b05c7638d3af24988764ac01d0 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:55:44 +0000
 Subject: [PATCH] Claude and Codex bots go through the proxy their CLIs are set
@@ -282,7 +282,7 @@ index 9006af8be04d5fd77d41a55fc43fd9ce62e83db5..b1ea1605d897a30a695a8d302ae5d379
    env: Record<string, string | undefined> = process.env,
    fetchImpl: typeof fetch = fetch,
 diff --git a/server/drivers/codex.ts b/server/drivers/codex.ts
-index 8c3252da555f8cab36ddf9a0ceb54d3fe54094a2..765a3a96e2cfd7b78b65748c603fd46f4712c78a 100644
+index f231bd724d0d1a02d12c052e3e10283acfa9b788..763f7eb88010e36b16968c1754171ba0c230e918 100644
 --- a/server/drivers/codex.ts
 +++ b/server/drivers/codex.ts
 @@ -43,7 +43,7 @@ import type {
@@ -294,7 +294,7 @@ index 8c3252da555f8cab36ddf9a0ceb54d3fe54094a2..765a3a96e2cfd7b78b65748c603fd46f
  import { codexLocalProviderArgs } from "./local-inject.ts";
  import { codexBackgroundRoute, runCodexBackgroundRoute, runCodexOneShot } from "./codex-background-text.ts";
  import { augmentedPath } from "../env-path.ts";
-@@ -1701,7 +1701,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
+@@ -1699,7 +1699,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
          spawn: spawnCli, kill: killCliTree, cli: config.cli, env, prompt, options,
          model: selection.model ?? id,
          modelProvider: selection.modelProvider,

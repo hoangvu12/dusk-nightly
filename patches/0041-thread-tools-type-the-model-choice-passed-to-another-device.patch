@@ -1,4 +1,4 @@
-From 55f20aa780285bcc8e92c5095ae83ac0885db836 Mon Sep 17 00:00:00 2001
+From 76c1480642c123a9b39e23586f510a2db135d26c Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 05:11:08 +0000
 Subject: [PATCH] Thread tools: type the model choice passed to another device

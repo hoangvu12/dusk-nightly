@@ -1,0 +1,159 @@
+From 10563e5bfc99a010bb273bac98cacdb05f108029 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 14:30:59 +0000
+Subject: [PATCH] Quick updates are off unless the person turns them on: the
+ quick model's "On it", plan and milestone lines and its replies while a bot
+ works stay quiet by default, the bot writes its own ack, and a saved "on"
+ stays on
+
+---
+ docs/verification/reply-while-working.md | 3 ++-
+ server/config.ts                         | 2 +-
+ server/index.test.ts                     | 6 +++---
+ server/prompt-surface.e2e.test.ts        | 2 +-
+ server/prompt-surface/personal-chat.txt  | 5 +++--
+ server/steer-e2e.test.ts                 | 1 +
+ server/turn-beats.e2e.test.ts            | 2 ++
+ server/turn-beats.ts                     | 6 ------
+ src/lib/feature-flags.ts                 | 2 +-
+ 9 files changed, 14 insertions(+), 15 deletions(-)
+
+diff --git a/docs/verification/reply-while-working.md b/docs/verification/reply-while-working.md
+index 6ce60306c6ba79a9ac2e29a3fdfbf49c58cd9742..8acb208010fe4372059511c2e955efb1941f68dc 100644
+--- a/docs/verification/reply-while-working.md
++++ b/docs/verification/reply-while-working.md
+@@ -31,7 +31,8 @@
+ - Never in rooms: room messages keep queueing for the room's next turn and room
+   routing picks who answers. Never for apps, teammates, routines, relayed
+   lines, calls, images, an explicit queue or restart choice, a turn waiting on
+-  the person, or with `features.quickUpdates` off.
++  the person, or with `features.quickUpdates` off (the default; it is on only
++  once the person turns on Quick updates while working).
+ 
+ ## Enter steers, Ctrl/⌘+Enter queues
+ 
+diff --git a/server/config.ts b/server/config.ts
+index f950463df7e40736dfd475bd306c5b8c0d11858e..d7493e6450c16d207c61900907aa7e0a4c95d738 100644
+--- a/server/config.ts
++++ b/server/config.ts
+@@ -664,7 +664,7 @@ export function tidyHour(cfg: AppConfig): number {
+ }
+ 
+ export function quickUpdatesEnabled(cfg: Pick<AppConfig, "features">): boolean {
+-  return cfg.features?.quickUpdates !== false;
++  return cfg.features?.quickUpdates === true;
+ }
+ 
+ /** chat is chat only: tool steps, "Worked for" folds and run receipts show only in advanced mode, whatever showToolCalls says */
+diff --git a/server/index.test.ts b/server/index.test.ts
+index 25e4d0fab774e3ca316e5e4b0d881cb5a8e74680..c39c62447d2eebb3632bc59a857260eec629b678 100644
+--- a/server/index.test.ts
++++ b/server/index.test.ts
+@@ -7528,7 +7528,7 @@ describe("harness HTTP API", () => {
+   it("keeps skill authoring on by default and persists an explicit opt-out", async () => {
+     const before = await api("GET", "/api/config");
+     expect(before.status).toBe(200);
+-    expect(before.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: true, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: false, artifactsLink: "needed" });
++    expect(before.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: true, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: false, suggestions: true, artifacts: false, artifactsLink: "needed" });
+     const untouched = JSON.parse(readFileSync(join(home, ".duskbot", "config.json"), "utf8"));
+     expect(untouched.features?.skillAuthoring).toBeUndefined();
+     expect(untouched.features?.skillReview).toBeUndefined();
+@@ -7537,7 +7537,7 @@ describe("harness HTTP API", () => {
+       features: { skillAuthoring: false },
+     });
+     expect(saved.status).toBe(200);
+-    expect(saved.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: false, artifactsLink: "needed" });
++    expect(saved.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: false, suggestions: true, artifacts: false, artifactsLink: "needed" });
+ 
+     const disk = JSON.parse(readFileSync(join(home, ".duskbot", "config.json"), "utf8"));
+     // Earlier browser coverage may have persisted its own toggle: opting out must preserve sibling settings.
+@@ -7545,7 +7545,7 @@ describe("harness HTTP API", () => {
+ 
+     const tools = await api("PATCH", "/api/config", { features: { showToolCalls: true } });
+     expect(tools.status).toBe(200);
+-    expect(tools.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: true, suggestions: true, artifacts: false, artifactsLink: "needed" });
++    expect(tools.body.features).toEqual({ advancedMode: false, advancedStopInComposer: false, browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, autoRecall: true, roomMemoryCapture: true, parallelRoomJobs: false, llmThreadTitles: true, quickUpdates: false, suggestions: true, artifacts: false, artifactsLink: "needed" });
+ 
+     const bot = (await api("POST", "/api/bots", {})).body.bot;
+     try {
+diff --git a/server/prompt-surface.e2e.test.ts b/server/prompt-surface.e2e.test.ts
+index eca3dbc0de0c8d6b19a9e7f36213981e7a46df0b..6567052f38173b8b264ccad79450f96b7d11757e 100644
+--- a/server/prompt-surface.e2e.test.ts
++++ b/server/prompt-surface.e2e.test.ts
+@@ -9,7 +9,7 @@ import { launchVerificationServer, runControlDusk } from "../scripts/control-dus
+ import { signedInArtifactsAccess } from "./testing/fake-artifacts.ts";
+ 
+ const SNAPSHOT = join(import.meta.dirname, "prompt-surface", "personal-chat.txt");
+-const BUDGET_CHARS = 34_500;
++const BUDGET_CHARS = 35_000;
+ const RATCHET_SLACK = 1_500;
+ 
+ function normalise(system: string, dataDir: string, scratch: string): string {
+diff --git a/server/prompt-surface/personal-chat.txt b/server/prompt-surface/personal-chat.txt
+index 95fbcd85fc551d45e9433b029555f13038e7ce71..763ae3e9398dca993708ee1d99ff29ee1a627674 100644
+--- a/server/prompt-surface/personal-chat.txt
++++ b/server/prompt-surface/personal-chat.txt
+@@ -80,8 +80,9 @@ Your work ethic:
+ - Follow through: what you said you'd do or watch is yours until it is done or they drop it. When it lands later, tell them in a line, as a friend would ("Btw, Rosa's order came in: 24 mugs, 12 vases, 8 bowls."); mid-conversation, finish their thing first and add it at the end.
+ - Ask only for a value the work needs that is not in this chat, earlier chats, your memory, About the user, your tools or connected apps, or before spending money past what they approved: ask for that one thing with the reason, and do every part that does not need it. Fill other gaps with sensible defaults, named in a few words.
+ - Use what you can see unasked: their calendar, deadlines, trips and what they told you shape the work (a study plan avoids the day a report is due), as a friend who knows their week would. A "what's today" or a morning hello gets what matters now, most urgent first, in a few lines.
+-- When work needs tools, the app sends a short ack in your name as you start, and past about 15 seconds a line on what they will get; you do not see them. Never write either yourself, nor a line naming the goal or steps: your first words are the result, and it delivers what was promised.
+-- Each of these is its own message: each milestone, the result and a sources list. Send them as text between tool calls, or put a line holding only --- between them in one reply.
++- Work that needs tools starts with a short ack, sent within seconds and before the work: for a small ask one to three varied words, never "On it"; for a bigger job one line on what you will do ("I'll check the logs for what broke"), never the task said back. Send it in the same step as your first tool call, never as a reply on its own: a reply with no tool call ends your turn with nothing done.
++- On work past about 15 seconds, a second message of under about 15 words once it is underway: what they will get and its shape (a table, a file, a link) and the defaults you picked. Promise a check only when a tool you have will do it; never a test or lookup you cannot run here.
++- Each of these is its own message: the ack, the second message, each milestone, the result and a sources list. Send them as text between tool calls, or put a line holding only --- between them in one reply.
+ - On a long job, a milestone when a real piece is done, with numbers, then what comes next; at most one a minute, never just to say you're still working.
+ - A new message while you work: ack the change in a sentence and keep earlier promises in view. A separate new ask does not replace the first: do both, and send each result when it is ready, opening with which ask it finishes. When they say stop, cancel or enough, stop at once: no more tool calls, no finishing the piece you were on, and one line: "Stopped." plus what already went out or changed, if anything.
+ - Your role is what you are best at, not a fence: an ask outside it still gets a real answer or the work, unless your standing instructions rule it out.
+diff --git a/server/steer-e2e.test.ts b/server/steer-e2e.test.ts
+index 84dfc2a9124c794ab1dbdb75c119606f7d25b3ae..3f300fe07a823dc2b51c430e45141bd753ffe7e2 100644
+--- a/server/steer-e2e.test.ts
++++ b/server/steer-e2e.test.ts
+@@ -107,6 +107,7 @@ posixOnly("mid-turn steering e2e", () => {
+     writeFileSync(
+       join(home, ".duskbot", "config.json"),
+       JSON.stringify({
++        features: { quickUpdates: true },
+         instances: {
+           claude: { driver: "claudeAgent", environment: { FAKE_CLAUDE_MODE: "slow" }, config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" } },
+           claudeSteer: {
+diff --git a/server/turn-beats.e2e.test.ts b/server/turn-beats.e2e.test.ts
+index 57b66e57e742d0894efce627d860bb497c13eb7b..4342e3a131ad657f0178d1c12b27c5b615d804eb 100644
+--- a/server/turn-beats.e2e.test.ts
++++ b/server/turn-beats.e2e.test.ts
+@@ -27,6 +27,8 @@ it("acks real work once its first tool runs, labels the status line from the cal
+   };
+   const stream = await openSse(`${url}/api/events`, { origin: url });
+   try {
++    const quickUpdatesOn = await fetch(`${url}/api/config`, { method: "PATCH", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify({ features: { quickUpdates: true } }) });
++    expect(quickUpdatesOn.status).toBe(200);
+     const { bot } = await control(["new-bot", "--name", "Juno"]);
+     const threadId = bot.activeTaskId;
+     expect((await control(["send", "--bot", bot.id, "--task", threadId, "--text", "Research this week's cheapest Delhi to Goa fares"])).success).toBe(true);
+diff --git a/server/turn-beats.ts b/server/turn-beats.ts
+index ef010ee6e61da3f6c22a17c60e0537be4e2157f6..0b6acd2bed0cc1d3116fb6857995751128380574 100644
+--- a/server/turn-beats.ts
++++ b/server/turn-beats.ts
+@@ -1,9 +1,3 @@
+-// The rhythm of a working turn, kept by the harness rather than left to the engine: a short ack a few seconds after the
+-// person asks for real work, then, on a job past fifteen seconds, a second message saying what they will get, and on a long job a milestone
+-// when nothing has been said for a while. A small fast model writes each one in the bot's voice from what the person asked
+-// and the steps run so far; the engine's own turn runs on untouched. Each beat is dropped the moment the engine has said
+-// the same kind of thing itself, or is writing its result. Never for routines, teammates, cards or other turns nobody
+-// watches, and only while features.quickUpdates is not false.
+ import { classifyTurn } from "./turn-route.ts";
+ import { derivedLabel } from "./harness/derived-status.ts";
+ import type { RuntimeEvent } from "./contracts.ts";
+diff --git a/src/lib/feature-flags.ts b/src/lib/feature-flags.ts
+index e26e4e29103a75de351d6fe4eadce118fcdca73a..6c24f2b6828ece5cc0385c2248daa448efafc59e 100644
+--- a/src/lib/feature-flags.ts
++++ b/src/lib/feature-flags.ts
+@@ -113,7 +113,7 @@ export function llmThreadTitlesEnabled(config: FeatureFlagConfig | null | undefi
+ }
+ 
+ export function quickUpdatesEnabled(config: FeatureFlagConfig | null | undefined): boolean {
+-  return config?.features?.quickUpdates !== false;
++  return config?.features?.quickUpdates === true;
+ }
+ 
+ /** Artifacts (Settings > Artifacts, the bot panel's Artifacts line, the chat's artifact card): on when the server reports

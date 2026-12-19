@@ -1,0 +1,36 @@
+From db0d585733ee03e5fd6e6ddb1f24d11b6a271d2d Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 04:41:41 +0000
+Subject: [PATCH] A conversation pinned to the Private desktop this build
+ doesn't have is refused before the turn asks Docker or Podman about it, so a
+ slow container runtime never holds the turn back
+
+---
+ server/index.ts | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/server/index.ts b/server/index.ts
+index 6f5e2402b986107ad45343732ed31a815247f14a..96740b89910710d9e0fdfbd8772728f23769e424 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -9200,6 +9200,11 @@ async function beginTurn(
+ 
+       // Local VM must never fall through to host CUA and click on the user's Mac.
+       const attachLocalVm = async (strict: boolean): Promise<boolean> => {
++        const removed = computerPlaceRefusal("localVm");
++        if (removed) {
++          if (!strict) return false;
++          throw Object.assign(new Error(removed.message), { code: removed.code });
++        }
+         if (!mountsComputerMcp) {
+           if (!strict) return false;
+           throw new Error("this model can't use the private desktop: choose a model that can, such as Claude, or pick another place for it to work");
+@@ -9341,7 +9346,7 @@ async function beginTurn(
+       const nativeAutoReady = wants === undefined && !vpsSshAliasForBot(cfg, bot) && !computerPlaceRefusal("thisComputer")
+         && shouldMountLocalComputer({ requested: undefined, hostPlatform: process.platform, providerSupportsLocal: mountsLocalComputer }) && Boolean(desktopComputer.connection())
+         && !(await ownLocalVmAwaitsUpdate());
+-      if (wants === undefined && !nativeAutoReady && !vpsSshAliasForBot(cfg, bot) && !deferredSharedComputer && !integrations.localComputer && !computerPlaceRefusal("localVm") && await attachLocalVm(false)) computerKind = "vm";
++      if (wants === undefined && !nativeAutoReady && !vpsSshAliasForBot(cfg, bot) && !deferredSharedComputer && !integrations.localComputer && await attachLocalVm(false)) computerKind = "vm";
+       // An unattended run with a VPS configured never lands on the host's own desktop, nor does a bot whose own desktop awaits an update.
+       const hostBarred = Boolean(teamComputer) || Boolean(vpsSshAliasForBot(cfg, bot)) || deferredSharedComputer || autoVpsOutdated || Boolean(vmUpdateNote);
+       if (

@@ -1,4 +1,4 @@
-From 5bfaaed70fdded1015d03ecea6870d77973ea189 Mon Sep 17 00:00:00 2001
+From 2a7b2115af5997aff3ffffcb451be8d4898221f6 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 00:30:40 +0000
 Subject: [PATCH] Device menu: pick the Device for a new bot or a new
@@ -49,7 +49,7 @@ index 7d8361209053611a98497c002d3925bde7931881..b209451fc10818d94fff0c21d556c44c
      if (path === "/api/transcripts") return transcripts(ctx);
 diff --git a/server/device-picker.e2e.test.ts b/server/device-picker.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..738f161ca887f49595d9adc76e1efa76235b4e26
+index 0000000000000000000000000000000000000000..9429c34ea863fc24e0d01def718a701bce7f4e0e
 --- /dev/null
 +++ b/server/device-picker.e2e.test.ts
 @@ -0,0 +1,93 @@
@@ -62,8 +62,8 @@ index 0000000000000000000000000000000000000000..738f161ca887f49595d9adc76e1efa76
 +const POLL = { timeout: 30_000, interval: 250 };
 +
 +let linked: LinkedServers;
-+let laptop: LinkedServer;
-+let sg: LinkedServer;
++let laptopC: LinkedServer;
++let serverA: LinkedServer;
 +
 +type ListedBot = { id: string; name: string; threadId: string; description?: string; deviceOffline?: boolean; defaultBot?: unknown; tasks?: Array<{ threadId: string; title: string }> };
 +type Line = { role: string; kind: string; text?: string; tool?: { name: string } };
@@ -76,11 +76,11 @@ index 0000000000000000000000000000000000000000..738f161ca887f49595d9adc76e1efa76
 +const named = async (server: LinkedServer, name: string) => (await bots(server)).find((bot) => bot.name === name);
 +const lines = async (server: LinkedServer, threadId: string): Promise<Line[]> => (await api(server, "GET", `/api/threads/${threadId}/messages?limit=200`)).messages ?? [];
 +const create = (name: string, deviceId?: string) =>
-+  api(laptop, "POST", `/api/bots${deviceId ? `?${ON_DEVICE_PARAM}=${deviceId}` : ""}`, { name, greeting: false, useDefaults: false });
++  api(laptopC, "POST", `/api/bots${deviceId ? `?${ON_DEVICE_PARAM}=${deviceId}` : ""}`, { name, greeting: false, useDefaults: false });
 +
 +beforeAll(async () => {
-+  linked = await launchLinkedServers(["laptop", "linux-sg"]);
-+  [laptop, sg] = linked.servers as [LinkedServer, LinkedServer];
++  linked = await launchLinkedServers(["laptop-c", "server-a"]);
++  [laptopC, serverA] = linked.servers as [LinkedServer, LinkedServer];
 +}, 120_000);
 +
 +afterAll(async () => {
@@ -90,67 +90,67 @@ index 0000000000000000000000000000000000000000..738f161ca887f49595d9adc76e1efa76
 +describe("choosing the Device for a new bot or thread", () => {
 +  it("puts a bot made with no choice on the Device the app is on", async () => {
 +    expect((await create("Stays")).status).toBe(201);
-+    expect(await named(laptop, "Stays")).toMatchObject({ name: "Stays" });
-+    expect((await named(laptop, "Stays"))).not.toHaveProperty("deviceOffline");
-+    await expect.poll(async () => (await named(sg, "Stays"))?.deviceOffline, POLL).toBe(false);
++    expect(await named(laptopC, "Stays")).toMatchObject({ name: "Stays" });
++    expect((await named(laptopC, "Stays"))).not.toHaveProperty("deviceOffline");
++    await expect.poll(async () => (await named(serverA, "Stays"))?.deviceOffline, POLL).toBe(false);
 +  });
 +
 +  it("puts a bot on the chosen Device, in the one list, where the app can write to it", async () => {
-+    const made = await create("Travels", sg.id);
++    const made = await create("Travels", serverA.id);
 +    expect(made.status).toBe(201);
-+    await expect.poll(async () => (await api(laptop, "PATCH", `/api/bots/${made.bot.id}`, { description: "set from the laptop" })).status, POLL).toBe(200);
-+    const onSg = await named(sg, "Travels");
-+    expect(onSg).toMatchObject({ id: made.bot.id, description: "set from the laptop" });
-+    expect(onSg).not.toHaveProperty("deviceOffline");
-+    await expect.poll(async () => (await named(laptop, "Travels"))?.deviceOffline, POLL).toBe(false);
++    await expect.poll(async () => (await api(laptopC, "PATCH", `/api/bots/${made.bot.id}`, { description: "set from Laptop C" })).status, POLL).toBe(200);
++    const onServerA = await named(serverA, "Travels");
++    expect(onServerA).toMatchObject({ id: made.bot.id, description: "set from Laptop C" });
++    expect(onServerA).not.toHaveProperty("deviceOffline");
++    await expect.poll(async () => (await named(laptopC, "Travels"))?.deviceOffline, POLL).toBe(false);
 +  });
 +
 +  it("lists the Devices for a new thread as the bot's own Device sees them", async () => {
-+    const [stays, travels] = [await named(laptop, "Stays"), await named(laptop, "Travels")];
-+    const menu = async (botId: string): Promise<WireDevice[]> => (await api(laptop, "GET", `/api/bots/${botId}/devices`)).devices;
-+    expect((await menu(stays!.id)).map((device) => [device.name, device.self, device.online])).toEqual([["laptop", true, true], ["linux-sg", false, true]]);
-+    expect((await menu(travels!.id)).map((device) => [device.name, device.self, device.online])).toEqual([["linux-sg", true, true], ["laptop", false, true]]);
++    const [stays, travels] = [await named(laptopC, "Stays"), await named(laptopC, "Travels")];
++    const menu = async (botId: string): Promise<WireDevice[]> => (await api(laptopC, "GET", `/api/bots/${botId}/devices`)).devices;
++    expect((await menu(stays!.id)).map((device) => [device.name, device.self, device.online])).toEqual([["laptop-c", true, true], ["server-a", false, true]]);
++    expect((await menu(travels!.id)).map((device) => [device.name, device.self, device.online])).toEqual([["server-a", true, true], ["laptop-c", false, true]]);
 +  });
 +
 +  it("starts a bot's new thread on the chosen Device and brings its result back to the conversation it was started from", async () => {
-+    const stays = (await named(laptop, "Stays"))!;
-+    const started = await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: stays.threadId, message: "Count the files\nin the downloads folder." });
-+    expect(started).toMatchObject({ status: 201, device: "linux-sg", title: "Count the files" });
++    const stays = (await named(laptopC, "Stays"))!;
++    const started = await api(laptopC, "POST", `/api/bots/${stays.id}/device-threads`, { device: serverA.id, threadId: stays.threadId, message: "Count the files\nin the downloads folder." });
++    expect(started).toMatchObject({ status: 201, device: "server-a", title: "Count the files" });
 +
-+    const helper = (await bots(sg)).find((bot) => bot.defaultBot)!;
++    const helper = (await bots(serverA)).find((bot) => bot.defaultBot)!;
 +    expect(helper.tasks!.find((task) => task.threadId === started.threadId)).toMatchObject({ title: "Count the files" });
-+    expect((await lines(sg, started.threadId)).filter((line) => line.role === "user").map((line) => line.text)).toEqual(["Count the files\nin the downloads folder."]);
++    expect((await lines(serverA, started.threadId)).filter((line) => line.role === "user").map((line) => line.text)).toEqual(["Count the files\nin the downloads folder."]);
 +
-+    await expect.poll(async () => (await lines(laptop, stays.threadId)).some((line) => line.role === "user" && line.text?.startsWith(`#Count the files on linux-sg finished [thread id: ${started.threadId}]:`)), POLL).toBe(true);
-+    expect((await lines(laptop, stays.threadId)).some((line) => line.kind === "activity" && line.tool?.name.includes("linux-sg"))).toBe(true);
++    await expect.poll(async () => (await lines(laptopC, stays.threadId)).some((line) => line.role === "user" && line.text?.startsWith(`#Count the files on server-a finished [thread id: ${started.threadId}]:`)), POLL).toBe(true);
++    expect((await lines(laptopC, stays.threadId)).some((line) => line.kind === "activity" && line.tool?.name.includes("server-a"))).toBe(true);
 +  }, 90_000);
 +
 +  it("refuses a thread with no message, or from a conversation that is not the bot's", async () => {
-+    const stays = (await named(laptop, "Stays"))!;
-+    expect((await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: stays.threadId, message: " " })).status).toBe(400);
-+    expect((await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: "not-a-thread", message: "Go" })).status).toBe(404);
++    const stays = (await named(laptopC, "Stays"))!;
++    expect((await api(laptopC, "POST", `/api/bots/${stays.id}/device-threads`, { device: serverA.id, threadId: stays.threadId, message: " " })).status).toBe(400);
++    expect((await api(laptopC, "POST", `/api/bots/${stays.id}/device-threads`, { device: serverA.id, threadId: "not-a-thread", message: "Go" })).status).toBe(404);
 +  });
 +
 +  it("makes no bot and starts no thread on an offline Device, and names it", async () => {
-+    const stays = (await named(laptop, "Stays"))!;
-+    await sg.stop();
-+    await expect.poll(async () => (await api(laptop, "GET", "/api/devices")).devices.find((device: WireDevice) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
++    const stays = (await named(laptopC, "Stays"))!;
++    await serverA.stop();
++    await expect.poll(async () => (await api(laptopC, "GET", "/api/devices")).devices.find((device: WireDevice) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
 +
-+    const refused = await create("Nowhere", sg.id);
-+    expect(refused).toMatchObject({ status: 502, error: "linux-sg did not answer." });
-+    expect(await named(laptop, "Nowhere")).toBeUndefined();
-+    expect(await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: stays.threadId, message: "Go" }))
-+      .toMatchObject({ status: 503, error: "linux-sg is offline, so the thread was not started there." });
++    const refused = await create("Nowhere", serverA.id);
++    expect(refused).toMatchObject({ status: 502, error: "server-a did not answer." });
++    expect(await named(laptopC, "Nowhere")).toBeUndefined();
++    expect(await api(laptopC, "POST", `/api/bots/${stays.id}/device-threads`, { device: serverA.id, threadId: stays.threadId, message: "Go" }))
++      .toMatchObject({ status: 503, error: "server-a is offline, so the thread was not started there." });
 +
-+    await sg.start();
-+    await expect.poll(async () => (await named(sg, "Nowhere")), { timeout: 5_000 }).toBeUndefined();
++    await serverA.start();
++    await expect.poll(async () => (await named(serverA, "Nowhere")), { timeout: 5_000 }).toBeUndefined();
 +  }, 120_000);
 +});
 diff --git a/server/index.ts b/server/index.ts
-index 302bc7aba38c04c22dcdbc42262edc31f1c8dfa1..b109210cb37c1f4df2246100021d9f8e11ee02b0 100644
+index 0ac6d9207f4656373ce1478772748408f24ca614..3920d240257a452f3cf5542328bb9e7e9c3e13ac 100644
 --- a/server/index.ts
 +++ b/server/index.ts
-@@ -13297,7 +13297,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+@@ -13299,7 +13299,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
  ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
  const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
  ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
@@ -206,7 +206,7 @@ index 887a892cf880560aa1f86f674b2ee5a362561f89..2c412d3116bdf51391db774019e9f6af
 +
 +export const ON_DEVICE_PARAM = "onDevice";
 diff --git a/src/App.tsx b/src/App.tsx
-index ad7bfd753820f0ef3aaad905f45ffe066f023f3e..b1bb5b5f912eae19846268265c0c107d5a07812f 100644
+index 73b37bed29f22b9113e6f275ea0339a88ac0f2a8..690566f35e199cd6f4fcc9cb92055fc7c95f5211 100644
 --- a/src/App.tsx
 +++ b/src/App.tsx
 @@ -68,6 +68,7 @@ import { cloudFirstRun, cloudWelcomeVisible, useCloudWelcome } from "@/lib/cloud
@@ -217,7 +217,7 @@ index ad7bfd753820f0ef3aaad905f45ffe066f023f3e..b1bb5b5f912eae19846268265c0c107d
  import { PANEL_DOCKS_AT, PanelSlot } from "@/components/PanelSlot";
  import { PanelPlaceholder } from "@/components/bot-panel/PanelPlaceholder";
  import { TitleTooltips } from "@/components/TitleTooltips";
-@@ -423,6 +424,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
+@@ -426,6 +427,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
        </AnimatePresence>
        {/* After the modals: same z-50 tier, so DOM order keeps the palette on top. */}
        <CreateBotDialog />
@@ -270,7 +270,7 @@ index 43192a54a677c89df5165249631f57418d07a8e5..ea6660282cec1472d36c014cb7942305
          )}
        </div>
 diff --git a/src/components/CreateBotDialog.tsx b/src/components/CreateBotDialog.tsx
-index f035a6d9e0de2b8f1cf0ae6cd5639ba57a7b8bdd..3d45128ab88b83d985e3a18d85cbef9abb86adf1 100644
+index e825dd9eb1074f6f6ef9a2bed0ed43daca9d9760..14eb511754ccf91a6685369bc5d9c71d0d49a2fa 100644
 --- a/src/components/CreateBotDialog.tsx
 +++ b/src/components/CreateBotDialog.tsx
 @@ -18,6 +18,7 @@ import { focusComposerWhenShown } from "./AskCard";
@@ -289,7 +289,7 @@ index f035a6d9e0de2b8f1cf0ae6cd5639ba57a7b8bdd..3d45128ab88b83d985e3a18d85cbef9a
    const dialog = useRef<HTMLDivElement>(null);
    const played = useDialogMotion();
    const mascot = useRef<MausAvatarHandle>(null);
-@@ -98,7 +100,7 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () =>
+@@ -100,7 +102,7 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () =>
      started.current = false;
      setError(null);
      setCreating(true);
@@ -298,7 +298,7 @@ index f035a6d9e0de2b8f1cf0ae6cd5639ba57a7b8bdd..3d45128ab88b83d985e3a18d85cbef9a
        // the new chat's box takes the keyboard from this closing dialog, however long the bot took to make
        onCreated: () => { if (dialog.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); onClose(); focusComposerWhenShown(); }, onError: (message) => { setCreating(false); setError(message); } });
    };
-@@ -203,6 +205,7 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () =>
+@@ -205,6 +207,7 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () =>
                    </div>
                  </div>
                </SettingsGroup>
@@ -496,10 +496,10 @@ index 0000000000000000000000000000000000000000..388822cca8ce1aee3a3190514a53b790
 +  return (path, init) => request(`${path}${path.includes("?") ? "&" : "?"}${ON_DEVICE_PARAM}=${encodeURIComponent(deviceId)}`, init);
 +}
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 712bafc48116a45739b5d2c20e5b96645780562a..6e1cbbcefc887e10c8addad1be0c80465dd2ae0f 100644
+index 798d522645fd1e849c77a91f66fdef44fa7796e0..639ae20851638aa9c93dd782186c8f98bc293f5d 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -6197,6 +6197,17 @@
+@@ -6203,6 +6203,17 @@
    "settings.devices.alwaysOnHint": "This device never sleeps.",
    "settings.devices.noTailscale": "Tailscale isn't running here, so other devices can't be found.",
    "settings.devices.saveError": "Couldn't save: {error}",
@@ -518,10 +518,10 @@ index 712bafc48116a45739b5d2c20e5b96645780562a..6e1cbbcefc887e10c8addad1be0c8046
    "settings.home.hint": "The device that keeps the settings all your devices share: the vault, saved logins, connected apps and sidebar sections. Each device keeps a copy for when that device can't be reached.",
    "settings.home.device": "Home device",
 diff --git a/src/state/store.tsx b/src/state/store.tsx
-index 9ce9f5f495595cc825ef8a769a5912c15d2e3a33..a4a2e9b912091637ccaa02be51a607bfa1c8b91c 100644
+index 8547c5cff21a2638f9c05d0a571761b26b1f0e0a..43d71a0b56c35f089090831a13fa4f1b9528b684 100644
 --- a/src/state/store.tsx
 +++ b/src/state/store.tsx
-@@ -746,7 +746,7 @@ export type Action =
+@@ -747,7 +747,7 @@ export type Action =
    | { type: "renameTask"; botId: string; threadId: string; title: string }
    | { type: "regenerateTaskTitle"; botId: string; threadId: string; onSettled?: (ok: boolean) => void }
    | { type: "deleteTask"; botId: string; threadId: string }

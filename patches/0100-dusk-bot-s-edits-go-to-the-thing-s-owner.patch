@@ -1,4 +1,4 @@
-From e6caa5e5acd13ce0e6b57a03871865d62f7dfc1b Mon Sep 17 00:00:00 2001
+From c8346ca5d09ed3006d8e4ac5c6283418ba5e3ddc Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 21:17:05 +0000
 Subject: [PATCH] Dusk bot's edits go to the thing's Owner
@@ -16,18 +16,18 @@ Subject: [PATCH] Dusk bot's edits go to the thing's Owner
  create mode 100644 server/edits-to-owner.e2e.test.ts
 
 diff --git a/server/device-bots.e2e.test.ts b/server/device-bots.e2e.test.ts
-index 8813cbca0be280f759b35eef1b66a5049f170556..77109f297c0d1c259637834fdb526a2c111cf921 100644
+index beff0cf775379b86a88eff641db8c9dffd79abd6..7e24e149fc7988a69572056d610536cc24fdfc58 100644
 --- a/server/device-bots.e2e.test.ts
 +++ b/server/device-bots.e2e.test.ts
 @@ -149,7 +149,7 @@ describe("one bot list across Devices", () => {
      }
-     expect(await bot(pc, scout.id)).toMatchObject({ name: "Scout", section: "Team", deviceOffline: true });
-     expect(await group(pc, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
--    expect((await api(pc, "GET", `/api/threads/${scout.threadId}/messages`)).status).toBe(502);
-+    expect(await api(pc, "GET", `/api/threads/${scout.threadId}/messages`)).toMatchObject({ status: 503, error: "sg is offline." });
+     expect(await bot(desktopD, scout.id)).toMatchObject({ name: "Scout", section: "Team", deviceOffline: true });
+     expect(await group(desktopD, scouts)).toMatchObject({ name: "Scouts", deviceOffline: true });
+-    expect((await api(desktopD, "GET", `/api/threads/${scout.threadId}/messages`)).status).toBe(502);
++    expect(await api(desktopD, "GET", `/api/threads/${scout.threadId}/messages`)).toMatchObject({ status: 503, error: "server-a is offline." });
  
-     await pc.stop();
-     await pc.start();
+     await desktopD.stop();
+     await desktopD.start();
 diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
 index c060b9371a182d1a29f0447bf599a705c70c33e0..83bb6f427623ca462292ef2e809ef186c587a90a 100644
 --- a/server/device-bots/routes.ts
@@ -105,7 +105,7 @@ index ae670e2dce80ced2a3c7b6a42aae9c86f9939bcb..e5ce24a83edb3d5ffae473d4128c8744
  }
 diff --git a/server/edits-to-owner.e2e.test.ts b/server/edits-to-owner.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..9da678f1970dd9b05c3c47e2d2db5564965a7074
+index 0000000000000000000000000000000000000000..a302bbdab062e69b41be804a0b62bdfccf583ec4
 --- /dev/null
 +++ b/server/edits-to-owner.e2e.test.ts
 @@ -0,0 +1,123 @@
@@ -121,9 +121,9 @@ index 0000000000000000000000000000000000000000..9da678f1970dd9b05c3c47e2d2db5564
 +const homeOutsideBefore = process.env.DUSK_VERIFY_HOME_OUTSIDE;
 +
 +let linked: LinkedServers;
-+let pc: LinkedServer;
-+let laptop: LinkedServer;
-+let sg: LinkedServer;
++let desktopD: LinkedServer;
++let laptopC: LinkedServer;
++let serverA: LinkedServer;
 +let duskBot: { id: string; threadId: string };
 +let scout: { id: string; threadId: string };
 +
@@ -140,8 +140,8 @@ index 0000000000000000000000000000000000000000..9da678f1970dd9b05c3c47e2d2db5564
 +
 +function indexedName(id: string): Promise<string | undefined> {
 +  return new Promise((resolve, reject) => {
-+    const req = request({ host: sg.address, port: linked.linkPort, path: "/link/index-read", method: "POST", localAddress: pc.address,
-+      headers: { "content-type": "application/json", "x-dusk-device": pc.id } }, (res) => {
++    const req = request({ host: serverA.address, port: linked.linkPort, path: "/link/index-read", method: "POST", localAddress: desktopD.address,
++      headers: { "content-type": "application/json", "x-dusk-device": desktopD.id } }, (res) => {
 +      const chunks: Buffer[] = [];
 +      res.on("data", (chunk: Buffer) => chunks.push(chunk));
 +      res.on("end", () => resolve((JSON.parse(Buffer.concat(chunks).toString("utf8")).bots as Listed[]).find((bot) => bot.id === id)?.name));
@@ -152,10 +152,10 @@ index 0000000000000000000000000000000000000000..9da678f1970dd9b05c3c47e2d2db5564
 +}
 +
 +async function duskBotTurn(key: string, steps: unknown[]): Promise<string[]> {
-+  writeFileSync(sg.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.` }] } }));
-+  const sent = await api(sg, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: change Scout for me.`, threadId: duskBot.threadId });
++  writeFileSync(serverA.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.` }] } }));
++  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: change Scout for me.`, threadId: duskBot.threadId });
 +  expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
-+  const evidence = `${sg.planPath}.evidence.jsonl`;
++  const evidence = `${serverA.planPath}.evidence.jsonl`;
 +  const turn = () => existsSync(evidence)
 +    ? readFileSync(evidence, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)).find((entry) => entry.planKey === key) : undefined;
 +  await expect.poll(() => turn() !== undefined, { timeout: 30_000 }).toBe(true);
@@ -164,13 +164,13 @@ index 0000000000000000000000000000000000000000..9da678f1970dd9b05c3c47e2d2db5564
 +
 +beforeAll(async () => {
 +  process.env.DUSK_VERIFY_HOME_OUTSIDE = "1";
-+  linked = await launchLinkedServers(["pc", "laptop", "linux-sg"], { scripted: true });
-+  [pc, laptop, sg] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
-+  expect((await api(pc, "PUT", "/api/home", { home: sg.id })).status).toBe(200);
-+  scout = (await api(laptop, "POST", "/api/bots", { name: "Scout" })).body.bot;
-+  expect((await api(laptop, "PATCH", `/api/bots/${scout.id}`, { soul: SOUL })).status).toBe(200);
++  linked = await launchLinkedServers(["desktop-d", "laptop-c", "server-a"], { scripted: true });
++  [desktopD, laptopC, serverA] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++  expect((await api(desktopD, "PUT", "/api/home", { home: serverA.id })).status).toBe(200);
++  scout = (await api(laptopC, "POST", "/api/bots", { name: "Scout" })).body.bot;
++  expect((await api(laptopC, "PATCH", `/api/bots/${scout.id}`, { soul: SOUL })).status).toBe(200);
 +  await vi.waitFor(async () => { if (await indexedName(scout.id) !== "Scout") throw new Error("Scout is not in the Index yet"); }, POLL);
-+  duskBot = (await ownBots(sg)).find((bot) => bot.defaultBot)!;
++  duskBot = (await ownBots(serverA)).find((bot) => bot.defaultBot)!;
 +  expect(duskBot).toBeTruthy();
 +}, 120_000);
 +
@@ -189,47 +189,47 @@ index 0000000000000000000000000000000000000000..9da678f1970dd9b05c3c47e2d2db5564
 +    expect(read).toContain(`@Scout (id ${scout.id})`);
 +    expect(read).toContain(SOUL);
 +    expect(renamed).toContain("Changed @Scout (name: \"Scout\" -> \"Ranger\")");
-+    expect((await ownBots(laptop)).find((bot) => bot.id === scout.id)?.name).toBe("Ranger");
++    expect((await ownBots(laptopC)).find((bot) => bot.id === scout.id)?.name).toBe("Ranger");
 +    await expect.poll(() => indexedName(scout.id), POLL).toBe("Ranger");
-+    for (const server of [sg, pc]) expect((await ownBots(server)).some((bot) => bot.id === scout.id)).toBe(false);
++    for (const server of [serverA, desktopD]) expect((await ownBots(server)).some((bot) => bot.id === scout.id)).toBe(false);
 +  }, 60_000);
 +
 +  it("two apps editing the same bot at once both reach its Owner, and every Device ends on the Owner's last write with no copy elsewhere", async () => {
-+    const live = await openSse(`${laptop.url}/api/events`);
-+    const [fromPc, fromSg] = await Promise.all([
-+      api(pc, "PATCH", `/api/bots/${scout.id}`, { name: "Alpha" }),
-+      api(sg, "PATCH", `/api/bots/${scout.id}`, { name: "Beta" }),
++    const live = await openSse(`${laptopC.url}/api/events`);
++    const [fromDesktopD, fromServerA] = await Promise.all([
++      api(desktopD, "PATCH", `/api/bots/${scout.id}`, { name: "Alpha" }),
++      api(serverA, "PATCH", `/api/bots/${scout.id}`, { name: "Beta" }),
 +    ]);
-+    expect([fromPc.status, fromSg.status]).toEqual([200, 200]);
++    expect([fromDesktopD.status, fromServerA.status]).toEqual([200, 200]);
 +    await live.until((frame) => frame.kind === "bot" && frame.bot?.id === scout.id && frame.bot.name === "Alpha", 10_000);
 +    await live.until((frame) => frame.kind === "bot" && frame.bot?.id === scout.id && frame.bot.name === "Beta", 10_000);
 +    const lastOnOwner = live.frames.filter((frame) => frame.kind === "bot" && frame.bot?.id === scout.id).at(-1).bot.name;
 +    live.close();
-+    expect((await ownBots(laptop)).find((bot) => bot.id === scout.id)?.name).toBe(lastOnOwner);
++    expect((await ownBots(laptopC)).find((bot) => bot.id === scout.id)?.name).toBe(lastOnOwner);
 +    await expect.poll(() => indexedName(scout.id), POLL).toBe(lastOnOwner);
-+    for (const server of [sg, pc]) {
++    for (const server of [serverA, desktopD]) {
 +      await expect.poll(() => nameOn(server, scout.id), POLL).toBe(lastOnOwner);
 +      expect((await ownBots(server)).some((bot) => bot.id === scout.id)).toBe(false);
 +    }
 +  }, 60_000);
 +
 +  it("an edit to a bot on an offline Device fails with the reason and changes nothing", async () => {
-+    const before = await nameOn(laptop, scout.id);
-+    await laptop.stop();
++    const before = await nameOn(laptopC, scout.id);
++    await laptopC.stop();
 +    try {
-+      const fromApp = await api(pc, "PATCH", `/api/bots/${scout.id}`, { name: "Lost" });
++      const fromApp = await api(desktopD, "PATCH", `/api/bots/${scout.id}`, { name: "Lost" });
 +      expect(fromApp.status).toBe(503);
-+      expect(fromApp.body.error).toBe("laptop is offline, so nothing was changed.");
++      expect(fromApp.body.error).toBe("laptop-c is offline, so nothing was changed.");
 +      const [fromDuskBot] = await duskBotTurn("T24-OFFLINE", [
 +        { tool: "manage_dusk", arguments: { action: "set_bot", bot: scout.id, changes: { name: "Lost" } }, expectError: true },
 +      ]);
-+      expect(fromDuskBot).toContain("laptop is offline. Nothing was changed.");
++      expect(fromDuskBot).toContain("laptop-c is offline. Nothing was changed.");
 +      expect(await indexedName(scout.id)).toBe(before);
 +    } finally {
-+      await laptop.start();
++      await laptopC.start();
 +    }
-+    expect(await nameOn(laptop, scout.id)).toBe(before);
-+    await expect.poll(() => nameOn(pc, scout.id), POLL).toBe(before);
++    expect(await nameOn(laptopC, scout.id)).toBe(before);
++    await expect.poll(() => nameOn(desktopD, scout.id), POLL).toBe(before);
 +  }, 120_000);
 +});
 diff --git a/server/host/dusk-manage.test.ts b/server/host/dusk-manage.test.ts
@@ -246,7 +246,7 @@ index 2637fe49d6641eccb98eba88ba37842c98046907..96b671f22e8a42ed7cfbb5314bcf359e
    const call = async (body: unknown) => {
      let answer: { status: number; body: Record<string, string> } | undefined;
 diff --git a/server/host/dusk-manage.ts b/server/host/dusk-manage.ts
-index 11c3782e2f7832460dce353c650c169db6dfc84b..ee8c57bfcf9020046cf03d72e447ed4e09e93f6e 100644
+index 423108e5678a25fb617c352987c110fbe4d3e114..4b4d714a55a26698da3980b1d6dc2ab63be6f956 100644
 --- a/server/host/dusk-manage.ts
 +++ b/server/host/dusk-manage.ts
 @@ -2,6 +2,7 @@
@@ -376,7 +376,7 @@ index 11c3782e2f7832460dce353c650c169db6dfc84b..ee8c57bfcf9020046cf03d72e447ed4e
        deps.decided({ threadId: ctx.threadId, botId: from.id, botName: from.name, tool: "manage_dusk", summary: `@${target.name}: ${summary}`, asked });
        return ctx.json(ctx.res, 200, { text: `Changed @${target.name} (${summary}). It applies from its next turn. Tell the person in one line.` });
 diff --git a/server/index.ts b/server/index.ts
-index f59a98b0231c27bd097eeffee1f64267a2bd0783..dfea169981120a6e3a3ff2db636a45d556817bf7 100644
+index ef7dea3912e1d819ee9aec7dae34c85c756af81f..25e9c7bb115cc54cb474aae1ad00edf35ac8083d 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -668,7 +668,7 @@ import { createPersonReplies } from "./person-replies.ts";
@@ -388,7 +388,7 @@ index f59a98b0231c27bd097eeffee1f64267a2bd0783..dfea169981120a6e3a3ff2db636a45d5
  import { createCardRequester, linePersonKey } from "./host/thread-person.ts"; import { ONE_CHAT_REFUSAL, selfThreadRefusal } from "./host/self-threads.ts"; import { lookedAfterBy } from "./host/looked-after.ts"; import { createActingPeople, HANDED_PEOPLE_FILE, HandedPeople, type HandedRun, keptPrivate, privateHandBack, withPerson } from "./host/acting-person.ts";
  import { createThreadRoutes } from "./routes/threads.ts";
  import { createWebhookRoutes } from "./routes/webhooks.ts";
-@@ -13305,7 +13305,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+@@ -13307,7 +13307,7 @@ const cloudMoveRoutes = createCloudMoveRoutes();
  ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
  const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
  ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
@@ -397,7 +397,7 @@ index f59a98b0231c27bd097eeffee1f64267a2bd0783..dfea169981120a6e3a3ff2db636a45d5
  // `routines` is assigned at boot, so it is read per request.
  serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
    store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
-@@ -13643,7 +13643,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+@@ -13645,7 +13645,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
    changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
  settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, vault: savedSecrets, store, language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); home = startHome({ dataDir: DATA_DIR, link: deviceLink, docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, store, connectors: connectorSync, settings: settingsSync, tokenApps }), computers.doc] }); ROUTES.push(computers.routes, home.routes); serveIndexOnHome({ dataDir: DATA_DIR, link: deviceLink, isHome: () => indexHome(deviceLink, home!.home()) === deviceLink.id, store }); shareComposioKey({ vault: savedSecrets, cfg });
  const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),

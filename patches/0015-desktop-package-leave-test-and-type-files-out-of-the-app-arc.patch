@@ -1,4 +1,4 @@
-From 7eadfb671c34d4c01be214d9bfdfa48bf6f3eed0 Mon Sep 17 00:00:00 2001
+From 7cea61a398aec00ec6f205a986a00e35f93e4884 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:13:33 +0000
 Subject: [PATCH] Desktop package: leave test and type files out of the app

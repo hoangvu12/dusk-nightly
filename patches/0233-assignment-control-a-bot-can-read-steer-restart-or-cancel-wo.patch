@@ -1,0 +1,644 @@
+From fd6fb0b9621f268b2047d09f32fc82c21f78e14c Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 23:39:59 +0000
+Subject: [PATCH] assignment_control: a bot can read, steer, restart or cancel
+ work it handed out, or work handed on under it
+
+One tool, found through tool search: read the helper's chat (messages or every step, newest first, paged, at most 30,000 bytes), steer its running turn between tool calls, stop and restart that turn with a message, or cancel it. Cancel stops its turns and its own hand-offs, writes why into its chat, and nothing comes back to wake the canceller; a grandchild's requester hears it was stopped. Only work this conversation handed out, room and guest audience kept, never a person's own chat. coordinate_bots text trimmed so the tool list does not grow.
+---
+ server/coordinator.ts                        |   2 +
+ server/drivers/agents-assignments.ts         |  22 +++
+ server/drivers/agents-bridge.ts              |   2 +-
+ server/drivers/agents-call.ts                |   2 +
+ server/drivers/agents-catalog.ts             |  11 +-
+ server/host/assignment-control.test.ts       | 111 ++++++++++++
+ server/host/assignment-control.ts            | 170 +++++++++++++++++++
+ server/host/question-routing.ts              |   2 +-
+ server/index.ts                              |   8 +-
+ server/routes/internal-assignment-control.ts |  19 +++
+ server/runtime-coordinator.ts                |  10 ++
+ server/runtime/envelope.ts                   |   9 +
+ server/runtime/runtime.test.ts               |  36 ++++
+ server/runtime/runtime.ts                    |  23 +++
+ shared/usage-trace.ts                        |   2 +-
+ 15 files changed, 419 insertions(+), 10 deletions(-)
+ create mode 100644 server/drivers/agents-assignments.ts
+ create mode 100644 server/host/assignment-control.test.ts
+ create mode 100644 server/host/assignment-control.ts
+ create mode 100644 server/routes/internal-assignment-control.ts
+
+diff --git a/server/coordinator.ts b/server/coordinator.ts
+index 7fa18d60768124a0ea74e2a07442dbefe3b573da..0a148e0f70b0dca17d9cdf3f3fefc2f65e7ec71f 100644
+--- a/server/coordinator.ts
++++ b/server/coordinator.ts
+@@ -205,6 +205,8 @@ export interface Coordinator {
+   sharedRequest(node: HandoffView): { id: string; botIds: string[] };
+   cancelRoom(groupId: string, threadId?: string, reason?: string, status?: "failed" | "cancelled"): void;
+   cancelDirect(threadId: string, reason?: string): void;
++  cancelAssignment(id: string, reason: string, byItsRequester: boolean): void;
++  restartAssignment(id: string, note: string): boolean;
+   activeDirect(threadId: string): boolean;
+   assignerOf(threadId: string): HandoffView | undefined;
+   outstandingDirect(threadId: string): HandoffView[];
+diff --git a/server/drivers/agents-assignments.ts b/server/drivers/agents-assignments.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e99ecf75bd4ebd06ff26438aaa273581eb08baa0
+--- /dev/null
++++ b/server/drivers/agents-assignments.ts
+@@ -0,0 +1,22 @@
++import type { Json } from "./agents-client.ts";
++import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
++
++export const ASSIGNMENT_CONTROL_TOOL = "assignment_control";
++
++export const ASSIGNMENT_CONTROL_DEFINITION = {
++  name: ASSIGNMENT_CONTROL_TOOL,
++  description: "Read, steer or cancel an assignment you handed out, or one under it. read: its chat, newest first; view activity adds steps; older: before; from the start: after -1. steer: message reaches its running turn between tool calls; restart: stops that turn and reruns it with message. cancel: stops it and its hand-offs, tells it message as why; nothing comes back. Told to run fewer: cancel the extras, start no replacement.",
++  inputSchema: { type: "object", additionalProperties: false, properties: {
++    id: { type: "string" },
++    action: { type: "string", enum: ["read", "steer", "restart", "cancel"] },
++    message: { type: "string" },
++    view: { type: "string", enum: ["messages", "activity"] },
++    before: { type: "integer", minimum: 0 },
++    after: { type: "integer", minimum: -1 },
++  }, required: ["id", "action"] },
++};
++
++export async function callAssignmentControl(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
++  const { ok, body } = await context.client.apiResponse("/api/internal/assignment-control", { method: "POST", body: JSON.stringify(args) });
++  return ok ? { text: String(body.text ?? "") } : { text: String(body.error ?? "That did not go through."), isError: true };
++}
+diff --git a/server/drivers/agents-bridge.ts b/server/drivers/agents-bridge.ts
+index d3e6c7014e96a9838ee0d8b016f02ab5262a8960..7d52a700a8f16ff07c91039fdf1c59d58cae6723 100644
+--- a/server/drivers/agents-bridge.ts
++++ b/server/drivers/agents-bridge.ts
+@@ -175,7 +175,7 @@ export function createToolBridge(tools: readonly BridgeTool[]): ToolBridge {
+     ...hot.map(compactBridgeTool),
+     {
+       name: FIND_TOOL,
+-      description: `Find a dusk bot tool that is not in your tool list. Say what you want to do, or give the tool's name. Each match comes back with its description and exact input schema; run one with ${USE_TOOL}. Tools reached this way: ${namesList(hidden.map((tool) => tool.name), BRIDGE_NAMES_MAX_CHARS)}`,
++      description: `Find a dusk bot tool not in your tool list: say in a few words what you want to do, or give its name. Each match comes back with its description and input schema; run one with ${USE_TOOL}. Tools reached this way: ${namesList(hidden.map((tool) => tool.name), BRIDGE_NAMES_MAX_CHARS)}`,
+       inputSchema: {
+         type: "object",
+         additionalProperties: false,
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index 96df1afcc9b3c0ebc89fb8eb8d79fc398b8f788d..c95582c2012dc23c6aadd386ddc59f571bf3c6ac 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -27,6 +27,7 @@ import { outOfBounds } from "./agents-schema.ts";
+ import { callResearchTool, RESEARCH_TOOL_NAMES } from "./agents-research-tools.ts";
+ import { callReadPages, READ_PAGES_TOOL } from "./agents-read-pages.ts";
+ import { callHelperTool, HELPER_TOOL_NAMES } from "./agents-helper-tools.ts";
++import { ASSIGNMENT_CONTROL_TOOL, callAssignmentControl } from "./agents-assignments.ts";
+ import { callDeviceTool, DEVICE_TOOL_NAMES } from "./agents-device-tools.ts";
+ import { callUsageLimitsTool, USAGE_LIMITS_TOOL } from "./agents-usage-tool.ts";
+ import { callChecklistTool, CHECKLIST_TOOL } from "./agents-checklist-tool.ts";
+@@ -251,6 +252,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+   if (RESEARCH_TOOL_NAMES.has(name)) return callResearchTool(name, args, context);
+   if (name === READ_PAGES_TOOL) return callReadPages(args);
+   if (HELPER_TOOL_NAMES.has(name)) return callHelperTool(name, args, context);
++  if (name === ASSIGNMENT_CONTROL_TOOL) return callAssignmentControl(args, context);
+   if (DEVICE_TOOL_NAMES.has(name)) return callDeviceTool(name, args, context);
+   if (DUSK_TOOL_NAMES.has(name)) return callDuskTool(name, args, context);
+   if (PAGE_TOOL_NAMES.has(name)) return callPageTool(name, args, context);
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index e8a37c010ca36b4e275181ff163d88a5b9ecd854..b73a7bcfa37c355ee526dc08d5c88c822045c785 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -11,7 +11,7 @@ import { CHAT_CARD_TOOL_DEFINITIONS } from "./agents-chat-card-tools.ts";
+ import { APP_SETTINGS_TOOL_DEFINITIONS } from "./agents-app-settings-tool.ts"; import { AI_KEY_TOOL_DEFINITIONS } from "./agents-ai-key-tool.ts"; import { BOT_SETUP_TOOL_DEFINITIONS, BOT_SETUP_TOOL_NAMES } from "./agents-skill-tools.ts"; import { MANAGE_TOOL_DEFINITIONS } from "./agents-manage-tool.ts";
+ import { MESSENGER_TOOL_DEFINITION } from "./agents-messenger-tool.ts";
+ import { DEVS_TOOL_DEFINITIONS } from "./agents-devs-tools.ts"; import { DEVICE_TOOL_DEFINITIONS } from "./agents-device-tools.ts";
+-import { HELPER_TOOL_DEFINITIONS } from "./agents-helper-tools.ts";
++import { HELPER_TOOL_DEFINITIONS } from "./agents-helper-tools.ts"; import { ASSIGNMENT_CONTROL_DEFINITION } from "./agents-assignments.ts";
+ import { USAGE_LIMITS_TOOL_DEFINITION } from "./agents-usage-tool.ts";
+ import { CHECKLIST_TOOL_DEFINITION } from "./agents-checklist-tool.ts";
+ import { REACT_TOOL, REACT_TOOL_DEFINITION } from "./agents-react-tool.ts";
+@@ -253,18 +253,18 @@ const TOOL_DEFINITIONS = [
+   },
+   {
+     name: "coordinate_bots",
+-    description: "The one way to hand work on: ask existing dusk bot teammates a question or assign them concrete work. In a room it defaults to this room; use group_id from list_room_targets for a specific room. Outside a room, what you send a teammate from this conversation goes to one standing work thread with them; thread \"new\" opens a fresh one, a thread id picks one you opened. Where work you gave is still open, it reaches the turn running it; a question that work waits on takes answers. Give 1-4 bot_ids, teammate ids as list_bots or your roster prints them; a unique teammate name also resolves: they see only what you send them (give context) and use their own model, tools and permissions. Each one's end wakes you; read it with assignment_status, and until then never say what they found. Don't wait on it or poll it (assignment_status, sleep, watchers). consult true asks a question the teammate answers from what it knows, acting on nothing; reply \"none\" is a one-way notice nothing comes back from. Include exact file paths, constraints and what must be verified (done_when). Once read, resolve tradeoffs, verify the requested outcome and request concrete corrections with rework true if necessary before giving one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request, never a message to the finished one. Never repeat a refused call unchanged.",
++    description: "The one way to hand work on: ask dusk bot teammates a question or assign them work. In a room it defaults to this room. Where work you gave is still open, it reaches the turn running it; a question that work waits on takes answers. Give 1-4 bot_ids, teammate ids as list_bots or your roster prints them; a unique teammate name also resolves: they see only what you send them (give context) and use their own model, tools and permissions. Each one's end wakes you; read it with assignment_status, and until then never say what they found. Don't wait on it or poll it (assignment_status, sleep, watchers). consult true asks a question the teammate answers from what it knows, acting on nothing; reply \"none\" is a one-way notice nothing comes back from. Include exact file paths, constraints and what must be verified (done_when). Once read, resolve tradeoffs, verify the requested outcome and request concrete corrections with rework true if necessary before giving one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request, never a message to the finished one. Never repeat a refused call unchanged.",
+     inputSchema: { type: "object", additionalProperties: false, properties: {
+       group_id: { type: "string", description: "Optional room id from list_room_targets." },
+-      bot_ids: { type: "array", items: { type: "string", description: "A teammate's id ([id: …]) or unique name." }, minItems: 1, maxItems: 4, uniqueItems: true },
++      bot_ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 4, uniqueItems: true },
+       message: { type: "string", minLength: 1, maxLength: PEER_MESSAGE_MAX, description: "Question or task for these teammates, standing alone: the goal, what is already done or found, and what you need back. message, expecting and context together may run to 120,000 characters; nothing is cut. Send separate requests when responsibilities differ." },
+       reason: { type: "string", maxLength: 200, description: "Optional one line for the person about why this goes to them (shown as a chip)." },
+       rework: { type: "boolean", description: "True to send finished or failed work again." },
+       thread: { type: "string", description: "standing (default), new, or a threadId from your receipts or list_threads." },
+       title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." }, in_my_folder: { type: "boolean", description: "Default true." },
+       isolation: { type: "string", enum: ["shared", "worktree"], description: "shared (default): your folder. worktree: a new git worktree and branch from your commit, for a PR per teammate; uncommitted edits stay out." },
+-      reply: { type: "string", enum: ["resume", "none"], description: "resume (default): its end wakes you. none: a one-way notice that is never awaited; nothing comes back and nothing resumes you." },
+-      consult: { type: "boolean", description: "True for a question; leave out for work." },
++      reply: { type: "string", enum: ["resume", "none"], description: "resume (default) or none: a one-way notice; nothing comes back." },
++      consult: { type: "boolean", description: "True for a question, not work." },
+       done_when: { type: "string", maxLength: 1000, description: "Optional: what must be true for this to count as done, in one or two sentences; the teammate is held to it." },
+       expecting: { type: "string", maxLength: 300, description: "Optional: what you need back." },
+       context: { type: "string", maxLength: PEER_MESSAGE_MAX, description: "Optional: facts from this chat they need, in your words." },
+@@ -288,6 +288,7 @@ const TOOL_DEFINITIONS = [
+       wait_ms: { type: "integer", minimum: 0, description: "Only for a standing external runtime: hold the answer up to this many milliseconds (at most 240000) for the assignment to settle. Omit inside a turn." },
+     } },
+   },
++  ASSIGNMENT_CONTROL_DEFINITION,
+   {
+     name: "list_bots",
+     description:
+diff --git a/server/host/assignment-control.test.ts b/server/host/assignment-control.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e8fab0fd20a22eabd05dc99e903ed8325100b2ad
+--- /dev/null
++++ b/server/host/assignment-control.test.ts
+@@ -0,0 +1,111 @@
++import { describe, expect, it } from "vitest";
++
++import type { HandoffView } from "../coordinator.ts";
++import type { BotRecord, Message } from "../store.ts";
++import { ASSIGNMENT_READ_MAX_BYTES, createAssignmentControl, type AssignmentControlDeps } from "./assignment-control.ts";
++
++const bot = (id: string, name: string) => ({ id, name }) as BotRecord;
++const BOTS = new Map([["lead", bot("lead", "Lead")], ["coder", bot("coder", "Coder")], ["tester", bot("tester", "Tester")], ["other", bot("other", "Other")]]);
++
++const node = (id: string, botId: string, threadId: string, patch: Partial<HandoffView> = {}): HandoffView => ({
++  id, rootId: "root-1", threadId, botId, key: id, text: "", createdAt: 0, status: "running", result: "", reported: false, executions: 1,
++  approvalGranted: false, kind: "assignment", restarts: 0, mode: "work", reply: "resume", ...patch,
++});
++const text = (i: number, role: "user" | "bot", said: string): Message => ({ id: `m${i}`, role, kind: "text", text: said }) as Message;
++
++function setup(nodes: HandoffView[], rows: Message[] = [], patch: Partial<AssignmentControlDeps> = {}) {
++  const calls = { cancel: [] as Array<[string, string, boolean]>, told: [] as string[], steered: [] as string[], restarted: [] as string[] };
++  const byId = new Map(nodes.map((n) => [n.id, n]));
++  const control = createAssignmentControl({
++    node: (id) => byId.get(id), bot: (id) => BOTS.get(id), rows: () => rows, reachable: () => true, readable: () => true,
++    steer: async (_sender, _thread, n, message) => { calls.steered.push(`${n.id}:${message}`); return true; },
++    restart: (id, note) => { calls.restarted.push(`${id}:${note}`); return true; },
++    cancel: (id, reason, byItsRequester) => { calls.cancel.push([id, reason, byItsRequester]); },
++    told: (n, _sender, reason) => { calls.told.push(`${n.id}:${reason}`); },
++    ...patch,
++  });
++  return { control, calls };
++}
++
++const lead = { sender: BOTS.get("lead")!, threadId: "lead-chat" };
++const tree = () => [
++  node("root-1", "lead", "lead-chat", { status: "source" }),
++  node("work-1", "coder", "coder-work", { parentId: "root-1" }),
++  node("work-2", "tester", "tester-work", { parentId: "work-1" }),
++  node("work-3", "other", "other-work", { parentId: "root-9" }),
++];
++
++describe("assignment control: only work the asker's conversation handed out", () => {
++  it("refuses an assignment outside the asker's delegation subtree and reaches one handed on under its own", async () => {
++    const { control } = setup(tree(), [text(0, "bot", "working")]);
++    expect(control.read(lead, { id: "work-3" })).toMatchObject({ status: 403 });
++    expect(control.read(lead, { id: "nope-1" })).toMatchObject({ status: 404 });
++    expect(control.read(lead, { id: "work-2" })).toMatchObject({ status: 200 });
++    expect(await control.send(lead, { id: "work-3", message: "hi", mode: "steer" })).toMatchObject({ status: 403 });
++    expect(control.cancel(lead, { id: "work-3" })).toMatchObject({ status: 403 });
++  });
++
++  it("refuses to read a conversation whose audience is not the asker's", () => {
++    const { control } = setup(tree(), [], { readable: () => false });
++    expect(control.read(lead, { id: "work-1" })).toMatchObject({ status: 403, error: expect.stringContaining("coordinate_bots") });
++  });
++});
++
++describe("assignment_control read", () => {
++  it("shows ten messages newest first and pages back with before; activity adds the steps from the start", () => {
++    const rows = [text(0, "user", "Build the export"), { id: "m1", role: "bot", kind: "activity", tool: { name: "Bash", ok: true, output: "npm test" } } as Message,
++      ...Array.from({ length: 11 }, (_, i) => text(i + 2, "bot", `Step ${i + 2}`))];
++    const { control } = setup(tree(), rows);
++    const first = control.read(lead, { id: "work-1" }).text!;
++    expect(first).toContain("[12] @Coder: Step 12");
++    expect(first.indexOf("[12]")).toBeLessThan(first.indexOf("[11]"));
++    expect(first).not.toContain("[2]");
++    expect(first).toContain("Older: before=3.");
++    const older = control.read(lead, { id: "work-1", before: 3 }).text!;
++    expect(older).toMatch(/\[2\] @Coder: Step 2\n\[0\] person: Build the export\nThat is the start\./);
++    expect(control.read(lead, { id: "work-1", view: "activity", after: -1 }).text).toMatch(/\[0\] person: Build the export\n\[1\] step: Bash\nnpm test\n\[2\][\s\S]*More: after=9\./);
++  });
++
++  it("never returns more than the byte cap", () => {
++    const rows = Array.from({ length: 100 }, (_, i) => text(i, "bot", "字".repeat(1_900)));
++    const { control } = setup(tree(), rows);
++    const page = control.read(lead, { id: "work-1" }).text!;
++    expect(Buffer.byteLength(page)).toBeLessThanOrEqual(ASSIGNMENT_READ_MAX_BYTES);
++    expect(page).toMatch(/Older: before=\d+\.$/);
++  });
++});
++
++describe("assignment_control steer and restart", () => {
++  it("steers a running turn, restarts it on request, and sends nothing to one not running", async () => {
++    const nodes = tree();
++    nodes.push(node("work-4", "tester", "tester-2", { parentId: "root-1", status: "completed" }));
++    nodes.push(node("work-5", "tester", "tester-3", { parentId: "root-1", status: "waiting", question: "Which branch?" }));
++    const { control, calls } = setup(nodes);
++    expect(await control.send(lead, { id: "work-1", message: "Use v2", mode: "steer" })).toMatchObject({ status: 200, text: expect.stringContaining("between tool calls") });
++    expect(await control.send(lead, { id: "work-1", message: "Start over", mode: "restart" })).toMatchObject({ status: 200 });
++    expect(calls.steered).toEqual(["work-1:Use v2"]);
++    expect(calls.restarted).toEqual([expect.stringMatching(/^work-1:.*restart of assignment work-1[\s\S]*"Start over"/)]);
++    expect(await control.send(lead, { id: "work-4", message: "More", mode: "steer" })).toMatchObject({ status: 409, error: expect.stringContaining("new coordinate_bots") });
++    expect(await control.send(lead, { id: "work-5", message: "main", mode: "steer" })).toMatchObject({ status: 409, error: expect.stringContaining('answers "work-5"') });
++    expect(calls.steered).toHaveLength(1);
++  });
++
++  it("says so when the engine cannot take a message mid-turn", async () => {
++    const { control } = setup(tree(), [], { steer: async () => false });
++    expect(await control.send(lead, { id: "work-1", message: "Use v2", mode: "steer" })).toMatchObject({ status: 409, error: expect.stringContaining("restart") });
++  });
++});
++
++describe("assignment_control cancel", () => {
++  it("withdraws its own helper's work, stops a grandchild so its requester hears, tells each why, and leaves finished work alone", () => {
++    const nodes = tree();
++    nodes.push(node("work-6", "tester", "tester-4", { parentId: "root-1", status: "completed" }));
++    const { control, calls } = setup(nodes);
++    expect(control.cancel(lead, { id: "work-1", reason: "Run fewer" }).text).toContain("Nothing comes back from it.");
++    expect(control.cancel(lead, { id: "work-2" }).text).toContain("@Coder, which handed it out, hears it was stopped.");
++    expect(calls.cancel).toEqual([["work-1", "Run fewer", true], ["work-2", "Cancelled by @Lead", false]]);
++    expect(calls.told).toEqual(["work-1:Run fewer", "work-2:Cancelled by @Lead"]);
++    expect(control.cancel(lead, { id: "work-6" }).text).toContain("keeps its result");
++    expect(calls.cancel).toHaveLength(2);
++  });
++});
+diff --git a/server/host/assignment-control.ts b/server/host/assignment-control.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8f313b35739574e7f37bc5e137143238174b92df
+--- /dev/null
++++ b/server/host/assignment-control.ts
+@@ -0,0 +1,170 @@
++import { z } from "zod";
++
++import type { HandoffView } from "../coordinator.ts";
++import { PEER_MESSAGE_MAX } from "../peer-brief.ts";
++import { peerName } from "../peer-roster.ts";
++import { AUTHORITY } from "../provenance-label.ts";
++import { composeRestart } from "../runtime/envelope.ts";
++import type { BotRecord, Message } from "../store.ts";
++
++/** Claude Code saves an MCP result over about 25k tokens to a file instead of showing it; bytes, because CJK text runs
++ * near one token per character. */
++export const ASSIGNMENT_READ_MAX_BYTES = 30_000;
++const ITEM_MAX_CHARS = 2_000;
++const PAGE_ITEMS = 10;
++
++const STATUS_WORDS: Record<HandoffView["status"], string> = {
++  source: "running", queued: "queued, not started yet", running: "running", waiting: "waiting on its own hand-offs",
++  resume: "wrapping up", completed: "completed", failed: "failed", cancelled: "cancelled",
++};
++const statusWord = (node: HandoffView) => node.question ? "waiting on a question" : STATUS_WORDS[node.status];
++const SETTLED = new Set<HandoffView["status"]>(["completed", "failed", "cancelled"]);
++
++export type AssignmentView = "messages" | "activity";
++export type ControlResult = { status: number; text?: string; error?: string };
++
++export interface AssignmentControlDeps {
++  node(id: string): HandoffView | undefined;
++  bot(id: string): BotRecord | undefined;
++  rows(threadId: string): readonly Message[];
++  reachable(reader: BotRecord, botId: string): boolean;
++  /** Security: the reader shares the audience of the conversation the assignment runs in, and it is never a person's own chat. */
++  readable(reader: BotRecord, node: HandoffView, fromThreadId: string): boolean;
++  steer(sender: BotRecord, senderThreadId: string, node: HandoffView, message: string): Promise<boolean>;
++  restart(id: string, note: string): boolean;
++  cancel(id: string, reason: string, byItsRequester: boolean): void;
++  told(node: HandoffView, sender: BotRecord, reason: string): void;
++}
++
++type Asker = { sender: BotRecord; threadId: string };
++
++export function delegatedBy(node: HandoffView, asker: { botId: string; threadId: string }, nodeOf: (id: string) => HandoffView | undefined): "requester" | "above" | undefined {
++  const seen = new Set<string>();
++  let up = node.parentId ? nodeOf(node.parentId) : undefined;
++  for (let depth = 0; up && !seen.has(up.id); depth++) {
++    if (up.botId === asker.botId && up.threadId === asker.threadId) return depth === 0 ? "requester" : "above";
++    seen.add(up.id);
++    up = up.parentId ? nodeOf(up.parentId) : undefined;
++  }
++  return undefined;
++}
++
++function rowLine(row: Message, position: number, view: AssignmentView, helper: string): string | null {
++  const said = row.text?.trim() ?? "";
++  const clipped = (text: string) => text.length <= ITEM_MAX_CHARS ? text : `${text.slice(0, ITEM_MAX_CHARS - 1)}…`;
++  if (row.kind === "text" && said) {
++    const who = row.role === "user" ? row.peerAsk ? `@${peerName(row.peerAsk.name)}` : "person" : `@${peerName(row.from?.name ?? helper)}`;
++    return `[${position}] ${who}: ${clipped(said)}`;
++  }
++  if (view === "messages") return null;
++  if (row.kind === "activity" && row.tool) {
++    const output = row.tool.output?.trim();
++    return `[${position}] step: ${row.tool.name}${row.tool.ok === false ? " (failed)" : ""}${output ? `\n${clipped(output)}` : ""}`;
++  }
++  if (row.card) {
++    const asked = [row.card.title, row.card.subtitle].filter(Boolean).join(": ");
++    const outcome = row.card.answeredText !== undefined ? `answered: ${row.card.answeredText}` : row.card.answered ? String(row.card.answered) : "waiting";
++    return `[${position}] card: ${clipped(asked)} (${outcome})`;
++  }
++  return null;
++}
++
++export function renderAssignmentRead(rows: readonly Message[], input: { header: string; view: AssignmentView; helper: string; before?: number; after?: number }): string {
++  const lines = rows.flatMap((row, position) => {
++    const line = rowLine(row, position, input.view, input.helper);
++    return line === null ? [] : [{ position, line }];
++  });
++  const forward = input.after !== undefined;
++  const window = forward
++    ? lines.filter((one) => one.position > input.after!)
++    : lines.filter((one) => input.before === undefined || one.position < input.before).reverse();
++  const shown: typeof window = [];
++  let bytes = Buffer.byteLength(input.header) + 200;
++  for (const one of window) {
++    if (shown.length >= PAGE_ITEMS) break;
++    const size = Buffer.byteLength(one.line) + 1;
++    if (shown.length > 0 && bytes + size > ASSIGNMENT_READ_MAX_BYTES) break;
++    shown.push(one);
++    bytes += size;
++  }
++  const more = shown.length < window.length ? shown.at(-1)!.position : undefined;
++  const footer = shown.length === 0 ? (forward ? "Nothing after that position." : "Nothing yet.")
++    : more === undefined ? (forward ? "That is the newest." : "That is the start.")
++    : forward ? `More: after=${more}.` : `Older: before=${more}.`;
++  return [input.header, ...shown.map((one) => one.line), footer].join("\n");
++}
++
++const ID = z.string().trim().regex(/^[\w-]{4,64}$/);
++const MESSAGE = z.string().trim().min(1).max(PEER_MESSAGE_MAX);
++const CONTROL_INPUT = z.discriminatedUnion("action", [
++  z.object({ action: z.literal("read"), id: ID, view: z.enum(["messages", "activity"]).optional(), before: z.number().int().min(0).optional(), after: z.number().int().min(-1).optional() }),
++  z.object({ action: z.enum(["steer", "restart"]), id: ID, message: MESSAGE }),
++  z.object({ action: z.literal("cancel"), id: ID, message: MESSAGE.optional() }),
++]);
++
++export function createAssignmentControl(deps: AssignmentControlDeps) {
++  function owned(id: string, asker: Asker): { node: HandoffView; by: "requester" | "above"; helper: string } | ControlResult {
++    const node = deps.node(id);
++    if (!node) return { status: 404, error: `No assignment ${id} is known here: check the id against your coordinate_bots receipt or list_threads.` };
++    const by = delegatedBy(node, { botId: asker.sender.id, threadId: asker.threadId }, deps.node);
++    if (!by) return { status: 403, error: `Assignment ${id} is not in work this conversation handed out: only its requester and those above it reach it.` };
++    if (!deps.reachable(asker.sender, node.botId)) return { status: 403, error: "Team access changed while the teammate was working: it cannot be reached now." };
++    return { node, by, helper: deps.bot(node.botId)?.name ?? node.botId };
++  }
++
++  function read(asker: Asker, input: { id: string; view?: AssignmentView; before?: number; after?: number }): ControlResult {
++    const found = owned(input.id, asker);
++    if (!("node" in found)) return found;
++    const { node, helper } = found;
++    if (!deps.readable(asker.sender, node, asker.threadId)) {
++      return { status: 403, error: `@${peerName(helper)} works on ${input.id} in a conversation whose audience is not yours: ask it with coordinate_bots instead.` };
++    }
++    const view = input.view ?? "messages";
++    const header = `@${peerName(helper)} on assignment ${node.id} (${statusWord(node)}), ${view}${input.after === undefined ? ", newest first" : ""}:`;
++    return { status: 200, text: renderAssignmentRead(deps.rows(node.threadId), { header, view, helper, ...input }) };
++  }
++
++  async function send(asker: Asker, input: { id: string; message: string; mode: "steer" | "restart" }): Promise<ControlResult> {
++    const found = owned(input.id, asker);
++    if (!("node" in found)) return found;
++    const { node, helper } = found;
++    const who = `@${peerName(helper)}`;
++    if (node.status !== "running") {
++      if (node.question) return { status: 409, error: `${who} waits on a question on ${node.id}: "${node.question}". Nothing was sent. Answer it with coordinate_bots answers "${node.id}"; never guess an answer.` };
++      return { status: 409, error: `${who} runs no turn on ${node.id} now (${statusWord(node)}): nothing was sent. New work for it is a new coordinate_bots.` };
++    }
++    if (input.mode === "restart") {
++      if (!deps.restart(node.id, composeRestart(node.id, asker.sender.name, input.message, node.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf))) return { status: 409, error: `${who}'s turn on ${node.id} ended meanwhile: nothing was sent.` };
++      return { status: 200, text: `Stopped ${who}'s turn on ${node.id}; it starts again with your message. Its one result still returns to you.` };
++    }
++    if (!(await deps.steer(asker.sender, asker.threadId, node, input.message))) {
++      return { status: 409, error: `${who}'s engine cannot take a message mid-turn now: nothing was sent. Use action "restart", or let its result come back.` };
++    }
++    return { status: 200, text: `Handed to ${who}'s running turn on ${node.id}; it reads it between tool calls. Its one result still returns to you.` };
++  }
++
++  function cancel(asker: Asker, input: { id: string; reason?: string }): ControlResult {
++    const found = owned(input.id, asker);
++    if (!("node" in found)) return found;
++    const { node, by, helper } = found;
++    const who = `@${peerName(helper)}`;
++    if (SETTLED.has(node.status)) return { status: 200, text: `${node.id} (${who}) already ${node.status}: it keeps its result, and there is nothing to stop.` };
++    const reason = input.reason?.trim() || `Cancelled by @${peerName(asker.sender.name)}`;
++    deps.cancel(node.id, reason, by === "requester");
++    deps.told(node, asker.sender, reason);
++    const parent = node.parentId ? deps.node(node.parentId) : undefined;
++    const after = by === "requester" ? "Nothing comes back from it." : `@${peerName(deps.bot(parent?.botId ?? "")?.name ?? "its requester")}, which handed it out, hears it was stopped.`;
++    return { status: 200, text: `Cancelled ${node.id} (${who}): its running and queued turns and its own hand-offs are stopped, and it was told why. ${after}` };
++  }
++
++  async function handle(asker: Asker, body: unknown): Promise<ControlResult> {
++    const parsed = CONTROL_INPUT.safeParse(body);
++    if (!parsed.success) return { status: 400, error: `Give the assignment id and an action: read (view messages or activity, before, after), steer or restart (with a message of 1-${PEER_MESSAGE_MAX} characters), or cancel (message: why).` };
++    const input = parsed.data;
++    if (input.action === "read") return read(asker, input);
++    if (input.action === "cancel") return cancel(asker, { id: input.id, reason: input.message });
++    return send(asker, { id: input.id, message: input.message, mode: input.action });
++  }
++
++  return { read, send, cancel, handle };
++}
+diff --git a/server/host/question-routing.ts b/server/host/question-routing.ts
+index 4bc90d5b4b79e55f9fd43b5a678949597db1a6be..effe0fec8367730a6e33d83193b4e638d0007b4d 100644
+--- a/server/host/question-routing.ts
++++ b/server/host/question-routing.ts
+@@ -211,5 +211,5 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
+       detail: `answered its question "${question}" for the person; it carries on with your answer, and the person can still give their own in that thread` });
+   }
+ 
+-  return { notAsked, relay, answerForPerson, waitingForPerson };
++  return { notAsked, relay, answerForPerson, waitingForPerson, handOn };
+ }
+diff --git a/server/index.ts b/server/index.ts
+index 423ff91f92b141204d0beffd16dd789a1036a0a4..f9204592d8c1b99a36427f99575a9cbfd659a5f3 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -26,7 +26,7 @@ import { createRoomSessions } from "./host/room-sessions.ts";
+ import { ownerTurnRefusal, createCloudRoutineAuthors, ownerOnlyConversation } from "./cloud-owner-turns.ts"; import { createOwnHome } from "./own-home.ts"; import { createPlacesElsewhere } from "./places-elsewhere.ts"; import { createPlacesElsewhereRoutes } from "./routes/places-elsewhere.ts"; import { roomTurnFolder } from "./room-folder.ts"; import { cloudConnectedAppsBrokerUrl, startCloudHomeConnectedApps, stopCloudHomeConnectedApps } from "./cloud-connected-apps.ts"; import { createTeamConnectionsHost } from "./host/team-connections-host.ts"; import { createCloudOwnerTurns } from "./host/cloud-owner-turns.ts"; import { createTeamConnectionRoutes } from "./routes/team-connections.ts";
+ import { STATUS_REPLY_TIMEOUT_MS } from "./runtime/status-reply.ts"; import { outputSchemaProblem } from "./runtime/output-check.ts"; import { createSubmitOutputRoutes } from "./routes/submit-output.ts"; import { createCoordinator, type ComposedTurn, type CoordinateBotsCall, type Coordinator, type HandoffOpener, type HandoffOptions, type HandoffView, type HostTurnResult } from "./coordinator.ts";
+ import { queuedBehindPersonText, turnWaitedOnPerson, UnansweredApprovals } from "./waiting-on-person.ts";
+-import { createPersonWaits } from "./host/person-waits.ts"; import { askToolName, createAskCards } from "./host/ask-cards.ts"; import { createQuestionRouting } from "./host/question-routing.ts"; import { workThreadFor } from "./host/work-thread.ts"; import { anyCardLive, closedByStop, resumableCards as cardsWaitedOn } from "./host/resumable-cards.ts"; import { createMcpChat } from "./host/mcp-chat.ts"; import { isCardOwnerLive, isMcpSignInCard } from "./host/mcp-sign-in-cards.ts";
++import { createPersonWaits } from "./host/person-waits.ts"; import { askToolName, createAskCards } from "./host/ask-cards.ts"; import { createQuestionRouting } from "./host/question-routing.ts"; import { createAssignmentControl } from "./host/assignment-control.ts"; import { createAssignmentControlRoute } from "./routes/internal-assignment-control.ts"; import { workThreadFor } from "./host/work-thread.ts"; import { anyCardLive, closedByStop, resumableCards as cardsWaitedOn } from "./host/resumable-cards.ts"; import { createMcpChat } from "./host/mcp-chat.ts"; import { isCardOwnerLive, isMcpSignInCard } from "./host/mcp-sign-in-cards.ts";
+ import { assertRequestTarget, guardedRequestPath, requestConflict, requestNeedsInput } from "./guarded-requests.ts";
+ import { botAvatarUrlFromStoredPath } from "../shared/bot-avatar.ts";
+ import { BOT_PROFILE_LIMITS } from "../shared/bot-profile.ts";
+@@ -4086,6 +4086,10 @@ const questionRouting = createQuestionRouting({ store, active: () => coordinator
+   answerLive: async (threadId, requestId, text) => await answerRequest(threadId, botForThread(store.botByThread(threadId)?.id ?? "", threadId)?.modelSelection.instanceId ?? "", requestId, "answer", text) === "answered", settleSignIns: (node) => signInSettle.answeredElsewhere(node),
+   keptPrivate: (node, requester) => keptPrivate({ child: teamHost.privateTo(node.threadId), parent: teamHost.privateTo(requester.threadId) }),
+   steer: async (threadId, text) => canSteerThread(threadId) && (await steerThread(threadId, text)) !== "refused", mayReach: outsideLineage.mayReach });
++const assignmentControl = createAssignmentControl({ node: (id) => coordinator.node(id), bot: (id) => store.bot(id) ?? undefined, rows: (threadId) => store.activePath(threadId), reachable: (reader, botId) => { const target = store.bot(botId); return !target || canReach(reader, target); },
++  readable: (reader, node, fromThreadId) => threadReadableFrom(fromThreadId)(node.threadId) && !cloudGuestDriven(node.threadId) && (node.groupId ? roomSharedWith(reader, store.group(node.groupId), (id) => store.bot(id) ?? undefined) : store.taskByThread(node.botId, node.threadId)?.openedBy !== undefined),
++  steer: async (sender, senderThreadId, node, message) => { const target = store.bot(node.botId); return Boolean(target && await questionRouting.handOn({ sender, senderThreadId, target, message }, node)); }, restart: (id, note) => coordinator.restartAssignment(id, note),
++  cancel: (id, reason, byItsRequester) => coordinator.cancelAssignment(id, reason, byItsRequester), told: (node, sender, reason) => void store.appendMessage(node.threadId, { role: "bot", kind: "activity", tool: { name: `Cancelled by @${sender.name}`, ok: false, output: reason.slice(0, 400) } }) });
+ const teammateAway = (botId: string): Teammate | undefined => (store.ownBot(botId) ? undefined : teammates.row(botId));
+ const teammateWho = (botId: string) => store.bot(botId) ?? teammateAway(botId);
+ function teammateAwayProblem(away: Teammate, node: HandoffView, parent?: HandoffView): string | undefined {
+@@ -14535,7 +14539,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)),
+         shown: (id) => !proactive.fence.confines(id) && !botApiThread(id) && (CLOUD_TEAM ? teamHost.readableFrom(internalCapability.threadId)(id) : cloudOwnerView(internalCapability) ? cloudOwnerOnlyThread(id) : true),
+         threadBusy, queuedThreadPosition, queuedReason: queuedStatus,
+-      }), createToolTimingRoute(usageTrace, internalCapability.threadId), createDeviceToolRoutes({ link: deviceLink, ask: askPerson }), engineListRoutes({ link: deviceLink, engines: deviceEngines, context: selectionContext }), remoteThreads.internalRoutes({ from: internalSender, fromThreadId: internalCapability.threadId, origin: () => turnOrigin(internalCapability), ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), startRefusal: () => outsideWorkStaysHere(internalCapability.threadId) ? OUTSIDE_STAYS_HERE : threadDepthHere(internalCapability.threadId) >= MAX_THREAD_DEPTH ? THREAD_DEPTH_REFUSAL : null, ask: askPerson, workerStarted: (threadId) => workerBatches.started(internalCapability.threadId, internalCapability.generation, threadId) })], { req, res, url, path, method, auth, json, readBody })) return;
++      }), createToolTimingRoute(usageTrace, internalCapability.threadId), createAssignmentControlRoute({ from: internalSender, fromThreadId: internalCapability.threadId, ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), readBody: readInternalBody, handle: assignmentControl.handle }), createDeviceToolRoutes({ link: deviceLink, ask: askPerson }), engineListRoutes({ link: deviceLink, engines: deviceEngines, context: selectionContext }), remoteThreads.internalRoutes({ from: internalSender, fromThreadId: internalCapability.threadId, origin: () => turnOrigin(internalCapability), ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), startRefusal: () => outsideWorkStaysHere(internalCapability.threadId) ? OUTSIDE_STAYS_HERE : threadDepthHere(internalCapability.threadId) >= MAX_THREAD_DEPTH ? THREAD_DEPTH_REFUSAL : null, ask: askPerson, workerStarted: (threadId) => workerBatches.started(internalCapability.threadId, internalCapability.generation, threadId) })], { req, res, url, path, method, auth, json, readBody })) return;
+       if (method === "POST" && path === "/api/internal/attach-file") {
+         const from = internalSender;
+         const threadId = internalCapability.threadId;
+diff --git a/server/routes/internal-assignment-control.ts b/server/routes/internal-assignment-control.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2fbcccedb14b397671c3acee1cd8dad37f73f9c4
+--- /dev/null
++++ b/server/routes/internal-assignment-control.ts
+@@ -0,0 +1,19 @@
++import type { ControlResult } from "../host/assignment-control.ts";
++import type { BotRecord } from "../store.ts";
++import { PASS, type RouteHandler } from "./table.ts";
++
++/** Only dispatch inside the internal capability gate. */
++export function createAssignmentControlRoute(deps: {
++  from: BotRecord;
++  fromThreadId: string;
++  ownsThread(botId: string, threadId: string): boolean;
++  readBody(): Promise<unknown>;
++  handle(asker: { sender: BotRecord; threadId: string }, body: unknown): Promise<ControlResult>;
++}): RouteHandler {
++  return async ({ res, path, method, json }) => {
++    if (method !== "POST" || path !== "/api/internal/assignment-control") return PASS;
++    if (!deps.ownsThread(deps.from.id, deps.fromThreadId)) return json(res, 403, { error: "source conversation does not belong to sender" });
++    const result = await deps.handle({ sender: deps.from, threadId: deps.fromThreadId }, await deps.readBody());
++    return json(res, result.status, result.error !== undefined ? { error: result.error } : { text: result.text });
++  };
++}
+diff --git a/server/runtime-coordinator.ts b/server/runtime-coordinator.ts
+index 25e8f438cf93fc078e7397cf683f4727092760a9..17bc9f0d6d4a97ac6c2d72ab0b04f84feddbdea8 100644
+--- a/server/runtime-coordinator.ts
++++ b/server/runtime-coordinator.ts
+@@ -405,6 +405,16 @@ export class RuntimeCoordinator implements Coordinator {
+     for (const n of this.live()) if (this.direct(n, threadId)) this.runtime.cancel(n.id, reason, "stopped");
+   }
+ 
++  cancelAssignment(id: string, reason: string, byItsRequester: boolean): void {
++    this.ready();
++    if (byItsRequester) this.runtime.withdraw(id, reason); else this.runtime.cancel(id, reason, "stopped");
++  }
++
++  restartAssignment(id: string, note: string): boolean {
++    this.ready();
++    return this.runtime.restart(id, note);
++  }
++
+   stopAwaitingDirect(threadId: string, reason = STOPPED_BY_USER): void {
+     this.ready();
+     const stopping = reason === STOPPED_BY_USER ? this.live().filter(n => n.assignee.destination.threadId === threadId) : [];
+diff --git a/server/runtime/envelope.ts b/server/runtime/envelope.ts
+index 2da8dabb5939452b77cb9d0acbfdbff2169638de..0393b2cc66c10d4d0ae211ddb271b94b1eac30c1 100644
+--- a/server/runtime/envelope.ts
++++ b/server/runtime/envelope.ts
+@@ -211,6 +211,15 @@ export function composeAddition(id: string, requester: string, text: string, aut
+   ].join("\n");
+ }
+ 
++export function composeRestart(id: string, requester: string, text: string, authority: Authority = AUTHORITY.info): string {
++  const who = `@${label(requester, "your requester")}`;
++  return [
++    fromNote(botWho(label(requester, "your requester")), `restart of assignment ${label(id, "unknown")}: your last turn on it was stopped`, authority),
++    JSON.stringify(escapeEnvelope(text)),
++    `It is part of ${who}'s brief for this work: carry on from what is already done, with this taken in. Your one reply when you finish still goes to ${who}.`,
++  ].join("\n");
++}
++
+ const RESUME_QUOTE_MAX = 2_000;
+ 
+ const ENDED_VERB: Record<string, string> = { completed: "finished", failed: "failed", cancelled: "stopped" };
+diff --git a/server/runtime/runtime.test.ts b/server/runtime/runtime.test.ts
+index 093f62825fe7c21cfe2132f8afde786c6140542e..54a83f032f2ff1678c0cb3182c005eb3503b3a81 100644
+--- a/server/runtime/runtime.test.ts
++++ b/server/runtime/runtime.test.ts
+@@ -375,6 +375,42 @@ describe("Runtime: one tree, one lane", () => {
+     invariants(w);
+   });
+ 
++  it("a requester's cancel stops the helper and its hand-offs, and the requester's turn ends without waiting to be woken for it", async () => {
++    const w = world((a) => a.parentId ? "hold" : undefined);
++    const root = w.runtime.begin(beginReq());
++    const lead = ok(w.runtime.enqueue(toBot("lead", root.id)));
++    w.runtime.tick();
++    const helper = ok(w.runtime.enqueue({ ...toBot("helper", lead.id), requester: { kind: "bot_turn", botId: "lead", threadId: "lead-work" } }));
++    w.runtime.tick();
++    const signals = w.runner.runs.map(r => r.signal);
++    w.runtime.withdraw(lead.id, "Got the answer elsewhere");
++    expect(w.store.get(lead.id)).toMatchObject({ status: "cancelled", outcome: "stopped", outcomeDetail: "Got the answer elsewhere" });
++    expect(w.store.get(helper.id)).toMatchObject({ status: "cancelled", outcome: "stopped" });
++    expect(signals.every(s => s.aborted)).toBe(true);
++    expect(w.store.inbox({ botId: "chief", threadId: "chief-chat" })).toEqual([]);
++    w.runtime.end(root.id, { ok: true, text: "Done without it" });
++    expect(w.store.get(root.id)).toMatchObject({ status: "completed", outcome: "done" });
++    invariants(w);
++  });
++
++  it("a restart stops the running turn and runs the assignment again, led by the requester's note", async () => {
++    const w = world((a, input) => a.parentId && input.turn === "first" ? "hold" : undefined);
++    const root = w.runtime.begin(beginReq());
++    const child = ok(w.runtime.enqueue(toBot("builder", root.id)));
++    w.runtime.tick();
++    const first = w.runner.runs[0]!;
++    expect(w.runtime.restart(child.id, "Use the v2 API instead")).toBe(true);
++    expect(first.signal.aborted).toBe(true);
++    w.runtime.tick();
++    expect(w.runner.runs).toHaveLength(2);
++    expect(w.runner.runs[1]!.input).toMatchObject({ turn: "continued", continuation: { note: "Use the v2 API instead" } });
++    await flush();
++    await w.runner.release(child.id, { kind: "completed", text: "late" });
++    expect(w.store.get(child.id)).toMatchObject({ status: "completed", result: "builder done" });
++    expect(w.runtime.restart(child.id, "again")).toBe(false);
++    invariants(w);
++  });
++
+   it("stops awaiting, and stop means stop: queued work is dropped and a teammate mid-turn is stopped too", async () => {
+     const w = world(() => "hold");
+     const root = w.runtime.begin(beginReq());
+diff --git a/server/runtime/runtime.ts b/server/runtime/runtime.ts
+index b17cf93487387bb0c12d036ce7f6f2ed476c9d5e..4f32540e48c1508b99f7ec322f900c8283a97eb5 100644
+--- a/server/runtime/runtime.ts
++++ b/server/runtime/runtime.ts
+@@ -497,6 +497,29 @@ export class Runtime {
+     this.withBatch(() => outcome === "failed" ? this.cancelTree(n, reason, "failed", "interrupted") : this.cancelTree(n, reason, "cancelled", "stopped"));
+   }
+ 
++  withdraw(id: string, reason: string): void {
++    const n = this.store.get(id);
++    if (!n || isTerminal(n)) return;
++    n.reply = "none";
++    this.store.update(n);
++    this.withBatch(() => this.cancelTree(n, reason, "cancelled", "stopped"));
++  }
++
++  restart(id: string, note: string): boolean {
++    const n = this.store.get(id);
++    const live = this.turns.get(id);
++    if (!n || n.status !== "running" || !live) return false;
++    this.turns.delete(id);
++    live.controller.abort();
++    const now = this.clock.now();
++    n.status = "queued"; n.lastActivityAt = now;
++    delete n.carrying;
++    n.continuation = { note, count: continuations(this.store, n.id) + 1 };
++    this.store.update(n, { kind: "continued", at: now, detail: "queued: restarted by its requester" });
++    this.touch(n);
++    return true;
++  }
++
+   /** The person stopped the requester's conversation, and stop means stop: everything it handed out ends with it, work
+    * that never started and teammates mid-turn alike (and what they handed on), and nothing resumes the stopped
+    * conversation. */
+diff --git a/shared/usage-trace.ts b/shared/usage-trace.ts
+index 0c019f5b27d46d37c28fc16c34e60dde61bf9d79..a1585310d1e8f5e8a1ac0ddd3eba3c2b0c03b7ef 100644
+--- a/shared/usage-trace.ts
++++ b/shared/usage-trace.ts
+@@ -177,7 +177,7 @@ const BUILT_IN_ICONS: ReadonlyArray<[RegExp, TraceToolIcon]> = [
+   [/^(?:routine|routines|schedule|cron)(?:_[a-z_]+)?$|^[a-z_]*(?:routine|trigger)[a-z_]*$/, "routine"],
+   [/^(?:publish_page|unpublish_page|[a-z_]*page_publish[a-z_]*|pages?_[a-z_]+)$/, "page"],
+   [/^(?:show_html|show_widget|render_widget|show_chart|show_table|show_card|widget|[a-z_]*_card)$/, "widget"],
+-  [/^(?:coordinate_bots|ask_bots?|delegate|task|agent|assignment_status|send_to_bot|raise_escalation|select_computer|create_bot)$/, "bots"],
++  [/^(?:coordinate_bots|ask_bots?|delegate|task|agent|assignment_(?:status|control)|send_to_bot|raise_escalation|select_computer|create_bot)$/, "bots"],
+   [/^(?:(?:open|start|list|close|retry)_threads?|list_bots|list_rooms|list_room_targets|post_to_room|create_room|manage_room)$/, "bots"],
+   [/^(?:phone|android|adb)(?:_[a-z_]+)?$/, "phone"],
+   [/^(?:todowrite|update_plan|plan|think)$/, "plan"],

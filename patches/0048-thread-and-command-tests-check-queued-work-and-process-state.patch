@@ -1,4 +1,4 @@
-From d95fcd385ae5d3c4099b4e9e11ef18dd7f77af24 Mon Sep 17 00:00:00 2001
+From 2c92349b02b8fca692695fa1ff56f77895064881 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 05:43:00 +0000
 Subject: [PATCH] Thread and command tests: check queued work and process state
@@ -25,14 +25,14 @@ index 6786784583ef6469b93fc0e7a80c83e36241f56d..4c135c414c6e260075ff54458922f56d
      await expect.poll(() => alive(child), { timeout: 10_000 }).toBe(false);
    }, 60_000);
 diff --git a/server/thread-messages.e2e.test.ts b/server/thread-messages.e2e.test.ts
-index db176237fdd89767071ff99a9ac9e2c66f112f44..ada6acfc3b04e6e231eec4e17070790978000878 100644
+index 732074179ec109f5f220aeab56dfd24e3c255de0..312cc4d53415ca4b99a5b74f4524615f35c966b9 100644
 --- a/server/thread-messages.e2e.test.ts
 +++ b/server/thread-messages.e2e.test.ts
 @@ -44,12 +44,13 @@ const startOn = (device: string, title: string): Call => ({ tool: "start_thread"
  const threadIdIn = (text: string) => /thread id: ([\w-]+)/.exec(text)![1]!;
  
  async function quiet(): Promise<void> {
--  const busy = async () => (await Promise.all((["pc", "sg", "us"] as const).map(bots))).flat().some((bot) => bot.busy || bot.tasks.some((task) => task.busy));
+-  const busy = async () => (await Promise.all((["desktopD", "serverA", "serverB"] as const).map(bots))).flat().some((bot) => bot.busy || bot.tasks.some((task) => task.busy));
 -  await vi.waitFor(async () => {
 -    expect(await busy()).toBe(false);
 -    await new Promise((resolve) => setTimeout(resolve, 750));

@@ -1,4 +1,4 @@
-From 3c4d25b7e1f07c462e9051688e4191cc419ee522 Mon Sep 17 00:00:00 2001
+From f1e3ad14068ba15be28ee07038a029cef0843456 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 17:05:03 +0000
 Subject: [PATCH] Computers: an Auto bot's VPS desktop wakes only when a turn
@@ -190,7 +190,7 @@ index 71179d0d6e98f5e9a1e725cae4a5e1963b82d265..76c2f612ca01253dfe60674d0a11fc4b
 +  if (wantsComputerNow(input) && relay.asleep(owner)) void relay.wake(owner).catch(() => {});
  }
 diff --git a/server/index.ts b/server/index.ts
-index b1a8871543dafac7364061e140313debfa1d417a..859d9377c1980e79963cad16a7c8501194c6fcfa 100644
+index 29bcbb0ef94672a1c5db8a4915427ec695b0ac8a..531d27bb2980957f4eea204d3e5f32575b0d0230 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -103,7 +103,7 @@ import { initialVpsMode, sharedVpsDefaults } from "./shared-vps-defaults.ts";
@@ -224,7 +224,7 @@ index b1a8871543dafac7364061e140313debfa1d417a..859d9377c1980e79963cad16a7c85011
      if (asleep && !computerRelay.knowsTools(vpsToolsKey(remote))) { computerRelay.open(owner, { bridge: () => attached?.bridge ?? null, wake, toolsKey: vpsToolsKey(remote) }); return { asleep: true as const }; }
      if (!asleep && (!remote?.ready || !remote.sshAlias)) return { problem: remote?.problem ?? null, reachable: remote?.daemonUp === true, outdated: vpsDesktopOutdated(remote) && !vpsDesktopSelfUpdates(remote) };
      if (asleep) vpsThreadEnded(bot.id, owner.threadId); else await attach(remote, remote.sshAlias!, opts.start, botBox.enabled());
-@@ -9261,8 +9262,9 @@ async function beginTurn(
+@@ -9263,8 +9264,9 @@ async function beginTurn(
          if ((wants === "cloud" || (wants === undefined && managedPolicy.computerAllowed("vps"))) && !teamComputer && !deferredSharedComputer && Boolean(vpsSshAliasForBot(cfg, bot)) &&
              canWorkOnCloud(cloudEngine(instance))) {
            vpsThreadStarted(bot.id, threadId);
@@ -236,7 +236,7 @@ index b1a8871543dafac7364061e140313debfa1d417a..859d9377c1980e79963cad16a7c85011
              onClaimed: (vpsCapture) => {
                pinAutoSurface("cloud");
                adoptClaimedCapture(vpsCapture);
-@@ -9284,7 +9286,7 @@ async function beginTurn(
+@@ -9286,7 +9288,7 @@ async function beginTurn(
                autoVpsProblem = mounted.problem ?? "the VPS computer could not be reached";
                autoVpsReachable = mounted.reachable; autoVpsOutdated = "outdated" in mounted && mounted.outdated === true;
              }

@@ -1,4 +1,4 @@
-From 083ea171f4b3dfc7d60c6966a837aaff8a9d8345 Mon Sep 17 00:00:00 2001
+From 153bbedef6a899b59f01505759e09ce13697fa62 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 14:02:22 +0700
 Subject: [PATCH] Computers: Auto uses the owner's SSH box first and E2B when
@@ -374,17 +374,17 @@ index 0000000000000000000000000000000000000000..a8035ae39cd6d9b797ef741443579d38
 +  else if (owner?.kind === "auto") hosts?.autoActivity(owner.botId);
 +}
 diff --git a/server/computers.e2e.test.ts b/server/computers.e2e.test.ts
-index e69b4c39edbd99d4dd7e1bc23623856e118a4cf0..c42769e9394598392e6b7860957bac00a053c25d 100644
+index 2e8a12cc6912dc77e11bbaac3e065754034c8ff6..56f6b9440a96c1b528f698f5d914e16e27ebe2e0 100644
 --- a/server/computers.e2e.test.ts
 +++ b/server/computers.e2e.test.ts
 @@ -120,10 +120,9 @@ describe.skipIf(process.platform === "win32")("Computers added once", () => {
      expect(provisioned.status, JSON.stringify(provisioned.body)).toBe(200);
      expect(container(bot.id)).toMatchObject({ State: { Running: true } });
  
--    const fromLaptop = sshCalls().filter((call) => call.config?.startsWith(dirname(laptop.dataDir)));
-+    const fromLaptop = sshCalls().filter((call) => call.config?.startsWith(dirname(laptop.dataDir)) && call.args.at(-2) === computer.alias);
-     expect(fromLaptop.length).toBeGreaterThan(0);
-     for (const call of fromLaptop) {
+-    const fromLaptopC = sshCalls().filter((call) => call.config?.startsWith(dirname(laptopC.dataDir)));
++    const fromLaptopC = sshCalls().filter((call) => call.config?.startsWith(dirname(laptopC.dataDir)) && call.args.at(-2) === computer.alias);
+     expect(fromLaptopC.length).toBeGreaterThan(0);
+     for (const call of fromLaptopC) {
 -      expect(call.args.at(-2)).toBe(computer.alias);
        expect(call.block).toEqual(expect.arrayContaining(["HostName box.example.test", "User ubuntu", "Port 2222", "IdentitiesOnly yes"]));
        expect(call.identity).toBe(`${KEY}\n`);
@@ -756,17 +756,17 @@ index 46ac3cf61188809aa89d81a0fbdf1a6e5e5f5407..8970c31ea59d7f36c794c060fd5913a5
        const gone = of(computerId);
        await gone.removeEverywhere();
 diff --git a/server/drivers/agents-bridge-wire.test.ts b/server/drivers/agents-bridge-wire.test.ts
-index 3b22dc6b3cc3442818fb3f3ebacb3457913a7f5a..f1c1c56b33885b8c51bdef5caff43b7ead910560 100644
+index 6a635186634270d802dafae0e0b694173b19494e..31e2a70f3497addb3e4f8f15eb81818b1ece4db6 100644
 --- a/server/drivers/agents-bridge-wire.test.ts
 +++ b/server/drivers/agents-bridge-wire.test.ts
 @@ -88,8 +88,8 @@ const BUDGET_BASELINE: Record<string, number> = {
    "skills+voice+non-chief": 28978,
    "skills+voice+cloud-home": 29081,
    "skills+voice+non-chief+cloud-home": 28995,
--  "skills+voice+x": 29192,
--  "skills+voice+x+team": 29608,
-+  "skills+voice+x": 29827,
-+  "skills+voice+x+team": 30243,
+-  "skills+voice+x": 30227,
+-  "skills+voice+x+team": 30643,
++  "skills+voice+x": 30862,
++  "skills+voice+x+team": 31278,
    "skills+skill-reader": 28702,
    "default+legacy-switches": 28259,
    "default+dusk": 28311,
@@ -796,7 +796,7 @@ index 037a38a8bd0ba957dfc155b3021bc45f22aaed61..e2dd53a0f85a068dba642320da6cddba
    if (name === "list_threads") {
      const query = new URLSearchParams({ fromBotId: BOT_ID, fromThreadId: THREAD_ID });
 diff --git a/server/drivers/agents-catalog-goldens/bridged.profiles.json b/server/drivers/agents-catalog-goldens/bridged.profiles.json
-index 051d1eb222420b775970aa8174fba7a4ec3d2b5a..8b3d0beb66cebdd5b602ff6a0d185404874ed869 100644
+index 6107c3b8c8a4ab750879dba6b80da5c7af23e1ad..9d30f4b9a31d31e752f105a9e3e78b9340484e95 100644
 --- a/server/drivers/agents-catalog-goldens/bridged.profiles.json
 +++ b/server/drivers/agents-catalog-goldens/bridged.profiles.json
 @@ -1,7 +1,7 @@
@@ -890,25 +890,25 @@ index 051d1eb222420b775970aa8174fba7a4ec3d2b5a..8b3d0beb66cebdd5b602ff6a0d185404
      ]
    },
    "skills+voice+x": {
--    "bytes": 29714,
+-    "bytes": 30211,
 -    "sha256": "453446bcc396a35e550d911906f90cecfaf6f142f403aa87c1d325543038a4c2",
-+    "bytes": 29827,
++    "bytes": 30324,
 +    "sha256": "dc418e1ac418b69e91370d8b82800c3f4593d8f5435d281cbd2ff07c0ecb2a0e",
      "tools": [
        "set_status",
        "send_message",
-@@ -326,8 +326,8 @@
+@@ -327,8 +327,8 @@
      ]
    },
    "skills+voice+x+team": {
--    "bytes": 30130,
+-    "bytes": 30627,
 -    "sha256": "eeac7311894cedceb3c6edc5032639273a5f714c216bf4628ab7722888e10ec1",
-+    "bytes": 30243,
++    "bytes": 30740,
 +    "sha256": "c14e79f32bb7d52bc3fdab0a8f455a262d5f72db0fa924fe0665e3c63c2d4d50",
      "tools": [
        "set_status",
        "send_message",
-@@ -357,8 +357,8 @@
+@@ -359,8 +359,8 @@
      ]
    },
    "skills+skill-reader": {
@@ -919,7 +919,7 @@ index 051d1eb222420b775970aa8174fba7a4ec3d2b5a..8b3d0beb66cebdd5b602ff6a0d185404
      "tools": [
        "set_status",
        "send_message",
-@@ -387,8 +387,8 @@
+@@ -389,8 +389,8 @@
      ]
    },
    "default+legacy-switches": {
@@ -930,7 +930,7 @@ index 051d1eb222420b775970aa8174fba7a4ec3d2b5a..8b3d0beb66cebdd5b602ff6a0d185404
      "tools": [
        "set_status",
        "send_message",
-@@ -416,8 +416,8 @@
+@@ -418,8 +418,8 @@
      ]
    },
    "default+dusk": {
@@ -941,7 +941,7 @@ index 051d1eb222420b775970aa8174fba7a4ec3d2b5a..8b3d0beb66cebdd5b602ff6a0d185404
      "tools": [
        "set_status",
        "send_message",
-@@ -445,8 +445,8 @@
+@@ -447,8 +447,8 @@
      ]
    },
    "skills+voice+dusk": {
@@ -953,10 +953,10 @@ index 051d1eb222420b775970aa8174fba7a4ec3d2b5a..8b3d0beb66cebdd5b602ff6a0d185404
        "set_status",
        "send_message",
 diff --git a/server/drivers/agents-catalog-goldens/bridged.tools-list.json b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
-index 6fc9d591ebe7bf56da81b2294ae1c664abf80d0b..968da7ee10e7f0d8bccc41cf16c2b8ed65fe51b0 100644
+index a305b0b54c05becf9e9fa1aebbca7f60354b1c98..4f3cb6a0e514115a88958301c85028a2e640a0ee 100644
 --- a/server/drivers/agents-catalog-goldens/bridged.tools-list.json
 +++ b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
-@@ -248,6 +248,10 @@
+@@ -274,6 +274,10 @@
                "browser"
              ],
              "description": "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop, browser = built-in browser. Omit to list."
@@ -968,10 +968,10 @@ index 6fc9d591ebe7bf56da81b2294ae1c664abf80d0b..968da7ee10e7f0d8bccc41cf16c2b8ed
          }
        }
 diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
-index d1c331201cdb224c91d2f303a6a777fd88e6b36a..63dbfc1cdc2f27afee4f8dd045ed18166c9ebd31 100644
+index 632e74fa0dfe8502d6b3fb5afb4d55dcb0204b39..32d3d2fada94802c2eb8f023b40b76d8cff60726 100644
 --- a/server/drivers/agents-catalog-goldens/full.tools-list.json
 +++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
-@@ -523,6 +523,10 @@
+@@ -549,6 +549,10 @@
                "browser"
              ],
              "description": "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, local = user's own desktop, browser = built-in browser. Omit to list."
@@ -983,7 +983,7 @@ index d1c331201cdb224c91d2f303a6a777fd88e6b36a..63dbfc1cdc2f27afee4f8dd045ed1816
          }
        }
 diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
-index e0bb87d528f17f740923c3eb6b089dcc24dfc33b..97c30dc366f6f81f17fc0d2fef531cb4b2adc92b 100644
+index 5547f06b9dbb1b1d29ab8c6644d5de675353989f..2d1a4e5beeba2ea04b04a9c39cfa57d415e8b312 100644
 --- a/server/drivers/agents-catalog-goldens/profiles.json
 +++ b/server/drivers/agents-catalog-goldens/profiles.json
 @@ -1,7 +1,7 @@
@@ -1077,25 +1077,25 @@ index e0bb87d528f17f740923c3eb6b089dcc24dfc33b..97c30dc366f6f81f17fc0d2fef531cb4
      ]
    },
    "skills+voice+x": {
--    "bytes": 92086,
+-    "bytes": 92583,
 -    "sha256": "47965df55f2649c4c8635b4d68e7ecdf0764646e6214076a65181e5e1e94721c",
-+    "bytes": 92199,
++    "bytes": 92696,
 +    "sha256": "2226958d35a40196fb02d6942719ef19b18eaaed8e61c6ee1ec11b191c62b926",
      "tools": [
        "set_status",
        "send_message",
-@@ -717,8 +717,8 @@
+@@ -718,8 +718,8 @@
      ]
    },
    "skills+voice+x+team": {
--    "bytes": 92502,
+-    "bytes": 92999,
 -    "sha256": "b1ff6193d83d4fc5006cee0b8c743bd765cec5450b0566bc7a0f70999d0a8237",
-+    "bytes": 92615,
++    "bytes": 93112,
 +    "sha256": "01edaeddc272a59ebaf8529fbbefaa1fe9e08cc2e63baa07d6544ab0db502c8a",
      "tools": [
        "set_status",
        "send_message",
-@@ -794,8 +794,8 @@
+@@ -796,8 +796,8 @@
      ]
    },
    "skills+skill-reader": {
@@ -1106,7 +1106,7 @@ index e0bb87d528f17f740923c3eb6b089dcc24dfc33b..97c30dc366f6f81f17fc0d2fef531cb4
      "tools": [
        "set_status",
        "send_message",
-@@ -862,8 +862,8 @@
+@@ -864,8 +864,8 @@
      ]
    },
    "default+legacy-switches": {
@@ -1117,7 +1117,7 @@ index e0bb87d528f17f740923c3eb6b089dcc24dfc33b..97c30dc366f6f81f17fc0d2fef531cb4
      "tools": [
        "set_status",
        "send_message",
-@@ -927,8 +927,8 @@
+@@ -929,8 +929,8 @@
      ]
    },
    "default+dusk": {
@@ -1128,7 +1128,7 @@ index e0bb87d528f17f740923c3eb6b089dcc24dfc33b..97c30dc366f6f81f17fc0d2fef531cb4
      "tools": [
        "set_status",
        "send_message",
-@@ -994,8 +994,8 @@
+@@ -996,8 +996,8 @@
      ]
    },
    "skills+voice+dusk": {
@@ -1140,17 +1140,17 @@ index e0bb87d528f17f740923c3eb6b089dcc24dfc33b..97c30dc366f6f81f17fc0d2fef531cb4
        "set_status",
        "send_message",
 diff --git a/server/drivers/agents-catalog-wire.test.ts b/server/drivers/agents-catalog-wire.test.ts
-index 6901cea4a49d024dee2fa10555210a736542d7a6..b416b8f3903eff747c874d5df83bfd7847f2db37 100644
+index 0ca4424e963084595d1db643063830655b2b18e5..453e163905a9d87fac7af93806cba6b65c2053d2 100644
 --- a/server/drivers/agents-catalog-wire.test.ts
 +++ b/server/drivers/agents-catalog-wire.test.ts
 @@ -90,8 +90,8 @@ const BUDGET_BASELINE: Record<string, number> = {
    "skills+voice+non-chief": 75383,
    "skills+voice+cloud-home": 82640,
    "skills+voice+non-chief+cloud-home": 74359,
--  "skills+voice+x": 90322,
--  "skills+voice+x+team": 90738,
-+  "skills+voice+x": 92199,
-+  "skills+voice+x+team": 92615,
+-  "skills+voice+x": 92585,
+-  "skills+voice+x+team": 93001,
++  "skills+voice+x": 94462,
++  "skills+voice+x+team": 94878,
    "skills+skill-reader": 83302,
    "default+legacy-switches": 79650,
    "default+dusk": 80301,
@@ -1283,7 +1283,7 @@ index c9975920a18eccd0610651d9535c87e68fa6da4c..b58ffb85430d7ab432571075a5bc1931
      start(): void {
        sweeper ??= setInterval(() => { void this.sweep(); }, SWEEP_EVERY_MS);
 diff --git a/server/index.ts b/server/index.ts
-index e027d1f1bf47738ea005c1c4f7aec607a4fc3eb0..56cb5cea71a1d17002568605c7b5d31625fdf396 100644
+index b2886d4b8785c92614f94f6b15d624ca6ca202f6..2ee203191aaee5699cbc31199d5acf6979216ac2 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -220,7 +220,7 @@ import {
@@ -1304,12 +1304,12 @@ index e027d1f1bf47738ea005c1c4f7aec607a4fc3eb0..56cb5cea71a1d17002568605c7b5d316
    routineRun: (threadId) => activeRoutineRunForThread(threadId), routine: (id) => routines?.listRoutines().find((routine) => routine.id === id), here: (instanceId) => Boolean(registry.get(instanceId)) });
  
  function threadBusy(botId: string, threadId: string): boolean {
-@@ -14251,7 +14251,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+@@ -14253,7 +14253,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
          catch (error) { if ((error as { code?: string }).code === "outside_workspace") return null; throw error; }
          try { requireActiveInternalCapability(); return opened; }
          catch (error) { await opened.handle.close(); throw error; }
--      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal }) !== PASS) return;
-+      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await computers.choice({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, restartsOnOwnComputer: () => selectTurnPlace(internalCapability, "cloud") }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal }) !== PASS) return;
+-      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, personAsk: () => personShareAsk({ origin: turnOrigin(internalCapability), outsideDriven: outsideDrivenThread(internalCapability.threadId), notOwner: CLOUD_HOME !== null && ownerTurnRefusal(cloudOwnerTurn(internalCapability)) !== null }), openRefusal: () => internalCapability.roomHandoffId || internalCapability.externalRuntime ? "handed on" : ownerControl(internalSender.id, internalCapability.threadId, true) }) !== PASS) return;
++      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await computers.choice({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, restartsOnOwnComputer: () => selectTurnPlace(internalCapability, "cloud") }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, personAsk: () => personShareAsk({ origin: turnOrigin(internalCapability), outsideDriven: outsideDrivenThread(internalCapability.threadId), notOwner: CLOUD_HOME !== null && ownerTurnRefusal(cloudOwnerTurn(internalCapability)) !== null }), openRefusal: () => internalCapability.roomHandoffId || internalCapability.externalRuntime ? "handed on" : ownerControl(internalSender.id, internalCapability.threadId, true) }) !== PASS) return;
        const delegatedThisTurn = (taskId: string) => {
          (internalCapability.delegatedThisTurn ??= new Set()).add(taskId);
        };
@@ -1391,10 +1391,10 @@ index dca578804e98f2dea789513f91ebe292a4fbb610..b2508b61a018f1c6620e857e5e211a73
      forgetScreen: manager.forgetScreen,
      configure: manager.configure,
 diff --git a/src/locales/de.json b/src/locales/de.json
-index 7277a156b5add023c8d8548c0653f9fcc8829d59..91e2f82b420b3fcdbab8377a16e29444dd942217 100644
+index 4deea62554e7bec191d996d0c22b6404f68aa5ea..f6b6e13882583ebd63dc6b1aa9d32ad036caa248 100644
 --- a/src/locales/de.json
 +++ b/src/locales/de.json
-@@ -8027,6 +8027,9 @@
+@@ -8022,6 +8022,9 @@
    "server.botDesktop.building": "Der Computer wird eingerichtet. Das dauert ein paar Minuten.",
    "server.botDesktop.strict": "Diese Box hat weder gVisor noch User-Namespace-Remapping, daher läuft der Computer im strengen Modus: kein sudo, und nur sein Home-Ordner kann sich ändern.",
    "server.computers.removed": "{name} wurde aus den Computern entfernt, daher steht dieser Bot wieder auf „Automatisch“.",
@@ -1405,10 +1405,10 @@ index 7277a156b5add023c8d8548c0653f9fcc8829d59..91e2f82b420b3fcdbab8377a16e29444
    "server.removedPlaces.browser": "Dieser Bot arbeitete im „Browser“, den diese Version von dusk bot nicht enthält, deshalb steht er jetzt auf „Automatisch“.",
    "server.intro.hello": "Hallo, ich bin {name}. Sag mir, womit du anfangen möchtest, und ich kümmere mich darum.",
 diff --git a/src/locales/en.json b/src/locales/en.json
-index dc225e9e042dd58dfeb5c5b18e7f884ccf2ff790..abc5892df9c6524205338ad64c1c3594902e03d8 100644
+index f4c2d0988bd3247ebc66646c6fcfed1180bb6666..74a743b3120e08d81835410e84d42ae5f772353d 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -8437,6 +8437,9 @@
+@@ -8458,6 +8458,9 @@
    "server.removedPlaces.vm": "This bot worked on the private desktop, which this version of dusk bot doesn't include, so it's now set to auto.",
    "server.removedPlaces.browser": "This bot worked in the built-in browser, which this version of dusk bot doesn't include, so it's now set to auto.",
    "server.computers.removed": "{name} was removed from your computers, so this bot is back on auto.",
@@ -1419,10 +1419,10 @@ index dc225e9e042dd58dfeb5c5b18e7f884ccf2ff790..abc5892df9c6524205338ad64c1c3594
    "server.importNote.lead": "I brought in what you had in {apps}:",
    "server.importNote.start": "Got it. Setting up your bots, memories and routines now…",
 diff --git a/src/locales/es.json b/src/locales/es.json
-index cbefec45b5ff8b09184942d014bdc110b6e7ba37..d65fb15e05537956c37a4d6241f86b376703782a 100644
+index e7dcf3704a11e02717c57a45fd167a03b617c9ef..96d9808cbc15b01466bc77f397d6f976a43fa974 100644
 --- a/src/locales/es.json
 +++ b/src/locales/es.json
-@@ -7986,6 +7986,9 @@
+@@ -7982,6 +7982,9 @@
    "server.botDesktop.building": "Configurando el equipo. Esto tarda unos minutos.",
    "server.botDesktop.strict": "Esta máquina no tiene gVisor ni reasignación de espacios de nombres de usuario, así que el ordenador funciona en modo estricto: sin sudo, y solo puede cambiar su carpeta personal.",
    "server.computers.removed": "{name} se quitó de los ordenadores, así que este bot vuelve a «Automático».",
@@ -1433,10 +1433,10 @@ index cbefec45b5ff8b09184942d014bdc110b6e7ba37..d65fb15e05537956c37a4d6241f86b37
    "server.removedPlaces.browser": "Este bot trabajaba en «Navegador», que esta versión de dusk bot no incluye, así que ahora está en «Automático».",
    "server.intro.hello": "Hola, soy {name}. Dime por dónde quieres empezar y yo me encargo del resto.",
 diff --git a/src/locales/fr.json b/src/locales/fr.json
-index aedf5c21632be6716c4a9546808503675b07a008..34d38eed8354996b9d7bc19876f2e683828c5c7d 100644
+index dc1689187aacc86c2833d36ddc9744efd72b64bf..4e0505921a663a7368ca24ce8fc732b7655e6ccb 100644
 --- a/src/locales/fr.json
 +++ b/src/locales/fr.json
-@@ -2734,6 +2734,9 @@
+@@ -2730,6 +2730,9 @@
    "server.botDesktop.building": "Configuration de l’ordinateur. Cela prend quelques minutes.",
    "server.botDesktop.strict": "Cette machine n'a ni gVisor ni remappage des espaces de noms utilisateur, donc l'ordinateur fonctionne en mode strict : pas de sudo, et seul son dossier personnel peut changer.",
    "server.computers.removed": "{name} a été retiré des ordinateurs, ce bot est donc revenu sur « Auto ».",
@@ -1447,10 +1447,10 @@ index aedf5c21632be6716c4a9546808503675b07a008..34d38eed8354996b9d7bc19876f2e683
    "server.removedPlaces.browser": "Ce bot travaillait sur « Navigateur », que cette version de dusk bot n'inclut pas, il est donc maintenant sur « Auto ».",
    "computer.botWaking": "{name} se réveille",
 diff --git a/src/locales/hi.json b/src/locales/hi.json
-index bc9204189da5fd813870843864530be89de6defe..0557e8c5f9e310946d24155fd353280f540c585d 100644
+index 5b331fa3566ffe79f254b4e90265f72f20e4a2ed..3e7431614c562bea77f2ac0093df0bc9ba715ccc 100644
 --- a/src/locales/hi.json
 +++ b/src/locales/hi.json
-@@ -2732,6 +2732,9 @@
+@@ -2728,6 +2728,9 @@
    "server.botDesktop.building": "कंप्यूटर सेट अप हो रहा है। इसमें कुछ मिनट लगते हैं।",
    "server.botDesktop.strict": "इस मशीन में न gVisor है और न ही यूज़र नेमस्पेस रीमैपिंग, इसलिए कंप्यूटर सख़्त मोड में चलता है: sudo नहीं, और सिर्फ़ उसका होम फ़ोल्डर बदल सकता है।",
    "server.computers.removed": "{name} को कंप्यूटर सूची से हटा दिया गया, इसलिए यह बॉट फिर से “ऑटो” पर है।",
@@ -1461,10 +1461,10 @@ index bc9204189da5fd813870843864530be89de6defe..0557e8c5f9e310946d24155fd353280f
    "server.removedPlaces.browser": "यह बॉट “ब्राउज़र” में काम करता था, जो dusk bot के इस संस्करण में शामिल नहीं है, इसलिए अब यह “ऑटो” पर है।",
    "computer.botWaking": "{name} जाग रहा है",
 diff --git a/src/locales/it.json b/src/locales/it.json
-index baf0f424ee7bbe43a27131173a7d478fc791ec97..581229f532dd7aa43eb91ad4a2af1f756fc542c1 100644
+index 378f40165cb9118d61cab555b419aa63e3620478..89db62cb3d6f6531f3f61ece0342c37445a450f8 100644
 --- a/src/locales/it.json
 +++ b/src/locales/it.json
-@@ -5477,6 +5477,9 @@
+@@ -5473,6 +5473,9 @@
    "server.botDesktop.building": "Configurazione del computer in corso. Ci vorrà qualche minuto.",
    "server.botDesktop.strict": "Questa macchina non ha gVisor né il remapping dei namespace utente, quindi il computer funziona in modalità rigida: niente sudo, e può cambiare solo la sua cartella home.",
    "server.computers.removed": "{name} è stato rimosso dai computer, quindi questo bot torna su «Automatico».",
@@ -1475,10 +1475,10 @@ index baf0f424ee7bbe43a27131173a7d478fc791ec97..581229f532dd7aa43eb91ad4a2af1f75
    "server.removedPlaces.browser": "Questo bot lavorava su «Browser», che questa versione di dusk bot non include, quindi ora è su «Automatico».",
    "computer.botWaking": "{name} si sta svegliando",
 diff --git a/src/locales/ja.json b/src/locales/ja.json
-index 416a5ae06056532e5d897649292aff6f5b91ddf2..41147763829b8d7c22d4a224c94c622a3d32ee29 100644
+index 612affea4e445601017e3080179101557f17f8a2..9c8886f1e828031c5b739d46285deb1a2a93a7fc 100644
 --- a/src/locales/ja.json
 +++ b/src/locales/ja.json
-@@ -5665,6 +5665,9 @@
+@@ -5661,6 +5661,9 @@
    "server.botDesktop.building": "コンピューターを準備しています。数分かかります。",
    "server.botDesktop.strict": "このマシンには gVisor もユーザー名前空間のリマップもないため、コンピューターは厳格モードで動作します。sudo は使えず、変更できるのはホームフォルダーだけです。",
    "server.computers.removed": "{name} がコンピューターから削除されたため、このボットは「自動」に戻りました。",
@@ -1489,10 +1489,10 @@ index 416a5ae06056532e5d897649292aff6f5b91ddf2..41147763829b8d7c22d4a224c94c622a
    "server.removedPlaces.browser": "このボットの作業先は「ブラウザー」でしたが、このバージョンの dusk bot には含まれていないため、「自動」になりました。",
    "computer.botWaking": "{name}が起きています",
 diff --git a/src/locales/ko.json b/src/locales/ko.json
-index 56b44a4aa2711cbd7f1b94d867598a4c9e5436b1..62c7dd32e04c19b29f0d410ec56b09cb63fe0a0b 100644
+index f3bd18677ef1442dd3953ba316735991e8038987..8b121db9da1a46e4b15cbe46b26164a5c0591701 100644
 --- a/src/locales/ko.json
 +++ b/src/locales/ko.json
-@@ -6055,6 +6055,9 @@
+@@ -6051,6 +6051,9 @@
    "server.botDesktop.building": "컴퓨터를 설정하고 있어요. 몇 분 정도 걸려요.",
    "server.botDesktop.strict": "이 서버에는 gVisor나 사용자 네임스페이스 리매핑이 없어서 컴퓨터가 엄격 모드로 실행됩니다. sudo를 쓸 수 없고 홈 폴더만 바꿀 수 있습니다.",
    "server.computers.removed": "{name}이(가) 컴퓨터 목록에서 삭제되어 이 봇은 다시 '자동'으로 설정되었습니다.",
@@ -1503,10 +1503,10 @@ index 56b44a4aa2711cbd7f1b94d867598a4c9e5436b1..62c7dd32e04c19b29f0d410ec56b09cb
    "server.removedPlaces.browser": "이 봇의 작업 위치는 '브라우저'였지만 이 버전의 dusk bot에는 포함되어 있지 않아 이제 '자동'입니다.",
    "computer.botWaking": "{name}이(가) 깨어나는 중이에요",
 diff --git a/src/locales/pl.json b/src/locales/pl.json
-index 30d851a38c7fed63777e680da287a763ca97b07e..a91c4887f3801178a335aa38ad0d393db3ed4a00 100644
+index 72c50a2c9b56d668d068fbbe38d47202d3fa19b3..47df0a96716101ebd231f63c4f4b44d805e37360 100644
 --- a/src/locales/pl.json
 +++ b/src/locales/pl.json
-@@ -5639,6 +5639,9 @@
+@@ -5635,6 +5635,9 @@
    "server.botDesktop.building": "Trwa konfigurowanie komputera. Zajmie to kilka minut.",
    "server.botDesktop.strict": "Ta maszyna nie ma gVisor ani remapowania przestrzeni nazw użytkownika, więc komputer działa w trybie ścisłym: bez sudo, a zmieniać może się tylko jego folder domowy.",
    "server.computers.removed": "{name} usunięto z listy komputerów, więc ten bot wraca do ustawienia „Automatycznie”.",
@@ -1517,10 +1517,10 @@ index 30d851a38c7fed63777e680da287a763ca97b07e..a91c4887f3801178a335aa38ad0d393d
    "server.removedPlaces.browser": "Ten bot działał w „Przeglądarka”, której ta wersja dusk bot nie zawiera, więc teraz ma ustawione „Automatycznie”.",
    "computer.botWaking": "{name} się budzi",
 diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
-index db96c775cdd628cd736e12395c76662636c91c81..d2e1d9a844c4d71af799ed7beb076b75db1e0622 100644
+index 4b4fe76a2f16a36f25e98f94511234112e3a76b5..5ad1f8059973b6f0bfd14e7344c74e0d1b64ae04 100644
 --- a/src/locales/pt-br.json
 +++ b/src/locales/pt-br.json
-@@ -5515,6 +5515,9 @@
+@@ -5511,6 +5511,9 @@
    "server.botDesktop.building": "Configurando o computador. Isso leva alguns minutos.",
    "server.botDesktop.strict": "Esta máquina não tem gVisor nem remapeamento de namespaces de usuário, então o computador roda no modo estrito: sem sudo, e só a pasta pessoal dele pode mudar.",
    "server.computers.removed": "{name} foi removido dos computadores, então este bot voltou para “Automático”.",
@@ -1531,10 +1531,10 @@ index db96c775cdd628cd736e12395c76662636c91c81..d2e1d9a844c4d71af799ed7beb076b75
    "server.removedPlaces.browser": "Este bot trabalhava em “Navegador”, que esta versão do dusk bot não inclui, então agora está em “Automático”.",
    "computer.botWaking": "{name} está acordando",
 diff --git a/src/locales/ru.json b/src/locales/ru.json
-index cd1fc576d01bf46edf49dcf68d07079319435d81..88e3cbe83493a3379bf9d7637f488e3a72173612 100644
+index 895914526057a5c1c3d87faeed6b2e86b09bd721..9f0440d837893838c13871b74dcc0c1a6a549b81 100644
 --- a/src/locales/ru.json
 +++ b/src/locales/ru.json
-@@ -5646,6 +5646,9 @@
+@@ -5642,6 +5642,9 @@
    "server.botDesktop.building": "Настраиваем компьютер. Это займёт несколько минут.",
    "server.botDesktop.strict": "На этом сервере нет ни gVisor, ни переназначения пользовательских пространств имён, поэтому компьютер работает в строгом режиме: без sudo, и меняться может только его домашняя папка.",
    "server.computers.removed": "{name} удалён из списка компьютеров, поэтому этот бот снова на «Авто».",
@@ -1545,10 +1545,10 @@ index cd1fc576d01bf46edf49dcf68d07079319435d81..88e3cbe83493a3379bf9d7637f488e3a
    "server.removedPlaces.browser": "Этот бот работал в «Браузер», которого нет в этой версии dusk bot, поэтому теперь выбрано «Авто».",
    "computer.botWaking": "{name} просыпается",
 diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
-index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909d5689934 100644
+index c2ff454304b164045dc1aa90a239e09e6dcfcc5c..3d94ce72a8aba47ac671c2a099c0472d2c44f71d 100644
 --- a/src/locales/source-hashes.json
 +++ b/src/locales/source-hashes.json
-@@ -9898,7 +9898,10 @@
+@@ -9893,7 +9893,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1560,7 +1560,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "es": {
        "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
-@@ -19750,7 +19753,10 @@
+@@ -19741,7 +19744,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1572,7 +1572,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "fr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -23183,7 +23189,10 @@
+@@ -23170,7 +23176,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1584,7 +1584,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "hi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -26614,7 +26623,10 @@
+@@ -26597,7 +26606,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1596,7 +1596,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "it": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -32716,7 +32728,10 @@
+@@ -32695,7 +32707,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1608,7 +1608,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "ja": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -39004,7 +39019,10 @@
+@@ -38979,7 +38994,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1620,7 +1620,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "ko": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -45677,7 +45695,10 @@
+@@ -45648,7 +45666,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1632,7 +1632,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "pl": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -51939,7 +51960,10 @@
+@@ -51906,7 +51927,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1644,7 +1644,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "pt-br": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -58078,7 +58102,10 @@
+@@ -58041,7 +58065,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1656,7 +1656,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "ru": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -64347,7 +64374,10 @@
+@@ -64306,7 +64333,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1668,7 +1668,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "tr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -69601,7 +69631,10 @@
+@@ -69556,7 +69586,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1680,7 +1680,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "uk": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -73333,7 +73366,10 @@
+@@ -73284,7 +73317,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1692,7 +1692,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "vi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -78587,7 +78623,10 @@
+@@ -78534,7 +78570,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1704,7 +1704,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "zh": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -86367,7 +86406,10 @@
+@@ -86310,7 +86349,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1716,7 +1716,7 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
      },
      "zh-tw": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -92598,7 +92640,10 @@
+@@ -92537,7 +92579,10 @@
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
        "server.removedPlaces.browser": "33b5ac74c571dfe614c59222e65ad3908373e3c2139e6cb078c92169cbae3edd",
@@ -1729,10 +1729,10 @@ index 1958594796e066275c8facca22f36e5b2c4ec011..d4a5925c7eb46ee948dbc037a733d909
    }
  }
 diff --git a/src/locales/tr.json b/src/locales/tr.json
-index 5849cd66cc878e4f48c66c33a230839a00d4aa48..92d0e299cd9c70b415cbf16b9ab6f467bd4cb2aa 100644
+index 813ab1a995125cb47b2ecfdeef78b5a9f0fbb153..0eb6665957f8f9d178501f9444b2153d1e681e2f 100644
 --- a/src/locales/tr.json
 +++ b/src/locales/tr.json
-@@ -4628,6 +4628,9 @@
+@@ -4624,6 +4624,9 @@
    "server.botDesktop.building": "Bilgisayar hazırlanıyor. Bu işlem birkaç dakika sürer.",
    "server.botDesktop.strict": "Bu sunucuda gVisor veya kullanıcı ad alanı yeniden eşlemesi yok, bu yüzden bilgisayar katı modda çalışır: sudo yok ve yalnızca ana klasörü değişebilir.",
    "server.computers.removed": "{name} bilgisayarlardan kaldırıldı, bu yüzden bu bot yeniden “Otomatik” ayarında.",
@@ -1743,10 +1743,10 @@ index 5849cd66cc878e4f48c66c33a230839a00d4aa48..92d0e299cd9c70b415cbf16b9ab6f467
    "server.removedPlaces.browser": "Bu bot “Tarayıcı” üzerinde çalışıyordu; dusk bot'un bu sürümünde bulunmadığı için artık “Otomatik” seçili.",
    "computer.botWaking": "{name} uyanıyor",
 diff --git a/src/locales/uk.json b/src/locales/uk.json
-index 2e8cc34ce8827ec9539fb097c5ee832f73ca3d84..68014b402be193eea599a2907ba2801480317ce7 100644
+index 7287d500f1e612b94ff3981c16c6003617d2d43e..a795b52280362ada436ebbbc116f402e49c7fb6c 100644
 --- a/src/locales/uk.json
 +++ b/src/locales/uk.json
-@@ -3033,6 +3033,9 @@
+@@ -3029,6 +3029,9 @@
    "server.botDesktop.building": "Налаштовуємо комп’ютер. Це займе кілька хвилин.",
    "server.botDesktop.strict": "На цьому сервері немає ні gVisor, ні перепризначення просторів імен користувачів, тому комп'ютер працює в суворому режимі: без sudo, і змінюватися може лише його домашня тека.",
    "server.computers.removed": "{name} вилучено зі списку комп'ютерів, тому цей бот знову на «Авто».",
@@ -1757,10 +1757,10 @@ index 2e8cc34ce8827ec9539fb097c5ee832f73ca3d84..68014b402be193eea599a2907ba28014
    "server.removedPlaces.browser": "Цей бот працював у «Браузер», якого немає в цій версії dusk bot, тому тепер вибрано «Авто».",
    "computer.botWaking": "{name} прокидається",
 diff --git a/src/locales/vi.json b/src/locales/vi.json
-index 704f465f753fa997f3ddc7db3e1710a8ff5b5518..14ac8e69a4adaae32c479bc31144966888f6124b 100644
+index f274e6dd9f2d5f63d9c6e6b8be7f886abdcf001e..6bad426e2bcdde73aa3ff099ad1cc5cbe0c6d600 100644
 --- a/src/locales/vi.json
 +++ b/src/locales/vi.json
-@@ -4628,6 +4628,9 @@
+@@ -4624,6 +4624,9 @@
    "server.botDesktop.building": "Đang thiết lập máy tính. Việc này mất vài phút.",
    "server.botDesktop.strict": "Máy này không có gVisor hay ánh xạ lại không gian tên người dùng, nên máy tính chạy ở chế độ nghiêm ngặt: không có sudo, và chỉ thư mục chính của nó có thể thay đổi.",
    "server.computers.removed": "{name} đã bị xóa khỏi danh sách máy tính, nên bot này quay lại “Tự động”.",
@@ -1771,10 +1771,10 @@ index 704f465f753fa997f3ddc7db3e1710a8ff5b5518..14ac8e69a4adaae32c479bc311449668
    "server.removedPlaces.browser": "Bot này từng chạy trên “Trình duyệt”, phiên bản dusk bot này không có nó, nên giờ được đặt là “Tự động”.",
    "computer.botWaking": "{name} đang thức dậy",
 diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
-index 4b7f1db061d32be7da2d2d1e091d5e38986184c8..d0b156f97c2ec7bf80496cc3ef8b1265abace479 100644
+index 0a830172c3c91db0f25428b7b7919791ebbcb232..53fd28f19c13a39f3be2e557c70be8fca6a016d5 100644
 --- a/src/locales/zh-tw.json
 +++ b/src/locales/zh-tw.json
-@@ -5237,6 +5237,9 @@
+@@ -5233,6 +5233,9 @@
    "server.botDesktop.building": "正在設定電腦。這需要幾分鐘。",
    "server.botDesktop.strict": "這台機器沒有 gVisor 或使用者命名空間重新對應，因此電腦以嚴格模式執行：不能使用 sudo，只有它的主資料夾可以變更。",
    "server.computers.removed": "{name} 已從電腦清單中移除，因此這個機器人已改回「自動」。",
@@ -1785,10 +1785,10 @@ index 4b7f1db061d32be7da2d2d1e091d5e38986184c8..d0b156f97c2ec7bf80496cc3ef8b1265
    "server.removedPlaces.browser": "這個機器人原本在「瀏覽器」中執行，此版本的 dusk bot 不包含它，因此現在設為「自動」。",
    "seal.untrusted": "這台伺服器無法證明它就是此 App 連結的那台，所以沒有傳送任何內容。如果你重新安裝了它，請再連結一次。",
 diff --git a/src/locales/zh.json b/src/locales/zh.json
-index b50edf7d0f8defe5549c684d5fe602262d2e4574..4896e0cfe6848994f2eb76bc445211169620e31c 100644
+index 4b9f6a1e025307776d688e81ebc0d4e7c7d9a528..5aae9ff9e59e7bd9935b2d3d35b863040aab52fe 100644
 --- a/src/locales/zh.json
 +++ b/src/locales/zh.json
-@@ -6786,6 +6786,9 @@
+@@ -6782,6 +6782,9 @@
    "server.botDesktop.building": "正在设置电脑，需要几分钟。",
    "server.botDesktop.strict": "这台机器没有 gVisor 或用户命名空间重映射，因此电脑以严格模式运行：不能使用 sudo，只有它的主文件夹可以更改。",
    "server.computers.removed": "{name} 已从电脑列表中移除，因此这个机器人已改回“自动”。",

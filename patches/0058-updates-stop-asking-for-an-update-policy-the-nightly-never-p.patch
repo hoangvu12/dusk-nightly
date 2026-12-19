@@ -1,4 +1,4 @@
-From d37dbf4102b14c1faa1158d65b4c0102c50d47c3 Mon Sep 17 00:00:00 2001
+From 3051bb1f47a9d1931fa53a9d64c4031421600f9a Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:12:19 +0700
 Subject: [PATCH] Updates: stop asking for an update policy the nightly never

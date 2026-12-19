@@ -1,0 +1,64 @@
+From 96ab0edccf29a1b32f4ce2304661835e356385c7 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 12:01:42 +0000
+Subject: [PATCH] The native compiler sees the common selectable instance type
+ and a single dashboard status snapshot
+
+---
+ server/index.ts            | 4 ++--
+ server/routes/dashboard.ts | 4 ++--
+ tsconfig.json              | 3 +--
+ 3 files changed, 5 insertions(+), 6 deletions(-)
+
+diff --git a/server/index.ts b/server/index.ts
+index d26522f63f59ae61931191f98c0a5ae41c8a2905..273ac1be47e75a4b837b0e991c0ce831ae013163 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -2566,7 +2566,7 @@ async function releaseProvider(instanceId: string): Promise<void> {
+ }
+ 
+ async function defaultSelection(saved: ModelSelection | null = cfg.defaultModelSelection ?? null, instances?: readonly SelectableInstance[]) {
+-  return selectDefaultModelSelection(selectableInstances(instances ?? await registry.describe()), saved ?? undefined, { ...selectionContext, preferredChosen: cfg.defaultModelChosen === true && saved !== null && saved === (cfg.defaultModelSelection ?? null) });
++  return selectDefaultModelSelection(selectableInstances<SelectableInstance>(instances ?? await registry.describe()), saved ?? undefined, { ...selectionContext, preferredChosen: cfg.defaultModelChosen === true && saved !== null && saved === (cfg.defaultModelSelection ?? null) });
+ }
+ const selectionContext = {
+   company: (instanceId: string) => managedDesktop.owns(instanceId),
+@@ -2576,7 +2576,7 @@ const selectionContext = {
+ 
+ async function refreshUnsetModelSelections(instances?: readonly SelectableInstance[], read = testedAi.read()): Promise<void> {
+   if (registry.provisional(instances)) return;
+-  const selectable = selectableInstances(instances ?? await registry.describe());
++  const selectable = selectableInstances<SelectableInstance>(instances ?? await registry.describe());
+   lastSelectable = selectable; moveCodexModels(store, selectable);
+   const own = selectable.filter(instance => !selectionContext.company(instance.instanceId) && readyToRun(instance, selectionContext));
+   routineHolds?.engines({ ready: own.length > 0, signedIn: own.some(instance => instance.snapshot.authenticated === true) });
+diff --git a/server/routes/dashboard.ts b/server/routes/dashboard.ts
+index d8d253d0029e69a8471b84a0cfd607db04b75f24..1eb4a883d91a8e8b282cf9c851931478e8c407b7 100644
+--- a/server/routes/dashboard.ts
++++ b/server/routes/dashboard.ts
+@@ -86,8 +86,8 @@ export function createDashboardRoutes(deps: DashboardRouteDeps): RouteHandler {
+     const body = await readBody(req) as { url?: unknown; enrollToken?: unknown } | null;
+     if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "Expected a JSON object." });
+     if (body.enrollToken !== undefined && (typeof body.enrollToken !== "string" || body.enrollToken.length !== 43 || !/^[A-Za-z0-9_-]{43}$/.test(body.enrollToken))) return json(res, 400, { error: "Invalid enrollment token." });
+-    // a workspace already linked (by the app after sign-in, say) keeps its dashboard unless another is named
+-    let selected: unknown = body.url ?? (deps.reporter.status().connected ? deps.reporter.status().url ?? undefined : undefined) ?? (deps.env ?? process.env).DUSK_DASHBOARD_URL;
++    const current = deps.reporter.status();
++    let selected: unknown = body.url ?? (current.connected ? current.url : undefined) ?? (deps.env ?? process.env).DUSK_DASHBOARD_URL;
+     if (selected === undefined) {
+       const base = deps.linkAgentBase();
+       if (base) {
+diff --git a/tsconfig.json b/tsconfig.json
+index f12ba1b12d2ef7554f379b525681b3e6a22fd050..0cb77e46eb17de5de7c730de355a6df1e8f1a38c 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -16,9 +16,8 @@
+     "allowImportingTsExtensions": true,
+     "types": ["vite/client", "node"],
+     "noEmit": true,
+-    "baseUrl": ".",
+     "paths": {
+-      "@/*": ["src/*"]
++      "@/*": ["./src/*"]
+     }
+   },
+   "include": ["src", "vite.config.ts"]

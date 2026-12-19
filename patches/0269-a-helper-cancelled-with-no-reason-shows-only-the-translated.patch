@@ -1,0 +1,65 @@
+From d03c35c4bdb4d9c0e30b131222c4ca32efff1ac5 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:17:53 +0000
+Subject: [PATCH] A helper cancelled with no reason shows only the translated
+ "Cancelled by @X" line in its chat, not the same words again in English under
+ it; the English default stays the reason its requester reads
+
+---
+ server/host/assignment-control.test.ts | 2 +-
+ server/host/assignment-control.ts      | 8 ++++----
+ server/index.ts                        | 2 +-
+ 3 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/server/host/assignment-control.test.ts b/server/host/assignment-control.test.ts
+index fbd0a8b2ed4feb988f21d7a18ba4f18e2b418478..3d89e44ed06ea2b059af0a0ff40f57810c13cbd8 100644
+--- a/server/host/assignment-control.test.ts
++++ b/server/host/assignment-control.test.ts
+@@ -104,7 +104,7 @@ describe("assignment_control cancel", () => {
+     expect(control.cancel(lead, { id: "work-1", reason: "Run fewer" }).text).toContain("Nothing comes back from it.");
+     expect(control.cancel(lead, { id: "work-2" }).text).toContain("@Coder, which handed it out, hears it was stopped.");
+     expect(calls.cancel).toEqual([["work-1", "Run fewer", true], ["work-2", "Cancelled by @Lead", false]]);
+-    expect(calls.told).toEqual(["work-1:Run fewer", "work-2:Cancelled by @Lead"]);
++    expect(calls.told).toEqual(["work-1:Run fewer", "work-2:undefined"]);
+     expect(control.cancel(lead, { id: "work-6" }).text).toContain("keeps its result");
+     expect(calls.cancel).toHaveLength(2);
+   });
+diff --git a/server/host/assignment-control.ts b/server/host/assignment-control.ts
+index a704c07f99e64e9835da955e219059898a9b3352..b9e5a1de2a07251ff2e1b85010236ccfc87fa608 100644
+--- a/server/host/assignment-control.ts
++++ b/server/host/assignment-control.ts
+@@ -33,7 +33,7 @@ export interface AssignmentControlDeps {
+   steer(sender: BotRecord, senderThreadId: string, node: HandoffView, message: string): Promise<boolean>;
+   restart(id: string, note: string): boolean;
+   cancel(id: string, reason: string, byItsRequester: boolean): void;
+-  told(node: HandoffView, sender: BotRecord, reason: string): void;
++  told(node: HandoffView, sender: BotRecord, reason: string | undefined): void;
+ }
+ 
+ type Asker = { sender: BotRecord; threadId: string };
+@@ -149,9 +149,9 @@ export function createAssignmentControl(deps: AssignmentControlDeps) {
+     const { node, by, helper } = found;
+     const who = `@${peerName(helper)}`;
+     if (SETTLED.has(node.status)) return { status: 200, text: `${node.id} (${who}) already ${node.status}: it keeps its result, and there is nothing to stop.` };
+-    const reason = input.reason?.trim() || `Cancelled by @${peerName(asker.sender.name)}`;
+-    deps.cancel(node.id, reason, by === "requester");
+-    deps.told(node, asker.sender, reason);
++    const given = input.reason?.trim() || undefined;
++    deps.cancel(node.id, given ?? `Cancelled by @${peerName(asker.sender.name)}`, by === "requester");
++    deps.told(node, asker.sender, given);
+     const parent = node.parentId ? deps.node(node.parentId) : undefined;
+     const after = by === "requester" ? "Nothing comes back from it." : `@${peerName(deps.bot(parent?.botId ?? "")?.name ?? "its requester")}, which handed it out, hears it was stopped.`;
+     return { status: 200, text: `Cancelled ${node.id} (${who}): its running and queued turns and its own hand-offs are stopped, and it was told why. ${after}` };
+diff --git a/server/index.ts b/server/index.ts
+index ded04fe499b26a29f90a75c89fa0ab9f437c364e..39ce2c20ca643aa46dd6c4262fd3776d82cc3366 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -4089,7 +4089,7 @@ const questionRouting = createQuestionRouting({ store, active: () => coordinator
+ const assignmentControl = createAssignmentControl({ node: (id) => coordinator.node(id), bot: (id) => store.bot(id) ?? undefined, rows: (threadId) => store.activePath(threadId), reachable: (reader, botId) => { const target = store.bot(botId); return !target || canReach(reader, target); },
+   readable: (reader, node, fromThreadId) => threadReadableFrom(fromThreadId)(node.threadId) && !cloudGuestDriven(node.threadId) && (node.groupId ? roomSharedWith(reader, store.group(node.groupId), (id) => store.bot(id) ?? undefined) : store.taskByThread(node.botId, node.threadId)?.openedBy !== undefined),
+   steer: async (sender, senderThreadId, node, message) => { const target = store.bot(node.botId); return Boolean(target && await questionRouting.handOn({ sender, senderThreadId, target, message }, node)); }, restart: (id, note) => coordinator.restartAssignment(id, note),
+-  cancel: (id, reason, byItsRequester) => coordinator.cancelAssignment(id, reason, byItsRequester), told: (node, sender, reason) => void store.appendMessage(node.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(node.threadId), "server.teammates.cancelledBy", { bot: `@${sender.name}` }), ok: false, output: reason.slice(0, 400) } }) });
++  cancel: (id, reason, byItsRequester) => coordinator.cancelAssignment(id, reason, byItsRequester), told: (node, sender, reason) => void store.appendMessage(node.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(node.threadId), "server.teammates.cancelledBy", { bot: `@${sender.name}` }), ok: false, ...(reason ? { output: reason.slice(0, 400) } : {}) } }) });
+ const teammateAway = (botId: string): Teammate | undefined => (store.ownBot(botId) ? undefined : teammates.row(botId));
+ const teammateWho = (botId: string) => store.bot(botId) ?? teammateAway(botId);
+ function teammateAwayProblem(away: Teammate, node: HandoffView, parent?: HandoffView): string | undefined {

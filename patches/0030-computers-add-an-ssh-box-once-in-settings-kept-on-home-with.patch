@@ -1,4 +1,4 @@
-From 5e1a8c7e0f7be97f7ab152db6f5a3996d9eb9f05 Mon Sep 17 00:00:00 2001
+From bbc09ca73aba4acfdcfcfce3e689a96b1ebd89fd Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 08:39:46 +0700
 Subject: [PATCH] Computers: add an SSH box once in Settings, kept on Home with
@@ -42,7 +42,7 @@ Settings > Computer lists the owner's computers (kind ssh for now). Each Device 
  create mode 100644 src/lib/computers.ts
 
 diff --git a/scripts/control-dusk.ts b/scripts/control-dusk.ts
-index 0e47ddd53dc4292ad8b85a8ba66f53cec3ba601f..129b3350fc76a0829d8f956468394211b27a9f22 100644
+index 76d3586eb4b550843f062f05b6e046c10feb2a0a..605bf5c03bd0106e9b4bbccd2a34343d10e08b77 100644
 --- a/scripts/control-dusk.ts
 +++ b/scripts/control-dusk.ts
 @@ -254,6 +254,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
@@ -55,7 +55,7 @@ index 0e47ddd53dc4292ad8b85a8ba66f53cec3ba601f..129b3350fc76a0829d8f956468394211
    // The first-reply rescue's delay in ms, so a check need not sit through 20 s of silence.
 diff --git a/server/computers.e2e.test.ts b/server/computers.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e69b4c39edbd99d4dd7e1bc23623856e118a4cf0
+index 0000000000000000000000000000000000000000..2e8a12cc6912dc77e11bbaac3e065754034c8ff6
 --- /dev/null
 +++ b/server/computers.e2e.test.ts
 @@ -0,0 +1,168 @@
@@ -78,9 +78,9 @@ index 0000000000000000000000000000000000000000..e69b4c39edbd99d4dd7e1bc23623856e
 +type SshCall = { args: string[]; config: string | null; block: string[]; identity: string | null };
 +
 +let linked: LinkedServers;
-+let pc: LinkedServer;
-+let sg: LinkedServer;
-+let laptop: LinkedServer;
++let desktopD: LinkedServer;
++let serverA: LinkedServer;
++let laptopC: LinkedServer;
 +let box: Awaited<ReturnType<typeof createTeamVpsFixture>>;
 +let directory: string;
 +let sshLog: string;
@@ -149,9 +149,9 @@ index 0000000000000000000000000000000000000000..e69b4c39edbd99d4dd7e1bc23623856e
 +  }
 +  `, { mode: 0o700 });
 +    Object.assign(process.env, { DUSK_VERIFY_HOME_OUTSIDE: "1", DUSK_VPS_DESKTOP: "cua" });
-+    linked = await launchLinkedServers(["pc", "linux-sg", "laptop"], { pathFirst: here });
-+    [pc, sg, laptop] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
-+    expect((await api(pc, "/api/home", { method: "PUT", body: { home: sg.id } })).status).toBe(200);
++    linked = await launchLinkedServers(["desktop-d", "server-a", "laptop-c"], { pathFirst: here });
++    [desktopD, serverA, laptopC] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++    expect((await api(desktopD, "/api/home", { method: "PUT", body: { home: serverA.id } })).status).toBe(200);
 +  }, 120_000);
 +
 +  afterAll(async () => {
@@ -162,28 +162,28 @@ index 0000000000000000000000000000000000000000..e69b4c39edbd99d4dd7e1bc23623856e
 +  }, 60_000);
 +
 +  it("refuses an address or a key it can't use", async () => {
-+    expect((await api(pc, "/api/computers", { method: "POST", body: { name: "Bad", address: "box; rm -rf /", secret: KEY } })).status).toBe(400);
-+    expect((await api(pc, "/api/computers", { method: "POST", body: { name: "Bad", address: "box", secret: "ssh-ed25519 AAAA public" } })).status).toBe(400);
-+    expect(await computers(pc)).toEqual([]);
++    expect((await api(desktopD, "/api/computers", { method: "POST", body: { name: "Bad", address: "box; rm -rf /", secret: KEY } })).status).toBe(400);
++    expect((await api(desktopD, "/api/computers", { method: "POST", body: { name: "Bad", address: "box", secret: "ssh-ed25519 AAAA public" } })).status).toBe(400);
++    expect(await computers(desktopD)).toEqual([]);
 +  });
 +
-+  it("lets a bot on Laptop use an SSH box added on PC, with nothing set up on Laptop", async () => {
-+    const added = await api<{ computer: WireComputer }>(pc, "/api/computers", { method: "POST", body: { name: "Studio box", address: "ubuntu@box.example.test:2222", secret: KEY } });
++  it("lets a bot on Laptop C use an SSH box added on Desktop D, with nothing set up on Laptop C", async () => {
++    const added = await api<{ computer: WireComputer }>(desktopD, "/api/computers", { method: "POST", body: { name: "Studio box", address: "ubuntu@box.example.test:2222", secret: KEY } });
 +    expect(added.status, JSON.stringify(added.body)).toBe(201);
 +    computer = added.body.computer;
 +    expect(computer).toMatchObject({ kind: "ssh", name: "Studio box", address: "ubuntu@box.example.test:2222" });
-+    expect((await api(pc, "/api/computers", { method: "POST", body: { name: "studio box", address: "other", secret: KEY } })).status).toBe(409);
-+    expect(await within(() => computers(laptop), (list) => list.length > 0)).toEqual([computer]);
++    expect((await api(desktopD, "/api/computers", { method: "POST", body: { name: "studio box", address: "other", secret: KEY } })).status).toBe(409);
++    expect(await within(() => computers(laptopC), (list) => list.length > 0)).toEqual([computer]);
 +
-+    const bot = await botOnBox(laptop, "Remote worker");
++    const bot = await botOnBox(laptopC, "Remote worker");
 +    expect(container(bot.id)).toBeNull();
-+    const provisioned = await within(() => api(laptop, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} }), (answer) => answer.status === 200);
++    const provisioned = await within(() => api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} }), (answer) => answer.status === 200);
 +    expect(provisioned.status, JSON.stringify(provisioned.body)).toBe(200);
 +    expect(container(bot.id)).toMatchObject({ State: { Running: true } });
 +
-+    const fromLaptop = sshCalls().filter((call) => call.config?.startsWith(dirname(laptop.dataDir)));
-+    expect(fromLaptop.length).toBeGreaterThan(0);
-+    for (const call of fromLaptop) {
++    const fromLaptopC = sshCalls().filter((call) => call.config?.startsWith(dirname(laptopC.dataDir)));
++    expect(fromLaptopC.length).toBeGreaterThan(0);
++    for (const call of fromLaptopC) {
 +      expect(call.args.at(-2)).toBe(computer.alias);
 +      expect(call.block).toEqual(expect.arrayContaining(["HostName box.example.test", "User ubuntu", "Port 2222", "IdentitiesOnly yes"]));
 +      expect(call.identity).toBe(`${KEY}\n`);
@@ -191,10 +191,10 @@ index 0000000000000000000000000000000000000000..e69b4c39edbd99d4dd7e1bc23623856e
 +  }, 90_000);
 +
 +  it("gives ten bots set to that box ten separate Desktops, each created on its first use", async () => {
-+    const ten = await Promise.all(Array.from({ length: 10 }, (_, index) => botOnBox(laptop, `Worker ${index + 1}`)));
++    const ten = await Promise.all(Array.from({ length: 10 }, (_, index) => botOnBox(laptopC, `Worker ${index + 1}`)));
 +    for (const bot of ten) {
 +      expect(container(bot.id), "no Desktop before first use").toBeNull();
-+      const provisioned = await api(laptop, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
++      const provisioned = await api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
 +      expect(provisioned.status, JSON.stringify(provisioned.body)).toBe(200);
 +      expect(container(bot.id)).toMatchObject({ State: { Running: true } });
 +    }
@@ -202,7 +202,7 @@ index 0000000000000000000000000000000000000000..e69b4c39edbd99d4dd7e1bc23623856e
 +  }, 120_000);
 +
 +  it("never shows the key again and never writes it to a log", async () => {
-+    for (const server of [pc, sg, laptop]) {
++    for (const server of [desktopD, serverA, laptopC]) {
 +      const listed = JSON.stringify(await api(server, "/api/computers"));
 +      const vault = JSON.stringify(await api(server, "/api/saved-secrets"));
 +      expect(listed.includes(KEY_BODY)).toBe(false);
@@ -212,19 +212,19 @@ index 0000000000000000000000000000000000000000..e69b4c39edbd99d4dd7e1bc23623856e
 +  });
 +
 +  it("stops offering a removed box, and puts the bots that used it back on Auto with a note", async () => {
-+    const bot = (await bots(laptop)).find((one) => one.vpsAlias === computer.alias)!;
-+    const removed = await api<{ computers: WireComputer[] }>(pc, `/api/computers/${computer.id}`, { method: "DELETE" });
++    const bot = (await bots(laptopC)).find((one) => one.vpsAlias === computer.alias)!;
++    const removed = await api<{ computers: WireComputer[] }>(desktopD, `/api/computers/${computer.id}`, { method: "DELETE" });
 +    expect(removed.status).toBe(200);
 +    expect(removed.body.computers).toEqual([]);
-+    expect(await within(() => computers(laptop), (list) => list.length === 0)).toEqual([]);
++    expect(await within(() => computers(laptopC), (list) => list.length === 0)).toEqual([]);
 +
-+    const after = await within(() => bots(laptop), (list) => !list.some((one) => one.vpsAlias === computer.alias));
++    const after = await within(() => bots(laptopC), (list) => !list.some((one) => one.vpsAlias === computer.alias));
 +    expect(after.filter((one) => one.vpsAlias === computer.alias)).toEqual([]);
 +    expect(after.find((one) => one.id === bot.id)).not.toHaveProperty("computer");
-+    const notes = ((await api<{ messages: Array<{ kind?: string; tool?: { name: string } }> }>(laptop, `/api/threads/${bot.threadId}/messages`)).body.messages)
++    const notes = ((await api<{ messages: Array<{ kind?: string; tool?: { name: string } }> }>(laptopC, `/api/threads/${bot.threadId}/messages`)).body.messages)
 +      .filter((line) => line.kind === "activity").map((line) => line.tool?.name);
 +    expect(notes).toContain("Studio box was removed from your computers, so this bot is back on auto.");
-+    expect((await api(laptop, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} })).status).not.toBe(200);
++    expect((await api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} })).status).not.toBe(200);
 +  }, 60_000);
 +});
 diff --git a/server/computers/computers.ts b/server/computers/computers.ts
@@ -414,7 +414,7 @@ index 0000000000000000000000000000000000000000..b0e3a8ab103f711054c0c7b1e4f633e9
 +  return { doc, routes };
 +}
 diff --git a/server/index.ts b/server/index.ts
-index eabc87bc17ffe14b963988ee18ae285936f4afc9..85fad6d1b97ecc1aa662a5e1d0e2ba942c81985d 100644
+index a166af53465dcae3c406d0486ddbf76b529021cc..a87416ad8e210d77aa9e6d6e61bd369a26529cea 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -673,7 +673,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
@@ -426,7 +426,7 @@ index eabc87bc17ffe14b963988ee18ae285936f4afc9..85fad6d1b97ecc1aa662a5e1d0e2ba94
  import { onThreadSeen, personAsks as personAskAt, sawThread } from "./thread-presence.ts"; import { createWarmSummaryHost, HARNESS_IDLE_FRACTION, nativeCompactionAnchors, openWork } from "./host/warm-summary-host.ts"; import { chatAppCompact, createAwayCompaction, createNewChat } from "./host/chat-commands-host.ts";
  
  let recheckRemoteViewers = () => {};
-@@ -13628,7 +13628,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+@@ -13630,7 +13630,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
    place: { id: ENVIRONMENT_ID, label: (process.env.DUSK_ENVIRONMENT_LABEL?.trim() || hostname()).slice(0, 120).trim() || "dusk bot" },
    // the desktop brings the person's other places level at once
    changed: () => { settingsChangedSoon ??= setTimeout(() => { settingsChangedSoon = null; postDesktopPrivateMessage({ type: "duskbot:settings-changed" }); }, 500); settingsChangedSoon.unref?.(); } });
@@ -749,10 +749,10 @@ index 0000000000000000000000000000000000000000..ef140f3deb15c879103dba462d1eed51
 +  return [computers, setComputers];
 +}
 diff --git a/src/locales/de.json b/src/locales/de.json
-index 91be894a67b7846f93f29ce957042157ed9506c0..7277a156b5add023c8d8548c0653f9fcc8829d59 100644
+index 373e54cdafc49a4c86ee61458f5d1dfcfd63281a..4deea62554e7bec191d996d0c22b6404f68aa5ea 100644
 --- a/src/locales/de.json
 +++ b/src/locales/de.json
-@@ -8026,6 +8026,7 @@
+@@ -8021,6 +8021,7 @@
    "vpsLink.progress.continue": "Einrichtung fortsetzen",
    "server.botDesktop.building": "Der Computer wird eingerichtet. Das dauert ein paar Minuten.",
    "server.botDesktop.strict": "Diese Box hat weder gVisor noch User-Namespace-Remapping, daher läuft der Computer im strengen Modus: kein sudo, und nur sein Home-Ordner kann sich ändern.",
@@ -761,10 +761,10 @@ index 91be894a67b7846f93f29ce957042157ed9506c0..7277a156b5add023c8d8548c0653f9fc
    "server.removedPlaces.browser": "Dieser Bot arbeitete im „Browser“, den diese Version von dusk bot nicht enthält, deshalb steht er jetzt auf „Automatisch“.",
    "server.intro.hello": "Hallo, ich bin {name}. Sag mir, womit du anfangen möchtest, und ich kümmere mich darum.",
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 38671bce99cb7ed3d59baa097891c21475599fc3..ce3af5e6b3f162ce5ae47129062db820c4339504 100644
+index b8db035b8a17dfa4bf58b00f70bd141b3e102461..305f5366654f786bb7cacbb9ba757e0cce281a01 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -6215,6 +6215,18 @@
+@@ -6221,6 +6221,18 @@
    "settings.home.unknown": "Home",
    "settings.home.unreachable": "{name} can't be reached. This device uses its copy, and changes made here go to {name} when it's back.",
    "settings.home.saveError": "Couldn't change the home device: {error}",
@@ -783,7 +783,7 @@ index 38671bce99cb7ed3d59baa097891c21475599fc3..ce3af5e6b3f162ce5ae47129062db820
    "remote.serverPairing.signedInDevices": "Signed-in devices",
    "engineSetup.claude.description": "Sign in to Claude Code with your own Claude subscription. Open Anthropic's sign-in page in your browser, sign in, then paste the code it shows you here. No terminal and no password sharing.",
    "engineSetup.claude.start": "Sign in to Claude",
-@@ -8418,6 +8430,7 @@
+@@ -8439,6 +8451,7 @@
    "server.botDesktop.strict": "This box has no gVisor or user-namespace remapping, so the computer runs in strict mode: no sudo, and only its home folder can change.",
    "server.removedPlaces.vm": "This bot worked on the private desktop, which this version of dusk bot doesn't include, so it's now set to auto.",
    "server.removedPlaces.browser": "This bot worked in the built-in browser, which this version of dusk bot doesn't include, so it's now set to auto.",
@@ -791,7 +791,7 @@ index 38671bce99cb7ed3d59baa097891c21475599fc3..ce3af5e6b3f162ce5ae47129062db820
    "server.intro.hello": "Hi, I'm {name}. Tell me what you'd like to start with and I'll take it from there.",
    "server.importNote.lead": "I brought in what you had in {apps}:",
    "server.importNote.start": "Got it. Setting up your bots, memories and routines now…",
-@@ -9834,6 +9847,7 @@
+@@ -9864,6 +9877,7 @@
    "botPanel.ui.botSettingsIdentityTitlePlaceholder": "Describe what your agent does",
    "botPanel.ui.botSettingsIdentityBlurb": "Blurb",
    "botPanel.ui.computerSimpleWhereWorks": "Where {name} works",
@@ -800,10 +800,10 @@ index 38671bce99cb7ed3d59baa097891c21475599fc3..ce3af5e6b3f162ce5ae47129062db820
    "botPanel.ui.sheetRowsInstalled": "Installed",
    "botPanel.ui.sheetRowsAddSkill": "Add from a link",
 diff --git a/src/locales/es.json b/src/locales/es.json
-index 1cd0a2d6211c5f14ea25179e921ed301a80d002c..cbefec45b5ff8b09184942d014bdc110b6e7ba37 100644
+index 9f9c0fc37d0849a729ad612804bbbadc6834cbe3..e7dcf3704a11e02717c57a45fd167a03b617c9ef 100644
 --- a/src/locales/es.json
 +++ b/src/locales/es.json
-@@ -7985,6 +7985,7 @@
+@@ -7981,6 +7981,7 @@
    "vpsLink.progress.continue": "Continuar configuración",
    "server.botDesktop.building": "Configurando el equipo. Esto tarda unos minutos.",
    "server.botDesktop.strict": "Esta máquina no tiene gVisor ni reasignación de espacios de nombres de usuario, así que el ordenador funciona en modo estricto: sin sudo, y solo puede cambiar su carpeta personal.",
@@ -812,10 +812,10 @@ index 1cd0a2d6211c5f14ea25179e921ed301a80d002c..cbefec45b5ff8b09184942d014bdc110
    "server.removedPlaces.browser": "Este bot trabajaba en «Navegador», que esta versión de dusk bot no incluye, así que ahora está en «Automático».",
    "server.intro.hello": "Hola, soy {name}. Dime por dónde quieres empezar y yo me encargo del resto.",
 diff --git a/src/locales/fr.json b/src/locales/fr.json
-index 53ba7c5cbfa56efa9db36c1e86cf23727228e62e..aedf5c21632be6716c4a9546808503675b07a008 100644
+index c1171c77357f806eea900628ec97ee48df0fd0c3..dc1689187aacc86c2833d36ddc9744efd72b64bf 100644
 --- a/src/locales/fr.json
 +++ b/src/locales/fr.json
-@@ -2733,6 +2733,7 @@
+@@ -2729,6 +2729,7 @@
    "settings.vault.noneHere": "Rien ici pour l'instant.",
    "server.botDesktop.building": "Configuration de l’ordinateur. Cela prend quelques minutes.",
    "server.botDesktop.strict": "Cette machine n'a ni gVisor ni remappage des espaces de noms utilisateur, donc l'ordinateur fonctionne en mode strict : pas de sudo, et seul son dossier personnel peut changer.",
@@ -824,10 +824,10 @@ index 53ba7c5cbfa56efa9db36c1e86cf23727228e62e..aedf5c21632be6716c4a954680850367
    "server.removedPlaces.browser": "Ce bot travaillait sur « Navigateur », que cette version de dusk bot n'inclut pas, il est donc maintenant sur « Auto ».",
    "computer.botWaking": "{name} se réveille",
 diff --git a/src/locales/hi.json b/src/locales/hi.json
-index 4ad396294b260fd6791cb7387b96549e6eb9c3c1..bc9204189da5fd813870843864530be89de6defe 100644
+index 7754c52e962f63f04f7c36f23e88dd74bff0bbd4..5b331fa3566ffe79f254b4e90265f72f20e4a2ed 100644
 --- a/src/locales/hi.json
 +++ b/src/locales/hi.json
-@@ -2731,6 +2731,7 @@
+@@ -2727,6 +2727,7 @@
    "settings.vault.noneHere": "यहाँ अभी कुछ नहीं है।",
    "server.botDesktop.building": "कंप्यूटर सेट अप हो रहा है। इसमें कुछ मिनट लगते हैं।",
    "server.botDesktop.strict": "इस मशीन में न gVisor है और न ही यूज़र नेमस्पेस रीमैपिंग, इसलिए कंप्यूटर सख़्त मोड में चलता है: sudo नहीं, और सिर्फ़ उसका होम फ़ोल्डर बदल सकता है।",
@@ -836,10 +836,10 @@ index 4ad396294b260fd6791cb7387b96549e6eb9c3c1..bc9204189da5fd813870843864530be8
    "server.removedPlaces.browser": "यह बॉट “ब्राउज़र” में काम करता था, जो dusk bot के इस संस्करण में शामिल नहीं है, इसलिए अब यह “ऑटो” पर है।",
    "computer.botWaking": "{name} जाग रहा है",
 diff --git a/src/locales/it.json b/src/locales/it.json
-index 4c716e5f19edc0575f38acabe2bf7486224e2aae..baf0f424ee7bbe43a27131173a7d478fc791ec97 100644
+index 4a160d5742b7599bcc5c8660a4df683bed148e3a..378f40165cb9118d61cab555b419aa63e3620478 100644
 --- a/src/locales/it.json
 +++ b/src/locales/it.json
-@@ -5476,6 +5476,7 @@
+@@ -5472,6 +5472,7 @@
    "settings.vault.noneHere": "Ancora nulla qui.",
    "server.botDesktop.building": "Configurazione del computer in corso. Ci vorrà qualche minuto.",
    "server.botDesktop.strict": "Questa macchina non ha gVisor né il remapping dei namespace utente, quindi il computer funziona in modalità rigida: niente sudo, e può cambiare solo la sua cartella home.",
@@ -848,10 +848,10 @@ index 4c716e5f19edc0575f38acabe2bf7486224e2aae..baf0f424ee7bbe43a27131173a7d478f
    "server.removedPlaces.browser": "Questo bot lavorava su «Browser», che questa versione di dusk bot non include, quindi ora è su «Automatico».",
    "computer.botWaking": "{name} si sta svegliando",
 diff --git a/src/locales/ja.json b/src/locales/ja.json
-index 3a96c004782edb0cd0e91611687905c3851aaf58..416a5ae06056532e5d897649292aff6f5b91ddf2 100644
+index b81d7af2136453913a7144b7b0c670d510261ae4..612affea4e445601017e3080179101557f17f8a2 100644
 --- a/src/locales/ja.json
 +++ b/src/locales/ja.json
-@@ -5664,6 +5664,7 @@
+@@ -5660,6 +5660,7 @@
    "settings.vault.noneHere": "まだ何もありません。",
    "server.botDesktop.building": "コンピューターを準備しています。数分かかります。",
    "server.botDesktop.strict": "このマシンには gVisor もユーザー名前空間のリマップもないため、コンピューターは厳格モードで動作します。sudo は使えず、変更できるのはホームフォルダーだけです。",
@@ -860,10 +860,10 @@ index 3a96c004782edb0cd0e91611687905c3851aaf58..416a5ae06056532e5d897649292aff6f
    "server.removedPlaces.browser": "このボットの作業先は「ブラウザー」でしたが、このバージョンの dusk bot には含まれていないため、「自動」になりました。",
    "computer.botWaking": "{name}が起きています",
 diff --git a/src/locales/ko.json b/src/locales/ko.json
-index 15a0d67147b096a3ffc309be889046b8cf68df95..56b44a4aa2711cbd7f1b94d867598a4c9e5436b1 100644
+index 438b9333b40985d435714fb23151118938faee91..f3bd18677ef1442dd3953ba316735991e8038987 100644
 --- a/src/locales/ko.json
 +++ b/src/locales/ko.json
-@@ -6054,6 +6054,7 @@
+@@ -6050,6 +6050,7 @@
    "settings.vault.noneHere": "아직 아무것도 없어요.",
    "server.botDesktop.building": "컴퓨터를 설정하고 있어요. 몇 분 정도 걸려요.",
    "server.botDesktop.strict": "이 서버에는 gVisor나 사용자 네임스페이스 리매핑이 없어서 컴퓨터가 엄격 모드로 실행됩니다. sudo를 쓸 수 없고 홈 폴더만 바꿀 수 있습니다.",
@@ -872,10 +872,10 @@ index 15a0d67147b096a3ffc309be889046b8cf68df95..56b44a4aa2711cbd7f1b94d867598a4c
    "server.removedPlaces.browser": "이 봇의 작업 위치는 '브라우저'였지만 이 버전의 dusk bot에는 포함되어 있지 않아 이제 '자동'입니다.",
    "computer.botWaking": "{name}이(가) 깨어나는 중이에요",
 diff --git a/src/locales/pl.json b/src/locales/pl.json
-index 7fc1834664d5e9478fa832980a7d9ea5b5b9b871..30d851a38c7fed63777e680da287a763ca97b07e 100644
+index 8e1f6861271e426edd97e38bab561c938299292d..72c50a2c9b56d668d068fbbe38d47202d3fa19b3 100644
 --- a/src/locales/pl.json
 +++ b/src/locales/pl.json
-@@ -5638,6 +5638,7 @@
+@@ -5634,6 +5634,7 @@
    "settings.vault.noneHere": "Na razie nic tu nie ma.",
    "server.botDesktop.building": "Trwa konfigurowanie komputera. Zajmie to kilka minut.",
    "server.botDesktop.strict": "Ta maszyna nie ma gVisor ani remapowania przestrzeni nazw użytkownika, więc komputer działa w trybie ścisłym: bez sudo, a zmieniać może się tylko jego folder domowy.",
@@ -884,10 +884,10 @@ index 7fc1834664d5e9478fa832980a7d9ea5b5b9b871..30d851a38c7fed63777e680da287a763
    "server.removedPlaces.browser": "Ten bot działał w „Przeglądarka”, której ta wersja dusk bot nie zawiera, więc teraz ma ustawione „Automatycznie”.",
    "computer.botWaking": "{name} się budzi",
 diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
-index 4a76e9067cf0ad0360b6f2604bf5a16ca2d5f3ab..db96c775cdd628cd736e12395c76662636c91c81 100644
+index fd97707764ef833a2f81cbe9abed31af95519813..4b4fe76a2f16a36f25e98f94511234112e3a76b5 100644
 --- a/src/locales/pt-br.json
 +++ b/src/locales/pt-br.json
-@@ -5514,6 +5514,7 @@
+@@ -5510,6 +5510,7 @@
    "settings.vault.noneHere": "Nada aqui ainda.",
    "server.botDesktop.building": "Configurando o computador. Isso leva alguns minutos.",
    "server.botDesktop.strict": "Esta máquina não tem gVisor nem remapeamento de namespaces de usuário, então o computador roda no modo estrito: sem sudo, e só a pasta pessoal dele pode mudar.",
@@ -896,10 +896,10 @@ index 4a76e9067cf0ad0360b6f2604bf5a16ca2d5f3ab..db96c775cdd628cd736e12395c766626
    "server.removedPlaces.browser": "Este bot trabalhava em “Navegador”, que esta versão do dusk bot não inclui, então agora está em “Automático”.",
    "computer.botWaking": "{name} está acordando",
 diff --git a/src/locales/ru.json b/src/locales/ru.json
-index 19710ee85cb9800493b619588ec859c1c33fec96..cd1fc576d01bf46edf49dcf68d07079319435d81 100644
+index 1bd3cb6c9d568681b4bb71686203775b6ee77896..895914526057a5c1c3d87faeed6b2e86b09bd721 100644
 --- a/src/locales/ru.json
 +++ b/src/locales/ru.json
-@@ -5645,6 +5645,7 @@
+@@ -5641,6 +5641,7 @@
    "settings.vault.noneHere": "Здесь пока ничего нет.",
    "server.botDesktop.building": "Настраиваем компьютер. Это займёт несколько минут.",
    "server.botDesktop.strict": "На этом сервере нет ни gVisor, ни переназначения пользовательских пространств имён, поэтому компьютер работает в строгом режиме: без sudo, и меняться может только его домашняя папка.",
@@ -908,10 +908,10 @@ index 19710ee85cb9800493b619588ec859c1c33fec96..cd1fc576d01bf46edf49dcf68d070793
    "server.removedPlaces.browser": "Этот бот работал в «Браузер», которого нет в этой версии dusk bot, поэтому теперь выбрано «Авто».",
    "computer.botWaking": "{name} просыпается",
 diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
-index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b2c4ec011 100644
+index 55f1c793192c4be2a9411825fc9de4988ef17d71..c2ff454304b164045dc1aa90a239e09e6dcfcc5c 100644
 --- a/src/locales/source-hashes.json
 +++ b/src/locales/source-hashes.json
-@@ -9897,7 +9897,8 @@
+@@ -9892,7 +9892,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -921,7 +921,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "es": {
        "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
-@@ -19748,7 +19749,8 @@
+@@ -19739,7 +19740,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -931,7 +931,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "fr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -23180,7 +23182,8 @@
+@@ -23167,7 +23169,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -941,7 +941,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "hi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -26610,7 +26613,8 @@
+@@ -26593,7 +26596,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -951,7 +951,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "it": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -32711,7 +32715,8 @@
+@@ -32690,7 +32694,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -961,7 +961,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "ja": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -38998,7 +39003,8 @@
+@@ -38973,7 +38978,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -971,7 +971,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "ko": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -45670,7 +45676,8 @@
+@@ -45641,7 +45647,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -981,7 +981,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "pl": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -51931,7 +51938,8 @@
+@@ -51898,7 +51905,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -991,7 +991,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "pt-br": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -58069,7 +58077,8 @@
+@@ -58032,7 +58040,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -1001,7 +1001,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "ru": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -64337,7 +64346,8 @@
+@@ -64296,7 +64305,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -1011,7 +1011,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "tr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -69590,7 +69600,8 @@
+@@ -69545,7 +69555,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -1021,7 +1021,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "uk": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -73321,7 +73332,8 @@
+@@ -73272,7 +73283,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -1031,7 +1031,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "vi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -78574,7 +78586,8 @@
+@@ -78521,7 +78533,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -1041,7 +1041,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "zh": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -86353,7 +86366,8 @@
+@@ -86296,7 +86309,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -1051,7 +1051,7 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
      },
      "zh-tw": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -92583,7 +92597,8 @@
+@@ -92522,7 +92536,8 @@
        "threads.parent": "7ccc6eb4b1309a9c3994a2cae8604d7103b3d5b235653b2f8198b93017c3b893",
        "threads.parentUnknown": "d09fdf78bb11d09935baf16cea3d9ec846dca8a4298b38b9cfc150f8776b2a2e",
        "server.removedPlaces.vm": "b641c31fd83e22896afebfd92db74d81907cd6816634a053e8daacc2394d7fbc",
@@ -1062,10 +1062,10 @@ index 172fdd572d28be2ed1966d0a6caa3e20b3e724e9..1958594796e066275c8facca22f36e5b
    }
  }
 diff --git a/src/locales/tr.json b/src/locales/tr.json
-index 2585ec3c5292a7855a08b7f94840475945f74500..5849cd66cc878e4f48c66c33a230839a00d4aa48 100644
+index 82bb8a7bd8543bb8681160a74a084e534172e92d..813ab1a995125cb47b2ecfdeef78b5a9f0fbb153 100644
 --- a/src/locales/tr.json
 +++ b/src/locales/tr.json
-@@ -4627,6 +4627,7 @@
+@@ -4623,6 +4623,7 @@
    "settings.vault.noneHere": "Burada henüz bir şey yok.",
    "server.botDesktop.building": "Bilgisayar hazırlanıyor. Bu işlem birkaç dakika sürer.",
    "server.botDesktop.strict": "Bu sunucuda gVisor veya kullanıcı ad alanı yeniden eşlemesi yok, bu yüzden bilgisayar katı modda çalışır: sudo yok ve yalnızca ana klasörü değişebilir.",
@@ -1074,10 +1074,10 @@ index 2585ec3c5292a7855a08b7f94840475945f74500..5849cd66cc878e4f48c66c33a230839a
    "server.removedPlaces.browser": "Bu bot “Tarayıcı” üzerinde çalışıyordu; dusk bot'un bu sürümünde bulunmadığı için artık “Otomatik” seçili.",
    "computer.botWaking": "{name} uyanıyor",
 diff --git a/src/locales/uk.json b/src/locales/uk.json
-index a138c2cb81db4dd238e023549b8ea428f64000f3..2e8cc34ce8827ec9539fb097c5ee832f73ca3d84 100644
+index ba6b58516ea0b742d317b733cef000b50ebc17b9..7287d500f1e612b94ff3981c16c6003617d2d43e 100644
 --- a/src/locales/uk.json
 +++ b/src/locales/uk.json
-@@ -3032,6 +3032,7 @@
+@@ -3028,6 +3028,7 @@
    "settings.vault.noneHere": "Тут поки нічого немає.",
    "server.botDesktop.building": "Налаштовуємо комп’ютер. Це займе кілька хвилин.",
    "server.botDesktop.strict": "На цьому сервері немає ні gVisor, ні перепризначення просторів імен користувачів, тому комп'ютер працює в суворому режимі: без sudo, і змінюватися може лише його домашня тека.",
@@ -1086,10 +1086,10 @@ index a138c2cb81db4dd238e023549b8ea428f64000f3..2e8cc34ce8827ec9539fb097c5ee832f
    "server.removedPlaces.browser": "Цей бот працював у «Браузер», якого немає в цій версії dusk bot, тому тепер вибрано «Авто».",
    "computer.botWaking": "{name} прокидається",
 diff --git a/src/locales/vi.json b/src/locales/vi.json
-index f90bb371fa5132af53cd6df02479c3f2dd864d2b..704f465f753fa997f3ddc7db3e1710a8ff5b5518 100644
+index d64f9c7f2729b5af321ed1ee783762bdf7733765..f274e6dd9f2d5f63d9c6e6b8be7f886abdcf001e 100644
 --- a/src/locales/vi.json
 +++ b/src/locales/vi.json
-@@ -4627,6 +4627,7 @@
+@@ -4623,6 +4623,7 @@
    "settings.vault.noneHere": "Chưa có gì ở đây.",
    "server.botDesktop.building": "Đang thiết lập máy tính. Việc này mất vài phút.",
    "server.botDesktop.strict": "Máy này không có gVisor hay ánh xạ lại không gian tên người dùng, nên máy tính chạy ở chế độ nghiêm ngặt: không có sudo, và chỉ thư mục chính của nó có thể thay đổi.",
@@ -1098,10 +1098,10 @@ index f90bb371fa5132af53cd6df02479c3f2dd864d2b..704f465f753fa997f3ddc7db3e1710a8
    "server.removedPlaces.browser": "Bot này từng chạy trên “Trình duyệt”, phiên bản dusk bot này không có nó, nên giờ được đặt là “Tự động”.",
    "computer.botWaking": "{name} đang thức dậy",
 diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
-index b8e5781b6f0d6687ddd469044673a4c31fe69401..4b7f1db061d32be7da2d2d1e091d5e38986184c8 100644
+index cb2c58fbc8774b0d572d8fd7ecb49fba708875e7..0a830172c3c91db0f25428b7b7919791ebbcb232 100644
 --- a/src/locales/zh-tw.json
 +++ b/src/locales/zh-tw.json
-@@ -5236,6 +5236,7 @@
+@@ -5232,6 +5232,7 @@
    "settings.vault.needsCheck": "需要檢查",
    "server.botDesktop.building": "正在設定電腦。這需要幾分鐘。",
    "server.botDesktop.strict": "這台機器沒有 gVisor 或使用者命名空間重新對應，因此電腦以嚴格模式執行：不能使用 sudo，只有它的主資料夾可以變更。",
@@ -1110,10 +1110,10 @@ index b8e5781b6f0d6687ddd469044673a4c31fe69401..4b7f1db061d32be7da2d2d1e091d5e38
    "server.removedPlaces.browser": "這個機器人原本在「瀏覽器」中執行，此版本的 dusk bot 不包含它，因此現在設為「自動」。",
    "seal.untrusted": "這台伺服器無法證明它就是此 App 連結的那台，所以沒有傳送任何內容。如果你重新安裝了它，請再連結一次。",
 diff --git a/src/locales/zh.json b/src/locales/zh.json
-index e5947aaef6936fd671aa4abbb3c68b4f59ffd0f4..b50edf7d0f8defe5549c684d5fe602262d2e4574 100644
+index 46e8e4263626b29ccfd8d66cebec3ca31da15849..4b9f6a1e025307776d688e81ebc0d4e7c7d9a528 100644
 --- a/src/locales/zh.json
 +++ b/src/locales/zh.json
-@@ -6785,6 +6785,7 @@
+@@ -6781,6 +6781,7 @@
    "settings.vault.needsCheck": "需要检查",
    "server.botDesktop.building": "正在设置电脑，需要几分钟。",
    "server.botDesktop.strict": "这台机器没有 gVisor 或用户命名空间重映射，因此电脑以严格模式运行：不能使用 sudo，只有它的主文件夹可以更改。",

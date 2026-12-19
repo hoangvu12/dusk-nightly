@@ -1,4 +1,4 @@
-From bf7cb7624d430cefc1ea1416cf083599025e698e Mon Sep 17 00:00:00 2001
+From 528bc3653fe418992d9cb63e8f1bb744123076b9 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 05:57:04 +0000
 Subject: [PATCH] Thread results: use the translated send failure status after

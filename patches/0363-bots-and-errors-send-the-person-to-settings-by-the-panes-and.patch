@@ -1,0 +1,631 @@
+From c9b85bab8a320b30d6e1560af67ecb9c416a1ba1 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 20:15:11 +0000
+Subject: [PATCH] =?UTF-8?q?Bots=20and=20errors=20send=20the=20person=20to?=
+ =?UTF-8?q?=20Settings=20by=20the=20panes=20and=20rows=20the=20app=20shows?=
+ =?UTF-8?q?:=20Computer=20instead=20of=20Computers,=20Your=20computer,=20B?=
+ =?UTF-8?q?ot=20desktops=20or=20App=20Settings;=20Vault=20instead=20of=20L?=
+ =?UTF-8?q?ogins;=20Phone=20instead=20of=20Remote=20access;=20Models=20?=
+ =?UTF-8?q?=E2=86=92=20API=20keys=20for=20Slack=20and=20helper=20keys;=20A?=
+ =?UTF-8?q?dvanced=20for=20MCP=20servers=20and=20backups?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ server/action-catalog/catalog.test.ts | 12 ++++++++++++
+ server/action-catalog/keys.ts         | 12 ++++++------
+ server/action-catalog/mcp.ts          | 10 +++++-----
+ server/cli.ts                         |  4 ++--
+ server/cloud-owner.test.ts            |  4 ++--
+ server/cloud-owner.ts                 |  2 +-
+ server/cloud-personal.e2e.test.ts     |  2 +-
+ server/desktop-updates.ts             |  4 ++--
+ server/drivers/claude.ts              |  2 +-
+ server/e2b-sandboxes.test.ts          |  2 +-
+ server/e2b-sandboxes.ts               |  4 ++--
+ server/imported-skills.ts             |  2 +-
+ server/login-fill.test.ts             |  2 +-
+ server/login-fill.ts                  |  4 ++--
+ server/login-handoff.ts               |  2 +-
+ server/mac-control/instructions.ts    |  6 +++---
+ server/places-elsewhere.test.ts       |  4 ++--
+ server/places-elsewhere.ts            |  4 ++--
+ server/request-auth.ts                |  2 +-
+ server/routes/computers.ts            |  4 ++--
+ server/routes/desktop-viewer.ts       |  2 +-
+ server/routes/helper-tools.test.ts    |  2 +-
+ server/routes/helper-tools.ts         |  4 ++--
+ server/routes/slack.test.ts           |  2 +-
+ server/routes/slack.ts                |  2 +-
+ server/saved-login.e2e.test.ts        |  2 +-
+ server/vps-container-health.test.ts   |  2 +-
+ server/vps-container-health.ts        |  2 +-
+ server/webhook-address.test.ts        |  2 +-
+ server/webhook-address.ts             |  2 +-
+ shared/credential-request.ts          |  2 +-
+ shared/place-view.ts                  |  4 ++--
+ 32 files changed, 64 insertions(+), 52 deletions(-)
+
+diff --git a/server/action-catalog/catalog.test.ts b/server/action-catalog/catalog.test.ts
+index a3ad49919600735c5247018a027ba142b707b919..1c96e2a7dab6fb9ca25848e9f721895545607f2c 100644
+--- a/server/action-catalog/catalog.test.ts
++++ b/server/action-catalog/catalog.test.ts
+@@ -2,9 +2,14 @@ import { readdirSync, readFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { describe, expect, it } from "vitest";
+ 
++import en from "../../src/locales/en.json" with { type: "json" };
+ import { ACTION_CATALOG, BORDERLINE, NOT_ACTIONS, findAction } from "./index.ts";
+ 
+ const SERVER = new URL("..", import.meta.url).pathname;
++const RAIL_PANES = [
++  "settings.section.general", "settings.voice.title", "settings.pane.artifacts", "settings.grok.group.phone", "settings.simple.page.computer",
++  "settings.pane.permissions", "settings.w6.pane.vault", "settings.pane.models", "settings.pane.usage", "settings.simple.page.updates", "settings.pane.advanced",
++] as const;
+ 
+ function sourceFiles(dir: string): string[] {
+   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+@@ -85,6 +90,13 @@ describe("the Action catalog", () => {
+     expect(findAction("card.respond")?.personOnly?.doneIn).toBeTruthy();
+   });
+ 
++  it("sends the person into Settings by a pane its rail shows", () => {
++    const panes = new Set(RAIL_PANES.map((key) => en[key]));
++    const places = ACTION_CATALOG.flatMap((action) => action.personOnly?.doneIn.startsWith("Settings → ") ? [action.personOnly.doneIn] : []);
++    expect(places.length).toBeGreaterThan(5);
++    expect(places.filter((place) => !panes.has(place.split(" → ")[1]!))).toEqual([]);
++  });
++
+   it("refuses a key typed into a settings change that isn't Person-only", () => {
+     const decider = findAction("config.set-decider")!;
+     expect(decider.input.safeParse({ decider: { model: "m1" } }).success).toBe(true);
+diff --git a/server/action-catalog/keys.ts b/server/action-catalog/keys.ts
+index d880e31cab89cf1b9779bf483959f8f946a5fa07..c8bf79018dbde94cfac21749e374bc0350b70cb4 100644
+--- a/server/action-catalog/keys.ts
++++ b/server/action-catalog/keys.ts
+@@ -5,7 +5,7 @@ export const KEYS: readonly Action[] = [
+   action("engine.list", "GET /api/instances", "See connected engines, their state and models", { fresh: z.string().optional() }, { risk: "everyday" }),
+   action("engine.sign-in-start", "POST /api/instances/:id/auth/start", "Start signing in to an engine", { browser: z.boolean().optional() }, { risk: "approval" }),
+   action("engine.sign-in-status", "GET /api/instances/:id/auth/status", "Check an engine sign-in", { flowId: z.string() }, { risk: "approval" }),
+-  action("engine.sign-in-complete", "POST /api/instances/:id/auth/complete", "Finish an engine sign-in with the pasted code", { flowId: z.string(), code: z.string().optional(), callbackUrl: z.string().optional() }, { risk: "approval", personOnly: "Settings → Models → Sign in" }),
++  action("engine.sign-in-complete", "POST /api/instances/:id/auth/complete", "Finish an engine sign-in with the pasted code", { flowId: z.string(), code: z.string().optional(), callbackUrl: z.string().optional() }, { risk: "approval", personOnly: "Settings → Models → Your AI → the provider" }),
+   action("engine.sign-in-cancel", "POST /api/instances/:id/auth/cancel", "Cancel an engine sign-in", { flowId: z.string().optional(), why: z.string().optional(), pending: z.boolean().optional() }, { risk: "everyday" }),
+   action("engine.sign-out", "POST /api/instances/:id/auth/sign-out", "Sign out of an engine", {}, { risk: "approval" }),
+   action("engine.add-chatgpt", "POST /api/instances/chatgpt-accounts", "Add another ChatGPT account", { displayName: z.string() }, { risk: "approval" }),
+@@ -31,9 +31,9 @@ export const KEYS: readonly Action[] = [
+   action("provider.list", "GET /api/model-providers", "Browse model providers", {}, { risk: "everyday" }),
+   action("provider.search", "GET /api/model-providers/search", "Search every model", { q: z.string() }, { risk: "everyday" }),
+   action("provider.models", "POST /api/model-providers/models", "List a provider's models before connecting", { provider: z.string(), fields: z.unknown().optional() }, { risk: "everyday" }),
+-  action("provider.connect-key", "POST /api/model-providers/connect", "Connect a provider with an API key", { provider: z.string(), key: z.string(), fields: z.unknown().optional(), models: z.unknown().optional(), displayName: z.string().optional() }, { risk: "approval", personOnly: "Settings → Models → Connect" }),
++  action("provider.connect-key", "POST /api/model-providers/connect", "Connect a provider with an API key", { provider: z.string(), key: z.string(), fields: z.unknown().optional(), models: z.unknown().optional(), displayName: z.string().optional() }, { risk: "approval", personOnly: "Settings → Models → Connect an AI" }),
+   action("provider.connect", "POST /api/model-providers/connect", "Connect a local or keyless provider", { provider: z.string(), fields: z.unknown().optional(), models: z.unknown().optional(), displayName: z.string().optional() }, { risk: "everyday" }),
+-  action("engine.add-openai-compat", "POST /api/instances/openai-compat", "Add an OpenAI-compatible server", { displayName: z.string(), url: z.string(), key: z.string(), models: z.unknown().optional() }, { risk: "approval", personOnly: "Settings → Models → OpenAI-compatible servers" }),
++  action("engine.add-openai-compat", "POST /api/instances/openai-compat", "Add an OpenAI-compatible server", { displayName: z.string(), url: z.string(), key: z.string(), models: z.unknown().optional() }, { risk: "approval", personOnly: "Settings → Models → Add a custom provider" }),
+   action("config.set-new-bot-defaults", "PATCH /api/config", "Set what new bots start with (model, computer and the rest of New bot)", { defaultModelSelection: z.unknown().optional(), newBotDefaults: z.unknown().optional() }, { risk: "everyday",
+     done: "A bot made from now on in the app starts with all of these; one a bot makes takes only the model, the computer and whether auto may start its cloud computer. Every other device on the same Home takes them within seconds and keeps its own model, working folder and browser profile. Bots that already exist keep their own settings: change those bot by bot." }),
+   action("config.set-automatic-recovery", "PATCH /api/config", "Set the automatic recovery backup engine", { automaticRecovery: z.unknown() }, { risk: "everyday" }),
+@@ -43,18 +43,18 @@ export const KEYS: readonly Action[] = [
+   action("key.test", "POST /api/keys/test", "Test a saved key", { provider: z.string(), url: z.string().optional(), model: z.string().optional() }, { risk: "everyday" }),
+   action("config.set-anthropic-every-claude-bot", "PATCH /api/config", "Use the Anthropic key for every Claude bot", { anthropic: z.strictObject({ everyClaudeBot: z.boolean() }) }, { risk: "approval" }),
+   action("login.list", "GET /api/logins", "See saved logins and 1Password status", {}, { risk: "everyday" }),
+-  action("login.add", "POST /api/logins", "Add a login", { site: z.string(), username: z.string(), password: z.string(), totp: z.string().optional(), bots: z.unknown().optional(), exactHost: z.boolean().optional() }, { risk: "approval", personOnly: "Settings → Vault → New → Login" }),
++  action("login.add", "POST /api/logins", "Add a login", { site: z.string(), username: z.string(), password: z.string(), totp: z.string().optional(), bots: z.unknown().optional(), exactHost: z.boolean().optional() }, { risk: "approval", personOnly: "Settings → Vault → New item → Add login" }),
+   action("login.update", "PATCH /api/logins/:id", "Change a login", { username: z.string().optional(), password: z.string().optional(), totp: z.string().optional(), exactHost: z.boolean().optional() }, { risk: "approval", personOnly: "Settings → Vault → the login" }),
+   action("login.set-bots", "PATCH /api/logins/:id", "Change which bots may use a login", { bots: z.unknown() }, { risk: "approval" }),
+   action("login.delete", "DELETE /api/logins/:id", "Delete a login", {}, { risk: "approval" }),
+-  action("onepassword.connect", "POST /api/logins/1password", "Connect 1Password", { token: z.string() }, { risk: "approval", personOnly: "Settings → Vault → New → 1Password" }),
++  action("onepassword.connect", "POST /api/logins/1password", "Connect 1Password", { token: z.string() }, { risk: "approval", personOnly: "Settings → Vault → New item → 1Password" }),
+   action("onepassword.refresh", "POST /api/logins/1password/refresh", "Re-read 1Password vaults", {}, { risk: "everyday" }),
+   action("onepassword.disconnect", "DELETE /api/logins/1password", "Disconnect 1Password", {}, { risk: "approval" }),
+   action("onepassword.set-vault-bots", "PATCH /api/logins/1password/vaults/:vaultId", "Choose which bots may use a 1Password vault", { bots: z.unknown() }, { risk: "approval" }),
+   action("secret.list", "GET /api/saved-secrets", "See saved secrets", {}, { risk: "everyday" }),
+   action("secret.remove", "DELETE /api/saved-secrets/:id", "Remove a saved secret", {}, { risk: "approval" }),
+   action("secret-card.save", "POST /api/bots/:id/secret-cards/:messageId/save", "Type a secret into a secret card", { threadId: z.string(), value: z.string().optional(), sealed: z.unknown().optional(), remember: z.boolean().optional(), username: z.string().optional(), prepare: z.boolean().optional() }, { risk: "approval", personOnly: "Secret card in the chat" }),
+-  action("vault-copy.export", "POST /api/vault-copy/export", "Copy Vault items to another computer", { source: z.unknown() }, { risk: "approval", personOnly: "Settings → Vault → Copy" }),
++  action("vault-copy.export", "POST /api/vault-copy/export", "Copy Vault items to another computer", { source: z.unknown() }, { risk: "approval", personOnly: "Settings → Vault → Copy to…" }),
+   action("secret-card.provide", "POST /api/bots/:id/secret-cards/:messageId/provide", "Enter a secret from the paired phone", { envelope: z.unknown() }, { risk: "approval", personOnly: "Phone app: secret card" }),
+   action("secret-card.provided", "POST /api/bots/:id/secret-cards/:messageId/provided", "Mark a secret card provided", { threadId: z.string() }, { risk: "approval", personOnly: "Secret card in the chat" }),
+   action("secret-card.resume", "POST /api/bots/:id/secret-cards/:messageId/resume", "Resume a secret card", { threadId: z.string() }, { risk: "approval", personOnly: "Secret card in the chat" }),
+diff --git a/server/action-catalog/mcp.ts b/server/action-catalog/mcp.ts
+index 72507bd86d35fa12c7fcc64c809fd556581f5ad7..45f038dbb86d9d5508723ccc4e5296df5e48ebe3 100644
+--- a/server/action-catalog/mcp.ts
++++ b/server/action-catalog/mcp.ts
+@@ -20,7 +20,7 @@ export const MCP: readonly Action[] = [
+   action("bot.mcp-servers", "GET /api/bots/:id/mcp-servers", "See one bot's MCP servers", {}, { risk: "everyday" }),
+   action("bot.tool-budget", "GET /api/bots/:id/tool-budget", "See a bot's tool budget", {}, { risk: "everyday" }),
+   action("team.set-connection-scopes", "PUT /api/team/connection-scopes", "Make a connection the team's or each person's", { kind: z.enum(["mcp", "app"]), name: z.string(), scope: z.string() }, { risk: "approval" }),
+-  action("team.my-mcp-key", "PUT /api/team/my-connections/mcp/:name/key", "Save my own key for a per-person MCP server", { key: z.string() }, { risk: "approval", personOnly: "Settings → MCP servers → my key" }),
++  action("team.my-mcp-key", "PUT /api/team/my-connections/mcp/:name/key", "Save my own key for a per-person MCP server", { key: z.string() }, { risk: "approval", personOnly: "Settings → Advanced → Apps and tools → MCP servers → my key" }),
+   action("team.my-mcp-sign-in", "POST /api/team/my-connections/mcp/:name/sign-in", "Sign in to a per-person MCP server as myself", {}, { risk: "approval" }),
+   action("team.my-mcp-disconnect", "DELETE /api/team/my-connections/mcp/:name", "Disconnect my own per-person MCP server", {}, { risk: "approval" }),
+   action("team.my-connections", "GET /api/team/my-connections", "See my own team connections", {}, { risk: "everyday" }),
+@@ -36,7 +36,7 @@ export const MCP: readonly Action[] = [
+   action("composio-connect", "GET /api/connectors/composio-connect", "See Composio Connect", {}, { risk: "everyday" }),
+   action("composio-connect.app", "GET /api/connectors/composio-connect/apps/:slug", "See an app in Composio Connect", {}, { risk: "everyday" }),
+   action("composio-connect.connect", "POST /api/connectors/composio-connect/apps/:slug", "Connect an app through Composio Connect", {}, { risk: "approval" }),
+-  action("app-token.connect", "POST /api/app-tokens/:app", "Connect an app with a personal token", { token: z.string() }, { risk: "approval", personOnly: "Apps window → the app" }),
++  action("app-token.connect", "POST /api/app-tokens/:app", "Connect an app with a personal token", { token: z.string() }, { risk: "approval", personOnly: "Connect apps → the app" }),
+   action("app-token.device-start", "POST /api/app-tokens/:app/device", "Connect an app by device code", {}, { risk: "approval" }),
+   action("app-token.device-poll", "GET /api/app-tokens/device/:handle", "Check a device-code sign-in", {}, { risk: "approval" }),
+   action("app-token.remove", "DELETE /api/app-tokens/accounts/:accountId", "Remove a token-app account", {}, { risk: "approval" }),
+@@ -44,15 +44,15 @@ export const MCP: readonly Action[] = [
+   action("team.my-app-connect", "POST /api/team/my-connections/apps/:slug/connect", "Connect my own account of a per-person app", {}, { risk: "approval" }),
+   action("team.my-app-disconnect", "DELETE /api/team/my-connections/apps/:slug", "Disconnect my own app", {}, { risk: "approval" }),
+   action("email.list", "GET /api/email", "See connected mailboxes", {}, { risk: "everyday" }),
+-  action("email.connect", "POST /api/email/accounts", "Connect a mailbox", { address: z.string(), password: z.string(), imap: z.unknown().optional(), smtp: z.unknown().optional() }, { risk: "approval", personOnly: "Apps window → Email" }),
++  action("email.connect", "POST /api/email/accounts", "Connect a mailbox", { address: z.string(), password: z.string(), imap: z.unknown().optional(), smtp: z.unknown().optional() }, { risk: "approval", personOnly: "Connect apps → Email" }),
+   action("email.disconnect", "DELETE /api/email/accounts/:address", "Disconnect a mailbox", {}, { risk: "approval" }),
+   action("webhook.mail", "GET /api/webhooks/mail/:botId", "See a bot's mail address and mail routes", {}, { risk: "everyday" }),
+   action("slack.workspace", "GET /api/slack/workspace", "See Slack workspace status", {}, { risk: "everyday" }),
+-  action("slack.connect", "PUT /api/slack/workspace", "Connect a Slack workspace", { configToken: z.string(), refreshToken: z.string() }, { risk: "approval", personOnly: "Settings → Connections → Slack" }),
++  action("slack.connect", "PUT /api/slack/workspace", "Connect a Slack workspace", { configToken: z.string(), refreshToken: z.string() }, { risk: "approval", personOnly: "Settings → Models → API keys → Slack workspace" }),
+   action("slack.disconnect", "DELETE /api/slack/workspace", "Disconnect the Slack workspace", {}, { risk: "approval" }),
+   action("slack.provision", "POST /api/slack/bots/:id/provision", "Add a bot to Slack", {}, { risk: "approval" }),
+   action("slack.oauth", "POST /api/slack/oauth", "Finish adding a bot to Slack", { url: z.string() }, { risk: "approval" }),
+-  action("slack.app-token", "POST /api/slack/bots/:id/app-token", "Save a bot's Slack app-level token", { token: z.string() }, { risk: "approval", personOnly: "Bot panel → Slack" }),
++  action("slack.app-token", "POST /api/slack/bots/:id/app-token", "Save a bot's Slack app-level token", { token: z.string() }, { risk: "approval", personOnly: "Bot panel → Advanced → Slack" }),
+   action("slack.bot", "GET /api/slack/bots/:id", "See a bot's Slack status", {}, { risk: "everyday" }),
+   action("slack.remove", "DELETE /api/slack/bots/:id", "Remove a bot from Slack", {}, { risk: "approval" }),
+   action("messenger.list", "GET /api/bots/:id/messengers", "See a bot's chat apps", {}, { risk: "everyday" }),
+diff --git a/server/cli.ts b/server/cli.ts
+index d27d0f19c8c3f3da9ed46fd956c95ef3caebd3f2..918bda9694ecc192598e61b681d115611cd35005 100644
+--- a/server/cli.ts
++++ b/server/cli.ts
+@@ -197,7 +197,7 @@ async function api(port: number, path: string, init: { method?: string; body?: s
+   return { status: res.status, body };
+ }
+ 
+-export const SERVICE_TRUST_HELP = "This server does not treat commands on this computer as its owner (DUSK_LOOPBACK_TRUST=service), so it will not pair devices or list sessions for them. Sign in as an admin and use Settings → Remote access, let people sign in with their email (duskbot access add you@example.com), or restart the server with DUSK_LOOPBACK_TRUST=owner.";
++export const SERVICE_TRUST_HELP = "This server does not treat commands on this computer as its owner (DUSK_LOOPBACK_TRUST=service), so it will not pair devices or list sessions for them. Sign in as an admin and use Settings → Phone, let people sign in with their email (duskbot access add you@example.com), or restart the server with DUSK_LOOPBACK_TRUST=owner.";
+ 
+ function refusedAsService(status: number, body: any): boolean {
+   return status === 403 && typeof body?.error === "string" && /shared server/.test(body.error);
+@@ -569,7 +569,7 @@ export async function runBrowser(options: CliOptions, io: CliIo = defaultIo()):
+     if (process.platform === "linux" && !options.withDeps) io.error(`on Linux, install Chrome's system libraries with \`${sudoCommand("browser install --with-deps")}\`, then retry \`duskbot browser install\` as the user running serve`);
+     return 1;
+   }
+-  io.log("browser installed for this user and data directory; run serve as the same user, then enable it under Settings → Computers and per bot");
++  io.log("browser installed for this user and data directory; run serve as the same user, then enable it under Settings → Computer → Advanced → Built-in browser, and per bot");
+   if (process.platform === "linux" && options.withDeps) io.log("if serve runs as another user, run `duskbot browser install` from that user's login shell too");
+   return 0;
+ }
+diff --git a/server/cloud-owner.test.ts b/server/cloud-owner.test.ts
+index f052ef3dbb7644d5fb24f70b1b587b8f23527696..95396987e611d8de1c65f1c60ed4932f91a4c439 100644
+--- a/server/cloud-owner.test.ts
++++ b/server/cloud-owner.test.ts
+@@ -201,10 +201,10 @@ describe("a Cloud home is personal: settling who its owner was (server/cloud-own
+     settleCloudOwnership(options(w, undefined, {}, log));
+     expect(w.unpinned).toEqual(["guest"]);
+     expect(w.paused).toEqual(["theirs"]);
+-    expect(log.filter((line) => line.includes("Paired devices"))).toHaveLength(1);
++    expect(log.filter((line) => line.includes("Review the devices in Settings → Phone"))).toHaveLength(1);
+     const again: string[] = [];
+     settleCloudOwnership(options(w, undefined, {}, again));
+-    expect(again.join("\n")).not.toContain("Paired devices");
++    expect(again.join("\n")).not.toContain("Review the devices in Settings → Phone");
+     expect(w.paused).toEqual(["theirs"]);
+   });
+ 
+diff --git a/server/cloud-owner.ts b/server/cloud-owner.ts
+index 208f49424cea888086988ee0333b0741cbd23cb1..cd567aaae34f485728c1bf1d7f6b1b85bd00fa02 100644
+--- a/server/cloud-owner.ts
++++ b/server/cloud-owner.ts
+@@ -153,7 +153,7 @@ export function settleCloudOwnership(options: CloudOwnershipOptions): CloudOwner
+   const stopped = attempt(options, "mark routines as nobody's", () => options.writers.reassign((person) => revoked.has(person), options.nobodyKey), []);
+   if (stopped.length) attempt(options, "pause their routines", () => options.routines.pause(stopped), undefined);
+   if (fresh) {
+-    options.log("cloud home: only your own devices can connect now. Review Settings → Remote access → Paired devices, and sign out any device that isn't yours.");
++    options.log("cloud home: only your own devices can connect now. Review the devices in Settings → Phone, and sign out any device that isn't yours.");
+   }
+   const restoring = settling.restoring;
+   if (record.settled && !restoring) return settledSets(record, settling);
+diff --git a/server/cloud-personal.e2e.test.ts b/server/cloud-personal.e2e.test.ts
+index 27a1d7a7b5b0fa5978b0898092a7fe63651aa01a..3c6d38691c0b8faf711bad01ddd15de5dab00386 100644
+--- a/server/cloud-personal.e2e.test.ts
++++ b/server/cloud-personal.e2e.test.ts
+@@ -270,7 +270,7 @@ afterAll(async () => {
+ 
+ it("boots without anyone else's session: the chat-only device is signed out, and only the owner's devices are listed", async () => {
+   expect(log).toContain("cloud home: revoked 1 session that was not the owner's own device");
+-  expect(log).toContain("Review Settings → Remote access → Paired devices");
++  expect(log).toContain("Review the devices in Settings → Phone");
+   for (const path of ["/api/auth/session", "/api/bots", `/api/threads/${before.theirs}/messages`]) {
+     expect((await api("GET", path, { token: before.chatOnly })).status, path).toBe(401);
+   }
+diff --git a/server/desktop-updates.ts b/server/desktop-updates.ts
+index 3d55aca2cc21941b7a7fb051d8af628797e3cde8..e4e2e23da99e6d710b4a71722b97d5d8be2f2625 100644
+--- a/server/desktop-updates.ts
++++ b/server/desktop-updates.ts
+@@ -114,7 +114,7 @@ export const LOCAL_VM_UPDATING_PROBLEM =
+ 
+ export function localVmUpdateNote(failure: string | null): string {
+   return failure
+-    ? ` This bot's Local VM desktop runs an older version and could not be updated automatically (${failure}), so no computer is mounted this turn. Work that needs no screen can go ahead. If the request needs the desktop, do not use another computer: say plainly that its desktop needs updating, and that the person can update it in App Settings → Computers.`
++    ? ` This bot's Local VM desktop runs an older version and could not be updated automatically (${failure}), so no computer is mounted this turn. Work that needs no screen can go ahead. If the request needs the desktop, do not use another computer: say plainly that its desktop needs updating, and that the person can update it in Settings → Computer → Advanced → Where bots work.`
+     : " This bot's Local VM desktop is being updated to the new version after an app update, which usually takes a few minutes, so no computer is mounted this turn. Work that needs no screen can go ahead. If the request needs the desktop, do not use another computer: say plainly that its desktop is being updated and will be ready in a few minutes.";
+ }
+ 
+@@ -281,7 +281,7 @@ export function createLocalVmUpdater(deps: LocalVmUpdaterDeps) {
+         await sleep(200);
+       }
+       const failure = entries.get(target.key)?.failure;
+-      if (failure) throw new Error(`this bot's desktop could not be updated automatically (${failure}): update it in App Settings → Computers`);
++      if (failure) throw new Error(`this bot's desktop could not be updated automatically (${failure}): update it in Settings → Computer → Advanced → Where bots work`);
+     },
+     /** After boot: the image is built once, then each old desktop is recreated as soon as nothing uses it. */
+     async sweep(): Promise<void> {
+diff --git a/server/drivers/claude.ts b/server/drivers/claude.ts
+index 88057ac3a0439a18bd60b9ef12d1a888f21456bc..2e3cb3857bd51b0f7cc35c02673f122cab36874a 100644
+--- a/server/drivers/claude.ts
++++ b/server/drivers/claude.ts
+@@ -168,7 +168,7 @@ export function claudeInheritWarning(env: NodeJS.ProcessEnv): ProviderSnapshot["
+       "DUSK_CLAUDE_INHERIT_USER_CONFIG=1 is set on the dusk bot process, so every Claude bot also loads this " +
+       "computer's own MCP servers, connectors, skills, hooks and personal CLAUDE.md on every turn: often thousands " +
+       "of extra tokens per model call, and tools nobody gave the bot. Unless a bot genuinely needs a server from " +
+-      "your user-scope Claude config, remove the variable and restart; add the server under Settings → MCP servers " +
++      "your user-scope Claude config, remove the variable and restart; add the server under Settings → Advanced → Apps and tools → MCP servers " +
+       "or the bot project's .mcp.json instead.",
+   };
+ }
+diff --git a/server/e2b-sandboxes.test.ts b/server/e2b-sandboxes.test.ts
+index 784ea293bd39efe4225699fdb5550117fd638362..75f185df641a335df3bca7f63de4a7c94a4ab17e 100644
+--- a/server/e2b-sandboxes.test.ts
++++ b/server/e2b-sandboxes.test.ts
+@@ -136,7 +136,7 @@ describe("E2B sandboxes", () => {
+   });
+ 
+   it("names the API key when E2B rejects it", async () => {
+-    await expect(provider("wrong").wake("bot-a")).rejects.toThrow("E2B did not accept the API key. Check the E2B key in Settings > Computers.");
++    await expect(provider("wrong").wake("bot-a")).rejects.toThrow("E2B did not accept the API key. Check the E2B key in Settings > Computer.");
+     expect(fake.sandboxes.size).toBe(0);
+   });
+ 
+diff --git a/server/e2b-sandboxes.ts b/server/e2b-sandboxes.ts
+index f53016f87553e4d083763fa0d4cf570cda38cb33..ec040c1f9815ee7d8246aa1a112b8a914091f60b 100644
+--- a/server/e2b-sandboxes.ts
++++ b/server/e2b-sandboxes.ts
+@@ -70,7 +70,7 @@ export function createE2bSandboxes(options: E2bSandboxesOptions) {
+   const botDir = (botId: string) => join(dir, botHash(botId));
+   const api = async (): Promise<{ api: E2bApi; key: string }> => {
+     const key = (await options.apiKey()).trim();
+-    if (!key) throw new Error("E2B is not set up: add E2B in Settings > Computers.");
++    if (!key) throw new Error("E2B is not set up: add E2B in Settings > Computer.");
+     return { api: createE2bApi(endpoints, key), key };
+   };
+ 
+@@ -243,7 +243,7 @@ function apiMessage(error: unknown): string {
+   return error instanceof Error ? error.message : String(error);
+ }
+ 
+-const KEY_REFUSED = "E2B did not accept the API key. Check the E2B key in Settings > Computers.";
++const KEY_REFUSED = "E2B did not accept the API key. Check the E2B key in Settings > Computer.";
+ const keyRefused = (error: unknown) => error instanceof E2bApiError && error.status === 401;
+ 
+ function createRefusal(error: unknown): string {
+diff --git a/server/imported-skills.ts b/server/imported-skills.ts
+index 7fabea4199658145feb8bc9c89e34c5b189c23b1..19463591bc0e1310320ca2f5264189f7ecba231c 100644
+--- a/server/imported-skills.ts
++++ b/server/imported-skills.ts
+@@ -290,7 +290,7 @@ export function importedSkillsFor(botId: string, shadowed: ReadonlySet<string>,
+   });
+ }
+ 
+-export const IMPORTED_CHANGED_WARNING = "its files changed after it was brought in: bring it in again from Settings → Replay welcome tour";
++export const IMPORTED_CHANGED_WARNING = "its files changed after it was brought in: bring it in again from Settings → General → Bring in from other apps";
+ 
+ /** Bot Settings → Skills: every imported skill not shadowed by one of the bot's own, with its switch for this bot. */
+ export function importedSkillListings(botId: string, shadowed: ReadonlySet<string>): Array<SkillListing & { origin: "imported" }> {
+diff --git a/server/login-fill.test.ts b/server/login-fill.test.ts
+index fd9bb5fdd463aa23362a4fb9ba5e7e62f6b22798..867c663c1605ef567ea04ea26e07ed0e0c409159 100644
+--- a/server/login-fill.test.ts
++++ b/server/login-fill.test.ts
+@@ -220,7 +220,7 @@ describe("a login the site refuses is cleared from the page", () => {
+     page.answer = () => ({ error: "Incorrect password." });
+     const outcome = await fill();
+     expect(outcome).toMatchObject({ ok: false, filled: ["username", "password"], rejected: { step: "login", alert: "Incorrect password." } });
+-    expect(outcome.text).toBe("The site did not accept the login for alice@example.com on example.com. It said: “Incorrect password.”. Check the saved login in Settings → Logins, or call request_sign_in. The password was cleared from the page.");
++    expect(outcome.text).toBe("The site did not accept the login for alice@example.com on example.com. It said: “Incorrect password.”. Check the saved login in Settings → Vault, or call request_sign_in. The password was cleared from the page.");
+     expect(page.sent).toHaveLength(1);
+     expect(page.field("#password").value).toBe("");
+     expect(page.field("#email").value).toBe("alice@example.com");
+diff --git a/server/login-fill.ts b/server/login-fill.ts
+index a78a75cfac223b507115382228d8f6e5378005e2..77593179e67ce5c8e402e3110d7ecea601cc2cba 100644
+--- a/server/login-fill.ts
++++ b/server/login-fill.ts
+@@ -450,7 +450,7 @@ class LoginRun {
+       if ((fields.password && this.done.has("password")) || (fields.code > 0 && this.done.has("code"))) {
+         const said = fields.alert ? ` It said: “${fields.alert}”.` : "";
+         const step = fields.password && this.done.has("password") ? "login" as const : "code" as const;
+-        return this.failed(`The site did not accept the login for ${this.who()} on ${this.host}: it asked for it again, and nothing was submitted twice.${said} Check the saved login in Settings → Logins, or call request_sign_in.`, { step, alert: fields.alert });
++        return this.failed(`The site did not accept the login for ${this.who()} on ${this.host}: it asked for it again, and nothing was submitted twice.${said} Check the saved login in Settings → Vault, or call request_sign_in.`, { step, alert: fields.alert });
+       }
+       if (step > 0 && !fields.password && fields.code === 0) {
+         if (fields.human) return this.finish(true, `Submitted ${this.filledWords()} for ${this.who()}, and a human check (CAPTCHA) appeared. Call request_sign_in so the person finishes signing in.`);
+@@ -488,7 +488,7 @@ class LoginRun {
+       if (!sent.changed) {
+         const said = sent.alert ? ` It said: “${sent.alert}”.` : " The page did not change.";
+         const step = typed.fields.includes("code") && !typed.fields.includes("password") ? "code" as const : "login" as const;
+-        return this.failed(`The site did not accept the login for ${this.who()} on ${this.host}.${said} Check the saved login in Settings → Logins, or call request_sign_in.`, { step, alert: sent.alert });
++        return this.failed(`The site did not accept the login for ${this.who()} on ${this.host}.${said} Check the saved login in Settings → Vault, or call request_sign_in.`, { step, alert: sent.alert });
+       }
+       if (step + 1 >= MAX_STEPS) return this.finish(true, this.signedIn(sent.href, sent.title));
+       const waitMs = !this.done.has("password") ? NEXT_STEP_WAIT_MS : this.secretsHaveTotp() && !this.done.has("code") ? 5_000 : 1_500;
+diff --git a/server/login-handoff.ts b/server/login-handoff.ts
+index 2c9424cacf378ab7e5b35dca0af7d576333c61c5..9217968ff96e5a47c9f5de67ea311ceaafe8e85b 100644
+--- a/server/login-handoff.ts
++++ b/server/login-handoff.ts
+@@ -94,7 +94,7 @@ type HandoffStore = Pick<LoginStore, "changes" | "get" | "onePasswordToken" | "o
+ /** This computer's own 1Password problem, from its last read of the vaults (OnePasswordLogins.status().error). */
+ type OnePasswordProblem = () => string | undefined;
+ 
+-export const ONE_PASSWORD_DEAD_HERE = "1Password did not accept this computer's token, so it was not sent to My Cloud. Connect 1Password again in Settings → Logins with a new service account token, and it goes to My Cloud by itself.";
++export const ONE_PASSWORD_DEAD_HERE = "1Password did not accept this computer's token, so it was not sent to My Cloud. Connect 1Password again in Settings → Vault with a new service account token, and it goes to My Cloud by itself.";
+ 
+ export function answerLoginHandoff(store: HandoffStore, what: Exclude<LoginHandoffWhat, { kind: "verify-secrets" }>, onePasswordProblem: OnePasswordProblem = () => undefined): LoginHandoffAnswer {
+   if (what.kind === "1password") {
+diff --git a/server/mac-control/instructions.ts b/server/mac-control/instructions.ts
+index 961c94983a89c3dd37a9acf92573b9833e1e0e4f..ddf1d29201a15116cbda5e4b233b33ab005ac5ca 100644
+--- a/server/mac-control/instructions.ts
++++ b/server/mac-control/instructions.ts
+@@ -39,11 +39,11 @@ export const CLOUD_MAC_SCREEN_PROMPT =
+   "Use the screen only for what a command or file cannot do, and keep your own web work in your own browser.";
+ 
+ export const CLOUD_MAC_NO_SCREEN_PROMPT =
+-  "You cannot see or use the Mac's screen: when a task needs it, say in one sentence that they can allow it in the dusk bot app on the Mac, Settings > Your computer > Let them use this Mac's screen.";
++  "You cannot see or use the Mac's screen: when a task needs it, say in one sentence that they can allow it in the dusk bot app on the Mac, Settings > Computer > Advanced > Where bots work > Let them use this Mac's screen.";
+ 
+ /** A screen tool called while the person has not let cloud bots use the Mac's screen. */
+ export const SCREEN_OFF_TEXT =
+-  "The person has not let you use their Mac's screen. Tell them in one sentence they can allow it in the dusk bot app on the Mac: Settings > Your computer > Let them use this Mac's screen.";
++  "The person has not let you use their Mac's screen. Tell them in one sentence they can allow it in the dusk bot app on the Mac: Settings > Computer > Advanced > Where bots work > Let them use this Mac's screen.";
+ 
+ function cloudMacLimits({ mode, limited, folders }: CloudMacLimits): string {
+   return [
+@@ -76,7 +76,7 @@ export function cloudMacPrompt(limits: CloudMacLimits): string {
+ /** A dusk cloud whose owner has not let it use their Mac yet: the bot says how instead of saying it has no access. */
+ export const CLOUD_MAC_UNLINKED_PROMPT =
+   " The person's own Mac is not connected to you yet, so you cannot act on it now. When they ask for something on their Mac or computer, do what you can here, " +
+-  "and say in one short sentence that they can let you use their Mac: in the dusk bot app on it, Settings > Your computer > Let my cloud bots use this Mac. " +
++  "and say in one short sentence that they can let you use their Mac: in the dusk bot app on it, Settings > Computer > Advanced > Where bots work > Let my cloud bots use this Mac. " +
+   "This works only from a Mac for now: if they are on a Windows PC, say the dusk bot app on Windows cannot lend you that PC yet, and never send them looking for that switch there.";
+ 
+ export const MAC_OFFLINE_TEXT = "The person's Mac is offline: the dusk bot app on it is closed or not linked to this server right now. Ask them to open it.";
+diff --git a/server/places-elsewhere.test.ts b/server/places-elsewhere.test.ts
+index 6eb7b86802b9e06e28b2a936df71af8f8a0fb2fe..6379efec74e5a2297a4cef8897a0643b7bc19729 100644
+--- a/server/places-elsewhere.test.ts
++++ b/server/places-elsewhere.test.ts
+@@ -29,7 +29,7 @@ describe("where the person's other bots live", () => {
+     expect(here.explain("@scout")).toEqual({ where: "Scout lives on Work laptop, the person's computer, not here. Bots work together only within one place, so it can't be reached from here. "
+       + "Tell the person plainly. Offer to bring their bots together on Garage server: in the app, right-click Garage server's icon on the left of the app and choose \"Make Garage server my home\"." });
+     expect((here.explain("reviewer-2") as { where: string }).where, "named loosely, as models slug names").toMatch(/^Reviewer 2 lives on Work laptop/u);
+-    expect((here.explain("Chief") as { where: string }).where, "two places of theirs that are no computer: by hand").toContain("export a backup in Settings → Backups on one place and import it on the other");
++    expect((here.explain("Chief") as { where: string }).where, "two places of theirs that are no computer: by hand").toContain("export a backup in Settings → Advanced → Storage and backups on one place and import it on the other");
+     expect(here.explain("Nobody"), "told, and nowhere: no such bot, as before").toBeNull();
+   });
+ 
+@@ -38,7 +38,7 @@ describe("where the person's other bots live", () => {
+     here.write({ v: 1, self: { name: "this computer", kind: "computer" }, places: [GARAGE, CLOUD] });
+     expect((here.explain("Ledger") as { where: string }).where).toBe("Ledger lives on Garage server, not here. Bots work together only within one place, so it can't be reached from here. "
+       + "Tell the person plainly. Offer to bring their bots together on Garage server: in the app, right-click Garage server's icon on the left of the app and choose \"Make Garage server my home\".");
+-    expect((here.explain("Chief") as { where: string }).where).toContain("Offer to bring their bots together on My Cloud: in the app, choose \"Bring them together\", or turn off \"Keep this computer's bots on this computer\" in Settings → dusk cloud.");
++    expect((here.explain("Chief") as { where: string }).where).toContain("Offer to bring their bots together on My Cloud: in the app, choose \"Bring them together\", or \"Move your bots to dusk cloud\" in Settings → Computer.");
+   });
+ 
+   it("an @mention of a bot that lives elsewhere: told to the bot answering it, and said once to the person in a room; never for a bot named like one here", () => {
+diff --git a/server/places-elsewhere.ts b/server/places-elsewhere.ts
+index 0207238822638438bd6a94f6aefd25617bdf1e41..6cfdc9ef07f3fae093de7eaa1e2c7b1aa464786e 100644
+--- a/server/places-elsewhere.ts
++++ b/server/places-elsewhere.ts
+@@ -40,10 +40,10 @@ function bringTogether(place: Place, self: Elsewhere["self"], to: "bot" | "perso
+   if (place.kind === "team") return moveToTeam(place, self, to);
+   const home = place.kind === "computer" ? self : self.kind === "computer" ? place : null;
+   if (!home || home.kind === "computer") {
+-    return `To bring ${to === "bot" ? "their" : "your"} bots together by hand, export a backup in Settings → Backups on one place and import it on the other.`;
++    return `To bring ${to === "bot" ? "their" : "your"} bots together by hand, export a backup in Settings → Advanced → Storage and backups on one place and import it on the other.`;
+   }
+   const how = home.kind === "cloud"
+-    ? `in the app, choose "Bring them together", or turn off "Keep this computer's bots on this computer" in Settings → dusk cloud`
++    ? `in the app, choose "Bring them together", or "Move your bots to dusk cloud" in Settings → Computer`
+     : `in the app, right-click ${home.name}'s icon on the left of the app and choose "Make ${home.name} my home"`;
+   return to === "bot" ? `Offer to bring their bots together on ${home.name}: ${how}.` : `To bring your bots together on ${home.name}, ${how}.`;
+ }
+diff --git a/server/request-auth.ts b/server/request-auth.ts
+index f6d8161494dc0b4f78f08f9d8146f7697bf9146a..87b555df41421fd999b22c3d0f1a142319588629 100644
+--- a/server/request-auth.ts
++++ b/server/request-auth.ts
+@@ -143,7 +143,7 @@ function localBrowserTrust(env: NodeJS.ProcessEnv, fromSource: boolean, trust: L
+   return { trusted: true, warning: `${LOCAL_BROWSER_TRUST}=1: browsers on this machine act as the owner (development only)` };
+ }
+ 
+-export const BROWSER_SIGN_IN = "unauthorized: this browser is not signed in. Open the sign-in link that duskbot serve or duskbot pair prints on this computer, or pair it with a code from Settings → Remote access";
++export const BROWSER_SIGN_IN = "unauthorized: this browser is not signed in. Open the sign-in link that duskbot serve or duskbot pair prints on this computer, or pair it with a code from Settings → Phone → Pair another computer";
+ 
+ export function isAllowedOrigin(origin: string | undefined | null): boolean {
+   if (!origin) return true; // non-browser clients (CLIs, curl, tests) send none
+diff --git a/server/routes/computers.ts b/server/routes/computers.ts
+index adb0592e88c0d9d4c04bcc2e922c396f73e131f4..c6c07572b687335347153e1bddd6458b78f29356 100644
+--- a/server/routes/computers.ts
++++ b/server/routes/computers.ts
+@@ -349,7 +349,7 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
+       const action = z.enum(["run", "start", "stop", "remove"]).parse(m[2]);
+       const target = localVmTargetForBot(bot.id);
+       if (target.key === SHARED_LOCAL_VM_TARGET.key) {
+-        return json(res, 409, { error: "Shared mode manages this desktop in App Settings → Computers" });
++        return json(res, 409, { error: "Shared mode manages this desktop in Settings → Computer → Advanced → Where bots work" });
+       }
+       if (localVmImageBusy.get() || localVmModeChangeBusy.get() || localVmLifecycleBusy.has(target.key)) {
+         return json(res, 409, { error: "this bot's Local VM setup action is still running" });
+@@ -425,7 +425,7 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
+         return json(res, 409, { error: "This conversation is not using the Local VM" });
+       }
+       if (localVmMode(cfg) !== "per-bot") {
+-        return json(res, 409, { error: "Phone control requires a per-bot Local VM. Select per-bot mode in Settings → Computers." });
++        return json(res, 409, { error: "Phone control requires a per-bot Local VM. Choose Per bot under Isolation in Settings → Computer → Advanced → Where bots work → Setup and options." });
+       }
+       const lease = controlLeaseIdSchema.safeParse(url.searchParams.get("controlLeaseId") ?? undefined);
+       if (!lease.success) return json(res, 400, { error: "controlLeaseId is required" });
+diff --git a/server/routes/desktop-viewer.ts b/server/routes/desktop-viewer.ts
+index 930b3af5841b2c310388468d0d5b1c572cc94bd9..45be051f9005b2e9635e872c4c1bd2312643e372 100644
+--- a/server/routes/desktop-viewer.ts
++++ b/server/routes/desktop-viewer.ts
+@@ -205,7 +205,7 @@ export function createDesktopViewer(deps: {
+     if (botId === null && threadId !== undefined && !match[1].startsWith("vps/")) return json(res, 400, { error: "threadId needs botId and controlLeaseId" });
+     // A saved or constructed socket URL must not bypass the join refusal: a bot's lease does not exclude other users of a shared desktop.
+     if (botId !== null && (match[1] === "local/shared" || match[1].startsWith("local/pool-"))) {
+-      return json(res, 409, { error: "Phone control requires a per-bot Local VM. Select per-bot mode in Settings → Computers." });
++      return json(res, 409, { error: "Phone control requires a per-bot Local VM. Choose Per bot under Isolation in Settings → Computer → Advanced → Where bots work → Setup and options." });
+     }
+     // the direct path answers only where it can: a server with the native module, for a viewer on another machine
+     if (direct && (!deps.direct?.available() || stopped)) return json(res, 503, { error: "direct path is off", reason: "server-off" });
+diff --git a/server/routes/helper-tools.test.ts b/server/routes/helper-tools.test.ts
+index edd544aa2ebe17ef985aa9386b668b3f51422584..351a8b166c1765e6b59191f441cb71dfb470597a 100644
+--- a/server/routes/helper-tools.test.ts
++++ b/server/routes/helper-tools.test.ts
+@@ -49,7 +49,7 @@ describe("decide", () => {
+     const { status, payload } = await call("/api/internal/helpers/decide", { state: "Checkout is down", questions: QUESTIONS });
+     expect(status).toBe(409);
+     expect(payload?.error).toBe(HELPER_MESSAGES.decideOff);
+-    expect(payload?.error).toContain("Settings → Decision and extraction");
++    expect(payload?.error).toContain("Settings → Models → API keys");
+   });
+ 
+   it("asks as botDecide, carefully, and answers with rounded probabilities", async () => {
+diff --git a/server/routes/helper-tools.ts b/server/routes/helper-tools.ts
+index 985fb6ae2967e4e601750c49b6cf17e1aee3ce54..5c1eb71db807509b87fe1b00a00020de81227841 100644
+--- a/server/routes/helper-tools.ts
++++ b/server/routes/helper-tools.ts
+@@ -44,8 +44,8 @@ const TEXT_FILE_BYTES = 1024 * 1024;
+ const FALLBACK_TEXT_CHARS = 20_000;
+ 
+ export const HELPER_MESSAGES = {
+-  decideOff: "Decisions aren't set up on this computer. Ask the person to add a free Cloudflare Workers AI key (or a Jev key) in Settings → Decision and extraction.",
+-  extractOff: "Extraction isn't set up on this computer. Ask the person to add a free Cloudflare Workers AI key in Settings → Decision and extraction.",
++  decideOff: "Decisions aren't set up on this computer. Ask the person to add a free Cloudflare Workers AI key (or a Jev key) in Settings → Models → API keys.",
++  extractOff: "Extraction isn't set up on this computer. Ask the person to add a free Cloudflare Workers AI key in Settings → Models → API keys.",
+   decideShape: "Keep to 8 questions; ids and option keys use letters, digits, _ . or -; a choice has 2 to 20 options, a score 2 to 10 levels; instructions under 1,000 characters and the state under 24 KB.",
+ } as const;
+ 
+diff --git a/server/routes/slack.test.ts b/server/routes/slack.test.ts
+index d5fecba1f0e35f668200e62f4a701b2896e2414c..645d2ce361885a71cd17f1172681e69f993e7f9e 100644
+--- a/server/routes/slack.test.ts
++++ b/server/routes/slack.test.ts
+@@ -230,7 +230,7 @@ describe("Slack routes", () => {
+   });
+ 
+   it.each([
+-    [new SlackApiError("needs_reconnect"), 409, "Connect the Slack workspace again in Settings, Connections.", "needs_reconnect"],
++    [new SlackApiError("needs_reconnect"), 409, "Connect the Slack workspace again in Settings → Models → API keys → Slack workspace.", "needs_reconnect"],
+     [new SlackApiError("ratelimited"), 429, "Slack is busy. Try again in a minute.", "ratelimited"],
+     [new SlackApiError("network"), 502, "Slack couldn't be reached. Try again.", "network"],
+     [new SlackSecretsUnavailable(), 503, "Slack settings are still loading. Try again in a moment.", "unavailable"],
+diff --git a/server/routes/slack.ts b/server/routes/slack.ts
+index 1f93f4a05fca7cc3a86fe9744cdcdab42cca57fe..271d7ade431d0c21815d2b0765a1712f8d80d1d5 100644
+--- a/server/routes/slack.ts
++++ b/server/routes/slack.ts
+@@ -34,7 +34,7 @@ const OAUTH_ERROR = "This Slack link is not valid.";
+ const APP_TOKEN_ERROR = "Paste the app-level token.";
+ 
+ const errorAnswers = new Map<string, readonly [number, string]>([
+-  ["needs_reconnect", [409, "Connect the Slack workspace again in Settings, Connections."]],
++  ["needs_reconnect", [409, "Connect the Slack workspace again in Settings → Models → API keys → Slack workspace."]],
+   ["bad_state", [400, "This Slack link was already used or is not valid. Click Add to Slack again."]],
+   ["expired_state", [400, "This Slack link expired. Click Add to Slack again."]],
+   ["bad_code", [400, OAUTH_ERROR]],
+diff --git a/server/saved-login.e2e.test.ts b/server/saved-login.e2e.test.ts
+index fb7f6d203aec9f5883213081571d39fd04363263..7804c731f189dff741c40345ed61b3242efb769f 100644
+--- a/server/saved-login.e2e.test.ts
++++ b/server/saved-login.e2e.test.ts
+@@ -133,7 +133,7 @@ it.skipIf(process.platform === "win32")("fills a login saved for example.com on
+     page.answer = () => ({ error: "Incorrect password." });
+     // a clear wrong-password line removes the saved login, and a login card says so once and asks for it again
+     await turn("Try www.", 3, "needs-user");
+-    expect(answered(2, "fill_login")[0].content[0].text).toBe(`The site did not accept the login for ${USERNAME} on www.example.com. It said: “Incorrect password.”. Check the saved login in Settings → Logins, or call request_sign_in. The password was cleared from the page. The site said this login is wrong, so dusk bot removed it from the Vault and showed the person a login card to add it again, which says so. Do not repeat it or call fill_login again now: end your turn; dusk bot resumes you when they answer.`);
++    expect(answered(2, "fill_login")[0].content[0].text).toBe(`The site did not accept the login for ${USERNAME} on www.example.com. It said: “Incorrect password.”. Check the saved login in Settings → Vault, or call request_sign_in. The password was cleared from the page. The site said this login is wrong, so dusk bot removed it from the Vault and showed the person a login card to add it again, which says so. Do not repeat it or call fill_login again now: end your turn; dusk bot resumes you when they answer.`);
+     expect((await api("GET", "/api/logins")).body.logins.map((login: { site: string }) => login.site)).toEqual(["alice.github.io"]);
+     const cards = (await api("GET", `/api/threads/${bot.threadId}/messages`)).body.messages.filter((message: { kind: string }) => message.kind === "secret");
+     expect(cards.map((card: { secret: { reason?: string } }) => card.secret.reason)).toEqual(["That example.com password didn't work, so I removed it. Add it again?"]);
+diff --git a/server/vps-container-health.test.ts b/server/vps-container-health.test.ts
+index c65019ef6c8a91168c838c2ab79ce4cb3606bde7..364546cfac39f12a3886cfed6b966e304fe786e5 100644
+--- a/server/vps-container-health.test.ts
++++ b/server/vps-container-health.test.ts
+@@ -81,6 +81,6 @@ describe("container memory", () => {
+   });
+ 
+   it("explains the state in plain words", () => {
+-    expect(outOfMemoryText(parseContainerMemory("7.18GiB / 7.2GiB\t355")!)).toMatch(/^The shared computer is out of memory \(7\.2 of 7\.2 GB.*restart the shared computer in Settings > Computers\.$/);
++    expect(outOfMemoryText(parseContainerMemory("7.18GiB / 7.2GiB\t355")!)).toMatch(/^The shared computer is out of memory \(7\.2 of 7\.2 GB.*restart the shared computer in Settings > Computer > Advanced > Where bots work\.$/);
+   });
+ });
+diff --git a/server/vps-container-health.ts b/server/vps-container-health.ts
+index 2f37f8e05192aaa5769f2cc3cb1ed65175fe8d9f..8a355cb03405fdf508ce90f1a25d0d631025e0b1 100644
+--- a/server/vps-container-health.ts
++++ b/server/vps-container-health.ts
+@@ -98,7 +98,7 @@ const gb = (value: number) => (value / 1024 ** 3).toFixed(1);
+ 
+ export function outOfMemoryText(memory: ContainerMemory): string {
+   return `The shared computer is out of memory (${gb(memory.usedBytes)} of ${gb(memory.limitBytes)} GB in use by the bots already on it), so this bot cannot open its own screen there now. ` +
+-    "It can start once another bot finishes, or restart the shared computer in Settings > Computers.";
++    "It can start once another bot finishes, or restart the shared computer in Settings > Computer > Advanced > Where bots work.";
+ }
+ 
+ /** Remembers each probe briefly: a burst of turns asks Docker once. A probe that fails reads as unknown, never as full. */
+diff --git a/server/webhook-address.test.ts b/server/webhook-address.test.ts
+index fd383cdefbe56c993bd5385a04abaed09d5d9c93..f9490c50ebcd91cbb94f6a2e3ed0919080b08754 100644
+--- a/server/webhook-address.test.ts
++++ b/server/webhook-address.test.ts
+@@ -37,7 +37,7 @@ describe("the address", () => {
+     expect(address).toMatchObject({ url: `https://acme.example.com/hooks/wh_abc/${SECRET}`, endpoint: "https://acme.example.com/hooks/wh_abc", bearer: SECRET });
+     expect(address).toMatchObject({ note: expect.stringContaining("never repeat it in chat, notes, files or messages to other bots") });
+     expect(JSON.stringify(address)).not.toContain("only apps running on it");
+-    expect(JSON.stringify(webhookAddress(kept, "hook-1", "http://127.0.0.1:8800"))).toContain("turning on Settings > Remote access gives it an internet address");
++    expect(JSON.stringify(webhookAddress(kept, "hook-1", "http://127.0.0.1:8800"))).toContain("turning on Settings > Phone > Advanced > Remote access gives it an internet address");
+     expect(webhookAddress(kept, "hook-1", "http://100.101.102.103:8800")).toMatchObject({ note: expect.stringContaining("other Devices on their tailnet only, so an app on the internet") });
+     expect(webhookAddress(kept, "missing", "http://127.0.0.1:8800")).toBeNull();
+   });
+diff --git a/server/webhook-address.ts b/server/webhook-address.ts
+index 7a2cba46eb37c8d1de67ed445f5a60204b7bbda1..0e38bb94fc07f98eb09659206bc8b9debc6236e6 100644
+--- a/server/webhook-address.ts
++++ b/server/webhook-address.ts
+@@ -37,7 +37,7 @@ export function webhookAddress(webhooks: Pick<WebhookManager, "currentSecret">,
+   const reach = LOOPBACK.test(credential.endpointUrl) ? "is on this computer"
+     : TAILNET.test(credential.endpointUrl) ? "works from this computer and the person's other Devices on their tailnet only" : null;
+   const local = reach
+-    ? ` This address ${reach}, so an app on the internet (a form, a store) can't reach it yet. In the desktop app, turning on Settings > Remote access gives it an internet address: ask for the address again after. Until then, still test the steps with trigger run_now and a sample payload, and tell the person this one step plainly.`
++    ? ` This address ${reach}, so an app on the internet (a form, a store) can't reach it yet. In the desktop app, turning on Settings > Phone > Advanced > Remote access gives it an internet address: ask for the address again after. Until then, still test the steps with trigger run_now and a sample payload, and tell the person this one step plainly.`
+     : "";
+   return {
+     url: credential.url,
+diff --git a/shared/credential-request.ts b/shared/credential-request.ts
+index 9d97bf88b0458bcb3c53090452a16bc0b2c0e22e..f4002cb09c5073ce08abba5f0745d2a0b4923539 100644
+--- a/shared/credential-request.ts
++++ b/shared/credential-request.ts
+@@ -42,7 +42,7 @@ export const CREDENTIAL_TARGETS = {
+   },
+   onePasswordToken: {
+     label: "1Password service account token",
+-    description: "Lets bots sign in with the website logins in the 1Password vault this token can read, the way Settings → Logins does.",
++    description: "Lets bots sign in with the website logins in the 1Password vault this token can read, the way Settings → Vault does.",
+     placeholder: "ops_…",
+     helpUrl: "https://developer.1password.com/docs/service-accounts/get-started/",
+   },
+diff --git a/shared/place-view.ts b/shared/place-view.ts
+index a61988f35883b99d94a997a943636c3d548c635c..1e24c4a55ae16221a86f39d442820e2023cf1c4c 100644
+--- a/shared/place-view.ts
++++ b/shared/place-view.ts
+@@ -198,13 +198,13 @@ export const PLACE_WORDS: Record<PlaceActionId, string> = {
+   wake: "Wake it from the Screen panel.",
+   watch: "Watch it from the Screen panel.",
+   "see-plan": "See your plan on the Plan page.",
+-  "manage-computers": "Manage your cloud desktops in Settings → Bot desktops.",
++  "manage-computers": "Manage your cloud desktops in Settings → Computer.",
+   "try-again": "Try again.",
+   "open-my-cloud": "Open My Cloud from the menu at the top of the sidebar.",
+   "add-vps": "Add your own machine in Settings → Computer.",
+   "turn-on-browser": "Turn on the built-in browser in the Screen panel.",
+   "open-team-map": "Open Team map to manage it.",
+-  "open-vm-settings": "Check it in Settings → Bot desktops.",
++  "open-vm-settings": "Check it in Settings → Computer.",
+   "clear-pin": "Clear this conversation's place in the composer to continue.",
+   "change-routine": "Change where this routine runs.",
+   "open-computer-panel": "Check it in the Screen panel.",

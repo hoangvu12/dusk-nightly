@@ -1,4 +1,4 @@
-From 98ac4008d48cf6d2aefe9b2338432be76cef2cb5 Mon Sep 17 00:00:00 2001
+From ce2e852d1b568a3c56b9f2a95047c03ae77fc0f3 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:57:53 +0000
 Subject: [PATCH] Cloud desktop: send the box's Docker commands over plain ssh,

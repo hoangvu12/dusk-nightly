@@ -1,0 +1,104 @@
+From 02cd8abe1525e5959a6b1abcf99578e4bfadd3c1 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 22:40:16 +0000
+Subject: [PATCH] A run with --sequence.shuffle.files shuffles its files:
+ Vitest keeps any sequencer the config names, so the duration sequencer now
+ replaces only the default order, from a plugin once the run's options are
+ known
+
+---
+ scripts/testing/duration-sequencer.test.ts | 15 ++++++++++++---
+ scripts/testing/duration-sequencer.ts      | 12 ++++++++++++
+ vite.config.ts                             |  6 ++----
+ 3 files changed, 26 insertions(+), 7 deletions(-)
+
+diff --git a/scripts/testing/duration-sequencer.test.ts b/scripts/testing/duration-sequencer.test.ts
+index 89eb088a01f4898dfe927e071d56b95e173e35c8..02de07c200d3dc11cac8e8a122d8e06ee50fbe26 100644
+--- a/scripts/testing/duration-sequencer.test.ts
++++ b/scripts/testing/duration-sequencer.test.ts
+@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
+ import { BaseSequencer, type TestSequencerConstructor, type TestSpecification, type Vitest } from "vitest/node";
+ import viteConfig from "../../vite.config.ts";
+ import { VITEST_SHARDS } from "../ci-scope.mjs";
+-import { DurationSequencer, SHARD_WEIGHTS_FILE, loadPlatformShardWeights, loadShardWeights, planShards, weightKey } from "./duration-sequencer.ts";
++import { DurationSequencer, durationShards, SHARD_WEIGHTS_FILE, loadPlatformShardWeights, loadShardWeights, planShards, weightKey } from "./duration-sequencer.ts";
+ import { isPortableE2e } from "./host-e2e.ts";
+ import { buildWeights, mergePlatformWeights, parseVitestLog, RUNNER_PLATFORMS } from "./update-shard-weights.mjs";
+ 
+@@ -44,8 +44,17 @@ afterEach(() => {
+ });
+ 
+ describe("vitest shard balance", () => {
+-  it("is the sequencer the suite runs with", () => {
+-    expect(viteConfig.test?.sequence?.sequencer ?? BaseSequencer).toBe(DurationSequencer);
++  it("is the sequencer the suite runs with, unless the run shuffles its files", () => {
++    const plugin = durationShards();
++    const sequencerFor = (sequencer: TestSequencerConstructor) => {
++      const vitest = { config: { sequence: { sequencer } } };
++      (plugin.configureVitest as (context: { vitest: typeof vitest }) => void)({ vitest });
++      return vitest.config.sequence.sequencer;
++    };
++    expect(viteConfig.plugins?.flat().map((entry) => (entry as { name?: string } | null)?.name)).toContain(plugin.name);
++    expect(sequencerFor(BaseSequencer)).toBe(DurationSequencer);
++    class Shuffled extends BaseSequencer {}
++    expect(sequencerFor(Shuffled)).toBe(Shuffled);
+   });
+ 
+   it.each(CI_PLATFORMS)("gives no $os shard much more recorded time than the others", ({ platform, count, files }) => {
+diff --git a/scripts/testing/duration-sequencer.ts b/scripts/testing/duration-sequencer.ts
+index a2f4d100db20a6e96ebd4741ad0b7e9fb852c1b4..8c972e4189bb5511a9bbfefe80f35cc924fd6d3a 100644
+--- a/scripts/testing/duration-sequencer.ts
++++ b/scripts/testing/duration-sequencer.ts
+@@ -1,5 +1,6 @@
+ import { readFileSync } from "node:fs";
+ import path from "node:path";
++import type { Plugin } from "vite";
+ import { BaseSequencer, type TestSpecification } from "vitest/node";
+ 
+ import { E2E, hostE2eOnly, isPortableE2e } from "./host-e2e.ts";
+@@ -94,3 +95,14 @@ export class DurationSequencer extends BaseSequencer {
+     return mine;
+   }
+ }
++
++// Vitest picks its random order for --sequence.shuffle.files only when the config names no sequencer, so this one is
++// set once the run's options are known, in place of the default order alone.
++export function durationShards(): Plugin {
++  return {
++    name: "duration-shards",
++    configureVitest({ vitest }) {
++      if (vitest.config.sequence.sequencer === BaseSequencer) vitest.config.sequence.sequencer = DurationSequencer;
++    },
++  };
++}
+diff --git a/vite.config.ts b/vite.config.ts
+index b1adf96cf83ff9284bab6be2f62e14e79c7234c3..6e59475eacbbf3b10471d9c5f36b7df80c623188 100644
+--- a/vite.config.ts
++++ b/vite.config.ts
+@@ -5,7 +5,7 @@ import { configDefaults, defineConfig } from "vitest/config";
+ import react from "@vitejs/plugin-react";
+ import tailwindcss from "@tailwindcss/vite";
+ import { devApiProxy } from "./scripts/testing/dev-api-proxy.ts";
+-import { DurationSequencer } from "./scripts/testing/duration-sequencer.ts";
++import { durationShards } from "./scripts/testing/duration-sequencer.ts";
+ import { hostE2eOnly, portableE2eFiles } from "./scripts/testing/host-e2e.ts";
+ import { hostTimeout } from "./server/testing/host-timeout.ts";
+ import { manualChunks, treeshake } from "./scripts/manual-chunks.ts";
+@@ -118,7 +118,7 @@ function preloadApp(): Plugin {
+ }
+ 
+ export default defineConfig({
+-  plugins: [react(), tailwindcss(), windowPages(), preloadApp(), thirdPartyNotices()],
++  plugins: [react(), tailwindcss(), windowPages(), preloadApp(), thirdPartyNotices(), durationShards()],
+   worker: { format: "es" },
+   build: {
+     rollupOptions: {
+@@ -145,8 +145,6 @@ export default defineConfig({
+     // harness servers, which a laptop feels. CI sets its runner's count (scripts/ci-scope.mjs).
+     fileParallelism: workers > 1,
+     maxWorkers: workers,
+-    // --shard splits the files by recorded CI seconds, not count
+-    sequence: { sequencer: DurationSequencer },
+     // Known flakes in scripts/testing/ci-retry-list.json get two retries in
+     // CI only, each reported.
+     runner: "./scripts/testing/ci-retry-runner.ts",

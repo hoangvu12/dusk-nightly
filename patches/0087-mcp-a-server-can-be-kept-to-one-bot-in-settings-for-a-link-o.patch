@@ -1,4 +1,4 @@
-From c55342a19acf754b358dbad305c152d892db2133 Mon Sep 17 00:00:00 2001
+From c0b70ac28c493dd537bb2480a7144dd591bfd391 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 17:07:49 +0000
 Subject: [PATCH] MCP: a server can be kept to one bot, in Settings for a link
@@ -258,10 +258,10 @@ index 0fc92174ecf32031fd663edec7ef963cecec3a89..9e7dd2f65c0eccb909123b665171e4ec
  
      /** The sign-in this place holds, for the place that will hold it next. */
 diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
-index 8b3cd507e6fdf4cb509c89c1b79b57b69506ed4f..83d51e9930723dde29842e113fb3f11c0eb3fcb3 100644
+index 23a3528a3b29105c472edd373f9372ca557df147..ec3f8c064ad6dc6a7c24fbc7dd30ce10fa54f424 100644
 --- a/server/drivers/agents-catalog-goldens/full.tools-list.json
 +++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
-@@ -2795,7 +2795,7 @@
+@@ -2821,7 +2821,7 @@
      },
      {
        "name": "mcp_server",
@@ -270,7 +270,7 @@ index 8b3cd507e6fdf4cb509c89c1b79b57b69506ed4f..83d51e9930723dde29842e113fb3f11c
        "inputSchema": {
          "type": "object",
          "additionalProperties": false,
-@@ -2819,6 +2819,14 @@
+@@ -2845,6 +2845,14 @@
              "type": "string",
              "description": "Server name: 1–32 lowercase letters, numbers, underscores, or hyphens, starting with a letter."
            },
@@ -286,7 +286,7 @@ index 8b3cd507e6fdf4cb509c89c1b79b57b69506ed4f..83d51e9930723dde29842e113fb3f11c
              "type": "string",
              "description": "Local executable to run on the user's computer."
 diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
-index 49852b29bf502520fba8062ba390cd734f069f06..044de00cd55d074bc7fe44c724cfb56c8744a3d0 100644
+index dff9aa77312efa8c504981c09d79d543c4a80ab2..396a8dfa89a5a0e2a11834630125edec5f87d950 100644
 --- a/server/drivers/agents-catalog-goldens/profiles.json
 +++ b/server/drivers/agents-catalog-goldens/profiles.json
 @@ -1,7 +1,7 @@
@@ -402,25 +402,25 @@ index 49852b29bf502520fba8062ba390cd734f069f06..044de00cd55d074bc7fe44c724cfb56c
      ]
    },
    "skills+voice+x": {
--    "bytes": 92161,
+-    "bytes": 92658,
 -    "sha256": "aa97acf8b21e4fef8dc1fb1a50e8d5862363cc87e374e398d6c53133259219a5",
-+    "bytes": 92479,
++    "bytes": 92976,
 +    "sha256": "acb993bf11c8bce752bc5d50611a11607acb060c0d7fc7b1b3883ab35046aa36",
      "tools": [
        "set_status",
        "send_message",
-@@ -717,8 +717,8 @@
+@@ -718,8 +718,8 @@
      ]
    },
    "skills+voice+x+team": {
--    "bytes": 92577,
+-    "bytes": 93074,
 -    "sha256": "7b8692c61000bb21451c5f1b59cfc9a7ce20a0106a4b9a0da726afaafb11b4c4",
-+    "bytes": 92895,
++    "bytes": 93392,
 +    "sha256": "2235f7470fcff81471f6a82de3757d0c12c061106675f2eca8d1ec5c61f480e0",
      "tools": [
        "set_status",
        "send_message",
-@@ -794,8 +794,8 @@
+@@ -796,8 +796,8 @@
      ]
    },
    "skills+skill-reader": {
@@ -431,7 +431,7 @@ index 49852b29bf502520fba8062ba390cd734f069f06..044de00cd55d074bc7fe44c724cfb56c
      "tools": [
        "set_status",
        "send_message",
-@@ -862,8 +862,8 @@
+@@ -864,8 +864,8 @@
      ]
    },
    "default+legacy-switches": {
@@ -442,7 +442,7 @@ index 49852b29bf502520fba8062ba390cd734f069f06..044de00cd55d074bc7fe44c724cfb56c
      "tools": [
        "set_status",
        "send_message",
-@@ -927,8 +927,8 @@
+@@ -929,8 +929,8 @@
      ]
    },
    "default+dusk": {
@@ -453,7 +453,7 @@ index 49852b29bf502520fba8062ba390cd734f069f06..044de00cd55d074bc7fe44c724cfb56c
      "tools": [
        "set_status",
        "send_message",
-@@ -994,8 +994,8 @@
+@@ -996,8 +996,8 @@
      ]
    },
    "skills+voice+dusk": {
@@ -464,7 +464,7 @@ index 49852b29bf502520fba8062ba390cd734f069f06..044de00cd55d074bc7fe44c724cfb56c
      "tools": [
        "set_status",
        "send_message",
-@@ -1064,8 +1064,8 @@
+@@ -1066,8 +1066,8 @@
      ]
    },
    "default+no-computer-pick": {
@@ -475,7 +475,7 @@ index 49852b29bf502520fba8062ba390cd734f069f06..044de00cd55d074bc7fe44c724cfb56c
      "tools": [
        "set_status",
        "send_message",
-@@ -1128,8 +1128,8 @@
+@@ -1130,8 +1130,8 @@
      ]
    },
    "default+room": {
@@ -486,7 +486,7 @@ index 49852b29bf502520fba8062ba390cd734f069f06..044de00cd55d074bc7fe44c724cfb56c
      "tools": [
        "set_status",
        "send_message",
-@@ -1182,8 +1182,8 @@
+@@ -1184,8 +1184,8 @@
      ]
    },
    "non-chief+room": {
@@ -1534,7 +1534,7 @@ index cb1596732dbd46c06941bd8c379fc14779fdda70..f81d3f0398387c50843246c1f5a8d937
                        <div className="mt-1 truncate font-mono text-[12px] text-ink-secondary">{isRemoteMcpListing(server) ? server.url : [server.command, ...server.args].join(" ")}</div>
                        {isRemoteMcpListing(server)
 diff --git a/src/locales/de.json b/src/locales/de.json
-index 60178b653ee10d607ca45705a3d7080438b8a93a..93382a526d31d2691a6a0d867bf27c4d34bbad6c 100644
+index a0e77ff87398b7b818c7e0125572375c60bb6423..9f3368f0ed32c328b1fedf5de611eae635efbcbe 100644
 --- a/src/locales/de.json
 +++ b/src/locales/de.json
 @@ -287,6 +287,8 @@
@@ -1546,7 +1546,7 @@ index 60178b653ee10d607ca45705a3d7080438b8a93a..93382a526d31d2691a6a0d867bf27c4d
    "server.mcp.card.newKey": "neuer Schlüssel für {key}",
    "server.mcp.card.cleared": "Gespeicherte Werte werden gelöscht: {items}.",
    "server.mcp.card.usedBy": "Wird von {names} genutzt.",
-@@ -5735,7 +5737,6 @@
+@@ -5730,7 +5732,6 @@
    "mcp.auth.signedIn": "Angemeldet",
    "mcp.auth.needsSignIn": "Anmeldung erforderlich",
    "mcp.runsOn": "Läuft auf {computer} und wird daher hier nicht gestartet.",
@@ -1555,7 +1555,7 @@ index 60178b653ee10d607ca45705a3d7080438b8a93a..93382a526d31d2691a6a0d867bf27c4d
    "mcp.auth.signIn": "Anmelden",
    "mcp.auth.signOut": "Abmelden",
 diff --git a/src/locales/en.json b/src/locales/en.json
-index da46992eaa141c98af3b28fee5a2db011436a916..3b98d3e9cc08343582b6b8afd2e0e825dae2b623 100644
+index e9a263f9e0e3de169b6adf7ac507c842ecc90fec..f674706f4ea10b489861f0a1fc45b893e10f09aa 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
 @@ -291,6 +291,8 @@
@@ -1567,7 +1567,7 @@ index da46992eaa141c98af3b28fee5a2db011436a916..3b98d3e9cc08343582b6b8afd2e0e825
    "server.mcp.card.newKey": "new key for {key}",
    "server.mcp.card.cleared": "Clears the saved {items}.",
    "server.mcp.card.usedBy": "Used by {names}.",
-@@ -5972,7 +5974,10 @@
+@@ -5978,7 +5980,10 @@
    "mcp.auth.signedIn": "Signed in",
    "mcp.auth.needsSignIn": "Needs sign-in",
    "mcp.runsOn": "Runs on {computer}, so it isn't started here.",
@@ -1580,10 +1580,10 @@ index da46992eaa141c98af3b28fee5a2db011436a916..3b98d3e9cc08343582b6b8afd2e0e825
    "mcp.auth.signIn": "Sign in",
    "mcp.auth.signOut": "Sign out",
 diff --git a/src/locales/es.json b/src/locales/es.json
-index 87951daaa4c3a041a2b89180acba231302ab58ce..3f22619bbfc97311ac772dfcf740f3e984755b77 100644
+index 5ba1edf56fa0f0143754929eaac47c7e8a3cbc10..e3b74d6a6702d60277460c598bd4e2ed31e651fc 100644
 --- a/src/locales/es.json
 +++ b/src/locales/es.json
-@@ -5694,7 +5694,6 @@
+@@ -5690,7 +5690,6 @@
    "mcp.auth.signedIn": "Sesión iniciada",
    "mcp.auth.needsSignIn": "Requiere iniciar sesión",
    "mcp.runsOn": "Se ejecuta en {computer}, así que no se inicia aquí.",
@@ -1592,10 +1592,10 @@ index 87951daaa4c3a041a2b89180acba231302ab58ce..3f22619bbfc97311ac772dfcf740f3e9
    "mcp.auth.signIn": "Iniciar sesión",
    "mcp.auth.signOut": "Cerrar sesión",
 diff --git a/src/locales/fr.json b/src/locales/fr.json
-index 34c47c8e5962ba714ef642023b09af15201cb896..8b3152d7fc3a99a09a1ef6035be2502c6ad0e73b 100644
+index 1d3aa3d95abc4ff4b72719cc563798b8e478f3bb..0e3bd179e9b6ebb6b639ba63b1102021170c72d9 100644
 --- a/src/locales/fr.json
 +++ b/src/locales/fr.json
-@@ -2359,7 +2359,6 @@
+@@ -2355,7 +2355,6 @@
    "approval.status.timedOut": "Pas de réponse à temps ; rien n’a été exécuté",
    "secretCard.ref": "Privé. Votre bot n'y a jamais accès.",
    "secretCard.file": "Privé. Les commandes de votre bot peuvent l'utiliser pendant 24 heures.",
@@ -1604,10 +1604,10 @@ index 34c47c8e5962ba714ef642023b09af15201cb896..8b3152d7fc3a99a09a1ef6035be2502c
    "botPanel.backups.title": "IA de secours",
    "botPanel.backupModel": "Modèle de secours",
 diff --git a/src/locales/hi.json b/src/locales/hi.json
-index 6b9b3623eab232c09f1fe41d3c2d2c0d73c408de..879b10067fa6fbb6f3c1e1a391094813d79e53f0 100644
+index a8ebde92a78d64475424d2d74a162f9efe8811be..bc6aa224f537493644af0e35cf914559a6652e4c 100644
 --- a/src/locales/hi.json
 +++ b/src/locales/hi.json
-@@ -2359,7 +2359,6 @@
+@@ -2355,7 +2355,6 @@
    "approval.status.timedOut": "समय पर जवाब नहीं मिला — नहीं चलाया गया",
    "secretCard.ref": "निजी। आपका बॉट इसे कभी नहीं देखता।",
    "secretCard.file": "निजी। आपके बॉट के कमांड इसे 24 घंटे तक इस्तेमाल कर सकते हैं।",
@@ -1616,10 +1616,10 @@ index 6b9b3623eab232c09f1fe41d3c2d2c0d73c408de..879b10067fa6fbb6f3c1e1a391094813
    "botPanel.backups.title": "बैकअप AI",
    "botPanel.backupModel": "बैकअप मॉडल",
 diff --git a/src/locales/it.json b/src/locales/it.json
-index fcbb98659297e06818338e061d2ca2d40dd11086..6233f393a55c3a4ffc0b47d8f6cfc0eb32bff09e 100644
+index 031e301330af1e93697231a63491c480e638d053..0601d833bc8dd8d167845d32ee197ddb14c331e0 100644
 --- a/src/locales/it.json
 +++ b/src/locales/it.json
-@@ -3959,7 +3959,6 @@
+@@ -3955,7 +3955,6 @@
    "mcp.auth.signedIn": "Accesso effettuato",
    "mcp.auth.needsSignIn": "Accesso necessario",
    "mcp.runsOn": "Gira su {computer}, quindi qui non viene avviato.",
@@ -1628,10 +1628,10 @@ index fcbb98659297e06818338e061d2ca2d40dd11086..6233f393a55c3a4ffc0b47d8f6cfc0eb
    "mcp.auth.signIn": "Accedi",
    "mcp.auth.signOut": "Esci",
 diff --git a/src/locales/ja.json b/src/locales/ja.json
-index 76709266d2670cc8de42dff4e9f6e7f97c12b094..7473286ba092a5ce559736d4098e56232e78fd7d 100644
+index 6a2be38ae54c58e53d295b91db541404141cce4b..1da2d24cf1536619f5fc247b176aa52e27dfbc55 100644
 --- a/src/locales/ja.json
 +++ b/src/locales/ja.json
-@@ -4116,7 +4116,6 @@
+@@ -4112,7 +4112,6 @@
    "mcp.auth.signedIn": "サインイン済み",
    "mcp.auth.needsSignIn": "サインインが必要",
    "mcp.runsOn": "{computer}で動くため、ここでは起動しません。",
@@ -1640,10 +1640,10 @@ index 76709266d2670cc8de42dff4e9f6e7f97c12b094..7473286ba092a5ce559736d4098e5623
    "mcp.auth.signIn": "サインイン",
    "mcp.auth.signOut": "サインアウト",
 diff --git a/src/locales/ko.json b/src/locales/ko.json
-index 3b248a9436e027b74d903711292c673e2d5820e1..06b3296b762831eca39ecb19eef00b2cbbfe7dbf 100644
+index ac0155a4283b581cc2c57c22a86a09c251aece68..9c9fe7622be1b6f03ead3283ca811134e4b0a488 100644
 --- a/src/locales/ko.json
 +++ b/src/locales/ko.json
-@@ -4399,7 +4399,6 @@
+@@ -4395,7 +4395,6 @@
    "mcp.auth.signedIn": "로그인됨",
    "mcp.auth.needsSignIn": "로그인 필요",
    "mcp.runsOn": "{computer}에서 실행되므로 여기서는 시작하지 않아요.",
@@ -1652,10 +1652,10 @@ index 3b248a9436e027b74d903711292c673e2d5820e1..06b3296b762831eca39ecb19eef00b2c
    "mcp.auth.signIn": "로그인",
    "mcp.auth.signOut": "로그아웃",
 diff --git a/src/locales/pl.json b/src/locales/pl.json
-index f05735a04dd38070fd0512f0ecb8786636d4016c..e6db687fab3a36e8b353b59cf63cc8f64fa2db12 100644
+index c7038cd9082c7ac4ae29ed93ddf929aadca040c2..85c02a24a2610d44f4942dd7e3ee4c4e49ebbf25 100644
 --- a/src/locales/pl.json
 +++ b/src/locales/pl.json
-@@ -4058,7 +4058,6 @@
+@@ -4054,7 +4054,6 @@
    "mcp.auth.signedIn": "Zalogowano",
    "mcp.auth.needsSignIn": "Wymaga logowania",
    "mcp.runsOn": "Działa na komputerze {computer}, więc nie jest uruchamiany tutaj.",
@@ -1664,10 +1664,10 @@ index f05735a04dd38070fd0512f0ecb8786636d4016c..e6db687fab3a36e8b353b59cf63cc8f6
    "mcp.auth.signIn": "Zaloguj się",
    "mcp.auth.signOut": "Wyloguj się",
 diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
-index 6104adbe5a42a395068c23c63fcd97178da24993..620a7360072b0bb090ecc0700e20af3f97fb4973 100644
+index b1bee1f5a3df68cfc7fa91d4bb03ab4f0c9dd12f..306ff66e02aad0691e2502a6dbc43da2b0676917 100644
 --- a/src/locales/pt-br.json
 +++ b/src/locales/pt-br.json
-@@ -3923,7 +3923,6 @@
+@@ -3919,7 +3919,6 @@
    "mcp.auth.signedIn": "Conectado",
    "mcp.auth.needsSignIn": "Precisa de login",
    "mcp.runsOn": "Roda em {computer}, então não é iniciado aqui.",
@@ -1676,10 +1676,10 @@ index 6104adbe5a42a395068c23c63fcd97178da24993..620a7360072b0bb090ecc0700e20af3f
    "mcp.auth.signIn": "Entrar",
    "mcp.auth.signOut": "Sair",
 diff --git a/src/locales/ru.json b/src/locales/ru.json
-index cc5dc1cfeeaf4a07ddb18aebbe721876ea69ae65..9dd6abad8e2ec7c6b3df94aeaac87f1baeaa43b7 100644
+index 47a5cf04ff1bf9a7a686ca621886adb2e25de0a8..277f7e207aed906412cec3b42157ae97bd915e77 100644
 --- a/src/locales/ru.json
 +++ b/src/locales/ru.json
-@@ -4087,7 +4087,6 @@
+@@ -4083,7 +4083,6 @@
    "mcp.auth.signedIn": "Вход выполнен",
    "mcp.auth.needsSignIn": "Требуется вход",
    "mcp.runsOn": "Работает на {computer}, поэтому здесь не запускается.",
@@ -1688,10 +1688,10 @@ index cc5dc1cfeeaf4a07ddb18aebbe721876ea69ae65..9dd6abad8e2ec7c6b3df94aeaac87f1b
    "mcp.auth.signIn": "Войти",
    "mcp.auth.signOut": "Выйти",
 diff --git a/src/locales/tr.json b/src/locales/tr.json
-index ee3c52c29de3c8866d9591fe981071c9d84c4b17..8214d5b7806c55f824c5e87a2c90ea595d031730 100644
+index 131a944e85fcba8cd8175b9f2259c54ee56747e6..9ff177d88fd8d2d804832c3350b8363a184df793 100644
 --- a/src/locales/tr.json
 +++ b/src/locales/tr.json
-@@ -4261,7 +4261,6 @@
+@@ -4257,7 +4257,6 @@
    "approval.status.timedOut": "Zamanında yanıt yok — çalıştırılmadı",
    "secretCard.ref": "Gizli. Botun bunu asla görmez.",
    "secretCard.file": "Gizli. Botunun komutları bunu 24 saat boyunca kullanabilir.",
@@ -1700,10 +1700,10 @@ index ee3c52c29de3c8866d9591fe981071c9d84c4b17..8214d5b7806c55f824c5e87a2c90ea59
    "botPanel.backups.title": "Yedek yapay zekâlar",
    "botPanel.backupModel": "Yedek model",
 diff --git a/src/locales/uk.json b/src/locales/uk.json
-index e123adb90829c64b70d466c0c7491e48b4f56a37..bbca7d83d8981919460b8c903fb04d1fe1112590 100644
+index d9885d6edec9ee055bf458e2c9a027710ec1d278..e9c916e479648adbb915674dee035073a74c9c87 100644
 --- a/src/locales/uk.json
 +++ b/src/locales/uk.json
-@@ -2660,7 +2660,6 @@
+@@ -2656,7 +2656,6 @@
    "approval.status.timedOut": "Немає відповіді вчасно — не виконано",
    "secretCard.ref": "Конфіденційно. Ваш бот ніколи не бачить цього значення.",
    "secretCard.file": "Конфіденційно. Команди вашого бота можуть використовувати це значення протягом 24 годин.",
@@ -1712,10 +1712,10 @@ index e123adb90829c64b70d466c0c7491e48b4f56a37..bbca7d83d8981919460b8c903fb04d1f
    "botPanel.backups.title": "Запасні ШІ",
    "botPanel.backupModel": "Резервна модель",
 diff --git a/src/locales/vi.json b/src/locales/vi.json
-index 81ddbec195018c2b6d939ec28562140a3ef4674b..911a31e813736ab2dc8997243b62eceffb2aa989 100644
+index 826a21118f7997297ee6bb577645fecbadd1d163..79c832e40cb882f42ab170e4fa7c88193e388ca0 100644
 --- a/src/locales/vi.json
 +++ b/src/locales/vi.json
-@@ -4261,7 +4261,6 @@
+@@ -4257,7 +4257,6 @@
    "approval.status.timedOut": "Không có câu trả lời kịp thời — không chạy",
    "secretCard.ref": "Riêng tư. Bot của bạn không bao giờ thấy thông tin này.",
    "secretCard.file": "Riêng tư. Các lệnh của bot có thể sử dụng thông tin này trong 24 giờ.",
@@ -1724,10 +1724,10 @@ index 81ddbec195018c2b6d939ec28562140a3ef4674b..911a31e813736ab2dc8997243b62ecef
    "botPanel.backups.title": "AI dự phòng",
    "botPanel.backupModel": "Mô hình dự phòng",
 diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
-index 9fac4c771e87eef9607cb60c3d3792d4dc63548a..2b3183e45a6623e695c63cb78bd3f648d7ae2354 100644
+index ff558982c5e7a74473140ae277a99379749a3aec..a40d9228ce1bef4ed5b6cf6ca235b930ffaa19b0 100644
 --- a/src/locales/zh-tw.json
 +++ b/src/locales/zh-tw.json
-@@ -3604,7 +3604,6 @@
+@@ -3600,7 +3600,6 @@
    "mcp.removeAria": "移除 {name}",
    "mcp.auth.signedIn": "已登入",
    "mcp.auth.needsSignIn": "需要登入",
@@ -1736,10 +1736,10 @@ index 9fac4c771e87eef9607cb60c3d3792d4dc63548a..2b3183e45a6623e695c63cb78bd3f648
    "mcp.auth.signIn": "登入",
    "mcp.auth.signOut": "登出",
 diff --git a/src/locales/zh.json b/src/locales/zh.json
-index 0957ca97b46548c9d389b32be3c1a35829c9e20f..7c249b31d61102b8742fcce25cdf8860a1e56499 100644
+index 9cb9ec965eaeec7b753edec9b6bbb1ad439ab48f..dee4621a6d021fd5eacadf7536f23b247c3b6067 100644
 --- a/src/locales/zh.json
 +++ b/src/locales/zh.json
-@@ -4743,7 +4743,6 @@
+@@ -4739,7 +4739,6 @@
    "mcp.auth.signedIn": "已登录",
    "mcp.auth.needsSignIn": "需要登录",
    "mcp.runsOn": "它运行在 {computer} 上，因此不会在这里启动。",

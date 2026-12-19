@@ -1,4 +1,4 @@
-From fcba5d0319a2891e98f4eeda7019458f4dc4b747 Mon Sep 17 00:00:00 2001
+From d92ece167604e2fea45e5fef104f20d5381cc382 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 22:46:12 +0000
 Subject: [PATCH] Device link tests: run the fake Tailscale CLI with node on

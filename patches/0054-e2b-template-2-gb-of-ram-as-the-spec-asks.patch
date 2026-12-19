@@ -1,4 +1,4 @@
-From e2f07f6fd3f3b5d4cd883d0fe464becd23668482 Mon Sep 17 00:00:00 2001
+From 24281dad9e1c6c0934798ff2c1f40071ac9858a4 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 14:01:36 +0700
 Subject: [PATCH] E2B template: 2 GB of RAM, as the spec asks

@@ -1,0 +1,40 @@
+From a927ec93ec81577440c7f9f95c2047a522dde152 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 11:59:07 +0000
+Subject: [PATCH] duskbot pair's phone block is checked to print the same
+ duskbot://pair link with the typed code as the desktop's QR
+
+---
+ server/cli-pair.test.ts | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/server/cli-pair.test.ts b/server/cli-pair.test.ts
+index daa9a0829e89332215874805c5e4f9c511129fb8..ea7cbab0435b79f12ee84e372d5ec02356cc508d 100644
+--- a/server/cli-pair.test.ts
++++ b/server/cli-pair.test.ts
+@@ -85,6 +85,7 @@ afterEach(async () => {
+ 
+ const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([url, init]) => ({ url: String(url).replace(local(), ""), body: JSON.parse(String(init?.body ?? "{}")) }));
+ const transcript = () => [...mocks.ui.log.mock.calls, ...vi.mocked(console.log).mock.calls, ...vi.mocked(console.error).mock.calls].map(([line]) => String(line)).join("\n");
++const qrLink = /open this link on the phone: {2}duskbot:\/\/pair\?\S*&c=WXYZ23456789(\s|$)/;
+ 
+ function expectPhonePairing(origin?: string): void {
+   expect(posts()).toEqual([{ url: "/api/mobile/pairing", body: expect.objectContaining({ scopes: ["client"], ...(origin ? { origin } : {}) }) }]);
+@@ -93,7 +94,7 @@ function expectPhonePairing(origin?: string): void {
+   expect(transcript()).toContain(typed);
+   expect(transcript()).toMatch(/[▀▄█]/);
+   expect(transcript()).toContain("notifications:  iPhone (APNs) through https://link.dusk.bot");
+-  expect(transcript()).not.toContain("duskbot://pair?");
++  expect(transcript()).toMatch(qrLink);
+   expect(fetchMock.mock.calls.filter(([url]) => String(url).startsWith("https://"))).toHaveLength(0);
+ }
+ 
+@@ -162,7 +163,7 @@ describe("duskbot pair --phone", () => {
+     expect(transcript()).toContain(typed);
+     expect(transcript()).toContain("iPhone (APNs)");
+     expect(transcript()).not.toContain("Android (FCM)");
+-    expect(transcript()).not.toContain("duskbot://pair?");
++    expect(transcript()).toMatch(qrLink);
+   });
+ 
+   it("names the Android app's scanner and FCM for --phone android", async () => {

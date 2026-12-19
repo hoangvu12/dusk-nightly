@@ -1,4 +1,4 @@
-From 5b75248c43675055b4c53356bd841e336d4e65dc Mon Sep 17 00:00:00 2001
+From 50a5867393c6dced2ecd1fbac53b5f240454eb11 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 18:14:15 +0000
 Subject: [PATCH] Phone tools load only with DUSK_PHONE_TOOLS=1, so no session
@@ -11,7 +11,7 @@ Subject: [PATCH] Phone tools load only with DUSK_PHONE_TOOLS=1, so no session
  3 files changed, 3 insertions(+), 2 deletions(-)
 
 diff --git a/server/index.test.ts b/server/index.test.ts
-index 430247824f4dc8b77534a97f1d48002644d282de..a55d05c7d963141b402090d19f1311ede4f63039 100644
+index 7718ee5206e2cbd656e81801d84c5b32455d215f..401e1e5a80981daac7667ba6d0cc6b68a6ce5f74 100644
 --- a/server/index.test.ts
 +++ b/server/index.test.ts
 @@ -1059,6 +1059,7 @@ beforeAll(async () => {
@@ -23,7 +23,7 @@ index 430247824f4dc8b77534a97f1d48002644d282de..a55d05c7d963141b402090d19f1311ed
        FAKE_CLAUDE_DUMP: fakeClaudeDump,
        FAKE_CLAUDE_PROMPTS: fakeClaudePrompts,
 diff --git a/server/index.ts b/server/index.ts
-index 716a5bb89318167b6aa451ea52b5771870d1a1cb..ade0542b61f2d8333c20001f20cacb5b868e1f43 100644
+index d954c947f2586413dba047258c43ff9f9a670201..277fe87a077477ad1e730f015caefa8bd4fe42fb 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -1440,7 +1440,7 @@ const bundledSkills = loadBundledSkills();

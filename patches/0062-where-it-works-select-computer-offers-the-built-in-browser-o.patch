@@ -1,4 +1,4 @@
-From cde1f961c09ff4010abc9d5c91f3bc2168f90c3e Mon Sep 17 00:00:00 2001
+From 55ed9583fe95eac4a323763dac14097f32f1a111 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:29:18 +0700
 Subject: [PATCH] Where it works: select_computer offers the built-in browser
@@ -46,7 +46,7 @@ index 72d4c459b9053ce29cf1109c60b2c99e405f556a..374f624ff267d94e9b4f8f2722e52f91
      DUSK_RESEARCH: flag(host.x && host.research && bot.xResearch !== false),
      DUSK_NATIVE_WEB: flag(engineHasNativeWeb(conversation.engine)),
 diff --git a/server/drivers/agents-catalog-goldens/bridged.profiles.json b/server/drivers/agents-catalog-goldens/bridged.profiles.json
-index 8b3d0beb66cebdd5b602ff6a0d185404874ed869..024072d1b14214fdada1128c9fbe67c42c17c6a1 100644
+index 9d30f4b9a31d31e752f105a9e3e78b9340484e95..27c7aee6876450fb02df34c82f75064204542bab 100644
 --- a/server/drivers/agents-catalog-goldens/bridged.profiles.json
 +++ b/server/drivers/agents-catalog-goldens/bridged.profiles.json
 @@ -1,7 +1,7 @@
@@ -162,25 +162,25 @@ index 8b3d0beb66cebdd5b602ff6a0d185404874ed869..024072d1b14214fdada1128c9fbe67c4
      ]
    },
    "skills+voice+x": {
--    "bytes": 29827,
+-    "bytes": 30324,
 -    "sha256": "dc418e1ac418b69e91370d8b82800c3f4593d8f5435d281cbd2ff07c0ecb2a0e",
-+    "bytes": 29789,
++    "bytes": 30286,
 +    "sha256": "34ad414f738f67bb69b44f1a119760f11771f50e15d9ad0f0ce9dbf37dd4616e",
      "tools": [
        "set_status",
        "send_message",
-@@ -326,8 +326,8 @@
+@@ -327,8 +327,8 @@
      ]
    },
    "skills+voice+x+team": {
--    "bytes": 30243,
+-    "bytes": 30740,
 -    "sha256": "c14e79f32bb7d52bc3fdab0a8f455a262d5f72db0fa924fe0665e3c63c2d4d50",
-+    "bytes": 30205,
++    "bytes": 30702,
 +    "sha256": "9dc632eb5bf9c97fa32883e42bd2acb04e9f083b4a1c680333e9a031ad61ffe6",
      "tools": [
        "set_status",
        "send_message",
-@@ -357,8 +357,8 @@
+@@ -359,8 +359,8 @@
      ]
    },
    "skills+skill-reader": {
@@ -191,7 +191,7 @@ index 8b3d0beb66cebdd5b602ff6a0d185404874ed869..024072d1b14214fdada1128c9fbe67c4
      "tools": [
        "set_status",
        "send_message",
-@@ -387,8 +387,8 @@
+@@ -389,8 +389,8 @@
      ]
    },
    "default+legacy-switches": {
@@ -202,7 +202,7 @@ index 8b3d0beb66cebdd5b602ff6a0d185404874ed869..024072d1b14214fdada1128c9fbe67c4
      "tools": [
        "set_status",
        "send_message",
-@@ -416,8 +416,8 @@
+@@ -418,8 +418,8 @@
      ]
    },
    "default+dusk": {
@@ -213,7 +213,7 @@ index 8b3d0beb66cebdd5b602ff6a0d185404874ed869..024072d1b14214fdada1128c9fbe67c4
      "tools": [
        "set_status",
        "send_message",
-@@ -445,8 +445,8 @@
+@@ -447,8 +447,8 @@
      ]
    },
    "skills+voice+dusk": {
@@ -225,10 +225,10 @@ index 8b3d0beb66cebdd5b602ff6a0d185404874ed869..024072d1b14214fdada1128c9fbe67c4
        "set_status",
        "send_message",
 diff --git a/server/drivers/agents-catalog-goldens/bridged.tools-list.json b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
-index 968da7ee10e7f0d8bccc41cf16c2b8ed65fe51b0..176ec0ed653167107e6461c33b854e9bd865b8be 100644
+index 4f3cb6a0e514115a88958301c85028a2e640a0ee..cde0f8c0dc082372f7d159f5c94fa4e1edf813fe 100644
 --- a/server/drivers/agents-catalog-goldens/bridged.tools-list.json
 +++ b/server/drivers/agents-catalog-goldens/bridged.tools-list.json
-@@ -244,10 +244,9 @@
+@@ -270,10 +270,9 @@
              "enum": [
                "auto",
                "cloud",
@@ -242,10 +242,10 @@ index 968da7ee10e7f0d8bccc41cf16c2b8ed65fe51b0..176ec0ed653167107e6461c33b854e9b
            "computer": {
              "type": "string",
 diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
-index 63dbfc1cdc2f27afee4f8dd045ed18166c9ebd31..8b3cd507e6fdf4cb509c89c1b79b57b69506ed4f 100644
+index 32d3d2fada94802c2eb8f023b40b76d8cff60726..23a3528a3b29105c472edd373f9372ca557df147 100644
 --- a/server/drivers/agents-catalog-goldens/full.tools-list.json
 +++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
-@@ -519,10 +519,9 @@
+@@ -545,10 +545,9 @@
              "enum": [
                "auto",
                "cloud",
@@ -259,7 +259,7 @@ index 63dbfc1cdc2f27afee4f8dd045ed18166c9ebd31..8b3cd507e6fdf4cb509c89c1b79b57b6
            "computer": {
              "type": "string",
 diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
-index 97c30dc366f6f81f17fc0d2fef531cb4b2adc92b..49852b29bf502520fba8062ba390cd734f069f06 100644
+index 2d1a4e5beeba2ea04b04a9c39cfa57d415e8b312..dff9aa77312efa8c504981c09d79d543c4a80ab2 100644
 --- a/server/drivers/agents-catalog-goldens/profiles.json
 +++ b/server/drivers/agents-catalog-goldens/profiles.json
 @@ -1,7 +1,7 @@
@@ -375,25 +375,25 @@ index 97c30dc366f6f81f17fc0d2fef531cb4b2adc92b..49852b29bf502520fba8062ba390cd73
      ]
    },
    "skills+voice+x": {
--    "bytes": 92199,
+-    "bytes": 92696,
 -    "sha256": "2226958d35a40196fb02d6942719ef19b18eaaed8e61c6ee1ec11b191c62b926",
-+    "bytes": 92161,
++    "bytes": 92658,
 +    "sha256": "aa97acf8b21e4fef8dc1fb1a50e8d5862363cc87e374e398d6c53133259219a5",
      "tools": [
        "set_status",
        "send_message",
-@@ -717,8 +717,8 @@
+@@ -718,8 +718,8 @@
      ]
    },
    "skills+voice+x+team": {
--    "bytes": 92615,
+-    "bytes": 93112,
 -    "sha256": "01edaeddc272a59ebaf8529fbbefaa1fe9e08cc2e63baa07d6544ab0db502c8a",
-+    "bytes": 92577,
++    "bytes": 93074,
 +    "sha256": "7b8692c61000bb21451c5f1b59cfc9a7ce20a0106a4b9a0da726afaafb11b4c4",
      "tools": [
        "set_status",
        "send_message",
-@@ -794,8 +794,8 @@
+@@ -796,8 +796,8 @@
      ]
    },
    "skills+skill-reader": {
@@ -404,7 +404,7 @@ index 97c30dc366f6f81f17fc0d2fef531cb4b2adc92b..49852b29bf502520fba8062ba390cd73
      "tools": [
        "set_status",
        "send_message",
-@@ -862,8 +862,8 @@
+@@ -864,8 +864,8 @@
      ]
    },
    "default+legacy-switches": {
@@ -415,7 +415,7 @@ index 97c30dc366f6f81f17fc0d2fef531cb4b2adc92b..49852b29bf502520fba8062ba390cd73
      "tools": [
        "set_status",
        "send_message",
-@@ -927,8 +927,8 @@
+@@ -929,8 +929,8 @@
      ]
    },
    "default+dusk": {
@@ -426,7 +426,7 @@ index 97c30dc366f6f81f17fc0d2fef531cb4b2adc92b..49852b29bf502520fba8062ba390cd73
      "tools": [
        "set_status",
        "send_message",
-@@ -994,8 +994,8 @@
+@@ -996,8 +996,8 @@
      ]
    },
    "skills+voice+dusk": {
@@ -438,7 +438,7 @@ index 97c30dc366f6f81f17fc0d2fef531cb4b2adc92b..49852b29bf502520fba8062ba390cd73
        "set_status",
        "send_message",
 diff --git a/server/drivers/agents-catalog-profile.ts b/server/drivers/agents-catalog-profile.ts
-index 40f96d777fbbd133a4f3bbfc65a0210ad3c7cbee..6fd98732a32bb6e34cdcebbec35187983a7df215 100644
+index 13131ce0b2dedf21974199842f6b75b6ca0624da..3da125db4f15b109a88d6d2af35ce07a52e4aba0 100644
 --- a/server/drivers/agents-catalog-profile.ts
 +++ b/server/drivers/agents-catalog-profile.ts
 @@ -45,6 +45,7 @@ export interface CatalogProfile {
@@ -458,7 +458,7 @@ index 40f96d777fbbd133a4f3bbfc65a0210ad3c7cbee..6fd98732a32bb6e34cdcebbec3518798
    };
  }
 diff --git a/server/drivers/agents-catalog-wire.test.ts b/server/drivers/agents-catalog-wire.test.ts
-index b416b8f3903eff747c874d5df83bfd7847f2db37..98e0b836f5174810b20374b37ba610436f9571d5 100644
+index 453e163905a9d87fac7af93806cba6b65c2053d2..37014432af7677f7142c3b04dda086a50e622e13 100644
 --- a/server/drivers/agents-catalog-wire.test.ts
 +++ b/server/drivers/agents-catalog-wire.test.ts
 @@ -272,11 +272,11 @@ describe("agents proxy tools/list golden", () => {
@@ -578,7 +578,7 @@ index b711574dcb3b3cdf7c0539a7a44824516c1a1b53..27d4bd3d6f7ef2b6a2e9db218d9136ff
      expect(tool.description).toContain("end this turn immediately");
      expect(tool.description).toContain("with a configured provider it can start or provision one when needed");
 diff --git a/server/index.ts b/server/index.ts
-index 56cb5cea71a1d17002568605c7b5d31625fdf396..39ce099b3b3e6031e7b88877fec8aba85df9b963 100644
+index 2ee203191aaee5699cbc31199d5acf6979216ac2..5d110073a8b1e85fafea695a57b3f9316cff273d 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -1840,7 +1840,7 @@ function agentsIntegration(

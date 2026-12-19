@@ -1,4 +1,4 @@
-From ae996a222ee4ee2f74cb404ec15f4b01fdd906f7 Mon Sep 17 00:00:00 2001
+From bf5cd1c4b3bf1660db9b035606b7ddd0d34d7d5f Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 22:55:43 +0000
 Subject: [PATCH] When Home moves, the old Home's dusk bot moves there with its
@@ -107,10 +107,10 @@ index 3a6f4bada2717aa138cc1925fd512df8ee581f27..5a42b542194e8a7fe63ec3f2f5c035c0
 +  return { routes, moveDuskTo };
  }
 diff --git a/server/index.ts b/server/index.ts
-index 4fa2e93bb9f6a3a0a97e264d4821d00a80e801d9..0018e4784f035061ec6aa16318f97152a2f25ca2 100644
+index 524cb9c5efa68e4fc4d9bb221256db59c18af6e2..0fea602de41696b40cbf80e0ce95d72fcae8747c 100644
 --- a/server/index.ts
 +++ b/server/index.ts
-@@ -13328,9 +13328,9 @@ const cloudMoveRoutes = createCloudMoveRoutes();
+@@ -13330,9 +13330,9 @@ const cloudMoveRoutes = createCloudMoveRoutes();
  ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => updateState, () => updateHolds())); ROUTES.push(createConnectorDirectoryRoutes({ providers: () => [composioProvider(cfg), remoteMcpProvider] })); ROUTES.push(createComposioConnectRoutes({ servers: () => cfg.mcpServers, signedIn: (name, server) => mcpOAuth.authState(name, server.url) === "signed-in", withToken: async (name, server) => { const spec = (await signedInMcp({ [name]: server }, mcpOAuth))[name]; return spec && "url" in spec ? spec : null; }, refusal: (slug) => managedPolicy.appRefusal(slug) ?? null, warm: (url) => mcpOAuth.warm(url), noted: (slug, status) => cloudComposio.noted(slug, status) }));
  const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
  ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
@@ -123,7 +123,7 @@ index 4fa2e93bb9f6a3a0a97e264d4821d00a80e801d9..0018e4784f035061ec6aa16318f97152
  serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
    store, registry, introduceBot, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
 diff --git a/server/one-dusk-bot.e2e.test.ts b/server/one-dusk-bot.e2e.test.ts
-index 800afd2249b76f3297a802ad78d6aae619ab1ad4..dd351a8d07c1391fd8fd7553bca2a5130551a3eb 100644
+index 553c3a225b3e07760fe5dda7b2e7a161d24f5dad..6525f351bd6cdfa7bfef6f4a6b0fdafab2450d8f 100644
 --- a/server/one-dusk-bot.e2e.test.ts
 +++ b/server/one-dusk-bot.e2e.test.ts
 @@ -99,4 +99,21 @@ describe("one dusk bot, on Home", () => {
@@ -137,15 +137,15 @@ index 800afd2249b76f3297a802ad78d6aae619ab1ad4..dd351a8d07c1391fd8fd7553bca2a513
 +    expect((await api(home, "POST", `/api/bots/${homeDusk}/messages`, { text: homeChat, threadId: ownThread })).status).toBeLessThan(300);
 +    await expect.poll(() => texts(home, homeDusk, ownThread), POLL).toContain(homeChat);
 +
-+    expect((await api(home, "PUT", "/api/home", { home: laptop.id })).status).toBe(200);
++    expect((await api(home, "PUT", "/api/home", { home: laptopC.id })).status).toBe(200);
 +
-+    await expect.poll(async () => (await ownRecords(laptop)).filter((bot) => bot.defaultBot).map((bot) => bot.id), { ...POLL, timeout: 90_000 }).toEqual([homeDusk]);
-+    for (const server of [home, laptop, sg]) {
++    await expect.poll(async () => (await ownRecords(laptopC)).filter((bot) => bot.defaultBot).map((bot) => bot.id), { ...POLL, timeout: 90_000 }).toEqual([homeDusk]);
++    for (const server of [home, laptopC, serverA]) {
 +      await expect.poll(async () => (await duskBots(server)).map((bot) => bot.id), POLL).toEqual([homeDusk]);
 +      expect(await texts(server, homeDusk, ownThread)).toContain(homeChat);
 +      expect(await texts(server, homeDusk, oldThread)).toContain(OLD_CHAT);
 +    }
-+    expect((await ownRecords(home)).find((bot) => bot.id === homeDusk)).toMatchObject({ movedTo: { state: "moved", team: { id: laptop.id } } });
++    expect((await ownRecords(home)).find((bot) => bot.id === homeDusk)).toMatchObject({ movedTo: { state: "moved", team: { id: laptopC.id } } });
 +  }, 180_000);
  });
 diff --git a/server/one-dusk-bot.ts b/server/one-dusk-bot.ts

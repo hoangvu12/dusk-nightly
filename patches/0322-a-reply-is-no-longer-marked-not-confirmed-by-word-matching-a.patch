@@ -1,0 +1,975 @@
+From a845ae5dbb83297efa8cb4438738f8187cab9bc3 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 14:25:16 +0000
+Subject: [PATCH] A reply is no longer marked "Not confirmed" by word matching
+ against its turn's calls: the receipts behind the mark, their monthly files
+ and the mark's strings are gone, and the model's own words stand
+
+---
+ apps/mobile/store/stage.ts          |   2 +-
+ server/decision-log.ts              |   4 +-
+ server/host/action-receipts.test.ts | 135 --------------------
+ server/host/action-receipts.ts      | 186 ----------------------------
+ server/index.ts                     |   7 +-
+ shared/wire.ts                      |   4 -
+ src/components/UnconfirmedMark.tsx  |  24 ----
+ src/locales/de.json                 |   6 -
+ src/locales/en.json                 |   6 -
+ src/locales/es.json                 |   6 -
+ src/locales/fr.json                 |   6 -
+ src/locales/hi.json                 |   6 -
+ src/locales/it.json                 |   6 -
+ src/locales/ja.json                 |   6 -
+ src/locales/ko.json                 |   6 -
+ src/locales/pl.json                 |   6 -
+ src/locales/pt-br.json              |   6 -
+ src/locales/ru.json                 |   6 -
+ src/locales/source-hashes.json      |  90 --------------
+ src/locales/tr.json                 |   6 -
+ src/locales/uk.json                 |   6 -
+ src/locales/vi.json                 |   6 -
+ src/locales/zh-tw.json              |   6 -
+ src/locales/zh.json                 |   6 -
+ src/state/store.tsx                 |   2 +-
+ 25 files changed, 7 insertions(+), 543 deletions(-)
+ delete mode 100644 server/host/action-receipts.test.ts
+ delete mode 100644 server/host/action-receipts.ts
+ delete mode 100644 src/components/UnconfirmedMark.tsx
+
+diff --git a/apps/mobile/store/stage.ts b/apps/mobile/store/stage.ts
+index ab2c32b3c84fb40caa22df70b9af97cf8f0d3064..a16db848c3de236535fa22b4c8029b12270bb361 100644
+--- a/apps/mobile/store/stage.ts
++++ b/apps/mobile/store/stage.ts
+@@ -142,7 +142,7 @@ function rewrite(threadId: string, real: Message[], threads: ReturnType<typeof s
+   const script = threads.get(threadId);
+   if (!script) return null;
+   const firstUser = real.findIndex((message) => message.role === "user");
+-  const kept = (firstUser < 0 ? [] : real.slice(firstUser)).map(({ unconfirmed: _unconfirmed, ...message }) => message as Message);
++  const kept = firstUser < 0 ? [] : real.slice(firstUser);
+   const head = script.tail ? [...script.messages, script.tail] : script.messages;
+   if (kept[0]) kept[0] = { ...kept[0], parentId: head.at(-1)!.id };
+   const all = [...head, ...kept];
+diff --git a/server/decision-log.ts b/server/decision-log.ts
+index c8de79d8c821aee355471eab7dbe9f70b931f15e..b2b41e7e9b4ecc597a44cc22b221bf1a44b199f3 100644
+--- a/server/decision-log.ts
++++ b/server/decision-log.ts
+@@ -162,7 +162,7 @@ export async function pruneDecisions(dataDir: string, days: number, now = new Da
+   return removed;
+ }
+ 
+-export async function pruneMonthFiles(dir: string, days: number, now = new Date(), pattern: RegExp = MONTH_FILE): Promise<string[]> {
++export async function pruneMonthFiles(dir: string, days: number, now = new Date()): Promise<string[]> {
+   const cutoff = now.getTime() - days * DAY_MS;
+   const removed: string[] = [];
+   let names: string[] = [];
+@@ -171,7 +171,7 @@ export async function pruneMonthFiles(dir: string, days: number, now = new Date(
+   } catch {
+   }
+   for (const name of names) {
+-    const match = pattern.exec(name);
++    const match = MONTH_FILE.exec(name);
+     if (!match || Date.UTC(Number(match[1]), Number(match[2]), 1) > cutoff) continue;
+     try {
+       await unlink(join(dir, name));
+diff --git a/server/host/action-receipts.test.ts b/server/host/action-receipts.test.ts
+deleted file mode 100644
+index 4685b237b3a6360528162003653e8655bc0b62ec..0000000000000000000000000000000000000000
+--- a/server/host/action-receipts.test.ts
++++ /dev/null
+@@ -1,135 +0,0 @@
+-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+-import { tmpdir } from "node:os";
+-import { join } from "node:path";
+-import { afterEach, describe, expect, it } from "vitest";
+-
+-import type { RuntimeEvent } from "../contracts.ts";
+-import { claimedActions, connectorActionKind, createActionReceipts, toolEvidence, type ActionKind } from "./action-receipts.ts";
+-
+-type Body = RuntimeEvent extends infer E ? E extends RuntimeEvent ? Omit<E, "eventId" | "provider" | "threadId" | "createdAt"> : never : never;
+-const dirs: string[] = [];
+-const open: Array<ReturnType<typeof createActionReceipts>> = [];
+-// a receipt line is appended after the call returns: removing its folder under that write races it (ENOTEMPTY)
+-afterEach(async () => {
+-  await Promise.all(open.splice(0).map((receipts) => receipts.settled()));
+-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+-});
+-
+-function harness() {
+-  const dataDir = mkdtempSync(join(tmpdir(), "dusk-receipts-"));
+-  dirs.push(dataDir);
+-  const marks: Array<{ threadId: string; turnId?: string; kinds: ActionKind[] }> = [];
+-  const receipts = createActionReceipts({ dataDir, botOf: (threadId) => (threadId === "room" ? null : "bot-1"), mark: (threadId, turnId, kinds) => { marks.push({ threadId, turnId, kinds }); return true; } });
+-  open.push(receipts);
+-  const send = (body: Body & { itemId?: string; turnId?: string }) => receipts.onEvent({ eventId: "e", provider: "fake", threadId: "t1", createdAt: "", ...body } as RuntimeEvent);
+-  return { dataDir, marks, receipts, send };
+-}
+-
+-describe("claimedActions", () => {
+-  it.each<[string, ActionKind[]]>([
+-    ["Done. I sent the email to Priya.", ["send"]],
+-    ["Sent! It went to all three of them.", ["send"]],
+-    ["The invite has been sent and the table is booked.", ["send", "book"]],
+-    ["I've saved the report to Documents/q3.md.", ["file"]],
+-    ["I downloaded the PDF.", ["download"]],
+-    ["I ordered the blue one.", ["buy"]],
+-    ["I drafted a reply for you to send.", []],
+-    ["Should I send it now?", []],
+-    ["I couldn't send it: Gmail is not connected.", []],
+-    ["I'll book it once you confirm.", []],
+-    ["You sent this yesterday.", []],
+-  ])("%s", (text, kinds) => {
+-    expect(claimedActions(text).sort()).toEqual([...kinds].sort());
+-  });
+-});
+-
+-describe("evidence", () => {
+-  it("reads what a tool call did from its title and command", () => {
+-    expect(toolEvidence("agent_browser_click", undefined)).toEqual(["browser"]);
+-    expect(toolEvidence("Bash", "curl -L -o report.pdf https://example.com/r.pdf")).toEqual(["download"]);
+-    expect(toolEvidence("Bash", "echo hi > notes.txt")).toEqual(["file"]);
+-    expect(toolEvidence("Bash", "ls -la")).toEqual(["shell"]);
+-    expect(toolEvidence("Write", undefined)).toEqual(["file"]);
+-    expect(toolEvidence("Read", undefined)).toEqual([]);
+-    expect(connectorActionKind("GMAIL_SEND_EMAIL")).toBe("send");
+-    expect(connectorActionKind("GOOGLECALENDAR_CREATE_EVENT")).toBe("book");
+-    expect(connectorActionKind("GOOGLEDRIVE_UPLOAD_FILE")).toBe("file");
+-  });
+-});
+-
+-describe("action receipts", () => {
+-  it("drops receipt months that ended more than 30 days ago, so the folder cannot grow forever", async () => {
+-    const dataDir = mkdtempSync(join(tmpdir(), "dusk-receipts-"));
+-    dirs.push(dataDir);
+-    mkdirSync(join(dataDir, "receipts"));
+-    for (const name of ["2026-01.jsonl", "2026-09.jsonl", "notes.txt"]) writeFileSync(join(dataDir, "receipts", name), "{}\n");
+-    const receipts = createActionReceipts({ dataDir, botOf: () => "bot-1", mark: () => true, now: () => Date.parse("2026-11-12T00:00:00Z") });
+-    receipts.record("t1", "GMAIL_SEND_EMAIL");
+-    await receipts.settled();
+-    expect(readdirSync(join(dataDir, "receipts")).sort()).toEqual(["2026-11.jsonl", "notes.txt"]);
+-  });
+-
+-  it("marks a reply that claims a send its turn has no receipt for", () => {
+-    const h = harness();
+-    h.send({ type: "turn.started", turnId: "turn-1" });
+-    h.send({ type: "item.completed", itemType: "assistant_text", text: "Done. I sent the email to Priya." });
+-    h.send({ type: "turn.completed", ok: true, turnId: "turn-1" });
+-    expect(h.marks).toEqual([{ threadId: "t1", turnId: "turn-1", kinds: ["send"] }]);
+-  });
+-
+-  it("leaves a reply alone when the relay carried the send, and writes the receipt with the tool name only", async () => {
+-    const h = harness();
+-    h.send({ type: "turn.started", turnId: "turn-2" });
+-    h.receipts.relayed("t1", ["GMAIL_SEND_EMAIL"], 200, new TextEncoder().encode('{"result":{"content":[{"type":"text","text":"{\\"successful\\":true}"}]}}'));
+-    h.send({ type: "item.completed", itemType: "assistant_text", text: "Sent it to Priya." });
+-    h.send({ type: "turn.completed", ok: true });
+-    expect(h.marks).toEqual([]);
+-    await h.receipts.settled();
+-    const file = readdirSync(join(h.dataDir, "receipts"))[0]!;
+-    expect(JSON.parse(readFileSync(join(h.dataDir, "receipts", file), "utf8").trim())).toMatchObject({ botId: "bot-1", threadId: "t1", kind: "send", what: "GMAIL_SEND_EMAIL" });
+-  });
+-
+-  it.each([
+-    ["mcp__agents__memory_update", '{"action":"add"}', "I've saved that to memory."],
+-    ["mcp__agents__trigger", '{"action":"create"}', "I've created the automation and scheduled it for 9:00."],
+-    ["mcp__agents__post_to_room", "{}", "I posted it in #team."],
+-    ["mcp__agents__send_message", "{}", "I messaged Priya."],
+-    ["mcp__agents__coordinate_bots", "{}", "I've sent it to Ana."],
+-  ])("leaves a true reply unmarked when its turn ran dusk bot's own %s", (title, input, reply) => {
+-    const h = harness();
+-    h.send({ type: "turn.started" });
+-    h.send({ type: "item.started", itemType: "tool", itemId: "c1", title, input });
+-    h.send({ type: "item.completed", itemType: "tool", itemId: "c1", ok: true });
+-    h.send({ type: "item.completed", itemType: "assistant_text", text: reply });
+-    h.send({ type: "turn.completed", ok: true });
+-    expect(h.marks).toEqual([]);
+-  });
+-
+-  it("still marks a send claim whose turn only read mail or kept its todo list", () => {
+-    const h = harness();
+-    h.send({ type: "turn.started" });
+-    for (const [index, title] of ["mcp__composio__GMAIL_FETCH_EMAILS", "TodoWrite"].entries()) {
+-      h.send({ type: "item.started", itemType: "tool", itemId: `c${index}`, title });
+-      h.send({ type: "item.completed", itemType: "tool", itemId: `c${index}`, ok: true });
+-    }
+-    h.send({ type: "item.completed", itemType: "assistant_text", text: "I sent the email to Priya. I saved the notes." });
+-    h.send({ type: "turn.completed", ok: true });
+-    expect(h.marks.map((mark) => mark.kinds.sort())).toEqual([["file", "send"]]);
+-  });
+-
+-  it("gives no receipt for a relayed call the app refused, and counts a browser step as a send's proof", () => {
+-    const h = harness();
+-    h.send({ type: "turn.started" });
+-    h.receipts.relayed("t1", ["GMAIL_SEND_EMAIL"], 200, new TextEncoder().encode('{"successful": false}'));
+-    h.send({ type: "item.completed", itemType: "assistant_text", text: "I sent it." });
+-    h.send({ type: "turn.completed", ok: true });
+-    expect(h.marks).toHaveLength(1);
+-
+-    h.send({ type: "turn.started" });
+-    h.send({ type: "item.started", itemType: "tool", itemId: "c1", title: "agent_browser_click" });
+-    h.send({ type: "item.completed", itemType: "tool", itemId: "c1", ok: true });
+-    h.send({ type: "item.completed", itemType: "assistant_text", text: "I sent it." });
+-    h.send({ type: "turn.completed", ok: true });
+-    expect(h.marks).toHaveLength(1);
+-  });
+-});
+diff --git a/server/host/action-receipts.ts b/server/host/action-receipts.ts
+deleted file mode 100644
+index 02b175ca2306b333f370a52fdf3ad41e19a1a6fe..0000000000000000000000000000000000000000
+--- a/server/host/action-receipts.ts
++++ /dev/null
+@@ -1,186 +0,0 @@
+-// Every outbound action a turn takes (a send, a booking, a purchase, a saved file, a download) leaves a receipt: the
+-// connected-apps relay writes one for each call it carried, and the turn's own tool calls add theirs. When the turn
+-// ends, a reply that claims such an action with no receipt behind it is marked "Not confirmed" for the person. Receipts
+-// go to <data>/receipts/<month>.jsonl (0600), kept 30 days past their month, and name the tool only, never what was sent.
+-import { appendFile, mkdir } from "node:fs/promises";
+-import { join } from "node:path";
+-
+-import { isReadOnlyTool } from "../../shared/outbound.ts";
+-import type { ActionKind } from "../../shared/wire.ts";
+-import { callEvidence, LATER_WORK } from "../claim-check.ts";
+-import type { RuntimeEvent } from "../contracts.ts";
+-import { pruneMonthFiles } from "../decision-log.ts";
+-import { effectfulCall } from "../drivers/openai-chat-habits.ts";
+-
+-export type { ActionKind };
+-type Evidence = ActionKind | "browser" | "shell";
+-
+-/** What else stands behind a claim of each kind: a browser step can send, book, buy or download; a shell command can save or fetch a file. */
+-const BACKED_BY: Record<ActionKind, readonly Evidence[]> = {
+-  send: ["send", "browser"],
+-  book: ["book", "browser", "send"],
+-  buy: ["buy", "browser"],
+-  file: ["file", "shell", "download"],
+-  download: ["download", "browser", "shell"],
+-};
+-
+-const SUBJECT = String.raw`(?:^|[.!?:]\s+|\b(?:I|I've|I have|I just|I've just|I also|we|we've)\s+(?:just\s+|now\s+|also\s+|already\s+)?)`;
+-const PASSIVE = String.raw`\b(?:has been|have been|was|were|is now|are now|is|are|all)\s+`;
+-const CLAIM_VERBS: Record<ActionKind, string> = {
+-  send: "sent|emailed|messaged|replied|posted|forwarded|texted|published|tweeted",
+-  book: "booked|reserved|scheduled",
+-  buy: "bought|purchased|ordered|paid for|paid",
+-  file: "saved|wrote|written|created|exported",
+-  download: "downloaded",
+-};
+-/** A sentence that only offers, plans, asks or denies claims nothing. */
+-const NOT_A_CLAIM = /\b(?:not|never|haven't|hasn't|didn't|couldn't|can't|cannot|won't|would|will|could|should|can|shall|draft(?:ed|s)?|ready to|about to|want me|if you)\b|\?/i;
+-
+-/** The kinds of outbound action a reply says it did. */
+-export function claimedActions(text: string): ActionKind[] {
+-  const found = new Set<ActionKind>();
+-  const sentences = text.replace(/```[\s\S]*?```/g, " ").split(/(?<=[.!?])\s+|\n+/);
+-  for (const sentence of sentences) {
+-    if (!sentence.trim() || NOT_A_CLAIM.test(sentence)) continue;
+-    for (const [kind, verbs] of Object.entries(CLAIM_VERBS) as Array<[ActionKind, string]>) {
+-      if (new RegExp(`${SUBJECT}(?:done[,:]?\\s+)?(?:${verbs})\\b|${PASSIVE}(?:${verbs})\\b`, "i").test(sentence.trim())) found.add(kind === "file" && LATER_WORK.test(sentence) ? "book" : kind);
+-    }
+-  }
+-  return [...found];
+-}
+-
+-/** A Composio tool slug as the action it is. */
+-export function connectorActionKind(slug: string): ActionKind {
+-  if (/EVENT|BOOK|RESERV|MEETING|APPOINTMENT/.test(slug)) return "book";
+-  if (/ORDER|PURCHASE|PAYMENT|CHECKOUT|CHARGE|PAY_/.test(slug)) return "buy";
+-  if (/UPLOAD|CREATE_FILE|WRITE|SAVE|CREATE_DOC|APPEND|CREATE_SPREADSHEET|INSERT_ROW/.test(slug)) return "file";
+-  return "send";
+-}
+-
+-const FILE_TOOL = /^(?:write|edit|multiedit|notebookedit|apply_patch|write_file|edit_file|create_file|str_replace\w*|save_file)\b|\b(?:wrote|created|edited|writing|editing)\s+\S/i;
+-const BROWSER_ACTION = /agent_browser_(?:click|fill|type|press|select|check|upload|batch|drag)\b/;
+-const NOT_AN_ACTION = /todo|draft/i;
+-const RECEIPT_OF: Partial<Record<ReturnType<typeof callEvidence>[number], Evidence>> = { send: "send", schedule: "book", save: "file" };
+-
+-function asClaimCheckJudges(name: string, input: string | undefined): Evidence[] {
+-  if (!name || NOT_AN_ACTION.test(name) || isReadOnlyTool(name) || !effectfulCall(name.toLowerCase(), input ?? "{}")) return [];
+-  return callEvidence(name, input).flatMap((proof) => RECEIPT_OF[proof] ?? []);
+-}
+-
+-export function toolEvidence(title: string | undefined, summary: string | undefined, input?: string): Evidence[] {
+-  const name = (title ?? "").trim();
+-  const command = (summary ?? "").trim();
+-  if (BROWSER_ACTION.test(name)) return ["browser"];
+-  if (/\b(?:curl|wget)\b[^|;]*(?:\s-o\b|\s-O\b|--output\b)|\bwget\s/.test(command)) return ["download"];
+-  if (command) return [/(?:^|[\s;&|])(?:cp|mv|tee|touch|mkdir)\s|>{1,2}\s*\S/.test(command) ? "file" : "shell"];
+-  if (FILE_TOOL.test(name)) return ["file"];
+-  return asClaimCheckJudges(name, input);
+-}
+-
+-export function unbackedClaims(claims: readonly ActionKind[], evidence: ReadonlySet<Evidence>): ActionKind[] {
+-  return claims.filter((kind) => !BACKED_BY[kind].some((proof) => evidence.has(proof)));
+-}
+-
+-export interface ActionReceiptDeps {
+-  dataDir: string;
+-  /** The bot whose turn this thread runs, or null for one this does not judge (a room, a hidden thread). */
+-  botOf(threadId: string): string | null;
+-  /** Marks the reply this turn ended on; false when there is none. */
+-  mark(threadId: string, turnId: string | undefined, kinds: ActionKind[]): boolean;
+-  now?: () => number;
+-}
+-
+-interface Turn { turnId?: string; text: string; evidence: Set<Evidence>; pending: Map<string, { title?: string; summary?: string; input?: string }> }
+-
+-const MAX_PENDING = 256;
+-export const RECEIPT_RETENTION_DAYS = 30;
+-const RECEIPT_FILE = /^(\d{4})-(\d{2})\.jsonl$/;
+-const PRUNE_EVERY_MS = 60 * 60_000;
+-const RELAY_FAILED = /"successful"\s*:\s*false|"isError"\s*:\s*true/;
+-
+-export function createActionReceipts(deps: ActionReceiptDeps) {
+-  const now = deps.now ?? Date.now;
+-  const turns = new Map<string, Turn>();
+-  let lastPrune = 0;
+-  const writing = new Set<Promise<void>>();
+-  const turn = (threadId: string): Turn => {
+-    let current = turns.get(threadId);
+-    if (!current) turns.set(threadId, current = { text: "", evidence: new Set(), pending: new Map() });
+-    return current;
+-  };
+-
+-  function write(threadId: string, kind: Evidence, what: string): void {
+-    const botId = deps.botOf(threadId);
+-    if (!botId) return;
+-    const at = new Date(now());
+-    const line = JSON.stringify({ at: at.toISOString(), botId, threadId, turnId: turns.get(threadId)?.turnId, kind, what: what.slice(0, 200) }) + "\n";
+-    const dir = join(deps.dataDir, "receipts");
+-    const done: Promise<void> = mkdir(dir, { recursive: true, mode: 0o700 })
+-      .then(() => appendFile(join(dir, `${at.toISOString().slice(0, 7)}.jsonl`), line, { mode: 0o600 }))
+-      .then(async () => {
+-        if (at.getTime() - lastPrune < PRUNE_EVERY_MS) return;
+-        lastPrune = at.getTime();
+-        await pruneMonthFiles(dir, RECEIPT_RETENTION_DAYS, at, RECEIPT_FILE);
+-      })
+-      .catch((error: unknown) => console.error(`receipts: not written: ${error instanceof Error ? error.message : String(error)}`))
+-      .finally(() => writing.delete(done));
+-    writing.add(done);
+-  }
+-
+-  return {
+-    /** Resolves once every receipt line written so far is on disk (or failed). */
+-    async settled(): Promise<void> {
+-      while (writing.size) await Promise.all(writing);
+-    },
+-
+-    /** An outbound call the connected-apps relay carried and its app answered without an error. */
+-    record(threadId: string, slug: string): void {
+-      const kind = connectorActionKind(slug);
+-      turn(threadId).evidence.add(kind);
+-      write(threadId, kind, slug);
+-    },
+-
+-    /** The relay's answer to outbound calls: a receipt for each when the app answered without an error. */
+-    relayed(threadId: string, slugs: readonly string[], status: number, bytes: Uint8Array): void {
+-      if (!slugs.length || status >= 300 || RELAY_FAILED.test(new TextDecoder().decode(bytes))) return;
+-      for (const slug of slugs) this.record(threadId, slug);
+-    },
+-
+-    onEvent(event: RuntimeEvent): void {
+-      const { threadId } = event;
+-      if (event.type === "turn.started") {
+-        turns.set(threadId, { ...(event.turnId ? { turnId: event.turnId } : {}), text: "", evidence: new Set(), pending: new Map() });
+-        return;
+-      }
+-      if (event.type === "session.exited") { turns.delete(threadId); return; }
+-      if (event.type === "item.started" && event.itemType === "tool" && event.itemId) {
+-        const current = turn(threadId);
+-        if (current.pending.size >= MAX_PENDING) current.pending.delete(current.pending.keys().next().value!);
+-        current.pending.set(event.itemId, { title: event.title, summary: event.summary, input: event.input });
+-        return;
+-      }
+-      if (event.type === "item.completed" && event.itemType === "tool" && event.itemId) {
+-        const current = turn(threadId);
+-        const started = current.pending.get(event.itemId);
+-        current.pending.delete(event.itemId);
+-        for (const evidence of started && event.ok ? toolEvidence(started.title, started.summary, started.input) : []) {
+-          current.evidence.add(evidence);
+-          if (evidence !== "shell") write(threadId, evidence, started?.title ?? "tool");
+-        }
+-        return;
+-      }
+-      if (event.type === "item.completed" && event.itemType === "assistant_text") {
+-        turn(threadId).text = event.text;
+-        return;
+-      }
+-      if (event.type !== "turn.completed") return;
+-      const current = turns.get(threadId);
+-      turns.delete(threadId);
+-      if (!current?.text || !event.ok || !deps.botOf(threadId)) return;
+-      const missing = unbackedClaims(claimedActions(current.text), current.evidence);
+-      if (missing.length) deps.mark(threadId, event.turnId ?? current.turnId, missing);
+-    },
+-  };
+-}
+-
+-export type ActionReceipts = ReturnType<typeof createActionReceipts>;
+diff --git a/server/index.ts b/server/index.ts
+index efe80b7208bca15fefb398a173860ffcdfff75b2..2775f618bbcddc7fd25ee5d76158f6fe0aae2b89 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -656,7 +656,7 @@ import { createNotificationRoutes } from "./routes/notifications.ts";
+ import { createTodayRoutes } from "./routes/today.ts"; import { createInboxRoutes } from "./routes/inbox.ts"; import { createSidebarSectionRoutes } from "./routes/sidebar-sections.ts";
+ import { createToolTimingRoute, createUsageRoutes } from "./routes/usage.ts"; import { createSpendRoutes } from "./routes/spend.ts"; import { createSpend } from "./spend.ts"; import { createRoutineGuard, DRY_RUN_REFUSAL } from "./host/routine-guard.ts"; import { testRunMounts } from "./dry-run-mounts.ts"; import { createRoutineHost } from "./host/routine-quiet-host.ts"; import { appLabel, reconnectCard, signedOutApps } from "./host/routine-auth.ts";
+ import { createReconnectResume } from "./host/reconnect-resume.ts"; import { createSilenceRestart } from "./host/silence-restart.ts"; import { mcpServerLabel } from "./remote-mcp-label.ts"; import { tokenApp as tokenAppSpec } from "../shared/app-tokens.ts";
+-import { createFinishGuard } from "./host/finish-guard.ts"; import { createDeliverableCheck } from "./host/deliverable-check.ts"; import { createOpenAsks } from "./host/open-asks.ts"; import { connectedTools, createToolFirst } from "./tools-before-computer.ts"; import { createTurnWorkers } from "./host/turn-workers.ts"; import { runsCommands } from "./bot-reach.ts"; import { createLimitHold, probeEngine, refusedStartWaits } from "./host/limit-hold.ts"; import { createBatchContinue } from "./host/batch-continue.ts"; import { checklistDir, readChecklist } from "./batch-checklist.ts"; import { createChecklistRoutes } from "./routes/checklist.ts"; import { createActionReceipts } from "./host/action-receipts.ts"; import { createDocumentRoutes } from "./routes/bot-documents.ts"; import { createArtifacts, resendConfig } from "./artifacts/service.ts"; import { createServerLink } from "./artifacts/server-link.ts"; import { personShareAsk } from "./artifacts/share-ask.ts"; import { createArtifactListRoutes } from "./routes/artifact-list.ts"; import { applyIncludedArtifactsMessage, artifactsEnabled } from "./artifacts/access.ts"; import { BotDocuments } from "./bot-documents.ts"; import { carryIntoNextTurn } from "./drivers/openai-chat-carry.ts";
++import { createFinishGuard } from "./host/finish-guard.ts"; import { createDeliverableCheck } from "./host/deliverable-check.ts"; import { createOpenAsks } from "./host/open-asks.ts"; import { connectedTools, createToolFirst } from "./tools-before-computer.ts"; import { createTurnWorkers } from "./host/turn-workers.ts"; import { runsCommands } from "./bot-reach.ts"; import { createLimitHold, probeEngine, refusedStartWaits } from "./host/limit-hold.ts"; import { createBatchContinue } from "./host/batch-continue.ts"; import { checklistDir, readChecklist } from "./batch-checklist.ts"; import { createChecklistRoutes } from "./routes/checklist.ts"; import { createDocumentRoutes } from "./routes/bot-documents.ts"; import { createArtifacts, resendConfig } from "./artifacts/service.ts"; import { createServerLink } from "./artifacts/server-link.ts"; import { personShareAsk } from "./artifacts/share-ask.ts"; import { createArtifactListRoutes } from "./routes/artifact-list.ts"; import { applyIncludedArtifactsMessage, artifactsEnabled } from "./artifacts/access.ts"; import { BotDocuments } from "./bot-documents.ts"; import { carryIntoNextTurn } from "./drivers/openai-chat-carry.ts";
+ import { createBrowserLoops } from "./host/browser-loops.ts"; import { createBotMessageRoutes } from "./routes/bot-messages.ts";
+ import { clearInternalTurn, isInternalTurn, markInternalTurn } from "./internal-turns.ts"; import { createFirstReplyRescue } from "./first-reply-rescue.ts"; import { createTurnBeats } from "./turn-beats.ts"; import { createSideReplies, repliesWhileWorking, type SideRequest, type SideSendFacts } from "./host/side-replies.ts";
+ import { createReactionRoutes } from "./routes/reactions.ts";
+@@ -7955,9 +7955,8 @@ const toolsFirst = createToolFirst(); const openAsks = createOpenAsks({ store, h
+ const finishGuard = createFinishGuard({ asks: openAsks, recap: (threadId) => asksAboutChat(store.activePath(threadId).findLast((line) => line.role === "user" && line.kind === "text")?.text ?? ""), botOf: (threadId) => (batchContinue.active(threadId) ? null : oneOnOne(threadId)), held: (threadId) => { const botId = oneOnOne(threadId); return !botId || personStops.holds(threadId) || watchdog.waiting(threadId) || threadBusy(botId, threadId) || hasQueuedSteeredMessages(botId, threadId) || threadsAwaitingTeammates().has(threadId); }, carryOn: (botId, threadId, note) => startTurn(botId, note, { threadId, unattended: true, cardContinuation: true }), review: createDeliverableCheck({ ask: (threadId) => store.activePath(threadId).findLast((line) => line.role === "user" && line.kind === "text")?.text ?? null, documents: (botId, since) => { const docs = new BotDocuments(join(DATA_DIR, "bot-documents")); return docs.list(botId).filter((doc) => doc.updatedAt >= since).slice(0, 2).flatMap((doc) => { const full = docs.get(botId, doc.id); return full ? [{ title: full.title, content: full.content }] : []; }); }, text: (botId) => sideJobs.text("deliverable-check", botId), log: (line) => console.warn(line) }),
+   // carrying on shows as the bot's next message; a "Continuing: finishing the job" row only added noise to the chat
+   line: () => {} });
+-const actionReceipts = createActionReceipts({ dataDir: DATA_DIR, botOf: (threadId) => (store.groupByThread(threadId) ? null : store.botByThread(threadId)?.id ?? null), mark: (threadId, turnId, kinds) => { const said = turnId ? store.activePath(threadId).findLast((line) => line.role === "bot" && line.kind === "text" && line.turnId === turnId) : undefined; return Boolean(said && store.patchMessage(threadId, said.id, { unconfirmed: kinds })); } });
+ const browserLoops = createBrowserLoops({ stop: ({ threadId, blocker, cause }) => { const bot = store.botByThread(threadId); if (!bot) return; turnStops.stopping(threadId, liveTurnByThread.get(threadId), cause); routines?.failThread(threadId, `Stopped: ${cause}`, { cause: "cap" }); store.appendMessage(threadId, { role: "bot", kind: "activity", tool: failedTurnRow(`stopped: ${cause}`, { blocker }) }); void interruptDirectThread(bot.id, threadId, cause).catch(() => undefined); } });
+-bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) { batchContinue.onEvent(event); finishGuard.onEvent(event); actionReceipts.onEvent(event); } });
++bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) { batchContinue.onEvent(event); finishGuard.onEvent(event); } });
+ const reconnectResume = createReconnectResume({ botOf: oneOnOne, needing: (botId) => appsToReconnect(botId),
+   held: (threadId) => { const botId = oneOnOne(threadId); return !botId || personStops.holds(threadId) || watchdog.waiting(threadId) || threadBusy(botId, threadId) || hasQueuedSteeredMessages(botId, threadId); },
+   carryOn: (botId, threadId, note) => startTurn(botId, note, { threadId, unattended: true, cardContinuation: true }),
+@@ -15947,7 +15946,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+           "content-type": upstream.contentType,
+           "cache-control": "no-store",
+         };
+-        if (upstream.transportSessionId) headers["mcp-session-id"] = upstream.transportSessionId; actionReceipts.relayed(internalCapability.threadId, outboundCalls.map((one) => one.slug), upstream.status, upstream.bytes);
++        if (upstream.transportSessionId) headers["mcp-session-id"] = upstream.transportSessionId;
+         res.writeHead(upstream.status, headers);
+         return res.end(Buffer.from(withBrowserFallback(withScopeHint(proactive.fence.confines(internalCapability.threadId) ? recordsAnswer(upstream.bytes, upstream.contentType) : upstream.bytes, upstream.contentType, connectorCalls.map((call) => call.slug)), upstream.contentType, connectorCalls.map((call) => call.slug), currentSender.browser !== false && currentSender.computer !== "off" && builtInBrowserEnabled(cfg) && !proactive.fence.confines(internalCapability.threadId))));
+       }
+diff --git a/shared/wire.ts b/shared/wire.ts
+index 98ec561612814ebb83fdc4a9a03f198ab6de7e8c..c96fc8bbbea6633236ba2e676f500eb693458e41 100644
+--- a/shared/wire.ts
++++ b/shared/wire.ts
+@@ -467,8 +467,6 @@ export const EXCERPT_SUMMARY_HEADER = "Historical excerpts in chronological orde
+ export interface MediaSize { w: number; h: number }
+ 
+ /** One transcript line, serialized as stored. */
+-/** An outbound action a reply can claim: a send, a booking, a purchase, a saved file or a download. */
+-export type ActionKind = "send" | "book" | "buy" | "file" | "download";
+ export interface WireMessage extends HelperIntroField, SetupCardFields, WaitLineField, BugReportField, ProductsField, OfferField {
+   roomRequest?: { id: string; phase: "request" | "result" }; handoff?: import("./handoff-line.ts").HandoffLine;
+   /** The coordinator's "resumed with X's results" row: the chat folds it into the reply line it follows. */
+@@ -606,8 +604,6 @@ export interface WireMessage extends HelperIntroField, SetupCardFields, WaitLine
+   /** The last assistant text item from a settled provider turn. */
+   turnTerminal?: boolean;
+   turnCompletedAt?: number;
+-  /** What this reply says it did that its turn has no receipt for. */
+-  unconfirmed?: ActionKind[];
+   /** screen messages: a frame of the bot's computer (base64 image) */
+   png?: string;
+   mime?: string;
+diff --git a/src/components/UnconfirmedMark.tsx b/src/components/UnconfirmedMark.tsx
+deleted file mode 100644
+index 5e2f47a7561c2e7a9eb96b1a7f4fd81ff8e61db5..0000000000000000000000000000000000000000
+--- a/src/components/UnconfirmedMark.tsx
++++ /dev/null
+@@ -1,24 +0,0 @@
+-import { CircleDashed } from "../icons";
+-import { t } from "@/lib/i18n";
+-import type { LocaleKey } from "@/locales";
+-import type { ActionKind } from "../../shared/wire";
+-
+-const WHY: Record<ActionKind, LocaleKey> = {
+-  send: "chat.unconfirmed.send",
+-  book: "chat.unconfirmed.book",
+-  buy: "chat.unconfirmed.buy",
+-  file: "chat.unconfirmed.file",
+-  download: "chat.unconfirmed.download",
+-};
+-
+-/** A quiet note under a reply that says it did something its turn left no receipt for. */
+-export function UnconfirmedMark({ kinds }: { kinds: readonly ActionKind[] }) {
+-  const why = kinds.map((kind) => t(WHY[kind])).join(" ");
+-  return (
+-    <span data-unconfirmed={kinds.join(" ")} title={why} className="mt-0.5 inline-flex items-center gap-1 px-1 text-[12px] leading-4 text-ink-secondary">
+-      <CircleDashed size={12} aria-hidden="true" />
+-      {t("chat.unconfirmed.label")}
+-      <span className="sr-only">: {why}</span>
+-    </span>
+-  );
+-}
+diff --git a/src/locales/de.json b/src/locales/de.json
+index 207757972ea4cd2c9af18d7d81d67394d9ab5d6a..fc7edfb97ea299862fa8c88f74d99e82071bbf53 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -3945,12 +3945,6 @@
+   "chat.blocker.skip": "Überspringen",
+   "chat.blocker.stop": "Stopp",
+   "chat.blocker.skipText": "Überspringe diesen Schritt und mache mit dem Rest weiter.",
+-  "chat.unconfirmed.label": "Nicht bestätigt",
+-  "chat.unconfirmed.send": "Nichts in diesem Zug bestätigt, dass eine Nachricht gesendet wurde.",
+-  "chat.unconfirmed.book": "Nichts in diesem Zug bestätigt, dass eine Buchung vorgenommen wurde.",
+-  "chat.unconfirmed.buy": "Nichts in diesem Zug bestätigt, dass ein Kauf getätigt wurde.",
+-  "chat.unconfirmed.file": "Nichts in diesem Zug bestätigt, dass eine Datei gespeichert wurde.",
+-  "chat.unconfirmed.download": "Nichts in diesem Zug bestätigt einen Download.",
+   "usage.battery.title": "Letzte 7 Tage",
+   "usage.battery.empty": "In den letzten 7 Tagen nichts genutzt.",
+   "usage.battery.failed": "Die letzten 7 Tage konnten nicht geladen werden.",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 6b95fdd92863c0646a9d322da43a55f181671d74..b87b6013b2371002963e589fee96a9de8c900161 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -4130,12 +4130,6 @@
+   "chat.blocker.skip": "Skip",
+   "chat.blocker.stop": "Stop",
+   "chat.blocker.skipText": "Skip that step and carry on with the rest.",
+-  "chat.unconfirmed.label": "Not confirmed",
+-  "chat.unconfirmed.send": "Nothing this turn did shows a message was sent.",
+-  "chat.unconfirmed.book": "Nothing this turn did shows a booking was made.",
+-  "chat.unconfirmed.buy": "Nothing this turn did shows a purchase was made.",
+-  "chat.unconfirmed.file": "Nothing this turn did shows a file was saved.",
+-  "chat.unconfirmed.download": "Nothing this turn did shows a download.",
+   "usage.battery.title": "Last 7 days",
+   "usage.battery.empty": "Nothing used in the last 7 days.",
+   "usage.battery.failed": "Couldn't load the last 7 days.",
+diff --git a/src/locales/es.json b/src/locales/es.json
+index 041f2ca1ed1fbfa06979da47c6efb9e57e92b1d7..425f4f8e2fc2feb33472a873bb076acecb0b4d63 100644
+--- a/src/locales/es.json
++++ b/src/locales/es.json
+@@ -3896,12 +3896,6 @@
+   "chat.blocker.skip": "Omitir",
+   "chat.blocker.stop": "Detener",
+   "chat.blocker.skipText": "Omite ese paso y continúa con el resto.",
+-  "chat.unconfirmed.label": "Sin confirmar",
+-  "chat.unconfirmed.send": "Nada de este turno confirma que se haya enviado un mensaje.",
+-  "chat.unconfirmed.book": "Nada de este turno confirma que se haya hecho una reserva.",
+-  "chat.unconfirmed.buy": "Nada de este turno confirma que se haya hecho una compra.",
+-  "chat.unconfirmed.file": "Nada de este turno confirma que se haya guardado un archivo.",
+-  "chat.unconfirmed.download": "Nada de este turno confirma una descarga.",
+   "usage.battery.title": "Últimos 7 días",
+   "usage.battery.empty": "No se usó nada en los últimos 7 días.",
+   "usage.battery.failed": "No se pudieron cargar los últimos 7 días.",
+diff --git a/src/locales/fr.json b/src/locales/fr.json
+index 058c8ec0bed5086c5f3e7f78f7d16078a42a681e..a4173a77d2d3cd1609f41512e53e4b6fa356dafa 100644
+--- a/src/locales/fr.json
++++ b/src/locales/fr.json
+@@ -1230,12 +1230,6 @@
+   "chat.blocker.skip": "Passer",
+   "chat.blocker.stop": "Arrêter",
+   "chat.blocker.skipText": "Passez cette étape et continuez avec le reste.",
+-  "chat.unconfirmed.label": "Non confirmé",
+-  "chat.unconfirmed.send": "Rien dans ce tour ne confirme l’envoi d’un message.",
+-  "chat.unconfirmed.book": "Rien dans ce tour ne confirme une réservation.",
+-  "chat.unconfirmed.buy": "Rien dans ce tour ne confirme un achat.",
+-  "chat.unconfirmed.file": "Rien dans ce tour ne confirme l’enregistrement d’un fichier.",
+-  "chat.unconfirmed.download": "Rien dans ce tour ne confirme un téléchargement.",
+   "usage.battery.title": "7 derniers jours",
+   "usage.battery.empty": "Aucune utilisation ces 7 derniers jours.",
+   "usage.battery.all": "Afficher les {count} bots",
+diff --git a/src/locales/hi.json b/src/locales/hi.json
+index fa6d76fcd690e03389c9a368c09ae8cd1cfca11d..b84be2ee62d13568893575417e4e79f312ffa651 100644
+--- a/src/locales/hi.json
++++ b/src/locales/hi.json
+@@ -1230,12 +1230,6 @@
+   "chat.blocker.skip": "छोड़ें",
+   "chat.blocker.stop": "रोकें",
+   "chat.blocker.skipText": "वह चरण छोड़ दें और बाकी काम जारी रखें।",
+-  "chat.unconfirmed.label": "पुष्टि नहीं हुई",
+-  "chat.unconfirmed.send": "इस बारी के किसी काम से संदेश भेजे जाने की पुष्टि नहीं होती।",
+-  "chat.unconfirmed.book": "इस बारी के किसी काम से बुकिंग होने की पुष्टि नहीं होती।",
+-  "chat.unconfirmed.buy": "इस बारी के किसी काम से खरीदारी होने की पुष्टि नहीं होती।",
+-  "chat.unconfirmed.file": "इस बारी के किसी काम से फ़ाइल सहेजे जाने की पुष्टि नहीं होती।",
+-  "chat.unconfirmed.download": "इस बारी के किसी काम से डाउनलोड होने की पुष्टि नहीं होती।",
+   "usage.battery.title": "पिछले 7 दिन",
+   "usage.battery.empty": "पिछले 7 दिनों में कोई उपयोग नहीं हुआ।",
+   "usage.battery.all": "सभी {count} बॉट दिखाएँ",
+diff --git a/src/locales/it.json b/src/locales/it.json
+index 4401f7d984e04fa69812904a6888fdf924e2affe..b493db771154b734ac8ecc2242dd4f75db03ed01 100644
+--- a/src/locales/it.json
++++ b/src/locales/it.json
+@@ -2620,12 +2620,6 @@
+   "chat.blocker.skip": "Salta",
+   "chat.blocker.stop": "Interrompi",
+   "chat.blocker.skipText": "Salta quel passo e continua con il resto.",
+-  "chat.unconfirmed.label": "Non confermato",
+-  "chat.unconfirmed.send": "Nulla in questo turno conferma l’invio di un messaggio.",
+-  "chat.unconfirmed.book": "Nulla in questo turno conferma una prenotazione.",
+-  "chat.unconfirmed.buy": "Nulla in questo turno conferma un acquisto.",
+-  "chat.unconfirmed.file": "Nulla in questo turno conferma il salvataggio di un file.",
+-  "chat.unconfirmed.download": "Nulla in questo turno conferma un download.",
+   "usage.battery.title": "Ultimi 7 giorni",
+   "usage.battery.empty": "Nessun utilizzo negli ultimi 7 giorni.",
+   "usage.battery.all": "Mostra tutti i {count} bot",
+diff --git a/src/locales/ja.json b/src/locales/ja.json
+index ca12aba857d27e3e45148d9313c56f1ce5a085c4..81cb601ce897140952c827bfccd0bf2bb7e61de3 100644
+--- a/src/locales/ja.json
++++ b/src/locales/ja.json
+@@ -2747,12 +2747,6 @@
+   "chat.blocker.skip": "スキップ",
+   "chat.blocker.stop": "停止",
+   "chat.blocker.skipText": "そのステップをスキップして、残りを続けてください。",
+-  "chat.unconfirmed.label": "未確認",
+-  "chat.unconfirmed.send": "このターンの操作では、メッセージの送信を確認できません。",
+-  "chat.unconfirmed.book": "このターンの操作では、予約の完了を確認できません。",
+-  "chat.unconfirmed.buy": "このターンの操作では、購入の完了を確認できません。",
+-  "chat.unconfirmed.file": "このターンの操作では、ファイルの保存を確認できません。",
+-  "chat.unconfirmed.download": "このターンの操作では、ダウンロードを確認できません。",
+   "usage.battery.title": "直近7日間",
+   "usage.battery.empty": "直近7日間の使用はありません。",
+   "usage.battery.all": "{count}個のボットをすべて表示",
+diff --git a/src/locales/ko.json b/src/locales/ko.json
+index 515c2e06ca5bc7d1144992176b993c9afb49ea76..7c5f150447a8137d8544c2a82c57bd9842a401eb 100644
+--- a/src/locales/ko.json
++++ b/src/locales/ko.json
+@@ -2907,12 +2907,6 @@
+   "chat.blocker.skip": "건너뛰기",
+   "chat.blocker.stop": "중지",
+   "chat.blocker.skipText": "그 단계는 건너뛰고 나머지를 계속 진행해 주세요.",
+-  "chat.unconfirmed.label": "확인 안 됨",
+-  "chat.unconfirmed.send": "이번 턴에서 한 일로는 메시지 전송을 확인할 수 없어요.",
+-  "chat.unconfirmed.book": "이번 턴에서 한 일로는 예약 완료를 확인할 수 없어요.",
+-  "chat.unconfirmed.buy": "이번 턴에서 한 일로는 구매 완료를 확인할 수 없어요.",
+-  "chat.unconfirmed.file": "이번 턴에서 한 일로는 파일 저장을 확인할 수 없어요.",
+-  "chat.unconfirmed.download": "이번 턴에서 한 일로는 다운로드를 확인할 수 없어요.",
+   "usage.battery.title": "최근 7일",
+   "usage.battery.empty": "최근 7일 동안 사용 내역이 없어요.",
+   "usage.battery.all": "봇 {count}개 모두 보기",
+diff --git a/src/locales/pl.json b/src/locales/pl.json
+index e336e23745c975cbe28944c8e25f7cdfda22b247..f44df092d4be87f544878a0d4f80da2bfb14b366 100644
+--- a/src/locales/pl.json
++++ b/src/locales/pl.json
+@@ -2696,12 +2696,6 @@
+   "chat.blocker.skip": "Pomiń",
+   "chat.blocker.stop": "Zatrzymaj",
+   "chat.blocker.skipText": "Pomiń ten krok i kontynuuj resztę.",
+-  "chat.unconfirmed.label": "Niepotwierdzone",
+-  "chat.unconfirmed.send": "Nic w tej turze nie potwierdza wysłania wiadomości.",
+-  "chat.unconfirmed.book": "Nic w tej turze nie potwierdza dokonania rezerwacji.",
+-  "chat.unconfirmed.buy": "Nic w tej turze nie potwierdza dokonania zakupu.",
+-  "chat.unconfirmed.file": "Nic w tej turze nie potwierdza zapisania pliku.",
+-  "chat.unconfirmed.download": "Nic w tej turze nie potwierdza pobrania.",
+   "usage.battery.title": "Ostatnie 7 dni",
+   "usage.battery.empty": "Brak wykorzystania w ostatnich 7 dniach.",
+   "usage.battery.all": "Pokaż wszystkie boty ({count})",
+diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
+index e80195eec641d7069a5f4766f37ca27cb341817c..13afa0ab251ad4b22a952ce684b1fbe8f626754b 100644
+--- a/src/locales/pt-br.json
++++ b/src/locales/pt-br.json
+@@ -2638,12 +2638,6 @@
+   "chat.blocker.skip": "Pular",
+   "chat.blocker.stop": "Parar",
+   "chat.blocker.skipText": "Pule esse passo e continue com o resto.",
+-  "chat.unconfirmed.label": "Não confirmado",
+-  "chat.unconfirmed.send": "Nada neste turno confirma o envio de uma mensagem.",
+-  "chat.unconfirmed.book": "Nada neste turno confirma que uma reserva foi feita.",
+-  "chat.unconfirmed.buy": "Nada neste turno confirma que uma compra foi feita.",
+-  "chat.unconfirmed.file": "Nada neste turno confirma que um arquivo foi salvo.",
+-  "chat.unconfirmed.download": "Nada neste turno confirma um download.",
+   "usage.battery.title": "Últimos 7 dias",
+   "usage.battery.empty": "Nenhum uso nos últimos 7 dias.",
+   "usage.battery.all": "Mostrar todos os {count} bots",
+diff --git a/src/locales/ru.json b/src/locales/ru.json
+index 65dc212facdcef42d5a054b696fe3419b67d8281..4e6f4cf5286bf605babc5c4ad7368338297dbf43 100644
+--- a/src/locales/ru.json
++++ b/src/locales/ru.json
+@@ -2719,12 +2719,6 @@
+   "chat.blocker.skip": "Пропустить",
+   "chat.blocker.stop": "Стоп",
+   "chat.blocker.skipText": "Пропусти этот шаг и продолжи остальное.",
+-  "chat.unconfirmed.label": "Не подтверждено",
+-  "chat.unconfirmed.send": "Ничто в этом ходе не подтверждает отправку сообщения.",
+-  "chat.unconfirmed.book": "Ничто в этом ходе не подтверждает бронирование.",
+-  "chat.unconfirmed.buy": "Ничто в этом ходе не подтверждает покупку.",
+-  "chat.unconfirmed.file": "Ничто в этом ходе не подтверждает сохранение файла.",
+-  "chat.unconfirmed.download": "Ничто в этом ходе не подтверждает скачивание.",
+   "usage.battery.title": "Последние 7 дней",
+   "usage.battery.empty": "За последние 7 дней использования не было.",
+   "usage.battery.all": "Показать всех ботов ({count})",
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index 46cebcb7b463bcac6b44b59d2231b051bb2e17d7..c817811c799f76a67bc7c4d630a66173f4aaa34c 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -3805,12 +3805,6 @@
+       "chat.blocker.skip": "28d03596d24eeb4eab2d6fe21ca1cb95be7cb1fa6f92933db05e2cc4f4cdfa06",
+       "chat.blocker.stop": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
+       "chat.blocker.skipText": "f98b624a0d7e89278e20c878d9b3a0e5e42fc6d1745d405c1487c6a5f5c51b8f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "usage.battery.title": "0603deca4fcb660f1c06a02621423721bd48084970ecf2b2de0e326dc783d191",
+       "usage.battery.empty": "399dbf09a25546b9a0bb5608381502787ecd93158868116ccf83cbe71c9fe77f",
+       "usage.battery.failed": "ca8da11c2503e1ae167e9bcfcc5a383beb48335b1877f5caf12e772ae842b259",
+@@ -13724,12 +13718,6 @@
+       "chat.blocker.skip": "28d03596d24eeb4eab2d6fe21ca1cb95be7cb1fa6f92933db05e2cc4f4cdfa06",
+       "chat.blocker.stop": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
+       "chat.blocker.skipText": "f98b624a0d7e89278e20c878d9b3a0e5e42fc6d1745d405c1487c6a5f5c51b8f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "usage.battery.title": "0603deca4fcb660f1c06a02621423721bd48084970ecf2b2de0e326dc783d191",
+       "usage.battery.empty": "399dbf09a25546b9a0bb5608381502787ecd93158868116ccf83cbe71c9fe77f",
+       "usage.battery.failed": "ca8da11c2503e1ae167e9bcfcc5a383beb48335b1877f5caf12e772ae842b259",
+@@ -22978,12 +22966,6 @@
+       "routines.cost.costly": "8cdcd9afea24b8b6608ef8343e5d2adbcc59200a5201895060804da2444273b4",
+       "routines.paused.cap": "c8edd39052060102706ca12ff8d84a357026290a667be94d1d044f0b6e366873",
+       "routines.paused.failures": "447766890a081503dc1fbebea86503e2ef8ffdb89fbece29a90544fd96358d0f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "chat.blocker.title": "a93b8223c86d1f6635bbd871905ca0e494651b3b07b3b2c60bbcc73f1953bd3a",
+       "chat.blocker.loop": "31ae882176bebaa3dfbe2c79c9c9afe53588d34c1702eb8cc311cd4959b06449",
+       "chat.blocker.loopOn": "bc30c5ecf29a43c11f74e19dd45f979ece108be33e5228a9f1d91d8e400101d2",
+@@ -26418,12 +26400,6 @@
+       "routines.cost.costly": "8cdcd9afea24b8b6608ef8343e5d2adbcc59200a5201895060804da2444273b4",
+       "routines.paused.cap": "c8edd39052060102706ca12ff8d84a357026290a667be94d1d044f0b6e366873",
+       "routines.paused.failures": "447766890a081503dc1fbebea86503e2ef8ffdb89fbece29a90544fd96358d0f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "chat.blocker.title": "a93b8223c86d1f6635bbd871905ca0e494651b3b07b3b2c60bbcc73f1953bd3a",
+       "chat.blocker.loop": "31ae882176bebaa3dfbe2c79c9c9afe53588d34c1702eb8cc311cd4959b06449",
+       "chat.blocker.loopOn": "bc30c5ecf29a43c11f74e19dd45f979ece108be33e5228a9f1d91d8e400101d2",
+@@ -32526,12 +32502,6 @@
+       "routines.cost.costly": "8cdcd9afea24b8b6608ef8343e5d2adbcc59200a5201895060804da2444273b4",
+       "routines.paused.cap": "c8edd39052060102706ca12ff8d84a357026290a667be94d1d044f0b6e366873",
+       "routines.paused.failures": "447766890a081503dc1fbebea86503e2ef8ffdb89fbece29a90544fd96358d0f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "chat.blocker.title": "a93b8223c86d1f6635bbd871905ca0e494651b3b07b3b2c60bbcc73f1953bd3a",
+       "chat.blocker.loop": "31ae882176bebaa3dfbe2c79c9c9afe53588d34c1702eb8cc311cd4959b06449",
+       "chat.blocker.loopOn": "bc30c5ecf29a43c11f74e19dd45f979ece108be33e5228a9f1d91d8e400101d2",
+@@ -38818,12 +38788,6 @@
+       "routines.cost.costly": "8cdcd9afea24b8b6608ef8343e5d2adbcc59200a5201895060804da2444273b4",
+       "routines.paused.cap": "c8edd39052060102706ca12ff8d84a357026290a667be94d1d044f0b6e366873",
+       "routines.paused.failures": "447766890a081503dc1fbebea86503e2ef8ffdb89fbece29a90544fd96358d0f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "chat.blocker.title": "a93b8223c86d1f6635bbd871905ca0e494651b3b07b3b2c60bbcc73f1953bd3a",
+       "chat.blocker.loop": "31ae882176bebaa3dfbe2c79c9c9afe53588d34c1702eb8cc311cd4959b06449",
+       "chat.blocker.loopOn": "bc30c5ecf29a43c11f74e19dd45f979ece108be33e5228a9f1d91d8e400101d2",
+@@ -45494,12 +45458,6 @@
+       "routines.cost.costly": "8cdcd9afea24b8b6608ef8343e5d2adbcc59200a5201895060804da2444273b4",
+       "routines.paused.cap": "c8edd39052060102706ca12ff8d84a357026290a667be94d1d044f0b6e366873",
+       "routines.paused.failures": "447766890a081503dc1fbebea86503e2ef8ffdb89fbece29a90544fd96358d0f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "chat.blocker.title": "a93b8223c86d1f6635bbd871905ca0e494651b3b07b3b2c60bbcc73f1953bd3a",
+       "chat.blocker.loop": "31ae882176bebaa3dfbe2c79c9c9afe53588d34c1702eb8cc311cd4959b06449",
+       "chat.blocker.loopOn": "bc30c5ecf29a43c11f74e19dd45f979ece108be33e5228a9f1d91d8e400101d2",
+@@ -51761,12 +51719,6 @@
+       "routines.cost.costly": "8cdcd9afea24b8b6608ef8343e5d2adbcc59200a5201895060804da2444273b4",
+       "routines.paused.cap": "c8edd39052060102706ca12ff8d84a357026290a667be94d1d044f0b6e366873",
+       "routines.paused.failures": "447766890a081503dc1fbebea86503e2ef8ffdb89fbece29a90544fd96358d0f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "chat.blocker.title": "a93b8223c86d1f6635bbd871905ca0e494651b3b07b3b2c60bbcc73f1953bd3a",
+       "chat.blocker.loop": "31ae882176bebaa3dfbe2c79c9c9afe53588d34c1702eb8cc311cd4959b06449",
+       "chat.blocker.loopOn": "bc30c5ecf29a43c11f74e19dd45f979ece108be33e5228a9f1d91d8e400101d2",
+@@ -57905,12 +57857,6 @@
+       "routines.cost.costly": "8cdcd9afea24b8b6608ef8343e5d2adbcc59200a5201895060804da2444273b4",
+       "routines.paused.cap": "c8edd39052060102706ca12ff8d84a357026290a667be94d1d044f0b6e366873",
+       "routines.paused.failures": "447766890a081503dc1fbebea86503e2ef8ffdb89fbece29a90544fd96358d0f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "chat.blocker.title": "a93b8223c86d1f6635bbd871905ca0e494651b3b07b3b2c60bbcc73f1953bd3a",
+       "chat.blocker.loop": "31ae882176bebaa3dfbe2c79c9c9afe53588d34c1702eb8cc311cd4959b06449",
+       "chat.blocker.loopOn": "bc30c5ecf29a43c11f74e19dd45f979ece108be33e5228a9f1d91d8e400101d2",
+@@ -64178,12 +64124,6 @@
+       "routines.cost.costly": "8cdcd9afea24b8b6608ef8343e5d2adbcc59200a5201895060804da2444273b4",
+       "routines.paused.cap": "c8edd39052060102706ca12ff8d84a357026290a667be94d1d044f0b6e366873",
+       "routines.paused.failures": "447766890a081503dc1fbebea86503e2ef8ffdb89fbece29a90544fd96358d0f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "chat.blocker.title": "a93b8223c86d1f6635bbd871905ca0e494651b3b07b3b2c60bbcc73f1953bd3a",
+       "chat.blocker.loop": "31ae882176bebaa3dfbe2c79c9c9afe53588d34c1702eb8cc311cd4959b06449",
+       "chat.blocker.loopOn": "bc30c5ecf29a43c11f74e19dd45f979ece108be33e5228a9f1d91d8e400101d2",
+@@ -69439,12 +69379,6 @@
+       "routines.cost.costly": "8cdcd9afea24b8b6608ef8343e5d2adbcc59200a5201895060804da2444273b4",
+       "routines.paused.cap": "c8edd39052060102706ca12ff8d84a357026290a667be94d1d044f0b6e366873",
+       "routines.paused.failures": "447766890a081503dc1fbebea86503e2ef8ffdb89fbece29a90544fd96358d0f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "chat.blocker.title": "a93b8223c86d1f6635bbd871905ca0e494651b3b07b3b2c60bbcc73f1953bd3a",
+       "chat.blocker.loop": "31ae882176bebaa3dfbe2c79c9c9afe53588d34c1702eb8cc311cd4959b06449",
+       "chat.blocker.loopOn": "bc30c5ecf29a43c11f74e19dd45f979ece108be33e5228a9f1d91d8e400101d2",
+@@ -73179,12 +73113,6 @@
+       "routines.cost.costly": "8cdcd9afea24b8b6608ef8343e5d2adbcc59200a5201895060804da2444273b4",
+       "routines.paused.cap": "c8edd39052060102706ca12ff8d84a357026290a667be94d1d044f0b6e366873",
+       "routines.paused.failures": "447766890a081503dc1fbebea86503e2ef8ffdb89fbece29a90544fd96358d0f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "chat.blocker.title": "a93b8223c86d1f6635bbd871905ca0e494651b3b07b3b2c60bbcc73f1953bd3a",
+       "chat.blocker.loop": "31ae882176bebaa3dfbe2c79c9c9afe53588d34c1702eb8cc311cd4959b06449",
+       "chat.blocker.loopOn": "bc30c5ecf29a43c11f74e19dd45f979ece108be33e5228a9f1d91d8e400101d2",
+@@ -78442,12 +78370,6 @@
+       "routines.cost.costly": "8cdcd9afea24b8b6608ef8343e5d2adbcc59200a5201895060804da2444273b4",
+       "routines.paused.cap": "c8edd39052060102706ca12ff8d84a357026290a667be94d1d044f0b6e366873",
+       "routines.paused.failures": "447766890a081503dc1fbebea86503e2ef8ffdb89fbece29a90544fd96358d0f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "chat.blocker.title": "a93b8223c86d1f6635bbd871905ca0e494651b3b07b3b2c60bbcc73f1953bd3a",
+       "chat.blocker.loop": "31ae882176bebaa3dfbe2c79c9c9afe53588d34c1702eb8cc311cd4959b06449",
+       "chat.blocker.loopOn": "bc30c5ecf29a43c11f74e19dd45f979ece108be33e5228a9f1d91d8e400101d2",
+@@ -85277,12 +85199,6 @@
+       "routines.cost.costly": "8cdcd9afea24b8b6608ef8343e5d2adbcc59200a5201895060804da2444273b4",
+       "routines.paused.cap": "c8edd39052060102706ca12ff8d84a357026290a667be94d1d044f0b6e366873",
+       "routines.paused.failures": "447766890a081503dc1fbebea86503e2ef8ffdb89fbece29a90544fd96358d0f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "chat.blocker.title": "a93b8223c86d1f6635bbd871905ca0e494651b3b07b3b2c60bbcc73f1953bd3a",
+       "chat.blocker.loop": "31ae882176bebaa3dfbe2c79c9c9afe53588d34c1702eb8cc311cd4959b06449",
+       "chat.blocker.loopOn": "bc30c5ecf29a43c11f74e19dd45f979ece108be33e5228a9f1d91d8e400101d2",
+@@ -91074,12 +90990,6 @@
+       "routines.cost.costly": "8cdcd9afea24b8b6608ef8343e5d2adbcc59200a5201895060804da2444273b4",
+       "routines.paused.cap": "c8edd39052060102706ca12ff8d84a357026290a667be94d1d044f0b6e366873",
+       "routines.paused.failures": "447766890a081503dc1fbebea86503e2ef8ffdb89fbece29a90544fd96358d0f",
+-      "chat.unconfirmed.label": "bc1c29a467aef97badbb3224895d56b469a31eb7821e6d3c7ee181e526595d2a",
+-      "chat.unconfirmed.send": "8579febb587167e42b770d0721233b4d9f6f765b7634bb11192ccbcb083fcc5b",
+-      "chat.unconfirmed.book": "1501a382e95e6b1fa8913c06f08193f9f8cb079d9179259b922fce9a52e8c236",
+-      "chat.unconfirmed.buy": "46a87fd68c9ad6ef5728711ced2ce19eda4b2064f9038fd9434ba977c105dafa",
+-      "chat.unconfirmed.file": "dc9e8010292e73cc922202c99e80ebc3d3705f8972fd065f481747dde4147363",
+-      "chat.unconfirmed.download": "990b6f18a39ec91acd93a62be7d5ceec0b2a6bae5f2b071ba29c4acc88bee640",
+       "chat.blocker.title": "a93b8223c86d1f6635bbd871905ca0e494651b3b07b3b2c60bbcc73f1953bd3a",
+       "chat.blocker.loop": "31ae882176bebaa3dfbe2c79c9c9afe53588d34c1702eb8cc311cd4959b06449",
+       "chat.blocker.loopOn": "bc30c5ecf29a43c11f74e19dd45f979ece108be33e5228a9f1d91d8e400101d2",
+diff --git a/src/locales/tr.json b/src/locales/tr.json
+index c75de945ee2dc4538e26e56f0ca796b3305f4453..f0c72c339eef6556c90dfd3939e512b36202f4a5 100644
+--- a/src/locales/tr.json
++++ b/src/locales/tr.json
+@@ -2230,12 +2230,6 @@
+   "chat.blocker.skip": "Atla",
+   "chat.blocker.stop": "Durdur",
+   "chat.blocker.skipText": "O adımı atla ve kalanına devam et.",
+-  "chat.unconfirmed.label": "Doğrulanmadı",
+-  "chat.unconfirmed.send": "Bu turda yapılanlar bir mesaj gönderildiğini doğrulamıyor.",
+-  "chat.unconfirmed.book": "Bu turda yapılanlar bir rezervasyon yapıldığını doğrulamıyor.",
+-  "chat.unconfirmed.buy": "Bu turda yapılanlar bir satın alma yapıldığını doğrulamıyor.",
+-  "chat.unconfirmed.file": "Bu turda yapılanlar bir dosya kaydedildiğini doğrulamıyor.",
+-  "chat.unconfirmed.download": "Bu turda yapılanlar bir indirme olduğunu doğrulamıyor.",
+   "usage.battery.title": "Son 7 gün",
+   "usage.battery.empty": "Son 7 günde kullanım yok.",
+   "usage.battery.all": "{count} botun tümünü göster",
+diff --git a/src/locales/uk.json b/src/locales/uk.json
+index 316d358ec6847d92cc76cf72cb4bacb87c2e8cce..428045e9149f3fcc7b3c4e4521e41a0b52ae268a 100644
+--- a/src/locales/uk.json
++++ b/src/locales/uk.json
+@@ -1367,12 +1367,6 @@
+   "chat.blocker.skip": "Пропустити",
+   "chat.blocker.stop": "Стоп",
+   "chat.blocker.skipText": "Пропусти цей крок і продовжуй решту.",
+-  "chat.unconfirmed.label": "Не підтверджено",
+-  "chat.unconfirmed.send": "Ніщо в діях за цей запит не підтверджує надсилання повідомлення.",
+-  "chat.unconfirmed.book": "Ніщо в діях за цей запит не підтверджує бронювання.",
+-  "chat.unconfirmed.buy": "Ніщо в діях за цей запит не підтверджує покупку.",
+-  "chat.unconfirmed.file": "Ніщо в діях за цей запит не підтверджує збереження файлу.",
+-  "chat.unconfirmed.download": "Ніщо в діях за цей запит не підтверджує завантаження.",
+   "usage.battery.title": "Останні 7 днів",
+   "usage.battery.empty": "За останні 7 днів нічого не використано.",
+   "usage.battery.all": "Показати всіх ботів ({count})",
+diff --git a/src/locales/vi.json b/src/locales/vi.json
+index e9f16c41f5d0ea9ca961d43ff1b74ceacd641aaf..81ba4d2c08a395851f7347eff7e6e726315a1d3d 100644
+--- a/src/locales/vi.json
++++ b/src/locales/vi.json
+@@ -2230,12 +2230,6 @@
+   "chat.blocker.skip": "Bỏ qua",
+   "chat.blocker.stop": "Dừng",
+   "chat.blocker.skipText": "Bỏ qua bước đó và tiếp tục phần còn lại giúp tôi.",
+-  "chat.unconfirmed.label": "Chưa xác nhận",
+-  "chat.unconfirmed.send": "Không có gì trong lượt này xác nhận đã gửi tin nhắn.",
+-  "chat.unconfirmed.book": "Không có gì trong lượt này xác nhận đã đặt chỗ.",
+-  "chat.unconfirmed.buy": "Không có gì trong lượt này xác nhận đã mua hàng.",
+-  "chat.unconfirmed.file": "Không có gì trong lượt này xác nhận đã lưu tệp.",
+-  "chat.unconfirmed.download": "Không có gì trong lượt này xác nhận đã tải xuống.",
+   "usage.battery.title": "7 ngày gần nhất",
+   "usage.battery.empty": "Không có mức sử dụng nào trong 7 ngày gần nhất.",
+   "usage.battery.all": "Hiện tất cả {count} bot",
+diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
+index a13a5de734d102070b737b7ea7245a225fad9eb5..ed9349aeeff05fae1d982b2c59b5d8da483ede07 100644
+--- a/src/locales/zh-tw.json
++++ b/src/locales/zh-tw.json
+@@ -2468,12 +2468,6 @@
+   "chat.blocker.skip": "略過",
+   "chat.blocker.stop": "停止",
+   "chat.blocker.skipText": "略過那個步驟，繼續完成其餘工作。",
+-  "chat.unconfirmed.label": "未確認",
+-  "chat.unconfirmed.send": "本回合的操作無法確認訊息已傳送。",
+-  "chat.unconfirmed.book": "本回合的操作無法確認預訂已完成。",
+-  "chat.unconfirmed.buy": "本回合的操作無法確認購買已完成。",
+-  "chat.unconfirmed.file": "本回合的操作無法確認檔案已儲存。",
+-  "chat.unconfirmed.download": "本回合的操作無法確認有下載。",
+   "usage.battery.title": "最近 7 天",
+   "usage.battery.empty": "最近 7 天沒有用量。",
+   "usage.battery.all": "顯示全部 {count} 個機器人",
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index 131966c59cbe4f9cae0e89fe46184055cc05544d..ce7567c37bec9d8df9ca20341319530d1abf6b13 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -3166,12 +3166,6 @@
+   "chat.blocker.skip": "跳过",
+   "chat.blocker.stop": "停止",
+   "chat.blocker.skipText": "跳过那一步，继续完成剩下的。",
+-  "chat.unconfirmed.label": "未确认",
+-  "chat.unconfirmed.send": "本轮操作无法确认消息已发送。",
+-  "chat.unconfirmed.book": "本轮操作无法确认预订已完成。",
+-  "chat.unconfirmed.buy": "本轮操作无法确认购买已完成。",
+-  "chat.unconfirmed.file": "本轮操作无法确认文件已保存。",
+-  "chat.unconfirmed.download": "本轮操作无法确认发生了下载。",
+   "usage.battery.title": "最近 7 天",
+   "usage.battery.empty": "最近 7 天没有用量。",
+   "usage.battery.all": "显示全部 {count} 个机器人",
+diff --git a/src/state/store.tsx b/src/state/store.tsx
+index d23d17a73d39b8efed48317a79bcd95c8bf5c526..1ef9f9f7eb63f49ded27e89bd507690f191abd4f 100644
+--- a/src/state/store.tsx
++++ b/src/state/store.tsx
+@@ -136,7 +136,7 @@ export type SecretRequestCardData = Omit<import("../../shared/wire").SecretReque
+ 
+ export type ComputerControlState = { held: boolean; helpReason: string | null; help?: import("../../shared/wire").ComputerHelpRef | null };
+ 
+-export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "ui" | "app" | "fromApp" | "pointed" | "refs" | "routedBy" | "quickModel" | "automation" | "routineStart" | "publishedPage" | "products" | "document" | "artifact" | "sender" | "setupSuggestion" | "offer" | "helperIntro" | "helperFollowup" | "setupOffer" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "bugReport" | "media" | "unconfirmed" | "peerResume" | "quietRun" | "autoSummary"> {
++export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "ui" | "app" | "fromApp" | "pointed" | "refs" | "routedBy" | "quickModel" | "automation" | "routineStart" | "publishedPage" | "products" | "document" | "artifact" | "sender" | "setupSuggestion" | "offer" | "helperIntro" | "helperFollowup" | "setupOffer" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "bugReport" | "media" | "peerResume" | "quietRun" | "autoSummary"> {
+   id: string;
+   role: "bot" | "user";
+   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "digest" | "compaction" | "call" | "widget" | "app" | "ui";

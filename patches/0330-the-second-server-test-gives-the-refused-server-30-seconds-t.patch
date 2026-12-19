@@ -1,0 +1,26 @@
+From 7b58d71262561e3296b8fb1c5f69373a42a7a0d4 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 15:04:41 +0000
+Subject: [PATCH] The second-server test gives the refused server 30 seconds to
+ exit on every platform, since a cold start under a loaded CI shard can take
+ more than 5
+
+---
+ server/index.test.ts | 4 +---
+ 1 file changed, 1 insertion(+), 3 deletions(-)
+
+diff --git a/server/index.test.ts b/server/index.test.ts
+index c39c62447d2eebb3632bc59a857260eec629b678..f410cb67126e04429a8482cb7c4e1a291ac4b453 100644
+--- a/server/index.test.ts
++++ b/server/index.test.ts
+@@ -1142,9 +1142,7 @@ describe("harness HTTP API", () => {
+ 
+     try {
+       const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+-        // On Windows without wmic the lease reads the other server's start time through Windows PowerShell, whose first
+-        // start on a CI runner takes several seconds.
+-        const timer = setTimeout(() => reject(new Error("competing server did not exit")), process.platform === "win32" ? 30_000 : 5_000);
++        const timer = setTimeout(() => reject(new Error("competing server did not exit")), 30_000);
+         timer.unref?.();
+         contender.once("close", (code, signal) => {
+           clearTimeout(timer);

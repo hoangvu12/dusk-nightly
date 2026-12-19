@@ -1,0 +1,316 @@
+From 804b672b85cbef67373f748af4d7944a5b28844b Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 14:54:31 +0000
+Subject: [PATCH] message_thread refuses with one reason that names both its
+ reaches, a thread-to-thread follow-up shows it reached the running engine,
+ and the worker-batch and worker-thread seams take names that say what they do
+
+---
+ server/host/worker-batches.ts           | 30 +++++++++----------------
+ server/index.ts                         |  6 ++---
+ server/remote-threads/remote-threads.ts |  7 +++---
+ server/remote-threads/worker-threads.ts | 22 ++++++------------
+ server/thread-messages.e2e.test.ts      |  9 ++++----
+ server/worker-threads.e2e.test.ts       |  8 +------
+ 6 files changed, 30 insertions(+), 52 deletions(-)
+
+diff --git a/server/host/worker-batches.ts b/server/host/worker-batches.ts
+index 70418f4e4631838c2a71a6733119cac831bf8700..7e7289438926b70cd449c58721a0259eeceed07a 100644
+--- a/server/host/worker-batches.ts
++++ b/server/host/worker-batches.ts
+@@ -1,14 +1,8 @@
+-// The workers a turn starts (threads here or on other Devices) report back together: a result waits while another worker
+-// that turn started still runs, so the bot resumes once with all of them. A failed or stopped worker, or one no longer
+-// running without a result (waiting on the person, closed), lets what waits go at once, and nothing waits past `holdMs`.
+-
+ export interface WorkerBatchesDeps {
+-  /** Running or in line to run, not waiting on the person. */
+-  live(workerThreadId: string): boolean;
+-  /** Starts the turns the queued results wait for. */
+-  drain(): void;
++  runningOrQueued(workerThreadId: string): boolean;
++  startQueuedTurns(): void;
+   onChange(listener: () => void): void;
+-  holdMs: number;
++  maxHoldMs: number;
+ }
+ 
+ interface Batch {
+@@ -26,8 +20,8 @@ export function createWorkerBatches(deps: WorkerBatchesDeps) {
+     batch.timer = undefined;
+     const held = batch.held.splice(0);
+     if (!batch.workers.size) batches.delete(key);
+-    for (const queue of held) queue();
+-    if (held.length) deps.drain();
++    for (const enqueueResult of held) enqueueResult();
++    if (held.length) deps.startQueuedTurns();
+   }
+ 
+   const keyOf = (batch: Batch) => [...batches].find(([, one]) => one === batch)![0];
+@@ -38,7 +32,7 @@ export function createWorkerBatches(deps: WorkerBatchesDeps) {
+     checking = true;
+     setImmediate(() => {
+       checking = false;
+-      for (const [key, batch] of batches) if (batch.held.length && ![...batch.workers].some(deps.live)) release(key, batch);
++      for (const [key, batch] of batches) if (batch.held.length && ![...batch.workers].some(deps.runningOrQueued)) release(key, batch);
+     });
+   });
+ 
+@@ -50,22 +44,20 @@ export function createWorkerBatches(deps: WorkerBatchesDeps) {
+       batches.set(key, batch);
+     },
+ 
+-    /** `queue` puts the worker's result in its parent's queue; it runs now, or once the rest of its batch is in. */
+-    deliver(workerThreadId: string, ok: boolean, queue: () => void): void {
++    deliver(workerThreadId: string, ok: boolean, enqueueResult: () => void): void {
+       const batch = batchOf(workerThreadId);
+       if (!batch) {
+-        queue();
+-        deps.drain();
++        enqueueResult();
++        deps.startQueuedTurns();
+         return;
+       }
+       batch.workers.delete(workerThreadId);
+-      batch.held.push(queue);
++      batch.held.push(enqueueResult);
+       if (!ok || !batch.workers.size) return release(keyOf(batch), batch);
+-      batch.timer ??= setTimeout(() => release(keyOf(batch), batch), deps.holdMs);
++      batch.timer ??= setTimeout(() => release(keyOf(batch), batch), deps.maxHoldMs);
+       batch.timer.unref?.();
+     },
+ 
+-    /** The worker was stopped: what its batch holds goes now, and its own result when it comes. */
+     stopped(workerThreadId: string): void {
+       const batch = batchOf(workerThreadId);
+       if (!batch) return;
+diff --git a/server/index.ts b/server/index.ts
+index 587ba3d842acd413e62f0261985bbe6c215e9524..1da4aa33c6d4f80db672942c41ef28cd537fff48 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -13344,7 +13344,7 @@ const workerThreadHost: RemoteThreadsDeps["workers"] = {
+     if (threadBusy(botId, threadId)) return "running";
+     return queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) ? "queued" : "idle";
+   },
+-  openQuestion: (threadId) => {
++  answerableQuestion: (threadId) => {
+     const card = store.messagesFor(threadId).findLast((row) => !row.inbox && answerableInWords(row.card) && askMessageByRequest.has(`${threadId}:${row.card!.requestId}`))?.card;
+     return card?.requestId ? { requestId: card.requestId, question: card.subtitle || card.title } : undefined;
+   },
+@@ -13357,7 +13357,7 @@ const workerThreadHost: RemoteThreadsDeps["workers"] = {
+   steer: async (threadId, prompt) => canSteerThread(threadId) && (await steerThread(threadId, prompt)) !== "refused",
+   queue: (botId, threadId, text, options) => { queueSteeredMessage(botId, threadId, text, options); drainQueuedSends(); },
+   stop: (botId, threadId) => stopThreadForPerson(botId, threadId),
+-  stopped: (threadId) => workerBatches.stopped(threadId),
++  workerStopped: (threadId) => workerBatches.stopped(threadId),
+ };
+ const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const deviceBots = startDeviceBots({ link: deviceLink, routes: ROUTES, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null,
+   hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; } }); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: workerThreadHost, results: { deliver: (threadId, ok, queue) => workerBatches.deliver(threadId, ok, queue) } }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
+@@ -13368,7 +13368,7 @@ const threadResults = createThreadResults({ store, busy: threadBusy, awaitsAnswe
+   if (room) return void startGroupTurn(room.id, text, undefined, undefined, "chat", undefined, { threadId: parentThreadId, remoteParent: bot.id });
+   workerBatches.deliver(task.threadId, ok, () => queueSteeredMessage(bot.id, parentThreadId, text, { peerAsk: { botId: bot.id, name: bot.name }, ...(origin ? { origin } : {}), prompt: `${text}\n\n(This is the reply of a thread you opened, not the person's words.)` }));
+ } });
+-const workerBatches = createWorkerBatches({ drain: drainQueuedSends, onChange: (listener) => store.onChange(listener), holdMs: TURN_STALL_MS, live: (threadId) => {
++const workerBatches = createWorkerBatches({ startQueuedTurns: drainQueuedSends, onChange: (listener) => store.onChange(listener), maxHoldMs: TURN_STALL_MS, runningOrQueued: (threadId) => {
+   const owner = store.botByThread(threadId);
+   if (!owner || !store.taskByThread(owner.id, threadId)) return remoteThreads.workerLive(threadId);
+   const state = workerThreadHost.state(owner.id, threadId);
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index 1c7987f78a3fbf1e6204306e99c2c05bb0e18277..6de96ff6420a482421199bb228c52d8d7227bc63 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -24,7 +24,7 @@ import { PASS, type RouteHandler } from "../routes/table.ts";
+ import { remoteParent, remoteScope, remoteThreadState, remoteThreadStates, reportRemoteThread, startRemoteThread, type RemoteThreadState } from "./link-routes.ts";
+ import { createPersonas, hostedBot, type HostedBot, type PersonasDeps } from "./persona.ts";
+ import { createThreadMessages } from "./thread-messages.ts";
+-import { createWorkerThreads, type WorkerThreadsDeps } from "./worker-threads.ts";
++import { createWorkerThreads, notYoursToMessage, type WorkerThreadsDeps } from "./worker-threads.ts";
+ import type { WorkerBatches } from "../host/worker-batches.ts";
+ 
+ const REDELIVER_MS = 10_000;
+@@ -94,7 +94,7 @@ export interface RemoteThreadsDeps {
+   awaitingAnswer(threadId: string): boolean;
+   drainQueue(): void;
+   roomReply(groupId: string, threadId: string, botId: string, text: string): boolean;
+-  workers: Pick<WorkerThreadsDeps, "state" | "openQuestion" | "answer" | "steer" | "queue" | "stop" | "stopped">;
++  workers: Pick<WorkerThreadsDeps, "state" | "answerableQuestion" | "answer" | "steer" | "queue" | "stop" | "workerStopped">;
+   results: Pick<WorkerBatches, "deliver">;
+ }
+ 
+@@ -395,7 +395,8 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+         }
+         if (acted.status !== 403 || !messaging) return json(res, acted.status, acted.body);
+         const sent = await messages.send(scope.from, scope.fromThreadId, scope.origin(), body);
+-        return json(res, sent.status === 403 ? acted.status : sent.status, sent.status === 403 ? acted.body : sent.body);
++        const refused = sent.status === 403 || sent.status === 404;
++        return json(res, refused ? 403 : sent.status, refused ? { error: notYoursToMessage(String(body.thread_id).trim()) } : sent.body);
+       }
+       if (method === "GET") return json(res, 200, { threads: await list(scope.from) });
+       if (method !== "POST") return PASS;
+diff --git a/server/remote-threads/worker-threads.ts b/server/remote-threads/worker-threads.ts
+index afb3b4d4e44c2cd29c44c89cdbfe632aa7093e6f..97b5b853b0168b8ac07ac1367e5051ab039aaeec 100644
+--- a/server/remote-threads/worker-threads.ts
++++ b/server/remote-threads/worker-threads.ts
+@@ -38,21 +38,20 @@ export interface WorkerThreadsDeps {
+   store: Pick<Store, "botByThread" | "taskByThread" | "activePath" | "appendMessage">;
+   families: WorkerFamilies;
+   state(botId: string, threadId: string): "running" | "queued" | "waiting-on-you" | "idle";
+-  /** The question card a turn in `threadId` waits on, when words answer it. */
+-  openQuestion(threadId: string): { requestId: string; question: string } | undefined;
++  answerableQuestion(threadId: string): { requestId: string; question: string } | undefined;
+   answer(botId: string, threadId: string, requestId: string, text: string, by: { name: string }): Promise<boolean>;
+-  /** Hands `prompt` to the turn running in `threadId` at its next step; false when its engine cannot take it now. */
+   steer(threadId: string, prompt: string): Promise<boolean>;
+-  /** Queues `text` for the thread's next turn, which starts now when nothing runs there. */
+   queue(botId: string, threadId: string, text: string, options: { peerAsk: { botId: string; name: string }; origin?: WorkOrigin; prompt: string }): void;
+   stop(botId: string, threadId: string): Promise<void>;
+-  /** A thread the asker started was stopped through stop_thread. */
+-  stopped(threadId: string): void;
++  workerStopped(threadId: string): void;
+ }
+ 
+ const notYours = (threadId: string) =>
+   `Thread ${threadId} is not one of yours: message_thread, read_thread and stop_thread reach only the threads you started with start_thread and the threads those started.`;
+ 
++export const notYoursToMessage = (threadId: string) =>
++  `Thread ${threadId} is not one of yours: message_thread reaches only the threads you started with start_thread and the threads those started, and from a thread started on another device, the thread that started it and its siblings.`;
++
+ const STATE_WORDS = { running: "running", queued: "queued", "waiting-on-you": "waiting on the person", idle: "not running" } as const;
+ 
+ const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
+@@ -82,8 +81,6 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
+     return bot && task ? { bot, task } : undefined;
+   };
+ 
+-  /** The conversation that started `threadId`, with the Device it is on when that is another one: a thread started from
+-   * another Device keeps its record there, one opened here its opener. The same links count a thread's depth. */
+   function parentOf(threadId: string): Ancestor | undefined {
+     const record = families.hosted.find((one) => one.threadId === threadId);
+     if (record) return { deviceId: record.parentDeviceId, botId: record.parent.botId, threadId: record.parent.threadId };
+@@ -92,14 +89,11 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
+     return opener?.threadId && !opener.roomLane && opener.botId === thread!.bot.id ? { botId: opener.botId, threadId: opener.threadId } : undefined;
+   }
+ 
+-  /** The conversation here that started `ancestor`, a thread on another Device. */
+   const startedHere = (ancestor: Ancestor): Ancestor | undefined => {
+     const record = families.started.find((one) => one.threadId === ancestor.threadId && one.deviceId === ancestor.deviceId);
+     return record && { botId: record.parent.botId, threadId: record.parent.threadId };
+   };
+ 
+-  /** Whether `threadId`, a thread here, hangs under a conversation of the asker's bot: on this Device for a bot here, or on
+-   * the asking Device for a bot there, followed up through the Devices its threads hop across. */
+   function inTree(threadId: string, asker: Asker): boolean {
+     const seen = new Set<string>();
+     for (let up = parentOf(threadId); up && !seen.has(`${up.deviceId ?? ""}:${up.threadId}`); ) {
+@@ -110,7 +104,6 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
+     return false;
+   }
+ 
+-  /** Started records here whose parent hangs in the asker's tree: the next hops toward a thread on another Device. */
+   const startedUnder = (asker: Asker) => families.started.filter((record) => (asker.deviceId ? inTree(record.parent.threadId, asker) : record.parent.botId === asker.botId));
+ 
+   async function onDevice(deviceId: string, input: Request): Promise<Done | null> {
+@@ -171,7 +164,7 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
+   async function message(bot: BotRecord, input: Request, where: string): Promise<string> {
+     const { from } = input;
+     const text = input.text!;
+-    const asked = deps.openQuestion(input.threadId);
++    const asked = deps.answerableQuestion(input.threadId);
+     if (asked && !personOnly(asked.question)) {
+       if (await deps.answer(bot.id, input.threadId, asked.requestId, text, from)) return `Answered the question ${where} waited on ("${clip(asked.question, 200)}"). It carries on with your answer.`;
+     }
+@@ -202,7 +195,6 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
+ 
+   link.handle(workerThread, (input, caller) => route(input, { botId: input.botId, deviceId: caller.id }));
+ 
+-  /** A tool call from `from`'s turn in `fromThreadId`. */
+   async function act(from: BotRecord, fromThreadId: string, label: string, origin: WorkOrigin, body: Record<string, unknown>): Promise<{ status: number; body: Done | { error: string } }> {
+     const threadId = typeof body.thread_id === "string" ? body.thread_id.trim() : "";
+     const action = body.action;
+@@ -219,7 +211,7 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
+     };
+     try {
+       const done = await route(input, { botId: from.id });
+-      if (action === "stop") deps.stopped(threadId);
++      if (action === "stop") deps.workerStopped(threadId);
+       return { status: 200, body: done };
+     } catch (error) {
+       if (!(error instanceof DeviceLinkError)) throw error;
+diff --git a/server/thread-messages.e2e.test.ts b/server/thread-messages.e2e.test.ts
+index 05244b012fb0efa3503807b0e3b64f26325c6447..817d229c3f3cf2f9469ba557435a5407a548a31b 100644
+--- a/server/thread-messages.e2e.test.ts
++++ b/server/thread-messages.e2e.test.ts
+@@ -1,4 +1,4 @@
+-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { dirname, join } from "node:path";
+ import { fileURLToPath } from "node:url";
+@@ -75,7 +75,7 @@ async function engines(host: Host): Promise<void> {
+   await server.stop();
+   const environment = {
+     FAKE_CLAUDE_TOOL_CALLS_FILE: file(`${host}-tools.json`), FAKE_CLAUDE_TOOL_RESULTS: file(`${host}-results.jsonl`),
+-    FAKE_CLAUDE_RELEASE: file("release"), FAKE_CLAUDE_DUMP_DIR: file(`${host}-dumps`),
++    FAKE_CLAUDE_RELEASE: file("release"), FAKE_CLAUDE_STEER_RECEIVED: file(`${host}-steered`),
+   };
+   writeFileSync(join(server.dataDir, "config.json"), JSON.stringify({ language: "en", instances: { claude: { driver: "claudeAgent", displayName: "Fixture", config: { cli: FAKE_CLI }, environment } } }));
+   await server.start();
+@@ -87,7 +87,6 @@ beforeAll(async () => {
+   [servers.desktopD, servers.serverA, servers.serverB] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
+   for (const host of ["desktopD", "serverA", "serverB"] as const) {
+     tools(host, []);
+-    mkdirSync(file(`${host}-dumps`));
+     await engines(host);
+   }
+   await vi.waitFor(async () => {
+@@ -119,10 +118,10 @@ describe("messages between threads on different devices", () => {
+     const line = `From your parent thread ${await threadLabel("desktopD", parent.threadId)} on desktop-d [thread id: ${parent.threadId}]:\n\nAlso count the folders.`;
+     expect(await userLines("serverA", helpers.desktopD.id, steered)).toContain(line);
+     expect(await hostedTasks("serverA").then((tasks) => tasks.find((task) => task.threadId === steered)?.busy)).toBe(true);
++    await expect.poll(() => existsSync(file("serverA-steered")), { timeout: 30_000 }).toBe(true);
+     writeFileSync(file("release"), "");
+     const page = (await (await fetch(`${servers.serverA.url}/api/threads/${steered}/messages?limit=200`)).json()) as { messages: Line[] };
+     expect(page.messages.find((one) => one.text === line)?.peerAsk?.name).toBe(parent.name);
+-    await expect.poll(() => readdirSync(file("serverA-dumps")).some((name) => readFileSync(join(file("serverA-dumps"), name), "utf8").includes("Also count the folders.")), { timeout: 30_000 }).toBe(true);
+     await expect.poll(async () => (await userLines("desktopD", parent.id, parent.threadId)).filter((text) => text.startsWith(`#Steer me on server-a finished [thread id: ${steered}]`)), { timeout: 30_000 }).toHaveLength(1);
+     tools("serverA", []);
+     rmSync(file("release"));
+@@ -179,7 +178,7 @@ describe("messages between threads on different devices", () => {
+     const stranger = threadIdIn((await desktopDTurn(other, [startOn("server-a", "Stranger")]))[0]!);
+     await expect.poll(async () => (await userLines("desktopD", other.id, other.threadId)).some((text) => text.startsWith("#Stranger on server-a finished")), { timeout: 30_000 }).toBe(true);
+     const left = (await hostedTasks("serverA")).find((task) => task.title === "Left")!.threadId;
+-    const refusal = (threadId: string) => `Couldn't send that message: Thread ${threadId} is not in this thread's family. A thread can message only its parent, the threads it started on other devices, and its siblings (the other threads its parent started there).`;
++    const refusal = (threadId: string) => `Couldn't send that message: Thread ${threadId} is not one of yours: message_thread reaches only the threads you started with start_thread and the threads those started, and from a thread started on another device, the thread that started it and its siblings.`;
+ 
+     expect(await desktopDTurn(parent, [message(stranger, "Hi."), message(helpers.serverA.threadId, "Hi.")])).toEqual([refusal(stranger), refusal(helpers.serverA.threadId)]);
+     await quiet();
+diff --git a/server/worker-threads.e2e.test.ts b/server/worker-threads.e2e.test.ts
+index bde565350e27e49fda25f683366506ef488fedd1..162e4a52ee75fb815189175781c9da27b718cc98 100644
+--- a/server/worker-threads.e2e.test.ts
++++ b/server/worker-threads.e2e.test.ts
+@@ -1,8 +1,3 @@
+-// A bot hands work out to workers (threads it starts) and follows them up, on two linked servers with the scripted fake
+-// engine: three workers started in one turn come back as one resume, and message_thread, read_thread and stop_thread reach a
+-// worker here and one on the other Device, never a thread outside the bot's own tree. A failed worker lets the held
+-// results go at once, and one stuck past the turn stall limit (one minute here) holds none past it. It proves where things land, not a
+-// model's judgement.
+ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+@@ -48,7 +43,6 @@ function script(server: LinkedServer, botId: string, entries: Entry[]): void {
+ const settle = (server: LinkedServer, botId: string, threadId: string) =>
+   runControlDusk(["wait", "--bot", botId, "--task", threadId, "--timeout", "60", "--url", server.url]);
+ 
+-/** One turn of a bot's own chat that calls `steps`; resolves with their results once it has settled. */
+ async function say(key: string, steps: Step[], who = bot): Promise<Array<{ error: boolean; text: string }>> {
+   script(desktopD, who.id, [{ key, match: [key], steps, reply: `Done ${key}.` }]);
+   await settle(desktopD, who.id, who.threadId);
+@@ -245,7 +239,7 @@ describe("a bot orchestrates its workers", () => {
+ 
+     const refused = await say("TRESPASS", targets.flatMap((id) => [message(id, "Hi."), read(id), stop(id)]).map((step) => ({ ...step, expectError: true })));
+     expect(refused).toEqual(targets.flatMap((id) => [
+-      { error: true, text: `Couldn't send that message: ${why(id)}` },
++      { error: true, text: `Couldn't send that message: Thread ${id} is not one of yours: message_thread reaches only the threads you started with start_thread and the threads those started, and from a thread started on another device, the thread that started it and its siblings.` },
+       { error: true, text: `Couldn't read that thread: ${why(id)}` },
+       { error: true, text: `Couldn't stop that thread: ${why(id)}` },
+     ]));

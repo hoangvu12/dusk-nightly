@@ -1,4 +1,4 @@
-From 490466824ddf968efda3486e865a022d60a209c0 Mon Sep 17 00:00:00 2001
+From 43d085a663892bc97ebab995500677cc58b80007 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 23:13:24 +0000
 Subject: [PATCH] Windows package: leave out cloudflared, adb and the built-in

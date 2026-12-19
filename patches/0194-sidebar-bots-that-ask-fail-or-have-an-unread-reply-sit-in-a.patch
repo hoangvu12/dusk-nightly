@@ -1,0 +1,1247 @@
+From 0bc92fa6b273a3a59836b7e6f289f58458d65215 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 16:42:16 +0000
+Subject: [PATCH] Sidebar: bots that ask, fail or have an unread reply sit in a
+ Needs you section below the pinned bots and above the groups, newest first
+ with how long ago, until read or answered; Bot order defaults to Your order,
+ and a Needs you at the top switch in Settings > Appearance turns the section
+ off
+
+---
+ src/components/AppSettingsRows.tsx           |  14 +-
+ src/components/SettingsPanes.tsx             |   3 +-
+ src/components/Sidebar.departments.test.ts   |   1 +
+ src/components/Sidebar.needs-you.dom.test.ts | 245 +++++++++++++++++
+ src/components/Sidebar.simple-layout.test.ts |   2 +
+ src/components/Sidebar.tsx                   | 271 +++----------------
+ src/components/SidebarRoomMenu.tsx           | 228 ++++++++++++++++
+ src/lib/sidebar-preferences.ts               |  51 +++-
+ src/locales/de.json                          |   3 +
+ src/locales/en.json                          |   3 +
+ src/locales/es.json                          |   3 +
+ src/locales/pl.json                          |   1 +
+ src/locales/source-hashes.json               |  23 +-
+ src/locales/zh-tw.json                       |   3 +
+ src/locales/zh.json                          |   3 +
+ 15 files changed, 601 insertions(+), 253 deletions(-)
+ create mode 100644 src/components/Sidebar.needs-you.dom.test.ts
+ create mode 100644 src/components/SidebarRoomMenu.tsx
+
+diff --git a/src/components/AppSettingsRows.tsx b/src/components/AppSettingsRows.tsx
+index b97fbb7c8f6a3c59e1db9af35d7117e7f55985a8..abb4b3a53ea1572bdb4b881a3ddf56d6e56b04c3 100644
+--- a/src/components/AppSettingsRows.tsx
++++ b/src/components/AppSettingsRows.tsx
+@@ -15,7 +15,7 @@ import { SettingsSelect } from "./SettingsSelect";
+ import { TALKING_STYLES, talkingStyleOf } from "../../shared/talking-style";
+ import { friendlyError } from "@/lib/plain-error";
+ import {
+-  parseSidebarBotOrder, setSidebarBotOrder, setSidebarFeedbackHidden, useSidebarBotOrder, useSidebarFeedbackHidden,
++  parseSidebarBotOrder, setSidebarBotOrder, setSidebarFeedbackHidden, setSidebarNeedsYou, useSidebarBotOrder, useSidebarFeedbackHidden, useSidebarNeedsYou,
+ } from "@/lib/sidebar-preferences";
+ import { setShowPeerReplies, useShowPeerReplies } from "@/lib/peer-replies-preference";
+ 
+@@ -216,7 +216,7 @@ export function SendKeyRow({ simple = false }: { simple?: boolean }) {
+ export function BotOrderRow() {
+   const order = useSidebarBotOrder();
+   return (
+-    <SettingRow icon="stack" title={t("settings.botOrder.title")} subtitle={t("settings.botOrder.hint")}>
++    <SettingRow icon="stack" title={t("settings.botOrder.title")} subtitle={t(order === "recent" ? "settings.botOrder.hint" : "settings.botOrder.hintCustom")}>
+       <SettingsSelect value={order} aria-label={t("settings.botOrder.title")} onChange={(event) => setSidebarBotOrder(parseSidebarBotOrder(event.target.value))}>
+         <option value="recent">{t("settings.botOrder.recent")}</option>
+         <option value="custom">{t("settings.botOrder.custom")}</option>
+@@ -225,6 +225,16 @@ export function BotOrderRow() {
+   );
+ }
+ 
++export function NeedsYouTopRow() {
++  const shown = useSidebarNeedsYou();
++  const title = t("settings.needsYouTop.title");
++  return (
++    <SettingRow icon="bell" title={title} subtitle={t("settings.needsYouTop.hint")}>
++      <Switch checked={shown} aria-label={title} onClick={() => setSidebarNeedsYou(!shown)} />
++    </SettingRow>
++  );
++}
++
+ export function SidebarFeedbackRow() {
+   const hidden = useSidebarFeedbackHidden();
+   const title = t("settings.sidebarFeedback.title");
+diff --git a/src/components/SettingsPanes.tsx b/src/components/SettingsPanes.tsx
+index f3082337832eab531f4055a9fb91fd3e56df05c0..cfdd405d6b0c7603241ea0cff4d1a12fff16ce5d 100644
+--- a/src/components/SettingsPanes.tsx
++++ b/src/components/SettingsPanes.tsx
+@@ -79,7 +79,7 @@ import { ModelDirectory } from "./models/ModelDirectory";
+ import { AiCards } from "./onboarding/AiCards";
+ import { reportsUsage, useEngineLimits } from "@/lib/limit-resets";
+ import {
+-  BotOrderRow, ExperimentalFeaturesRow, FollowUpRow, LanguageRow, PeerRepliesRow, QuickUpdatesRow, SendKeyRow, SidebarFeedbackRow, SuggestionsRow, TalkingStyleRow,
++  BotOrderRow, ExperimentalFeaturesRow, NeedsYouTopRow, FollowUpRow, LanguageRow, PeerRepliesRow, QuickUpdatesRow, SendKeyRow, SidebarFeedbackRow, SuggestionsRow, TalkingStyleRow,
+ } from "./AppSettingsRows";
+ 
+ export type Has = (id: AppSettingsSection) => boolean;
+@@ -225,6 +225,7 @@ export function GeneralPane({ has, remoteActive }: { has: Has; remoteActive: boo
+           <TalkingStyleRow />
+           <LanguageRow simple />
+           <BotOrderRow />
++          <NeedsYouTopRow />
+           <PeerRepliesRow />
+           <AmbientRows />
+         </SettingsRows>
+diff --git a/src/components/Sidebar.departments.test.ts b/src/components/Sidebar.departments.test.ts
+index f8a9e0f0542159d8eb7250185ba29a3d9665494e..1c534b63adaa8bdc70fb4aebd83cdd72d2202518 100644
+--- a/src/components/Sidebar.departments.test.ts
++++ b/src/components/Sidebar.departments.test.ts
+@@ -196,6 +196,7 @@ describe("the order bots show in", () => {
+   const said = (at: number) => [{ id: `m${at}`, at, role: "bot", kind: "text", text: "Done." } as Message];
+ 
+   it("is the order the person gave them, as Discord's channels: a working or chatty bot stays where it was put", () => {
++    fixture.storage.set("duskbot.sidebarNeedsYou", "off");
+     busy("cleo", { busy: true, turnStartedAt: 300 });
+     busy("echo", { busy: true, turnStartedAt: 200 });
+     expect(listed()).toEqual(["dodo", "echo", "atlas", "bea", "cleo"]);
+diff --git a/src/components/Sidebar.needs-you.dom.test.ts b/src/components/Sidebar.needs-you.dom.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d66ff58bdc514a9465455455276b285f5d6e69a0
+--- /dev/null
++++ b/src/components/Sidebar.needs-you.dom.test.ts
+@@ -0,0 +1,245 @@
++// @vitest-environment happy-dom
++import { act, createElement } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import type { Action, AppState, Bot, Group, InstanceInfo, Message, Task } from "@/state/store";
++import { failedTurnTool } from "../../shared/failed-turn";
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++
++vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
++vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true }));
++
++const { Sidebar } = await import("./Sidebar");
++const { BotOrderRow, NeedsYouTopRow } = await import("./AppSettingsRows");
++const { BotEditorStore, initialState, reducer } = await import("@/state/store");
++const { setLocale } = await import("@/lib/i18n");
++const { PINNED_SECTION_ID, userSectionId } = await import("@/lib/sidebar-layout");
++const { PHONE_LAYOUT } = await import("@/lib/use-media-query");
++
++const MINUTE = 60_000;
++const NOW = new Date(2026, 11, 17, 21, 40).getTime();
++
++const task = (threadId: string, minutesAgo: number, extra: Partial<Task> = {}): Task =>
++  ({ threadId, title: "Chat", createdAt: 1, updatedAt: NOW - minutesAgo * MINUTE, busy: false, activity: "idle", modelSelection: { instanceId: "test", model: "m" }, approvalMode: "ask", ...extra });
++const said = (id: string, text: string): Message => ({ id, role: "bot", kind: "text", text, at: NOW - 60 * MINUTE });
++const bot = (id: string, section: string | undefined, minutesAgo: number, extra: Partial<Bot> = {}, taskExtra: Partial<Task> = {}): Bot => ({
++  id, threadId: `${id}-thread`, name: id[0]!.toUpperCase() + id.slice(1), title: "", description: "", color: "green",
++  notifications: true, unread: false, busy: false, section, modelSelection: { instanceId: "test", model: "m" },
++  messages: [said(`${id}-1`, `Hello from ${id}`)], tasks: [task(`${id}-thread`, minutesAgo, taskExtra)], ...extra,
++});
++const room: Group = {
++  id: "room", threadId: "room-thread", name: "Launch room", memberIds: ["scout"], messages: [], section: "Work",
++  defaultResponder: { kind: "mentions" }, bulletin: "", unread: true, createdAt: 1,
++};
++
++const fleet = (): Bot[] => [
++  bot("dusk", undefined, 1, { chiefOfStaff: true }, { unread: true }),
++  bot("pinny", undefined, 1, { pinned: true }, { unread: true }),
++  bot("scout", "Home", 90),
++  bot("archivist", "Home", 80),
++  bot("courier", "Home", 70),
++  bot("planner", "Work", 60),
++  bot("helper", "Work", 50),
++  bot("scribe", "Work", 40),
++  bot("solo", "Side", 30),
++];
++
++let state: AppState;
++let root: Root;
++let host: HTMLDivElement;
++let phone = false;
++const storage = new Map<string, string>();
++
++function dispatch(action: Action) {
++  state = reducer(state, action);
++  draw();
++}
++function draw() {
++  const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
++  act(() => root.render(createElement(BotEditorStore, { value, children: createElement(Sidebar, { open: true, onClose: () => {} }) })));
++}
++function change(next: (bots: Bot[]) => Bot[]) {
++  state = { ...state, bots: next(state.bots) };
++  draw();
++}
++const patchTask = (id: string, patch: Partial<Task>) => (bots: Bot[]) =>
++  bots.map((each) => (each.id === id ? { ...each, tasks: each.tasks!.map((one) => ({ ...one, ...patch })) } : each));
++
++const ids = (scope: Element | null) => [...(scope?.querySelectorAll<HTMLElement>("[data-sidebar-bot-row]") ?? [])].map((row) => row.dataset.sidebarBotRow!);
++const needsYou = () => document.querySelector("[data-sidebar-needs-you]");
++const group = (name: string) => document.querySelector(`[data-sidebar-section-id="${userSectionId(name)}"]`);
++const row = (id: string) => document.querySelector<HTMLElement>(`[data-sidebar-bot-row="${id}"]`)!;
++const allRows = () => ids(document.body);
++const sidebarText = () => document.querySelector("aside")!.textContent ?? "";
++
++beforeEach(() => {
++  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
++  vi.setSystemTime(NOW);
++  vi.stubGlobal("fetch", () => new Promise(() => {}));
++  storage.clear();
++  vi.stubGlobal("localStorage", {
++    getItem: (key: string) => storage.get(key) ?? null,
++    setItem: (key: string, value: string) => void storage.set(key, value),
++    removeItem: (key: string) => void storage.delete(key),
++  });
++  phone = false;
++  vi.stubGlobal("matchMedia", (query: string) => ({ matches: phone && query === PHONE_LAYOUT, media: query, addEventListener() {}, removeEventListener() {} }));
++  setLocale("en");
++  state = {
++    ...initialState, connected: true, hydrated: true, sections: ["Home", "Work", "Side"], bots: fleet(), groups: [room],
++    instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test", snapshot: { state: "available" }, models: { default: "m", options: [{ id: "m", label: "M" }] } } as unknown as InstanceInfo],
++  };
++  host = document.createElement("div");
++  document.body.append(host);
++  root = createRoot(host);
++  draw();
++});
++afterEach(() => {
++  act(() => root.unmount());
++  host.remove();
++  vi.unstubAllGlobals();
++  vi.useRealTimers();
++});
++
++describe("Needs you in the sidebar", () => {
++  it("with nothing waiting there is no Needs you heading, and every bot sits in its group", () => {
++    expect(needsYou()).toBeNull();
++    expect(sidebarText()).not.toContain("Needs you");
++    expect(ids(group("Work"))).toEqual(["planner", "helper", "scribe"]);
++  });
++
++  it("a bot that asks a question moves to Needs you, and answering it puts it back in the same place in its group", () => {
++    change(patchTask("helper", { activity: "waiting-on-you" }));
++    expect(ids(needsYou())).toEqual(["helper"]);
++    expect(needsYou()!.textContent).toContain("Needs you");
++    expect(ids(group("Work"))).toEqual(["planner", "scribe"]);
++    expect(row("helper").querySelector("[data-testid=waiting-dot]")).not.toBeNull();
++
++    change(patchTask("helper", { activity: "idle" }));
++    expect(needsYou()).toBeNull();
++    expect(ids(group("Work"))).toEqual(["planner", "helper", "scribe"]);
++  });
++
++  it("a bot whose turn fails moves to Needs you with today's failed-turn line, and opening its chat puts it back", () => {
++    storage.set("duskbot.sidebarNeedsYou", "off");
++    change((bots) => bots.map((each) => each.id === "archivist"
++      ? { ...each, messages: [...each.messages, { id: "fail", role: "bot", kind: "activity", tool: failedTurnTool("codex exited with code 137"), at: NOW - 5 * MINUTE }] }
++      : each));
++    change(patchTask("archivist", { unread: true }));
++    const todaysLine = row("archivist").getAttribute("aria-description");
++    expect(todaysLine).toBeTruthy();
++
++    storage.delete("duskbot.sidebarNeedsYou");
++    draw();
++    expect(ids(needsYou())).toEqual(["archivist"]);
++    expect(row("archivist").getAttribute("aria-description")).toBe(todaysLine);
++    expect(ids(group("Home"))).toEqual(["scout", "courier"]);
++
++    act(() => row("archivist").click());
++    expect(needsYou()).toBeNull();
++    expect(ids(group("Home"))).toEqual(["scout", "archivist", "courier"]);
++  });
++
++  it("a bot that finishes while its chat is closed moves to Needs you, and opening the chat puts it back", () => {
++    change(patchTask("planner", { unread: true }));
++    expect(ids(needsYou())).toEqual(["planner"]);
++    expect(row("planner").querySelector("[data-testid=unread-dot]")).not.toBeNull();
++
++    act(() => row("planner").click());
++    expect(needsYou()).toBeNull();
++    expect(ids(group("Work"))).toEqual(["planner", "helper", "scribe"]);
++  });
++
++  it("lists the newest first with how long ago right of the name, and its rows can't be dragged while group rows can", () => {
++    change(patchTask("scout", { unread: true }));
++    change(patchTask("scribe", { activity: "waiting-on-you" }));
++    change(patchTask("courier", { unread: true, updatedAt: NOW - 12 * MINUTE }));
++    expect(ids(needsYou())).toEqual(["courier", "scribe", "scout"]);
++    expect([...needsYou()!.querySelectorAll("[data-row-ago]")].map((ago) => ago.textContent)).toEqual(["12m", "40m", "2h"]);
++    expect(needsYou()!.querySelector("[data-bot-reorder-row]")).toBeNull();
++    expect(group("Work")!.querySelector("[data-bot-reorder-row=planner]")).not.toBeNull();
++  });
++
++  it("a bot that is only working stays in its group, and no row moves when it starts or stops", () => {
++    const before = allRows();
++    change(patchTask("helper", { busy: true, activity: "working" }));
++    expect(needsYou()).toBeNull();
++    expect(allRows()).toEqual(before);
++    change(patchTask("helper", { busy: false, activity: "idle" }));
++    expect(allRows()).toEqual(before);
++  });
++
++  it("keeps the main bot, pinned bots and group chats where they are, and hides a group's heading while its only bot is away", () => {
++    change(patchTask("solo", { activity: "waiting-on-you" }));
++    expect(ids(needsYou())).toEqual(["solo"]);
++    expect(group("Side")).toBeNull();
++    expect(document.querySelector("[data-sidebar-tiles] [data-sidebar-bot-row=pinny]")).not.toBeNull();
++    expect(ids(needsYou())).not.toContain("dusk");
++    expect(group("Work")!.querySelector("[data-sidebar-group-row=room]")).not.toBeNull();
++
++    change(patchTask("solo", { activity: "idle" }));
++    expect(ids(group("Side"))).toEqual(["solo"]);
++  });
++
++  it("sits below the pinned bots and above the groups on a phone too", () => {
++    phone = true;
++    change(patchTask("planner", { unread: true }));
++    const sections = [...document.querySelectorAll<HTMLElement>("[data-sidebar-needs-you], [data-sidebar-section-id]")]
++      .map((element) => element.dataset.sidebarSectionId ?? "needs-you");
++    expect(sections.indexOf("needs-you")).toBe(sections.indexOf(PINNED_SECTION_ID) + 1);
++    expect(sections.indexOf("needs-you")).toBeLessThan(sections.indexOf(userSectionId("Home")));
++    expect(ids(needsYou())).toEqual(["planner"]);
++  });
++
++  it.each([false, true])("turning Needs you at the top off gives today's sidebar (phone: %s)", (onPhone) => {
++    phone = onPhone;
++    change(patchTask("planner", { activity: "waiting-on-you" }));
++    change(patchTask("scout", { unread: true }));
++    expect(ids(needsYou())).toEqual(["planner", "scout"]);
++
++    const settings = document.createElement("div");
++    document.body.append(settings);
++    const settingsRoot = createRoot(settings);
++    act(() => settingsRoot.render(createElement(NeedsYouTopRow)));
++    const toggle = settings.querySelector<HTMLElement>('[role="switch"]')!;
++    expect(toggle.getAttribute("aria-checked")).toBe("true");
++    act(() => toggle.click());
++    expect(toggle.getAttribute("aria-checked")).toBe("false");
++    act(() => settingsRoot.unmount());
++    settings.remove();
++    draw();
++
++    expect(needsYou()).toBeNull();
++    expect(ids(group("Work"))).toEqual(["planner", "helper", "scribe"]);
++    expect(ids(group("Home"))).toEqual(["scout", "archivist", "courier"]);
++  });
++});
++
++describe("Bot order", () => {
++  const shown = () => document.querySelector('[role="combobox"][aria-label="Bot order"]')!.textContent;
++  const mount = () => act(() => root.render(createElement(BotOrderRow)));
++
++  it("is Your order on a fresh install", () => {
++    mount();
++    expect(shown()).toBe("Your order");
++  });
++
++  it("says what the chosen order does, and says it again when the option changes", () => {
++    mount();
++    const row = () => document.querySelector('[role="combobox"][aria-label="Bot order"]')!.closest("[data-setting-row]")!.textContent;
++    expect(row()).toContain("Bots stay where you put them. Drag to reorder.");
++    act(() => document.querySelector<HTMLElement>('[role="combobox"][aria-label="Bot order"]')!.click());
++    const recent = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === "Recent activity")!;
++    act(() => recent.click());
++    expect(shown()).toBe("Recent activity");
++    expect(row()).toContain("A bot with a new message moves to the top. Pinned bots stay first.");
++    expect(row()).not.toContain("Drag to reorder.");
++  });
++
++  it("stays Recent activity for a person who picked it", () => {
++    storage.set("duskbot.sidebarBotOrder", "recent");
++    mount();
++    expect(shown()).toBe("Recent activity");
++  });
++});
+diff --git a/src/components/Sidebar.simple-layout.test.ts b/src/components/Sidebar.simple-layout.test.ts
+index 7990f4eadcfe983f5668c45b2118856057bac125..43509c4c026975077e1bb489265d867712f308b8 100644
+--- a/src/components/Sidebar.simple-layout.test.ts
++++ b/src/components/Sidebar.simple-layout.test.ts
+@@ -137,6 +137,8 @@ describe("Simple-mode sidebar layout", () => {
+   });
+ 
+   it("by recent activity, puts the bot with a new message first and the latest chats next, pinned ones still above", () => {
++    fixture.storage.set("duskbot.sidebarBotOrder", "recent");
++    fixture.storage.set("duskbot.sidebarNeedsYou", "off");
+     const at = Date.now() - 60_000;
+     const thread = (id: string, when: number) => [{ threadId: `${id}-thread`, title: "Chat", createdAt: at, updatedAt: when, lastThreadOrderAt: when }];
+     fixture.state = { ...fixture.state, sections: [], groups: [], bots: [
+diff --git a/src/components/Sidebar.tsx b/src/components/Sidebar.tsx
+index 15e9c74124a3e62432b7a9991a9e1c546e7e93fb..3ec7e9b0e21e5871308f9d507bd5794df91c64e4 100644
+--- a/src/components/Sidebar.tsx
++++ b/src/components/Sidebar.tsx
+@@ -1,9 +1,9 @@
+ import { OrganizationIdentity } from "./OrganizationIdentity";
+ import { StartFreshHost } from "./bot-panel/StartFresh";
+-import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch } from "react";
++import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch } from "react";
+ import { motion, type MotionStyle, AnimatePresence } from "motion/react";
+ import { createPortal } from "react-dom";
+-import { Bot as BotIcon, Check, ClipboardCopy, Crown, FolderPlus, Library, Loader2, MoreHorizontal, Pencil, Phone, Pin, Plus, TextQuote, Trash2, Users, X } from "../icons";
++import { Bot as BotIcon, Crown, Library, Loader2, MoreHorizontal, Phone, Pin, Plus, Users } from "../icons";
+ import { api, useStore, formatTime, visibleMessages, openBot, openThread, type Action, type AppState, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
+ import { SidebarWorkingStep, SidebarWorkingWord, useWorkingLabel } from "./SidebarWorkingStep";
+ import { awayFromMainThread, openBotRow } from "@/state/thread-navigation";
+@@ -21,11 +21,9 @@ import { useHeldMenuMotion, useMenuMotion } from "./MenuMotion";
+ import { lastNonReceipt } from "@/lib/receipts";
+ import { botPreview, groupPreview, lastLine, lastPreviewable, openWait, sidebarPreviewMessages, waitingLine, withNewerPreview } from "./sidebar-preview";
+ import { activeLocale, t } from "@/lib/i18n";
+-import { copyText } from "@/lib/copy-text";
+ import type { LocaleKey } from "@/locales";
+ import { ConfirmDialog } from "./ConfirmDialog";
+ import { GroupAvatar, useGroupYou } from "./GroupAvatar";
+-import { nextRename } from "@/lib/rename";
+ import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
+ import { MIN_QUERY, SearchResults } from "./SearchResults";
+ import { TeamLibraryPanel } from "./lazy-screens";
+@@ -35,7 +33,7 @@ import { NEW_GROUP_EVENT } from "@/lib/new-group-request";
+ import { RenameTitle } from "./RenameTitle";
+ import { navigateThreadMenu } from "./BotProjects";
+ import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+-import { setSidebarDensity, useSidebarBotOrder, useSidebarDensity, usePinnedCircles, useUniversalPins, type SidebarDensity } from "@/lib/sidebar-preferences";
++import { setSidebarDensity, useSidebarBotOrder, useSidebarDensity, useSidebarNeedsYou, usePinnedCircles, useUniversalPins, type SidebarDensity } from "@/lib/sidebar-preferences";
+ import { botShowsUnread } from "@/lib/bot-unread";
+ import { BOT_CHATS_SECTION_ID, BOTS_SECTION_ID, CHANNELS_SECTION_ID, PINNED_SECTION_ID, activeBotsFirst, botActivityAt, byRecentActivity, partitionSidebarBots, partitionSidebarGroups, pinnedCircleThreadListVisible, sidebarSectionLabel, userSectionId, userSectionName } from "@/lib/sidebar-layout";
+ import { stepKey } from "@/lib/sidebar-bot-drop";
+@@ -65,6 +63,8 @@ import { isSidebarToggle } from "@/lib/keyboard-shortcuts";
+ import { SidebarRailSeparator, SimpleRailFooter } from "./SidebarSimpleRail";
+ import { SidebarArchivedSection } from "./SidebarArchived";
+ import { useBotUnread } from "./unread-notice";
++import { useRelativeNow } from "./SidebarThreadRow";
++import { shortAgo } from "@/ambient/mood";
+ import { sidebarBotActivityTasks, sidebarBotStatus } from "./SidebarBotActivity";
+ import { SidebarNoBots, SidebarTileGrid } from "./SidebarTiles";
+ import { BotContextMenu, GROK_LABEL, GROK_MENU_ITEM, GROK_ROW_FILL, GrokMenuIcon } from "./SidebarBotMenu";
+@@ -84,6 +84,7 @@ import { SidebarEmpty } from "./SidebarEmpty";
+ import { ArchivedBotsPanel, botConfirmProps, type BotConfirmKind } from "./ArchivedBotsPanel"; import { MovedBotRows } from "./MoveToTeam";
+ import { NewRoomPanel } from "./SidebarNewRoomPanel";
+ import { SectionPicker } from "./SidebarSectionPicker";
++import { RoomContextMenu } from "./SidebarRoomMenu";
+ 
+ export { PinnedBotCircle, PinnedCircleThreadSection } from "./PinnedCircleThreads";
+ export { ArchivedBotRow, ArchivedBotsPanel, archivedDeleteAllCopy, botConfirmCopy, type BotConfirmKind } from "./ArchivedBotsPanel";
+@@ -185,223 +186,6 @@ export function GroupListItem({
+   );
+ }
+ 
+-function RoomContextMenu({
+-  menu,
+-  onClose,
+-  onMoveToSection,
+-  onDelete,
+-}: {
+-  menu: { groupId: string; x: number; y: number } | null;
+-  onClose: () => void;
+-  onMoveToSection: (groupId: string) => void;
+-  onDelete: (groupId: string) => void;
+-}) {
+-  const motion = useHeldMenuMotion(menu);
+-  const shown = motion.value;
+-  const { state, dispatch } = useStore();
+-  const remoteClient = window.duskDesktop?.remoteClient?.active === true;
+-  const group = shown ? state.groups.find((g) => g.id === shown.groupId) : undefined;
+-  const [renaming, setRenaming] = useState(false);
+-  const [describing, setDescribing] = useState(false);
+-  const [draft, setDraft] = useState(group?.name ?? "");
+-  const [descriptionDraft, setDescriptionDraft] = useState(group?.description ?? "");
+-
+-  useEffect(() => {
+-    if (!menu) return;
+-    setDraft(state.groups.find((g) => g.id === menu.groupId)?.name ?? "");
+-    setDescriptionDraft(state.groups.find((g) => g.id === menu.groupId)?.description ?? "");
+-    setRenaming(false);
+-    setDescribing(false);
+-  }, [menu]);
+-  useEffect(() => {
+-    if (!menu) return;
+-    const onDown = (e: MouseEvent) => {
+-      if (!(e.target instanceof Element) || !e.target.closest("[data-room-menu]")) onClose();
+-    };
+-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+-    window.addEventListener("mousedown", onDown);
+-    window.addEventListener("keydown", onKey);
+-    window.addEventListener("blur", onClose);
+-    return () => {
+-      window.removeEventListener("mousedown", onDown);
+-      window.removeEventListener("keydown", onKey);
+-      window.removeEventListener("blur", onClose);
+-    };
+-  }, [menu, onClose]);
+-
+-  if (!motion.shown || !group || !shown) return null;
+-  const isBotChat = Boolean(group.dm);
+-  const saveRename = () => {
+-    const name = nextRename(group.name, draft);
+-    if (name) dispatch({ type: "patchGroup", groupId: group.id, patch: { name } });
+-    onClose();
+-  };
+-  const saveDescription = () => {
+-    const trimmed = descriptionDraft.trim();
+-    if (trimmed !== (group.description ?? "")) {
+-      dispatch({ type: "patchGroup", groupId: group.id, patch: { description: trimmed } });
+-    }
+-    onClose();
+-  };
+-  const top = Math.min(shown.y, window.innerHeight - 204);
+-  const left = Math.min(shown.x, window.innerWidth - 240);
+-  return createPortal(
+-    <div
+-      data-room-menu
+-      data-sidebar
+-      role="menu"
+-      aria-label={t("sidebar.bot.actions", { name: group.name })}
+-      onKeyDown={navigateThreadMenu}
+-      style={{ top, left }}
+-      className={cn("fixed z-40 w-[228px] overflow-hidden", MENU_SHEET, motion.className)} {...motion.exitProps}
+-    >
+-      {!remoteClient && describing ? (
+-        <div className="flex items-center gap-1 px-2 py-1">
+-          <input
+-            autoFocus
+-            value={descriptionDraft}
+-            maxLength={120}
+-            placeholder={t("sidebar.room.descriptionPlaceholder")}
+-            aria-label={t("sidebar.room.descriptionAria", { name: group.name })}
+-            onFocus={(event) => event.currentTarget.select()}
+-            onChange={(event) => setDescriptionDraft(event.target.value)}
+-            onKeyDown={(event) => {
+-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+-                event.preventDefault();
+-                saveDescription();
+-              }
+-              if (event.key === "Escape") {
+-                event.preventDefault();
+-                onClose();
+-              }
+-            }}
+-            className="min-w-0 flex-1 rounded-lg bg-raised px-2 py-1.5 text-[14px] text-ink focus:outline-none focus:ring-1 focus:ring-focus"
+-          />
+-          <button
+-            type="button"
+-            onClick={saveDescription}
+-            aria-label={t("sidebar.room.saveDescription")}
+-            title={t("common.save")}
+-            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink"
+-          >
+-            <Check size={15} />
+-          </button>
+-          <button
+-            type="button"
+-            onClick={onClose}
+-            aria-label={t("common.cancel")}
+-            title={t("common.cancel")}
+-            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink"
+-          >
+-            <X size={15} />
+-          </button>
+-        </div>
+-      ) : !remoteClient && (renaming ? (
+-        <div className="flex items-center gap-1 px-2 py-1">
+-          <input
+-            autoFocus
+-            value={draft}
+-            maxLength={100}
+-            aria-label={t("sidebar.room.renameAria", { name: group.name })}
+-            onFocus={(event) => event.currentTarget.select()}
+-            onChange={(event) => setDraft(event.target.value)}
+-            onKeyDown={(event) => {
+-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+-                event.preventDefault();
+-                saveRename();
+-              }
+-              if (event.key === "Escape") {
+-                event.preventDefault();
+-                onClose();
+-              }
+-            }}
+-            className="min-w-0 flex-1 rounded-lg bg-raised px-2 py-1.5 text-[14px] text-ink focus:outline-none focus:ring-1 focus:ring-focus"
+-          />
+-          <button
+-            type="button"
+-            onClick={saveRename}
+-            aria-label={isBotChat ? t("sidebar.room.saveBotChatName") : t("sidebar.room.saveChannelName")}
+-            title={t("common.save")}
+-            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink"
+-          >
+-            <Check size={15} />
+-          </button>
+-          <button
+-            type="button"
+-            onClick={onClose}
+-            aria-label={isBotChat ? t("sidebar.room.cancelBotChatRename") : t("sidebar.room.cancelChannelRename")}
+-            title={t("common.cancel")}
+-            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink"
+-          >
+-            <X size={15} />
+-          </button>
+-        </div>
+-      ) : (
+-        <button
+-          role="menuitem"
+-          onClick={() => {
+-            setDraft(group.name);
+-            setRenaming(true);
+-          }}
+-          className={cn(MENU_ITEM, "text-ink hover:bg-menu-hover")}
+-        >
+-          <Pencil size={16} className="text-ink-secondary" />
+-          {isBotChat ? t("sidebar.room.renameBotChat") : t("sidebar.room.renameChannel")}
+-        </button>
+-      ))}
+-      {!remoteClient && !renaming && !isBotChat && (
+-        <button
+-          role="menuitem"
+-          onClick={() => {
+-            setDescriptionDraft(group.description ?? "");
+-            setDescribing(true);
+-          }}
+-          className={cn(MENU_ITEM, "text-ink hover:bg-menu-hover")}
+-        >
+-          <TextQuote size={16} className="text-ink-secondary" />
+-          {t("sidebar.room.setDescription")}
+-        </button>
+-      )}
+-      {!remoteClient && !isBotChat && (
+-        <button
+-          role="menuitem"
+-          onClick={() => {
+-            onClose();
+-            onMoveToSection(group.id);
+-          }}
+-          className={cn(MENU_ITEM, "text-ink hover:bg-menu-hover")}
+-        >
+-          <FolderPlus size={16} className="text-ink-secondary" />
+-          {t("sidebar.grok.moveTo")}
+-        </button>
+-      )}
+-      <button
+-        role="menuitem"
+-        onClick={() => {
+-          void copyText(group.threadId);
+-          onClose();
+-        }}
+-        className={cn(MENU_ITEM, "text-ink hover:bg-menu-hover")}
+-      >
+-        <ClipboardCopy size={16} className="text-ink-secondary" />
+-        {t("sidebar.copyConversationId")}
+-      </button>
+-      {!remoteClient && <button
+-        role="menuitem"
+-        onClick={() => {
+-          onClose();
+-          onDelete(group.id);
+-        }}
+-        className={cn(MENU_ITEM, "text-danger hover:bg-menu-hover")}
+-      >
+-        <Trash2 size={16} />
+-        {isBotChat ? t("sidebar.room.deleteBotChat") : t("sidebar.room.deleteChannel")}
+-      </button>}
+-    </div>,
+-    document.body,
+-  );
+-}
+-
+ /** A confirmation may span live fleet updates; never authorize from its snapshot. */
+ export function currentArchivableBot(bots: readonly Bot[], id: string): Bot | undefined {
+   const active = bots.filter((candidate) => !candidate.hidden);
+@@ -431,13 +215,14 @@ export interface BotRowProps {
+   main?: boolean;
+   /** grok's list is one tab stop: false makes this row reachable by the arrow keys only */
+   tabStop?: boolean;
++  ago?: string;
+ }
+ 
+ export function botRowProps(
+   state: AppState,
+   dispatch: Dispatch<Action>,
+   bot: Bot,
+-  layout: Pick<BotRowProps, "density" | "query" | "onMenu" | "renameRequest" | "botDrag" | "botDragging" | "main" | "tabStop">,
++  layout: Pick<BotRowProps, "density" | "query" | "onMenu" | "renameRequest" | "botDrag" | "botDragging" | "main" | "tabStop" | "ago">,
+ ): BotRowProps {
+   const selected = state.activeView === "chat" && state.selectedId === bot.id;
+   const reveal = state.revealThread;
+@@ -507,7 +292,7 @@ function RowGazeAvatar(props: Omit<React.ComponentProps<typeof BotAvatar>, "gaze
+ export const ROW_PRESS = "[--row-ease:cubic-bezier(.22,1,.36,1)] [transition:transform_200ms_var(--row-ease),width_200ms_var(--row-ease),padding_200ms_var(--row-ease)]";
+ 
+ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+-  const { bot, selected, deleting, mascotMotion, pendingQueued, instances, liveCall, density, dispatch, onMenu, renameRequest, botDrag: drag, botDragging: dragging, main = false, tabStop } = props;
++  const { bot, selected, deleting, mascotMotion, pendingQueued, instances, liveCall, density, dispatch, onMenu, renameRequest, botDrag: drag, botDragging: dragging, main = false, tabStop, ago } = props;
+   const liveMedia = useLiveMedia();
+   const remoteClient = typeof window !== "undefined" && window.duskDesktop?.remoteClient?.active === true;
+   const [renaming, setRenaming] = useState(false);
+@@ -637,7 +422,9 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
+             )}
+             {!simpleRow && title && !renaming && <SidebarBotRole role={title} />}
+           </span>
+-          {last && !renaming && (
++          {ago && !renaming ? (
++            <span data-row-ago="" className="shrink-0 text-[12px] tabular-nums text-ink-secondary">{ago}</span>
++          ) : last && !renaming && (
+             <span className={cn(
+               "shrink-0 text-[12px] tabular-nums text-ink-secondary transition-opacity",
+               // Phones show the time on every row; elsewhere only the selected row, until its actions appear.
+@@ -912,6 +699,8 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
+ 
+   const q = query.trim().toLowerCase();
+   const botOrder = useSidebarBotOrder();
++  const needsYouOn = useSidebarNeedsYou() && simple && !q;
++  const now = useRelativeNow();
+   useActivityReorder(sidebarRef, !q);
+   const sections = useSidebarSections({ simple, rail, density, query: q, label: sectionLabel, sidebarRef });
+   const botDrag = useSidebarBotDrag({ dispatch, announce: sections.announce, onNamed: sections.focusHeader, onRenamed: sections.renamed,
+@@ -950,6 +739,13 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
+   });
+   const { primary, unsectionedChief, sectionChiefs, sectionedBots, unsectionedBots } = saved;
+   const { botChats, sectionedRooms, unsectionedRooms } = partitionSidebarGroups(visibleGroups);
++  const needsYou = needsYouOn
++    ? [...sectionChiefs, ...sectionedBots, ...unsectionedBots]
++      .filter((bot) => bot.id !== mainBotId && (botShowsUnread(bot) || sidebarBotStatus(bot, state.pendingQueued).waiting))
++      .sort((a, b) => botActivityAt(b) - botActivityAt(a))
++    : [];
++  const away = new Set(needsYou.map((bot) => bot.id));
++  const inGroup = (bots: Bot[]) => bots.filter((bot) => !away.has(bot.id));
+ 
+   const sectionNames: string[] = [...(state.sections ?? []).filter((name) => !q || name.toLowerCase().includes(q.toLowerCase())), ...botDrag.pending];
+   for (const bot of sectionedBots) {
+@@ -962,7 +758,7 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
+     if (!sectionNames.includes(group.section!)) sectionNames.push(group.section!);
+   }
+   const ranks = recentOrder ? new Map(recent([...placed.unsectionedBots, ...placed.sectionedBots]).map((bot, index) => [bot.id, index])) : null;
+-  const drops = botDrag.arrange({ enabled: sections.interactive && !phone, main: saved.unsectionedBots, sectioned: saved.sectionedBots, departments: sectionNames, bots: state.bots, taken: departmentNames(state), ranks });
++  const drops = botDrag.arrange({ enabled: sections.interactive && !phone, main: inGroup(saved.unsectionedBots), sectioned: inGroup(saved.sectionedBots), departments: sectionNames, bots: state.bots, taken: departmentNames(state), ranks });
+   const naturalSectionIds = [
+     ...(pinnedBots.length > 0 && !universalPins && !simpleDesk ? [PINNED_SECTION_ID] : []),
+     ...(unsectionedRooms.length > 0 ? [CHANNELS_SECTION_ID] : []),
+@@ -988,6 +784,14 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
+   const tabStopId = [rowStop, state.activeView === "chat" ? state.selectedId : null].find((id) => id && matchingBots.some((bot) => bot.id === id)) ?? null;
+   const botRow = (bot: Bot) => botRowProps(state, dispatch, bot, { density, query: q, onMenu: setMenu, renameRequest: renameRequest?.botId === bot.id ? renameRequest.nonce : 0, main: simpleDesk && bot.id === mainBotId,
+     tabStop: simpleDesk && tabStopId ? bot.id === tabStopId : undefined, ...drops.row(bot.id) });
++  const firstGroup = sectionIds.findIndex((id, index) => id !== PINNED_SECTION_ID && !(simple && id === BOTS_SECTION_ID && index === 0));
++  const needsYouAt = firstGroup < 0 ? sectionIds.length : firstGroup;
++  const needsYouList = needsYou.length > 0 && (
++    <div data-sidebar-needs-you="" className="flex flex-col gap-1">
++      <SidebarSectionHeader name={t("needsYou.title")} line collapsed={false} reorderable={false} dragging={false} />
++      {needsYou.map((bot) => <BotListItem key={bot.id} {...botRow(bot)} ago={shortAgo(botActivityAt(bot), now, activeLocale(), t("ambient.now"))} />)}
++    </div>
++  );
+   // grok's rows: one tab stop, then the arrow keys, Home and End walk the list
+   const walkRows = (event: React.KeyboardEvent<HTMLDivElement>) => {
+     if (!simpleDesk || event.altKey || event.metaKey || event.ctrlKey || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+@@ -1172,7 +976,7 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
+           ))}
+           {sectionIds.map((id, index) => {
+             const sectionName = userSectionName(id);
+-            const sectionChiefItems = sectionName
++            const listedChiefs = sectionName
+               ? sectionChiefs.filter((bot) => bot.section === sectionName)
+               : [];
+             const sectionGroupItems =
+@@ -1183,7 +987,7 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
+                   : sectionName
+                     ? sectionedRooms.filter((group) => group.section === sectionName)
+                     : [];
+-            const sectionBotItems =
++            const listedBots =
+               id === PINNED_SECTION_ID
+                 ? pinnedBots
+                 : id === BOTS_SECTION_ID
+@@ -1191,7 +995,9 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
+                   : sectionName
+                     ? sectionedBots.filter((bot) => bot.section === sectionName)
+                     : [];
++            const sectionChiefItems = inGroup(listedChiefs), sectionBotItems = inGroup(listedBots);
+             const headless = simple && id === BOTS_SECTION_ID && index === 0;
++            const allAway = sectionGroupItems.length + sectionChiefItems.length + sectionBotItems.length === 0 && listedChiefs.length + listedBots.length > 0;
+             const collapsed = !headless && sectionCollapsed(id);
+             const queued = collapsed ? [...sectionChiefItems, ...sectionBotItems].flatMap((bot) =>
+               sidebarBotActivityTasks(bot, state.pendingQueued).filter((task) => task.queued).map((task) => `${bot.name}: ${task.title}`)) : [];
+@@ -1202,8 +1008,9 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
+                 )
+               : undefined;
+             return (
+-              <div
+-                key={id}
++              <Fragment key={id}>
++              {index === needsYouAt && needsYouList}
++              {!allAway && <div
+                 data-sidebar-section-id={id}
+                 {...layout.zone(id)} data-bot-drop-list={drops.list(id)}
+                 className={cn(
+@@ -1259,9 +1066,11 @@ export function Sidebar({ open, onClose, collapseToIcons = false }: {
+                     ) : sectionBotItems.map((bot) => <BotListItem key={bot.id} {...botRow(bot)} />)}
+                 </>}</SectionRows>
+                 {layout.dropLine(id, "after")}
+-              </div>
++              </div>}
++              </Fragment>
+             );
+           })}
++          {needsYouAt === sectionIds.length && needsYouList}
+           {nothingListed && <SidebarEmpty canAdd={teamSettingsAllowed !== false} />}
+           {simpleDesk && !q && <SidebarArchivedSection bots={state.bots} />}
+           <MovedBotRows bots={state.bots} /><SearchResults query={query} onLanded={() => { setQuery(""); setSearchOpen(false); }} />
+diff --git a/src/components/SidebarRoomMenu.tsx b/src/components/SidebarRoomMenu.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..02078bc4051cf014a5cd6fcc73a07ec3d34f12cd
+--- /dev/null
++++ b/src/components/SidebarRoomMenu.tsx
+@@ -0,0 +1,228 @@
++import { useEffect, useState } from "react";
++import { createPortal } from "react-dom";
++import { Check, ClipboardCopy, FolderPlus, Pencil, TextQuote, Trash2, X } from "../icons";
++import { useStore } from "@/state/store";
++import { cn } from "@/lib/cn";
++import { copyText } from "@/lib/copy-text";
++import { t } from "@/lib/i18n";
++import { nextRename } from "@/lib/rename";
++import { useHeldMenuMotion } from "./MenuMotion";
++import { MENU_ITEM, MENU_SHEET } from "./menu-recipe";
++import { navigateThreadMenu } from "./BotProjects";
++
++export function RoomContextMenu({
++  menu,
++  onClose,
++  onMoveToSection,
++  onDelete,
++}: {
++  menu: { groupId: string; x: number; y: number } | null;
++  onClose: () => void;
++  onMoveToSection: (groupId: string) => void;
++  onDelete: (groupId: string) => void;
++}) {
++  const motion = useHeldMenuMotion(menu);
++  const shown = motion.value;
++  const { state, dispatch } = useStore();
++  const remoteClient = window.duskDesktop?.remoteClient?.active === true;
++  const group = shown ? state.groups.find((g) => g.id === shown.groupId) : undefined;
++  const [renaming, setRenaming] = useState(false);
++  const [describing, setDescribing] = useState(false);
++  const [draft, setDraft] = useState(group?.name ?? "");
++  const [descriptionDraft, setDescriptionDraft] = useState(group?.description ?? "");
++
++  useEffect(() => {
++    if (!menu) return;
++    setDraft(state.groups.find((g) => g.id === menu.groupId)?.name ?? "");
++    setDescriptionDraft(state.groups.find((g) => g.id === menu.groupId)?.description ?? "");
++    setRenaming(false);
++    setDescribing(false);
++  }, [menu]);
++  useEffect(() => {
++    if (!menu) return;
++    const onDown = (e: MouseEvent) => {
++      if (!(e.target instanceof Element) || !e.target.closest("[data-room-menu]")) onClose();
++    };
++    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
++    window.addEventListener("mousedown", onDown);
++    window.addEventListener("keydown", onKey);
++    window.addEventListener("blur", onClose);
++    return () => {
++      window.removeEventListener("mousedown", onDown);
++      window.removeEventListener("keydown", onKey);
++      window.removeEventListener("blur", onClose);
++    };
++  }, [menu, onClose]);
++
++  if (!motion.shown || !group || !shown) return null;
++  const isBotChat = Boolean(group.dm);
++  const saveRename = () => {
++    const name = nextRename(group.name, draft);
++    if (name) dispatch({ type: "patchGroup", groupId: group.id, patch: { name } });
++    onClose();
++  };
++  const saveDescription = () => {
++    const trimmed = descriptionDraft.trim();
++    if (trimmed !== (group.description ?? "")) {
++      dispatch({ type: "patchGroup", groupId: group.id, patch: { description: trimmed } });
++    }
++    onClose();
++  };
++  const top = Math.min(shown.y, window.innerHeight - 204);
++  const left = Math.min(shown.x, window.innerWidth - 240);
++  return createPortal(
++    <div
++      data-room-menu
++      data-sidebar
++      role="menu"
++      aria-label={t("sidebar.bot.actions", { name: group.name })}
++      onKeyDown={navigateThreadMenu}
++      style={{ top, left }}
++      className={cn("fixed z-40 w-[228px] overflow-hidden", MENU_SHEET, motion.className)} {...motion.exitProps}
++    >
++      {!remoteClient && describing ? (
++        <div className="flex items-center gap-1 px-2 py-1">
++          <input
++            autoFocus
++            value={descriptionDraft}
++            maxLength={120}
++            placeholder={t("sidebar.room.descriptionPlaceholder")}
++            aria-label={t("sidebar.room.descriptionAria", { name: group.name })}
++            onFocus={(event) => event.currentTarget.select()}
++            onChange={(event) => setDescriptionDraft(event.target.value)}
++            onKeyDown={(event) => {
++              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
++                event.preventDefault();
++                saveDescription();
++              }
++              if (event.key === "Escape") {
++                event.preventDefault();
++                onClose();
++              }
++            }}
++            className="min-w-0 flex-1 rounded-lg bg-raised px-2 py-1.5 text-[14px] text-ink focus:outline-none focus:ring-1 focus:ring-focus"
++          />
++          <button
++            type="button"
++            onClick={saveDescription}
++            aria-label={t("sidebar.room.saveDescription")}
++            title={t("common.save")}
++            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink"
++          >
++            <Check size={15} />
++          </button>
++          <button
++            type="button"
++            onClick={onClose}
++            aria-label={t("common.cancel")}
++            title={t("common.cancel")}
++            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink"
++          >
++            <X size={15} />
++          </button>
++        </div>
++      ) : !remoteClient && (renaming ? (
++        <div className="flex items-center gap-1 px-2 py-1">
++          <input
++            autoFocus
++            value={draft}
++            maxLength={100}
++            aria-label={t("sidebar.room.renameAria", { name: group.name })}
++            onFocus={(event) => event.currentTarget.select()}
++            onChange={(event) => setDraft(event.target.value)}
++            onKeyDown={(event) => {
++              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
++                event.preventDefault();
++                saveRename();
++              }
++              if (event.key === "Escape") {
++                event.preventDefault();
++                onClose();
++              }
++            }}
++            className="min-w-0 flex-1 rounded-lg bg-raised px-2 py-1.5 text-[14px] text-ink focus:outline-none focus:ring-1 focus:ring-focus"
++          />
++          <button
++            type="button"
++            onClick={saveRename}
++            aria-label={isBotChat ? t("sidebar.room.saveBotChatName") : t("sidebar.room.saveChannelName")}
++            title={t("common.save")}
++            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink"
++          >
++            <Check size={15} />
++          </button>
++          <button
++            type="button"
++            onClick={onClose}
++            aria-label={isBotChat ? t("sidebar.room.cancelBotChatRename") : t("sidebar.room.cancelChannelRename")}
++            title={t("common.cancel")}
++            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink"
++          >
++            <X size={15} />
++          </button>
++        </div>
++      ) : (
++        <button
++          role="menuitem"
++          onClick={() => {
++            setDraft(group.name);
++            setRenaming(true);
++          }}
++          className={cn(MENU_ITEM, "text-ink hover:bg-menu-hover")}
++        >
++          <Pencil size={16} className="text-ink-secondary" />
++          {isBotChat ? t("sidebar.room.renameBotChat") : t("sidebar.room.renameChannel")}
++        </button>
++      ))}
++      {!remoteClient && !renaming && !isBotChat && (
++        <button
++          role="menuitem"
++          onClick={() => {
++            setDescriptionDraft(group.description ?? "");
++            setDescribing(true);
++          }}
++          className={cn(MENU_ITEM, "text-ink hover:bg-menu-hover")}
++        >
++          <TextQuote size={16} className="text-ink-secondary" />
++          {t("sidebar.room.setDescription")}
++        </button>
++      )}
++      {!remoteClient && !isBotChat && (
++        <button
++          role="menuitem"
++          onClick={() => {
++            onClose();
++            onMoveToSection(group.id);
++          }}
++          className={cn(MENU_ITEM, "text-ink hover:bg-menu-hover")}
++        >
++          <FolderPlus size={16} className="text-ink-secondary" />
++          {t("sidebar.grok.moveTo")}
++        </button>
++      )}
++      <button
++        role="menuitem"
++        onClick={() => {
++          void copyText(group.threadId);
++          onClose();
++        }}
++        className={cn(MENU_ITEM, "text-ink hover:bg-menu-hover")}
++      >
++        <ClipboardCopy size={16} className="text-ink-secondary" />
++        {t("sidebar.copyConversationId")}
++      </button>
++      {!remoteClient && <button
++        role="menuitem"
++        onClick={() => {
++          onClose();
++          onDelete(group.id);
++        }}
++        className={cn(MENU_ITEM, "text-danger hover:bg-menu-hover")}
++      >
++        <Trash2 size={16} />
++        {isBotChat ? t("sidebar.room.deleteBotChat") : t("sidebar.room.deleteChannel")}
++      </button>}
++    </div>,
++    document.body,
++  );
++}
+diff --git a/src/lib/sidebar-preferences.ts b/src/lib/sidebar-preferences.ts
+index 06d7831bae678199d67e77f8b07df57dae383671..9628b75ecf70c9d81cd1872d703972860a454e37 100644
+--- a/src/lib/sidebar-preferences.ts
++++ b/src/lib/sidebar-preferences.ts
+@@ -343,30 +343,33 @@ export function saveSimpleSectionOrder(
+   saveStringList(SIMPLE_SIDEBAR_SECTION_ORDER_KEY, ids, storage);
+ }
+ 
+-/** How the sidebar lists bots: newest activity first, or the order the person dragged them into. */
+ export type SidebarBotOrder = "recent" | "custom";
+ export const SIDEBAR_BOT_ORDER_KEY = "duskbot.sidebarBotOrder";
+ const BOT_ORDER_CHANGED = "dusk-sidebar-bot-order";
+ 
+ export function parseSidebarBotOrder(value: string | null): SidebarBotOrder {
+-  return value === "custom" ? "custom" : "recent";
++  return value === "recent" ? "recent" : "custom";
+ }
+ 
+ function currentSidebarBotOrder(): SidebarBotOrder {
+-  try { return parseSidebarBotOrder(globalThis.localStorage?.getItem(SIDEBAR_BOT_ORDER_KEY) ?? null); } catch { return "recent"; }
+-}
+-
+-function subscribeSidebarBotOrder(listener: () => void): () => void {
+-  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return () => {};
+-  const onStorage = (event: StorageEvent) => { if (event.key === SIDEBAR_BOT_ORDER_KEY || event.key === null) listener(); };
+-  window.addEventListener("storage", onStorage);
+-  window.addEventListener(BOT_ORDER_CHANGED, listener);
+-  return () => {
+-    window.removeEventListener("storage", onStorage);
+-    window.removeEventListener(BOT_ORDER_CHANGED, listener);
++  try { return parseSidebarBotOrder(globalThis.localStorage?.getItem(SIDEBAR_BOT_ORDER_KEY) ?? null); } catch { return "custom"; }
++}
++
++function subscribeStoredChoice(key: string, changed: string) {
++  return (listener: () => void): (() => void) => {
++    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return () => {};
++    const onStorage = (event: StorageEvent) => { if (event.key === key || event.key === null) listener(); };
++    window.addEventListener("storage", onStorage);
++    window.addEventListener(changed, listener);
++    return () => {
++      window.removeEventListener("storage", onStorage);
++      window.removeEventListener(changed, listener);
++    };
+   };
+ }
+ 
++const subscribeSidebarBotOrder = subscribeStoredChoice(SIDEBAR_BOT_ORDER_KEY, BOT_ORDER_CHANGED);
++
+ export function setSidebarBotOrder(order: SidebarBotOrder): void {
+   try {
+     globalThis.localStorage?.setItem(SIDEBAR_BOT_ORDER_KEY, order);
+@@ -375,7 +378,27 @@ export function setSidebarBotOrder(order: SidebarBotOrder): void {
+ }
+ 
+ export function useSidebarBotOrder(): SidebarBotOrder {
+-  return useSyncExternalStore(subscribeSidebarBotOrder, currentSidebarBotOrder, () => "recent");
++  return useSyncExternalStore(subscribeSidebarBotOrder, currentSidebarBotOrder, () => "custom");
++}
++
++const SIDEBAR_NEEDS_YOU_KEY = "duskbot.sidebarNeedsYou";
++const NEEDS_YOU_CHANGED = "dusk-sidebar-needs-you";
++
++function currentSidebarNeedsYou(): boolean {
++  try { return globalThis.localStorage?.getItem(SIDEBAR_NEEDS_YOU_KEY) !== "off"; } catch { return true; }
++}
++
++const subscribeSidebarNeedsYou = subscribeStoredChoice(SIDEBAR_NEEDS_YOU_KEY, NEEDS_YOU_CHANGED);
++
++export function setSidebarNeedsYou(shown: boolean): void {
++  try {
++    globalThis.localStorage?.setItem(SIDEBAR_NEEDS_YOU_KEY, shown ? "on" : "off");
++    window.dispatchEvent(new Event(NEEDS_YOU_CHANGED));
++  } catch {}
++}
++
++export function useSidebarNeedsYou(): boolean {
++  return useSyncExternalStore(subscribeSidebarNeedsYou, currentSidebarNeedsYou, () => true);
+ }
+ 
+ export const SIDEBAR_FEEDBACK_HIDDEN_KEY = "duskbot.sidebarFeedbackHidden";
+diff --git a/src/locales/de.json b/src/locales/de.json
+index 7839444e5db99a88f1d2493e402648034a38dcbf..3dedfd91984a499967c28bf9f8c8113a4f6fd625 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -4558,8 +4558,11 @@
+   "engines.unhide": "Einblenden",
+   "settings.botOrder.title": "Bot-Reihenfolge",
+   "settings.botOrder.hint": "Ein Bot mit einer neuen Nachricht rückt nach oben. Angeheftete Bots stehen immer zuerst.",
++  "settings.botOrder.hintCustom": "Bots bleiben, wo du sie hinstellst. Zum Umsortieren ziehen.",
+   "settings.botOrder.recent": "Letzte Aktivität",
+   "settings.botOrder.custom": "Deine Reihenfolge",
++  "settings.needsYouTop.title": "„Braucht dich“ oben",
++  "settings.needsYouTop.hint": "Bots, die auf dich warten, bei denen etwas schiefging oder deren Antwort du noch nicht gelesen hast, stehen über deinen Gruppen.",
+   "engines.found.title": "Auf diesem Computer gefunden",
+   "engines.found.hint": "dusk bot hat {name} hier gefunden und nutzt es erst, wenn du es sagst",
+   "engines.found.use": "Verwenden",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index e9b7bee0b281bbfc19b66bb88dba8e128da9dd1f..7d4feb2501cb4cdeab4518c5448267ea585edf77 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -4776,8 +4776,11 @@
+   "engines.unhide": "Unhide",
+   "settings.botOrder.title": "Bot order",
+   "settings.botOrder.hint": "A bot with a new message moves to the top. Pinned bots stay first.",
++  "settings.botOrder.hintCustom": "Bots stay where you put them. Drag to reorder.",
+   "settings.botOrder.recent": "Recent activity",
+   "settings.botOrder.custom": "Your order",
++  "settings.needsYouTop.title": "Needs you at the top",
++  "settings.needsYouTop.hint": "Bots that wait on you, fail or have a reply you haven't read sit above your groups.",
+   "settings.peerReplies.title": "Show bot-to-bot replies",
+   "settings.peerReplies.hint": "When off, replies between bots stay folded under their line until you open one.",
+   "settings.sidebarFeedback.title": "Show feedback button in sidebar",
+diff --git a/src/locales/es.json b/src/locales/es.json
+index 62406ad9271cb3868321dba2d888827a117000a7..266d9beed13644e8cebe28554621a112fbe8b84b 100644
+--- a/src/locales/es.json
++++ b/src/locales/es.json
+@@ -4513,8 +4513,11 @@
+   "engines.unhide": "Mostrar",
+   "settings.botOrder.title": "Orden de los bots",
+   "settings.botOrder.hint": "Un bot con un mensaje nuevo sube arriba del todo. Los bots fijados se mantienen primero.",
++  "settings.botOrder.hintCustom": "Los bots se quedan donde los pones. Arrastra para reordenar.",
+   "settings.botOrder.recent": "Actividad reciente",
+   "settings.botOrder.custom": "Tu orden",
++  "settings.needsYouTop.title": "«Te necesitan» arriba",
++  "settings.needsYouTop.hint": "Los bots que te esperan, que fallaron o con una respuesta sin leer aparecen encima de tus grupos.",
+   "engines.found.title": "Encontrados en este equipo",
+   "engines.found.hint": "dusk bot encontró {name} aquí y no lo usará hasta que se lo indiques",
+   "engines.found.use": "Usarlo",
+diff --git a/src/locales/pl.json b/src/locales/pl.json
+index 44fa757663d4a56accc8a3933f907ce7aeaf451e..cd490af95f552bee758baf4bae86a775ccb7142a 100644
+--- a/src/locales/pl.json
++++ b/src/locales/pl.json
+@@ -5209,6 +5209,7 @@
+   "voice.library": "Biblioteka głosów ElevenLabs",
+   "voice.libraryHint": "Wybrany głos zostanie dodany do twoich głosów.",
+   "voice.adding": "Dodawanie…",
++  "needsYou.title": "Czeka na ciebie",
+   "needsYou.message": "Wiadomość od: {name}",
+   "relay.told": "Przekazano: {name}",
+   "relay.toldHint": "Ta wiadomość trafiła do: {name}",
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index e0f9669649af4d474750def84abb1b150e610184..382f88923ce7e0f784c496b61dcb3e887c46673e 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -9907,7 +9907,10 @@
+       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+-      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
++      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9",
++      "settings.needsYouTop.title": "88fbde8671155607c81aaadccea0d558f2755b3de8a4170e9c060001a40c2792",
++      "settings.needsYouTop.hint": "aed7378fef21e557c24045ce5dc50b3c10754afbc309dfbd36666202dd84ae35",
++      "settings.botOrder.hintCustom": "24838bb2a1eb16744a8407fa17a498b6bf8fc57c73eb7ebc276782d1633d8535"
+     },
+     "es": {
+       "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
+@@ -19769,7 +19772,10 @@
+       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+-      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
++      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9",
++      "settings.needsYouTop.title": "88fbde8671155607c81aaadccea0d558f2755b3de8a4170e9c060001a40c2792",
++      "settings.needsYouTop.hint": "aed7378fef21e557c24045ce5dc50b3c10754afbc309dfbd36666202dd84ae35",
++      "settings.botOrder.hintCustom": "24838bb2a1eb16744a8407fa17a498b6bf8fc57c73eb7ebc276782d1633d8535"
+     },
+     "fr": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -52018,7 +52024,8 @@
+       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+-      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
++      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9",
++      "needsYou.title": "74b6abdf59690fdffec2059089487cd63658249da5301cbf065e9977518fbd8f"
+     },
+     "pt-br": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -86506,7 +86513,10 @@
+       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+-      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
++      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9",
++      "settings.needsYouTop.title": "88fbde8671155607c81aaadccea0d558f2755b3de8a4170e9c060001a40c2792",
++      "settings.needsYouTop.hint": "aed7378fef21e557c24045ce5dc50b3c10754afbc309dfbd36666202dd84ae35",
++      "settings.botOrder.hintCustom": "24838bb2a1eb16744a8407fa17a498b6bf8fc57c73eb7ebc276782d1633d8535"
+     },
+     "zh-tw": {
+       "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
+@@ -92747,7 +92757,10 @@
+       "threads.subagent.done": "df445776db86ca1be26bc67e1227d276fb5784d024eb1a38140b632c3031dc3c",
+       "threads.subagent.failed": "f0351ae89e6d0d23ab9a56aa24060956d32f6628f2d0c4b02a3af381a409a505",
+       "threads.elsewhere": "84a72b4d8eeaf23491aa49df15a1b2bfe9385543ac6b45126eec97bb55578e1a",
+-      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9"
++      "threads.hiddenLevels": "fec1e447e52b0e80a3f679016a54bcd2412d683dca1e4c8573536eaba096acf9",
++      "settings.needsYouTop.title": "88fbde8671155607c81aaadccea0d558f2755b3de8a4170e9c060001a40c2792",
++      "settings.needsYouTop.hint": "aed7378fef21e557c24045ce5dc50b3c10754afbc309dfbd36666202dd84ae35",
++      "settings.botOrder.hintCustom": "24838bb2a1eb16744a8407fa17a498b6bf8fc57c73eb7ebc276782d1633d8535"
+     }
+   }
+ }
+diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
+index 6012820d1c4b2b5d5f23f1bed6d104f70b819c26..0e79e3c0dc7c21a0eb64c3ebf22b69dbb2d956e9 100644
+--- a/src/locales/zh-tw.json
++++ b/src/locales/zh-tw.json
+@@ -2836,8 +2836,11 @@
+   "engines.setCli": "設定 CLI…",
+   "settings.botOrder.title": "機器人順序",
+   "settings.botOrder.hint": "有新訊息的機器人會移到頂端。已釘選的機器人始終排在最前。",
++  "settings.botOrder.hintCustom": "機器人會留在你放置的位置。拖曳即可重新排序。",
+   "settings.botOrder.recent": "最近活動",
+   "settings.botOrder.custom": "自訂順序",
++  "settings.needsYouTop.title": "「待你處理」置頂",
++  "settings.needsYouTop.hint": "等你回應、出錯或有未讀回覆的機器人會顯示在你的分組上方。",
+   "settings.peerReplies.title": "顯示機器人之間的回覆",
+   "settings.peerReplies.hint": "關閉後，機器人之間的回覆會摺疊在各自那則訊息下，直到你展開。",
+   "settings.sidebarFeedback.title": "在側邊欄顯示意見回饋按鈕",
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index 0dddff452883a77a6248e3bcd675a1178adb369a..7fab01a5a648eb4f97293f6791920efcb6ccf1c8 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -3621,8 +3621,11 @@
+   "engines.setCli": "设置命令行…",
+   "settings.botOrder.title": "机器人顺序",
+   "settings.botOrder.hint": "有新消息的机器人会移到顶部。已置顶的机器人始终排在最前。",
++  "settings.botOrder.hintCustom": "机器人会留在你放置的位置。拖动即可重新排序。",
+   "settings.botOrder.recent": "最近活动",
+   "settings.botOrder.custom": "自定义顺序",
++  "settings.needsYouTop.title": "“待你处理”置顶",
++  "settings.needsYouTop.hint": "等你回应、出错或有未读回复的机器人会显示在你的分组上方。",
+   "settings.peerReplies.title": "显示机器人之间的回复",
+   "settings.peerReplies.hint": "关闭后，机器人之间的回复会折叠在各自那条消息下，直到你展开。",
+   "settings.sidebarFeedback.title": "在侧边栏显示反馈按钮",

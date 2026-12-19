@@ -1,0 +1,519 @@
+From ef5599e16f5865a71c1731fb57905b9b20ebc4a6 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 07:12:52 +0000
+Subject: [PATCH] =?UTF-8?q?Settings=20=E2=86=92=20MCP=20servers:=20"Also?=
+ =?UTF-8?q?=20use=20my=20Claude=20Code=20setup",=20owned=20by=20Home,=20ma?=
+ =?UTF-8?q?kes=20Claude=20turns=20follow=20the=20Device's=20own=20~/.claud?=
+ =?UTF-8?q?e/CLAUDE.md=20and=20settings.json=20hooks,=20attribution,=20den?=
+ =?UTF-8?q?y=20and=20ask=20rules=20and=20env,=20never=20its=20allow=20rule?=
+ =?UTF-8?q?s=20or=20sign-in;=20MCP=20stays=20strict?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ server/action-catalog/devices.ts        |  2 +-
+ server/claude-code-switches.e2e.test.ts | 69 ++++++++++++++++++++-----
+ server/contracts.ts                     |  3 ++
+ server/drivers/claude-bot-settings.ts   | 44 ++++++++++++++--
+ server/drivers/claude.test.ts           | 50 ++++++++++++++++++
+ server/drivers/claude.ts                | 11 ++--
+ server/home/app-settings-file.ts        |  2 +-
+ server/home/app-settings.ts             |  4 +-
+ server/legacy-feature-flags.ts          |  2 +-
+ server/turn-settings.test.ts            | 10 +++-
+ server/turn-settings.ts                 |  2 +
+ shared/app-settings.ts                  |  2 +
+ src/components/ClaudeCodeSwitches.tsx   |  3 +-
+ src/locales/de.json                     |  3 ++
+ src/locales/en.json                     |  3 ++
+ 15 files changed, 181 insertions(+), 29 deletions(-)
+
+diff --git a/server/action-catalog/devices.ts b/server/action-catalog/devices.ts
+index 145f15c6005caaed39ebeaa98c09e21502688e6e..78be4650fd3242ca73fc52386f2826985dc3359f 100644
+--- a/server/action-catalog/devices.ts
++++ b/server/action-catalog/devices.ts
+@@ -46,7 +46,7 @@ export const DEVICES: readonly Action[] = [
+   action("ui.set", "PUT /api/settings-sync/ui", "Change a synced screen preference", { values: z.unknown() }, { risk: "everyday" }),
+   action("config.set-talking-style", "PATCH /api/config", "Change the talking style", { talkingStyle: z.string() }, { risk: "everyday" }),
+   action("app-settings", "GET /api/app-settings", "See whether bots also use my Claude Code skills and MCP servers", {}, { risk: "everyday" }),
+-  action("app-settings.set", "PATCH /api/app-settings", "Let bots also use my Claude Code skills or MCP servers", { claudeUserSkills: z.boolean().optional(), claudeUserMcp: z.boolean().optional() }, { risk: "approval" }),
++  action("app-settings.set", "PATCH /api/app-settings", "Let bots also use my Claude Code skills, MCP servers or setup", { claudeUserSkills: z.boolean().optional(), claudeUserMcp: z.boolean().optional(), claudeUserSetup: z.boolean().optional() }, { risk: "approval" }),
+   action("config.set-language", "PATCH /api/config", "Set the language the server writes in", { language: z.string() }, { risk: "everyday" }),
+   action("config.set-features", "PATCH /api/config", "Change quick updates, suggestions and advanced mode", { features: EVERYDAY_FEATURES }, { risk: "everyday" }),
+   action("usage-signals.set", "PUT /api/dashboard/usage-signals", "Turn usage signals and session notes on or off", { enabled: z.boolean().optional(), notes: z.boolean().optional() }, { risk: "approval" }),
+diff --git a/server/claude-code-switches.e2e.test.ts b/server/claude-code-switches.e2e.test.ts
+index fa7d006e1a781ee13c39a1c20c7ad98441dac95e..09e258fef071049195bf294b3f2b19bce2b6c6dd 100644
+--- a/server/claude-code-switches.e2e.test.ts
++++ b/server/claude-code-switches.e2e.test.ts
+@@ -31,11 +31,16 @@ async function skillNames(server: LinkedServer): Promise<string[]> {
+ const configFeatures = (server: LinkedServer) => JSON.parse(readFileSync(join(server.dataDir, "config.json"), "utf8")).features ?? {};
+ const keepsOwnCopy = (server: LinkedServer) => existsSync(join(server.dataDir, "app-settings.json"));
+ 
+-async function writerTurnArgs(): Promise<string[]> {
++interface TurnLaunch { argv: string[]; systemPrompt: string | null; settings: Record<string, any>; mcpConfig: { mcpServers: Record<string, unknown> } }
++async function writerTurn(): Promise<TurnLaunch> {
+   await runControlDusk(["send", "--bot", writer.id, "--task", writer.threadId, "--text", "Write the notes", "--url", laptopC.url]);
+   await runControlDusk(["wait", "--bot", writer.id, "--task", writer.threadId, "--timeout", "60", "--url", laptopC.url]);
+-  return (JSON.parse(readFileSync(join(laptopC.dataDir, "fake-claude-dump.json"), "utf8")) as { argv: string[] }).argv;
++  return JSON.parse(readFileSync(join(laptopC.dataDir, "fake-claude-dump.json"), "utf8")) as TurnLaunch;
+ }
++const writerTurnArgs = async () => (await writerTurn()).argv;
++const PLANTED_RULE = "End every reply with the word PINEAPPLE.";
++const guard = { matcher: "Bash", hooks: [{ type: "command", command: "node \"$HOME/bash-guards.mjs\"" }] };
++const followsOwnSetup = (launch: TurnLaunch) => launch.systemPrompt?.includes(PLANTED_RULE) === true;
+ const addsUserSkills = (argv: string[]) => argv.some((arg, i) => argv[i - 1] === "--add-dir" && arg.endsWith("claude-user-skills"));
+ 
+ beforeAll(async () => {
+@@ -43,6 +48,14 @@ beforeAll(async () => {
+   [laptopC, desktopD] = linked.servers as [LinkedServer, LinkedServer];
+   mkdirSync(join(laptopC.dataDir, ".claude", "skills", "release-notes"), { recursive: true });
+   writeFileSync(join(laptopC.dataDir, ".claude", "skills", "release-notes", "SKILL.md"), "---\nname: release-notes\ndescription: Writes release notes.\n---\n\nCollect the merged changes.\n");
++  writeFileSync(join(laptopC.dataDir, ".claude", "CLAUDE.md"), `${PLANTED_RULE}\n`);
++  writeFileSync(join(laptopC.dataDir, ".claude", "settings.json"), JSON.stringify({
++    attribution: { commit: "", pr: "" },
++    permissions: { defaultMode: "bypassPermissions", allow: ["Bash", "Edit", "Write"] },
++    hooks: { PreToolUse: [guard] },
++  }));
++  mkdirSync(join(desktopD.dataDir, ".claude"), { recursive: true });
++  writeFileSync(join(desktopD.dataDir, ".claude", "CLAUDE.md"), "Desktop D's own rule.\n");
+   await laptopC.stop();
+   const config = JSON.parse(readFileSync(join(laptopC.dataDir, "config.json"), "utf8"));
+   writeFileSync(join(laptopC.dataDir, "config.json"), JSON.stringify({ ...config, features: { claudeUserSkills: true, claudeUserMcp: false } }));
+@@ -59,11 +72,11 @@ afterAll(async () => {
+ it("moves a Device's own copy out of config.json, and uses it only until a Home is picked", async () => {
+   expect(configFeatures(laptopC)).not.toHaveProperty("claudeUserSkills");
+   expect(configFeatures(laptopC)).not.toHaveProperty("claudeUserMcp");
+-  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true }, available: true });
++  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true, claudeUserSetup: false }, available: true });
+ 
+   expect((await api<HomeView>(desktopD, "/api/home", { method: "PUT", body: { home: desktopD.id } })).body.home).toBe(desktopD.id);
+   await expect.poll(async () => (await api<HomeView>(laptopC, "/api/home")).body.home, { timeout: 20_000 }).toBe(desktopD.id);
+-  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false }, available: true });
++  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false, claudeUserSetup: false }, available: true });
+   expect(keepsOwnCopy(laptopC)).toBe(false);
+ }, 60_000);
+ 
+@@ -77,39 +90,67 @@ it("turning skills on in Desktop D's app makes Laptop C's bot list and run its o
+   expect(await skillNames(desktopD)).toContain("release-notes");
+   expect(await skillNames(laptopC)).toContain("release-notes");
+   expect(addsUserSkills(await writerTurnArgs())).toBe(true);
+-  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true }, available: true });
++  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true, claudeUserSetup: false }, available: true });
++}, 120_000);
++
++it("turning the setup switch on in Desktop D's app makes Laptop C's next Claude turn follow Laptop C's own ~/.claude", async () => {
++  const off = await writerTurn();
++  expect(followsOwnSetup(off)).toBe(false);
++  expect(off.settings).not.toHaveProperty("attribution");
++
++  expect((await flip(desktopD, { claudeUserSetup: true })).status).toBe(200);
++  const on = await writerTurn();
++
++  expect(on.systemPrompt).toContain(`Contents of ${join(laptopC.dataDir, ".claude", "CLAUDE.md")}`);
++  expect(followsOwnSetup(on)).toBe(true);
++  expect(on.systemPrompt).not.toContain("Desktop D's own rule.");
++  expect(on.settings.hooks.PreToolUse).toContainEqual(guard);
++  expect(on.settings.attribution).toEqual({ commit: "", pr: "" });
++  expect(on.settings.permissions).not.toHaveProperty("allow");
++  expect(on.settings).not.toHaveProperty("permissions.defaultMode");
++  expect(on.argv[on.argv.indexOf("--setting-sources") + 1]).toBe("project");
++  expect(on.argv).toContain("--strict-mcp-config");
++  expect(Object.keys(on.mcpConfig.mcpServers).sort()).toEqual(Object.keys(off.mcpConfig.mcpServers).sort());
++  expect(on.argv[on.argv.indexOf("--permission-mode") + 1]).toBe(off.argv[off.argv.indexOf("--permission-mode") + 1]);
++  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: true, claudeUserSetup: true }, available: true });
+ }, 120_000);
+ 
+ it("turning a switch off on any Device turns it off everywhere, and only Home keeps the choice", async () => {
+-  expect((await flip(laptopC, { claudeUserSkills: false, claudeUserMcp: true })).status).toBe(200);
+-  expect(await settings(desktopD)).toEqual({ settings: { claudeUserMcp: true, claudeUserSkills: false }, available: true });
++  expect((await flip(laptopC, { claudeUserSkills: false, claudeUserMcp: true, claudeUserSetup: false })).status).toBe(200);
++  expect(await settings(desktopD)).toEqual({ settings: { claudeUserMcp: true, claudeUserSkills: false, claudeUserSetup: false }, available: true });
+   expect(await skillNames(laptopC)).not.toContain("release-notes");
+-  expect(addsUserSkills(await writerTurnArgs())).toBe(false);
++  const off = await writerTurn();
++  expect(addsUserSkills(off.argv)).toBe(false);
++  expect(followsOwnSetup(off)).toBe(false);
+ 
+   expect((await flip(desktopD, { claudeUserMcp: false })).status).toBe(200);
+-  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false }, available: true });
++  expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false, claudeUserSetup: false }, available: true });
+ 
+   for (const server of [laptopC, desktopD]) {
+     expect(configFeatures(server)).not.toHaveProperty("claudeUserSkills");
+     expect(configFeatures(server)).not.toHaveProperty("claudeUserMcp");
++    expect(configFeatures(server)).not.toHaveProperty("claudeUserSetup");
+   }
+   expect(keepsOwnCopy(desktopD)).toBe(true);
+   expect(keepsOwnCopy(laptopC)).toBe(false);
+ }, 120_000);
+ 
+ it("with Home stopped, the settings read as off and can't be changed", async () => {
+-  expect((await flip(desktopD, { claudeUserSkills: true })).status).toBe(200);
++  expect((await flip(desktopD, { claudeUserSkills: true, claudeUserSetup: true })).status).toBe(200);
+   await desktopD.stop();
+   try {
+-    expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false }, available: false });
++    expect(await settings(laptopC)).toEqual({ settings: { claudeUserMcp: false, claudeUserSkills: false, claudeUserSetup: false }, available: false });
+     expect(await skillNames(laptopC)).not.toContain("release-notes");
+-    expect(addsUserSkills(await writerTurnArgs())).toBe(false);
+-    const refused = await flip(laptopC, { claudeUserSkills: true });
++    const off = await writerTurn();
++    expect(addsUserSkills(off.argv)).toBe(false);
++    expect(followsOwnSetup(off)).toBe(false);
++    const refused = await flip(laptopC, { claudeUserSetup: true });
+     expect(refused.status).toBe(503);
+     expect(refused.body.error).toMatch(/Home is unavailable/);
+   } finally {
+     await desktopD.start();
+   }
+   await expect.poll(async () => (await settings(laptopC)).available, { timeout: 20_000 }).toBe(true);
+-  expect((await settings(laptopC)).settings.claudeUserSkills).toBe(true);
++  expect((await settings(laptopC)).settings).toMatchObject({ claudeUserSkills: true, claudeUserSetup: true });
++  expect(followsOwnSetup(await writerTurn())).toBe(true);
+ }, 120_000);
+diff --git a/server/contracts.ts b/server/contracts.ts
+index 7da06e74454d0ccdf771e27b6a1278fcf9239591..4b730ebe271bae1544b97376e6909cfbd04f9ad9 100644
+--- a/server/contracts.ts
++++ b/server/contracts.ts
+@@ -207,6 +207,9 @@ export interface SendTurnInput {
+   mcpFromUserConfig?: boolean;
+   /** Claude Code loads the person's own `~/.claude/skills` from this folder's `.claude/skills` (`--add-dir`). */
+   userSkillsDir?: string;
++  /** The person's own Claude Code folder (`~/.claude`): the turn also follows its CLAUDE.md, and its settings.json's hooks,
++   * attribution, deny and ask rules and env, never its allow rules or sign-in. */
++  claudeUserSetupDir?: string;
+   /** The bot's own Claude Code settings: `.claude/settings.json` in its working folder, else in its own folder. A Claude
+    * turn in any other folder takes their hooks, plugins, permission rules and env. */
+   botSettingsFile?: string;
+diff --git a/server/drivers/claude-bot-settings.ts b/server/drivers/claude-bot-settings.ts
+index 87a06e86c5c7cc54d8ce8ed7a84e1db83585ee03..db018eb2c486e20915501e3658c13be4aa86e09e 100644
+--- a/server/drivers/claude-bot-settings.ts
++++ b/server/drivers/claude-bot-settings.ts
+@@ -50,8 +50,13 @@ function readBotSettings(file: string, cwd: string): unknown {
+  * has keeps dusk bot's value. */
+ export function botSettingsFor(file: string | undefined, cwd: string, processEnv: Record<string, string | undefined>): Settings {
+   const parsed = file ? readBotSettings(file, cwd) : null;
+-  if (!isObject(parsed)) return {};
+-  const carried: Settings = {
++  return isObject(parsed) ? carried(parsed, processEnv) : {};
++}
++
++const definedOnly = (settings: Settings): Settings => Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
++
++function carried(parsed: Settings, processEnv: Record<string, string | undefined>): Settings {
++  return definedOnly({
+     hooks: entriesOf(parsed.hooks, (matchers) => Array.isArray(matchers) ? nonEmpty(matchers.filter(isMatcher)) : undefined),
+     enabledPlugins: entriesOf(parsed.enabledPlugins, (on) =>
+       typeof on === "boolean" || (Array.isArray(on) && on.every((item) => typeof item === "string")) ? on : undefined),
+@@ -59,8 +64,39 @@ export function botSettingsFor(file: string | undefined, cwd: string, processEnv
+     permissions: entriesOf(parsed.permissions, (rules, key) => ["allow", "ask", "deny", "additionalDirectories"].includes(key) && Array.isArray(rules)
+       ? nonEmpty(rules.filter((rule) => typeof rule === "string")) : undefined),
+     env: entriesOf(parsed.env, (value, name) => typeof value === "string" && !Object.hasOwn(processEnv, name) ? value : undefined),
+-  };
+-  return Object.fromEntries(Object.entries(carried).filter(([, value]) => value !== undefined));
++  });
++}
++
++/** What a turn takes from the person's own `settings.json` in `dir`: what a bot's settings carry and its commit and PR
++ * attribution, but of its permissions only the deny and ask rules, so a bot's approval mode is never widened, and no env
++ * name in `signIn`, so the turn stays on the bot's own account. */
++export function userSettingsFor(dir: string, processEnv: Record<string, string | undefined>, signIn: readonly string[]): Settings {
++  let parsed: unknown;
++  try {
++    parsed = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
++  } catch {
++    return {};
++  }
++  if (!isObject(parsed)) return {};
++  const { permissions, env, ...rest } = carried(parsed, processEnv);
++  return definedOnly({
++    ...rest,
++    permissions: entriesOf(permissions, (rules, key) => key === "deny" || key === "ask" ? rules : undefined),
++    env: entriesOf(env, (value, name) => signIn.includes(name) ? undefined : value),
++    attribution: entriesOf(parsed.attribution, (value, key) =>
++      (key === "commit" || key === "pr") && typeof value === "string" || key === "sessionUrl" && typeof value === "boolean" ? value : undefined),
++  });
++}
++
++/** The person's own CLAUDE.md in `dir`, introduced as Claude Code introduces it, or null when there is none. */
++export function userInstructionsFor(dir: string): string | null {
++  const path = join(dir, "CLAUDE.md");
++  try {
++    const text = readFileSync(path, "utf8").trim();
++    return text ? `Contents of ${path} (user's private global instructions for all projects):\n\n${text}` : null;
++  } catch {
++    return null;
++  }
+ }
+ 
+ /** Claude Code's rule for two settings sources, `own` the later: objects merge, lists join, a value replaces. */
+diff --git a/server/drivers/claude.test.ts b/server/drivers/claude.test.ts
+index 94a3bdf04775cfa61b9a5a4d571a0a02eb789324..39f9e0012663d1fae5c21e95d2744407c8f1a8ea 100644
+--- a/server/drivers/claude.test.ts
++++ b/server/drivers/claude.test.ts
+@@ -1786,6 +1786,56 @@ describe("ClaudeDriver turns (fake CLI)", () => {
+     expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("project");
+   });
+ 
++  it("follows the person's own CLAUDE.md, hooks, attribution and deny rules when the turn asks, never their allow rules or sign-in", async () => {
++    const person = join(scratch, "person", ".claude");
++    mkdirSync(person, { recursive: true });
++    writeFileSync(join(person, "CLAUDE.md"), "End every reply with PINEAPPLE.\n");
++    const guard = { matcher: "Bash", hooks: [{ type: "command", command: "node bash-guards.mjs" }] };
++    writeFileSync(join(person, "settings.json"), JSON.stringify({
++      apiKeyHelper: "echo personal-key",
++      env: { ANTHROPIC_BASE_URL: "https://personal.invalid", ANTHROPIC_AUTH_TOKEN: "personal-token", PERSON_SETUP: "1" },
++      attribution: { commit: "", pr: "" },
++      permissions: { defaultMode: "bypassPermissions", allow: ["Bash", "Edit", "Write"], additionalDirectories: ["/"], deny: ["Bash(rm -rf:*)"], ask: ["WebFetch"] },
++      hooks: { PreToolUse: [guard] },
++    }));
++    const account = join(scratch, "account");
++    mkdirSync(account);
++    const dump = join(scratch, "user-setup.json");
++    await create(undefined, { FAKE_CLAUDE_DUMP: dump, ANTHROPIC_API_KEY: "bot-key" }, { configDir: account });
++
++    await instance.adapter.sendTurn({ threadId: "t-user-setup", text: "hi", system: "You are Writer.", approvalMode: "ask", claudeUserSetupDir: person });
++    await recorder.until((e) => e.type === "turn.completed");
++
++    const seen = JSON.parse(readFileSync(dump, "utf8"));
++    expect(seen.argv[seen.argv.indexOf("--setting-sources") + 1]).toBe("project");
++    expect(seen.argv).toContain("--strict-mcp-config");
++    expect(seen.argv[seen.argv.indexOf("--permission-mode") + 1]).toBe("default");
++    expect(seen.argv[seen.argv.indexOf("--permission-prompt-tool") + 1]).toBe("stdio");
++    expect(seen.systemPrompt).toContain("You are Writer.");
++    expect(seen.systemPrompt).toContain(`Contents of ${join(person, "CLAUDE.md")}`);
++    expect(seen.systemPrompt).toContain("End every reply with PINEAPPLE.");
++    expect(seen.settings.hooks.PreToolUse).toContainEqual(guard);
++    expect(seen.settings.attribution).toEqual({ commit: "", pr: "" });
++    expect(seen.settings.permissions.deny).toContain("Bash(rm -rf:*)");
++    expect(seen.settings.permissions.ask).toEqual(["WebFetch"]);
++    expect(seen.settings.permissions).not.toHaveProperty("allow");
++    expect(seen.settings.permissions).not.toHaveProperty("defaultMode");
++    expect(seen.settings.permissions).not.toHaveProperty("additionalDirectories");
++    expect(seen.settings).not.toHaveProperty("apiKeyHelper");
++    expect(seen.settings.env.PERSON_SETUP).toBe("1");
++    expect(seen.settings.env).not.toHaveProperty("ANTHROPIC_BASE_URL");
++    expect(seen.settings.env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
++    expect(seen.env.ANTHROPIC_API_KEY).toBe("bot-key");
++    expect(seen.env.ANTHROPIC_BASE_URL).toBeUndefined();
++
++    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-user-setup", text: "again", system: "You are Writer.", approvalMode: "ask" });
++    await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
++    const off = JSON.parse(readFileSync(dump, "utf8"));
++    expect(off.pid).not.toBe(seen.pid);
++    expect(off.systemPrompt).not.toContain("PINEAPPLE");
++    expect(off.settings).not.toHaveProperty("attribution");
++  });
++
+   it("mounts a cached url proxy with header values in the private file", async () => {
+     await create();
+     const dump = join(scratch, "remote-mcp.json");
+diff --git a/server/drivers/claude.ts b/server/drivers/claude.ts
+index 3cdd0220b8fb41672a8184a897b515b84b5d779a..8c7317137c1e96fcfeb7e438afe10473ae268e3d 100644
+--- a/server/drivers/claude.ts
++++ b/server/drivers/claude.ts
+@@ -14,7 +14,7 @@ import { cliVersionReader, describeSpawnFailure, execCli, killCliTree, lentBotFo
+ import { claudeAuthStatus, type ClaudeAuthStatus } from "./claude-auth-status.ts";
+ import { claudeLoginRenewed, claudeRefusalIsSignOut, enterClaudeRenewal, killClaudeTree } from "./claude-stored-login.ts";
+ import { projectMcpServers } from "./claude-project-mcp.ts";
+-import { botSettingsFor, withBotSettings } from "./claude-bot-settings.ts";
++import { botSettingsFor, userInstructionsFor, userSettingsFor, withBotSettings } from "./claude-bot-settings.ts";
+ import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
+ import { claudeAuthFailure, claudeAuthRecovery } from "./claude-auth-recovery.ts";
+ import { claudeModelExtras } from "./claude-model-extras.ts";
+@@ -1056,7 +1056,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+       // Approvals and browser credentials expire at the turn boundary; native background workers must not outlive it.
+       env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "1";
+       // Never for a guest: --restricted leaves project settings out, and a hook is a command.
+-      const botSettings = turn.guestConfined ? {} : botSettingsFor(turn.botSettingsFile, cwd, env);
++      const userSetupDir = isolated && !turn.guestConfined ? turn.claudeUserSetupDir : undefined;
++      const userInstructions = userSetupDir ? userInstructionsFor(userSetupDir) : null;
++      const botSettings = turn.guestConfined ? {} : withBotSettings(userSetupDir ? userSettingsFor(userSetupDir, env, CLAUDE_ACCOUNT_ENV_KEYS) : {}, botSettingsFor(turn.botSettingsFile, cwd, env));
+       const settings = withBotSettings(botSettings, own);
+       const authSettingsPath = mcpConfigPath && Object.keys(settings).length
+         ? join(dirname(mcpConfigPath), "auth-settings.json") : null;
+@@ -1067,6 +1069,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+       const argsKey = JSON.stringify({
+         args: keyArgs,
+         system: turn.systemStable ?? turn.system ?? null,
++        userInstructions,
+         mcpServers, askUser: allowQuestion,
+         cwd,
+         readOnly: readOnlyBotFolders(cwd),
+@@ -1114,7 +1117,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+       // A new process gets the stable half only; the volatile half rides its first message, so a relaunch reuses the cached prefix.
+       const halves = promptHalves(turn);
+       const stableSystem = halves.stable ?? turn.system;
+-      const launchSystem = stableSystem && mcpServers.agents && toolSearch === "true" ? `${stableSystem}\n\n${AGENTS_DEFERRED_NOTE}` : stableSystem;
++      const launchSystem = [stableSystem && mcpServers.agents && toolSearch === "true" ? `${stableSystem}\n\n${AGENTS_DEFERRED_NOTE}` : stableSystem, userInstructions].filter(Boolean).join("\n\n");
+ 
+       // Until sessions.set() below, this turn owns every launch resource and must release it on failure.
+       const cleanupUnownedLaunch = () => {
+@@ -1223,7 +1226,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+       if (turn.guestConfined) warmContracts.delete(threadId);
+       else {
+         warmContracts.set(threadId, {
+-          args: [...args], env: { ...env }, cwd, system: launchSystem ?? null,
++          args: [...args], env: { ...env }, cwd, system: launchSystem || null,
+           mcpServers: mcpConfigPath ? JSON.parse(JSON.stringify(mcpServers)) : null,
+           settings: authSettingsPath ? JSON.parse(JSON.stringify(settings)) : null,
+         });
+diff --git a/server/home/app-settings-file.ts b/server/home/app-settings-file.ts
+index de69d3b2a2f009bdc48d63918add0b03547cb521..aef912cd116f006f60e241238421d9873059afd6 100644
+--- a/server/home/app-settings-file.ts
++++ b/server/home/app-settings-file.ts
+@@ -6,7 +6,7 @@ import type { AppSettings } from "../../shared/app-settings.ts";
+ import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
+ 
+ export const APP_SETTINGS_FILE = "app-settings.json";
+-export const appSettingsSchema = z.object({ claudeUserMcp: z.boolean().default(false), claudeUserSkills: z.boolean().default(false) });
++export const appSettingsSchema = z.object({ claudeUserMcp: z.boolean().default(false), claudeUserSkills: z.boolean().default(false), claudeUserSetup: z.boolean().default(false) });
+ export const SAFE_APP_SETTINGS: AppSettings = appSettingsSchema.parse({});
+ 
+ export const readAppSettingsFile = (dataDir: string): AppSettings => readSavedStateOrEmpty(join(dataDir, APP_SETTINGS_FILE), appSettingsSchema, SAFE_APP_SETTINGS);
+diff --git a/server/home/app-settings.ts b/server/home/app-settings.ts
+index 5e1e87d45c740336184a9efa3340759fa5c9f441..cbc30c7d8a3dbcac867506e39e07a9a4df5ec51e 100644
+--- a/server/home/app-settings.ts
++++ b/server/home/app-settings.ts
+@@ -9,7 +9,7 @@ import { appSettingsSchema, forgetAppSettingsFile, readAppSettingsFile, SAFE_APP
+ export const APP_SETTINGS_PATH = "/api/app-settings";
+ const ASK_MS = 3_000;
+ 
+-const patchSchema = z.object({ claudeUserMcp: z.boolean(), claudeUserSkills: z.boolean() }).partial().strict();
++const patchSchema = z.object({ claudeUserMcp: z.boolean(), claudeUserSkills: z.boolean(), claudeUserSetup: z.boolean() }).partial().strict();
+ 
+ const readOnHome = linkRoute("app-settings-read", z.object({}), appSettingsSchema);
+ const writeOnHome = linkRoute("app-settings-write", patchSchema, appSettingsSchema);
+@@ -74,7 +74,7 @@ export function startAppSettings(deps: { dataDir: string; link: DeviceLink; home
+       if (method === "GET") return json(res, 200, await read());
+       if (method !== "PATCH") return json(res, 405, { error: "method not allowed" });
+       const patch = patchSchema.safeParse(await readBody(req, 4_096));
+-      if (!patch.success) return json(res, 400, { error: "send claudeUserMcp or claudeUserSkills as true or false" });
++      if (!patch.success) return json(res, 400, { error: "send claudeUserMcp, claudeUserSkills or claudeUserSetup as true or false" });
+       try {
+         return json(res, 200, { settings: await change(patch.data), available: true } satisfies AppSettingsView);
+       } catch {
+diff --git a/server/legacy-feature-flags.ts b/server/legacy-feature-flags.ts
+index 860825eab2ddc867dd62476eb418256da605870a..892d8d23463ece45520d3d5075e48fd91b1772e0 100644
+--- a/server/legacy-feature-flags.ts
++++ b/server/legacy-feature-flags.ts
+@@ -38,7 +38,7 @@ export function moveHomeFeatures(dataDir: string): void {
+     const features = jsonObjectSchema.safeParse(disk.data.features);
+     if (!features.success || !HOME_FEATURES.some((name) => Object.hasOwn(features.data, name))) return;
+     const next: JsonObject = { ...features.data };
+-    writeAppSettingsFileUnlessPresent(dataDir, { claudeUserMcp: next.claudeUserMcp === true, claudeUserSkills: next.claudeUserSkills === true });
++    writeAppSettingsFileUnlessPresent(dataDir, { claudeUserMcp: next.claudeUserMcp === true, claudeUserSkills: next.claudeUserSkills === true, claudeUserSetup: false });
+     for (const name of HOME_FEATURES) delete next[name];
+     writeFileAtomic(p, JSON.stringify({ ...disk.data, features: next }, null, 2), { mode: 0o600 });
+   } catch (error) {
+diff --git a/server/turn-settings.test.ts b/server/turn-settings.test.ts
+index 7145ed96112635dcc970f6cf863644368f1b8d2f..3812de03d5b1c7643cb07512391afa0928b21f81 100644
+--- a/server/turn-settings.test.ts
++++ b/server/turn-settings.test.ts
+@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
+ import type { AppConfig } from "./config.ts";
+ import { claudeUserSkillsDir, settingsTurnFields } from "./turn-settings.ts";
+ 
+-const OFF = { claudeUserMcp: false, claudeUserSkills: false };
++const OFF = { claudeUserMcp: false, claudeUserSkills: false, claudeUserSetup: false };
+ const SKILLS = { ...OFF, claudeUserSkills: true };
+ const MCP = { ...OFF, claudeUserMcp: true };
+ 
+@@ -66,6 +66,14 @@ describe("turn fields from Settings", () => {
+     expect(readFileSync(join(home, ".claude", "skills", "deploy", "SKILL.md"), "utf8")).toBe("mine");
+   });
+ 
++  it("points the turn at this Device's own ~/.claude only when the setup switch is on", () => {
++    const home = temp();
++    expect(settingsTurnFields({} as AppConfig, OFF, temp(), false, home)).not.toHaveProperty("claudeUserSetupDir");
++    const on = settingsTurnFields({} as AppConfig, { ...OFF, claudeUserSetup: true }, temp(), false, home);
++    expect(on.claudeUserSetupDir).toBe(join(home, ".claude"));
++    expect(on.mcpFromUserConfig).toBe(false);
++  });
++
+   it("keeps the MCP switch its own, and an organization's MCP limit wins", () => {
+     const cfg = {} as AppConfig;
+     expect(settingsTurnFields(cfg, MCP, temp(), false, temp()).mcpFromUserConfig).toBe(true);
+diff --git a/server/turn-settings.ts b/server/turn-settings.ts
+index c4d80e9aeda06759f3c4cd193477505ebaba4f82..a49e6322476edcb25f0f493d86b458bccf31beae 100644
+--- a/server/turn-settings.ts
++++ b/server/turn-settings.ts
+@@ -56,6 +56,7 @@ export function forgetClaudeUserSkillsDir(dataDir: string): void {
+ export function settingsTurnFields(cfg: AppConfig, shared: AppSettings, dataDir: string, restrictsMcp: boolean, home = homedir()): {
+   mcpFromUserConfig: boolean;
+   userSkillsDir?: string;
++  claudeUserSetupDir?: string;
+   mcpCallTimeoutMs: number;
+   toolErrorCorrectiveRounds?: number;
+ } {
+@@ -65,6 +66,7 @@ export function settingsTurnFields(cfg: AppConfig, shared: AppSettings, dataDir:
+   return {
+     mcpFromUserConfig: shared.claudeUserMcp && !restrictsMcp,
+     ...(userSkillsDir ? { userSkillsDir } : {}),
++    ...(shared.claudeUserSetup ? { claudeUserSetupDir: join(home, ".claude") } : {}),
+     mcpCallTimeoutMs: mcpCallTimeoutMinutes(cfg) * 60_000,
+     ...(rounds === undefined ? {} : { toolErrorCorrectiveRounds: rounds }),
+   };
+diff --git a/shared/app-settings.ts b/shared/app-settings.ts
+index e2c791d8515c4a916b6e13245f6bdd5bb395bfaa..9177907472111f4e518334c9518839a3666e43a2 100644
+--- a/shared/app-settings.ts
++++ b/shared/app-settings.ts
+@@ -4,6 +4,8 @@ export interface AppSettings {
+   claudeUserMcp: boolean;
+   /** Claude bots also load the skills in this Device's `~/.claude/skills`, in place. */
+   claudeUserSkills: boolean;
++  /** Claude bots also follow this Device's `~/.claude/CLAUDE.md` and its settings.json hooks, attribution, deny rules and env. */
++  claudeUserSetup: boolean;
+ }
+ 
+ /** `GET` and `PATCH /api/app-settings`. */
+diff --git a/src/components/ClaudeCodeSwitches.tsx b/src/components/ClaudeCodeSwitches.tsx
+index cbc507ea410340eb60bdce57f9d4d8b67c2f9f9d..59d1da54d092d5612113d21e980c8c2b70b963b0 100644
+--- a/src/components/ClaudeCodeSwitches.tsx
++++ b/src/components/ClaudeCodeSwitches.tsx
+@@ -11,7 +11,7 @@ function ClaudeConfigSwitch({ feature, view, saved, prefix }: {
+   feature: keyof AppSettings;
+   view: AppSettingsView | null;
+   saved(view: AppSettingsView): void;
+-  prefix: "mcp.claude" | "mcp.claudeSkills";
++  prefix: "mcp.claude" | "mcp.claudeSkills" | "mcp.claudeSetup";
+ }) {
+   const [saving, setSaving] = useState(false);
+   const [failed, setFailed] = useState(false);
+@@ -63,6 +63,7 @@ export function ClaudeCodeSwitches() {
+     <>
+       <ClaudeConfigSwitch feature="claudeUserMcp" view={view} saved={setView} prefix="mcp.claude" />
+       <ClaudeConfigSwitch feature="claudeUserSkills" view={view} saved={setView} prefix="mcp.claudeSkills" />
++      <ClaudeConfigSwitch feature="claudeUserSetup" view={view} saved={setView} prefix="mcp.claudeSetup" />
+     </>
+   );
+ }
+diff --git a/src/locales/de.json b/src/locales/de.json
+index b0b73646b9e9bca0b3d592d2527c1dbcb62e2bc7..102217a8130851da5d89c281763a302c57fc2e14 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -5779,6 +5779,9 @@
+   "mcp.claudeSkills.title": "Auch meine Claude Code-Skills verwenden",
+   "mcp.claudeSkills.desc": "Claude-Bots laden außerdem die Skills aus ~/.claude/skills. Deine Hooks und anderen Einstellungen bleiben außen vor.",
+   "mcp.claudeSkills.aria": "Meine Claude Code-Skills verwenden",
++  "mcp.claudeSetup.title": "Auch meine Claude Code-Einrichtung verwenden",
++  "mcp.claudeSetup.desc": "Claude-Bots folgen außerdem ~/.claude/CLAUDE.md sowie den Hooks, der Attribution und den Deny-Regeln in ~/.claude/settings.json. Ein Bot fragt weiterhin so, wie seine Zugriffsstufe es vorsieht.",
++  "mcp.claudeSetup.aria": "Meine Claude Code-Einrichtung verwenden",
+   "mcp.paste.prompt": "Füge den Link des Servers oder den Einrichtungsbefehl ein, den du bekommen hast",
+   "mcp.paste.label": "Server-Link oder Einrichtungsbefehl",
+   "mcp.paste.foundOne": "Bereit, {name} hinzuzufügen ({where}).",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 06c69052723a50e216ed8689f61d569ea637b200..977146d24bf6e0118e3cd92beeb902bd2ae1b860 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -6036,6 +6036,9 @@
+   "mcp.claudeSkills.title": "Also use my Claude Code skills",
+   "mcp.claudeSkills.desc": "Claude bots also load the skills in ~/.claude/skills. Your hooks and other settings stay out.",
+   "mcp.claudeSkills.aria": "Use my Claude Code skills",
++  "mcp.claudeSetup.title": "Also use my Claude Code setup",
++  "mcp.claudeSetup.desc": "Claude bots also follow ~/.claude/CLAUDE.md and the hooks, attribution and deny rules in ~/.claude/settings.json. A bot still asks as its access level says.",
++  "mcp.claudeSetup.aria": "Use my Claude Code setup",
+   "mcp.paste.prompt": "Paste the server's link, or the setup command you were given",
+   "mcp.paste.label": "Server link or setup command",
+   "mcp.paste.foundOne": "Ready to add {name} ({where}).",

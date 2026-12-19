@@ -1,0 +1,592 @@
+From 5bd091da159cc453ef6713cf94de6735bc99c3ec Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 16:21:03 +0000
+Subject: [PATCH] stop_thread with all: true stops every thread and teammate
+ hand-off the chat started, and what those started, through the Stop button's
+ cascade, while the turn that asked goes on and can hand off new work; the
+ result says what stopped, what had already finished and what couldn't be
+ reached, and a thread the person or its opener stopped no longer wakes its
+ opener with an empty result
+
+---
+ server/coordinator.ts                         |  1 +
+ .../full.tools-list.json                      | 13 ++--
+ .../agents-catalog-goldens/profiles.json      | 72 +++++++++----------
+ server/drivers/agents-thread-messages.ts      |  6 +-
+ server/index.ts                               |  2 +-
+ server/remote-threads/remote-threads.ts       |  7 +-
+ server/remote-threads/worker-threads.ts       | 43 +++++++++--
+ server/runtime-coordinator.ts                 | 16 ++++-
+ server/runtime/runtime.ts                     | 45 +++++++++---
+ server/stop-thread-all.e2e.test.ts            | 66 +++++++++++++++++
+ 10 files changed, 204 insertions(+), 67 deletions(-)
+ create mode 100644 server/stop-thread-all.e2e.test.ts
+
+diff --git a/server/coordinator.ts b/server/coordinator.ts
+index b4d98a00035a3702c605a40db7802d42c014dea6..ca483e6c4efc3e671dbc4337ebce91ce3239db77 100644
+--- a/server/coordinator.ts
++++ b/server/coordinator.ts
+@@ -212,6 +212,7 @@ export interface Coordinator {
+   liveEdges(): LiveHandoffEdge[];
+   /** The conversation stopped: its work and everything that work handed out end, and nothing resumes it. */
+   stopAwaitingDirect(threadId: string, reason?: string): void;
++  stopFromTurn(threadId: string, turnId: string): HandoffView[];
+   /** The next start goes on with this thread's turn, so a shutdown's "cut" line would be false. */
+   continuesAfterRestart(threadId: string): boolean;
+   note(id: string): string | undefined;
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index f3bf7b4c15e0f0c023d9e237d4723f6e92259fcb..0c8cc90d93cde4133dd4a2eb4a31a703b57154e5 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -805,19 +805,18 @@
+     },
+     {
+       "name": "stop_thread",
+-      "description": "Stop the running turn of a thread you started (or one those started), on any device. The thread stays, with its history, and message_thread starts it again.",
++      "description": "Stop a thread you started, or one those started, on any device; message_thread restarts it. all: true stops every thread and teammate hand-off this chat started, and theirs. When the person asks you to stop, however they say it, call that first.",
+       "inputSchema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+           "thread_id": {
+-            "type": "string",
+-            "description": "The thread's id, from start_thread, list_threads or a message it sent you."
++            "type": "string"
++          },
++          "all": {
++            "type": "boolean"
+           }
+-        },
+-        "required": [
+-          "thread_id"
+-        ]
++        }
+       }
+     },
+     {
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index 6e6efe2097ff40b168810dac3ac4f82261c81176..ce84c3cba51a0e582ab28febbc671cfbb022f0ff 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 90416,
+-    "sha256": "2c7c5247382ee1d7d04008bb8a8995cf7d25e363cde5c41b61e94ce25cb205fd",
++    "bytes": 90414,
++    "sha256": "4c791dd23df5a90c8480fd25914857a12ff2b770b9d4f886398a51696043032e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -79,8 +79,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 91194,
+-    "sha256": "92b3e5e845009adaf04ab12a40ed8a7dbfc3c6bdab1ffa5c27e4344dc0c44b24",
++    "bytes": 91192,
++    "sha256": "8a222a68d572d81b3ef3027420d18639765441ca5349e472d1cb5edfd0123b80",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -159,8 +159,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 93652,
+-    "sha256": "15063c012524ac90652d55c4ee2e21524c15e4d336acb4af4941580360893977",
++    "bytes": 93650,
++    "sha256": "31235de56056fb1c6f4b3a141bc8eac41db0555e5fce52c4fba40a4a51aa7ed3",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -240,8 +240,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 94430,
+-    "sha256": "d1e662ca2f654d9215b5ab4f0e5cbdbe10f20dd41504c704e5f86c8b5a5c2ea6",
++    "bytes": 94428,
++    "sha256": "924ccd9fa8b4c17d8d2e024ccc23e54495876605ef9fbb1a26414130300e5d05",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -322,8 +322,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 82135,
+-    "sha256": "f991ec2fdd8c0ca4b82d7ca356fb611cfbdee297be240543e795f7b6a2454a82",
++    "bytes": 82133,
++    "sha256": "fa7e9063210fbfd899004249748a1f94f299059e19cd72fcb6e55268f496e1bd",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -396,8 +396,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 82913,
+-    "sha256": "b2d279e19f64c386b67cec0649cc98d1938620ee1932ec866213436a381ea932",
++    "bytes": 82911,
++    "sha256": "4eec28aeef345ece4707fb1bfbb9a2f2c9cd2876a10ef3697c10e0462969612f",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -471,8 +471,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 85371,
+-    "sha256": "8ba38719644f2adf343568f0ac20353fbeaa2051a9d9ecf4804a10d00a0fbabe",
++    "bytes": 85369,
++    "sha256": "844229446858e961e25a00bfe54cebb4b3d14c0c7e97fe3190dbe17f3f111207",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -547,8 +547,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 86149,
+-    "sha256": "a966958ac7207abec1c2cfd45ccb0e666ead99545c41b2317451218cae12d81e",
++    "bytes": 86147,
++    "sha256": "757946af97109995cfbf320f4d85ff0c98177c63c4cd8c1c8d0f582bbfb84af2",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -624,8 +624,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 93322,
+-    "sha256": "e565557b7f5a6cd3b6964599d4ed8ddd6ef18a333b2ddd34c4dadf8da3d421ec",
++    "bytes": 93320,
++    "sha256": "3455c2ca07a6f846c2ff1786ff9acb4827b86243fd51ce8b3c05dfa75f0f0279",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -705,8 +705,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 85041,
+-    "sha256": "84886543145f046db32529a1a7ffefb6e2e5dc454365a7d758499b4c2ee2286e",
++    "bytes": 85039,
++    "sha256": "f2f8254be613582b0b6553aac6e30866db2e8ae85f7b62b165a367bd744673a7",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -781,8 +781,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 103299,
+-    "sha256": "fb0fe926479cef10d31eea5548a63d1153a0d2ca95b1655ddac1666984e36ba5",
++    "bytes": 103297,
++    "sha256": "c6558b9d9b3b636642bc37a3212a39ed2659578956dcf776511220baeb642480",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -872,8 +872,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 103299,
+-    "sha256": "fb0fe926479cef10d31eea5548a63d1153a0d2ca95b1655ddac1666984e36ba5",
++    "bytes": 103297,
++    "sha256": "c6558b9d9b3b636642bc37a3212a39ed2659578956dcf776511220baeb642480",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -963,8 +963,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 90416,
+-    "sha256": "2c7c5247382ee1d7d04008bb8a8995cf7d25e363cde5c41b61e94ce25cb205fd",
++    "bytes": 90414,
++    "sha256": "4c791dd23df5a90c8480fd25914857a12ff2b770b9d4f886398a51696043032e",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1042,8 +1042,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 91067,
+-    "sha256": "c762f077dd96668206a566357150a69b7a146f19cfb72b8035236dc8b129ade2",
++    "bytes": 91065,
++    "sha256": "9fb9c82f6fa1ad6c6e0a0c303b711b0857343e3256514d8c7b127af8d17ca5ec",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1123,8 +1123,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 95081,
+-    "sha256": "370d91de84f57e1b129ecc93984c3f3c074aae3a4e8d620cd3c67607adfad1cc",
++    "bytes": 95079,
++    "sha256": "122191cfdf6cafbbf0b7a59e9cc1826c7402c79e111e083bad9bd54807056ac0",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1207,8 +1207,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 88975,
+-    "sha256": "3767ef8f7c119fd8a4dcb06de5be190e8ef779c590432ad74df7516b8839cdcd",
++    "bytes": 88973,
++    "sha256": "58b482bc2da3bf2fcabc9c03e028f9731d64878489609b333e2cc0b5b7a2a275",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1285,8 +1285,8 @@
+     ]
+   },
+   "default+room": {
+-    "bytes": 73596,
+-    "sha256": "0ec0ba0a8076db96fcf089c71565ef841725dc21fdde34da857347cb52afa1f5",
++    "bytes": 73594,
++    "sha256": "7dcb50bf0320c826567dfa3e8023fc61a0bcd7c978caa98640b1eb423f3d26c4",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1349,8 +1349,8 @@
+     ]
+   },
+   "non-chief+room": {
+-    "bytes": 65315,
+-    "sha256": "e6e12a084de797b119504d8f1d6507842b1057419c0aa1c6f42e56e0c7d88fea",
++    "bytes": 65313,
++    "sha256": "9a3728296fb9d04eb20385efb00d508bd744959953e637b3860f275340840115",
+     "tools": [
+       "set_status",
+       "send_message",
+diff --git a/server/drivers/agents-thread-messages.ts b/server/drivers/agents-thread-messages.ts
+index 31d1efc0c25f5cbd04b65812b975b51da7bff492..f9a57ffeb780f2c02660ddcd53baff77dc30667e 100644
+--- a/server/drivers/agents-thread-messages.ts
++++ b/server/drivers/agents-thread-messages.ts
+@@ -35,8 +35,8 @@ const WORKER_THREAD_TOOLS = [
+   },
+   {
+     name: STOP_THREAD_TOOL,
+-    description: "Stop the running turn of a thread you started (or one those started), on any device. The thread stays, with its history, and message_thread starts it again.",
+-    inputSchema: { type: "object", additionalProperties: false, properties: { thread_id: THREAD_ID }, required: ["thread_id"] },
++    description: "Stop a thread you started, or one those started, on any device; message_thread restarts it. all: true stops every thread and teammate hand-off this chat started, and theirs. When the person asks you to stop, however they say it, call that first.",
++    inputSchema: { type: "object", additionalProperties: false, properties: { thread_id: { type: "string" }, all: { type: "boolean" } } },
+   },
+ ].map((tool) => {
+   const annotations = agentToolAnnotations(tool.name);
+@@ -56,7 +56,7 @@ export async function callMessageThread(args: Json, context: ToolCallContext): P
+ }
+ 
+ export async function callWorkerThread(action: "read" | "stop", args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+-  const { ok, body } = await context.client.apiResponse("/api/internal/worker-threads", { method: "POST", body: JSON.stringify({ action, thread_id: args.thread_id, since: args.since, offset: args.offset }) });
++  const { ok, body } = await context.client.apiResponse("/api/internal/worker-threads", { method: "POST", body: JSON.stringify({ action, thread_id: args.thread_id, all: args.all, since: args.since, offset: args.offset }) });
+   if (!ok) return { text: `Couldn't ${action} that thread: ${String(body.error ?? "unknown reason")}`, isError: true };
+   return { text: String(body.text) };
+ }
+diff --git a/server/index.ts b/server/index.ts
+index cd119f02cabb22bd93eff2894f66fc534cd242a2..92d69b4b344f56f1c30a682dc5030bc970d8fea1 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -14535,7 +14535,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)),
+         shown: (id) => !proactive.fence.confines(id) && !botApiThread(id) && (CLOUD_TEAM ? teamHost.readableFrom(internalCapability.threadId)(id) : cloudOwnerView(internalCapability) ? cloudOwnerOnlyThread(id) : true),
+         threadBusy, queuedThreadPosition, queuedReason: queuedStatus, away: () => teammates.threads(internalSender, handedAway(internalSender.id)),
+-      }), createToolTimingRoute(usageTrace, internalCapability.threadId), createAssignmentControlRoute({ from: internalSender, fromThreadId: internalCapability.threadId, ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), readBody: readInternalBody, handle: assignmentControl.handle }), createDeviceToolRoutes({ link: deviceLink, home: () => home?.home() ?? null, ask: askPerson }), botDirectory.internalRoutes(internalSender), engineListRoutes({ link: deviceLink, engines: deviceEngines, context: selectionContext }), remoteThreads.internalRoutes({ from: internalSender, fromThreadId: internalCapability.threadId, origin: () => turnOrigin(internalCapability), ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), startRefusal: () => outsideWorkStaysHere(internalCapability.threadId) ? OUTSIDE_STAYS_HERE : threadDepthHere(internalCapability.threadId) >= MAX_THREAD_DEPTH ? THREAD_DEPTH_REFUSAL : null, ask: askPerson, workerStarted: (threadId) => workerBatches.started(internalCapability.threadId, internalCapability.generation, threadId) })], { req, res, url, path, method, auth, json, readBody })) return;
++      }), createToolTimingRoute(usageTrace, internalCapability.threadId), createAssignmentControlRoute({ from: internalSender, fromThreadId: internalCapability.threadId, ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), readBody: readInternalBody, handle: assignmentControl.handle }), createDeviceToolRoutes({ link: deviceLink, home: () => home?.home() ?? null, ask: askPerson }), botDirectory.internalRoutes(internalSender), engineListRoutes({ link: deviceLink, engines: deviceEngines, context: selectionContext }), remoteThreads.internalRoutes({ from: internalSender, fromThreadId: internalCapability.threadId, origin: () => turnOrigin(internalCapability), ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), startRefusal: () => outsideWorkStaysHere(internalCapability.threadId) ? OUTSIDE_STAYS_HERE : threadDepthHere(internalCapability.threadId) >= MAX_THREAD_DEPTH ? THREAD_DEPTH_REFUSAL : null, ask: askPerson, workerStarted: (threadId) => workerBatches.started(internalCapability.threadId, internalCapability.generation, threadId), stopHandOffs: () => coordinator.stopFromTurn(internalCapability.threadId, internalCapability.generation).map((handOff) => store.bot(handOff.botId)?.name ?? teammateAway(handOff.botId)?.name ?? handOff.botId) })], { req, res, url, path, method, auth, json, readBody })) return;
+       if (method === "POST" && path === "/api/internal/attach-file") {
+         const from = internalSender;
+         const threadId = internalCapability.threadId;
+diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
+index 4709a0148d898448ec43109db877a0f723941900..b322198009acad7f6216e02ab6e9f4b0740fa664 100644
+--- a/server/remote-threads/remote-threads.ts
++++ b/server/remote-threads/remote-threads.ts
+@@ -4,6 +4,7 @@ import { z } from "zod";
+ 
+ import { approvalModeFor, approvalModeWidens } from "../../shared/approval-mode.ts";
+ import { DEVICE_THREAD_CARD } from "../../shared/ask-first.ts";
++import { PERSON_STOPPED_TURN_NAME } from "../../shared/client-cancel.ts";
+ import type { AskFirstOutcome, AskFirstRequest } from "../ask-first.ts";
+ import { readSavedStateOrEmpty, writeFileAtomicIfChanged } from "../atomic.ts";
+ import { soulHash } from "../bot-folder.ts";
+@@ -83,7 +84,7 @@ type Opened = { state: "running" } | { state: "queued"; position: number } | { s
+ export interface RemoteThreadsDeps {
+   dataDir: string;
+   link: DeviceLink;
+-  store: Pick<Store, "bots" | "bot" | "ownBot" | "createTask" | "hostThreads" | "patchBot" | "deleteBot" | "botByThread" | "groupByThread" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange">;
++  store: Pick<Store, "bots" | "bot" | "ownBot" | "createTask" | "hostThreads" | "patchBot" | "deleteBot" | "botByThread" | "groupByThread" | "patchTask" | "taskByThread" | "activePath" | "appendMessage" | "onChange" | "tasks">;
+   skills: PersonasDeps["skills"];
+   mcp: PersonasDeps["mcp"];
+   indexedTitle(threadId: string): string | undefined;
+@@ -107,7 +108,7 @@ export function lastOutcome(path: readonly Message[]): { messageId: string; ok:
+   const sent = path.findLastIndex((message) => message.role === "user");
+   const after = sent < 0 ? [] : path.slice(sent + 1);
+   const last = after.at(-1);
+-  if (!last) return null;
++  if (!last || after.some((message) => message.kind === "activity" && message.tool?.name === PERSON_STOPPED_TURN_NAME)) return null;
+   const replies = after.filter((message) => message.role === "bot" && message.kind === "text" && message.text?.trim()).map((message) => message.text!.trim());
+   if (replies.length) return { messageId: last.id, ok: true, result: replies.join("\n\n") };
+   const failure = after.findLast((message) => message.kind === "activity" && message.tool?.ok === false)?.tool?.name;
+@@ -398,6 +399,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+     ownsThread: (botId: string, threadId: string) => boolean; startRefusal: () => string | null;
+     ask: (request: AskFirstRequest) => Promise<AskFirstOutcome>;
+     workerStarted: (threadId: string) => void;
++    stopHandOffs: () => string[];
+   }): RouteHandler =>
+     async ({ req, res, path, method, json, readBody }) => {
+       const messaging = path === "/api/internal/thread-messages";
+@@ -407,6 +409,7 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
+       if (messaging || working) {
+         if (method !== "POST") return PASS;
+         const body = await readBody(req, 200_000);
++        if (working && body.action === "stop" && body.all === true) return json(res, 200, { text: await workers.stopAll(scope.from, scope.fromThreadId, scope.stopHandOffs) });
+         const label = messages.label(scope.from.id, scope.fromThreadId);
+         const acted = await workers.act(scope.from, scope.fromThreadId, label, scope.origin(), messaging ? { ...body, action: "message" } : body);
+         if (acted.status === 200 && messaging && "label" in acted.body) {
+diff --git a/server/remote-threads/worker-threads.ts b/server/remote-threads/worker-threads.ts
+index 6f2c8351ac845f186dceaba4b3d873ffce98bb87..908a813f53db409d6b0ffb1664ea198676f0e705 100644
+--- a/server/remote-threads/worker-threads.ts
++++ b/server/remote-threads/worker-threads.ts
+@@ -14,7 +14,7 @@ type Asker = { botId: string; deviceId?: string };
+ type Ancestor = Parent & { deviceId?: string };
+ 
+ export interface WorkerFamilies {
+-  started: ReadonlyArray<{ threadId: string; deviceId: string; parent: Parent }>;
++  started: ReadonlyArray<{ threadId: string; deviceId: string; title: string; parent: Parent }>;
+   hosted: ReadonlyArray<{ threadId: string; parentDeviceId: string; parent: Parent }>;
+ }
+ 
+@@ -29,14 +29,14 @@ export const workerThread = linkRoute("worker-thread",
+     offset: z.number().int().min(0).optional(),
+     origin: workOriginSchema.optional(),
+   }),
+-  z.object({ text: z.string(), label: z.string(), device: z.string() }));
++  z.object({ text: z.string(), label: z.string(), device: z.string(), stopped: z.boolean().optional() }));
+ 
+ type Request = z.output<typeof workerThread.input>;
+ type Done = z.output<typeof workerThread.output>;
+ 
+ export interface WorkerThreadsDeps {
+   link: DeviceLink;
+-  store: Pick<Store, "botByThread" | "taskByThread" | "activePath" | "appendMessage">;
++  store: Pick<Store, "botByThread" | "taskByThread" | "activePath" | "appendMessage" | "tasks">;
+   families: WorkerFamilies;
+   state(botId: string, threadId: string): "running" | "queued" | "waiting-on-you" | "idle";
+   answerableQuestion(threadId: string): { requestId: string; question: string } | undefined;
+@@ -140,9 +140,9 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
+     const done = (text: string): Done => ({ text, label, device: link.name });
+     if (input.action === "read") return done(read(bot, input.threadId, where, input.since, input.offset));
+     if (input.action === "stop") {
+-      if (deps.state(bot.id, input.threadId) === "idle") return done(`${where} is not running: there is nothing to stop.`);
++      if (deps.state(bot.id, input.threadId) === "idle") return { ...done(`${where} is not running: there is nothing to stop.`), stopped: false };
+       await deps.stop(bot.id, input.threadId);
+-      return done(`Stopped the running turn of ${where}. The thread stays: message_thread starts it again.`);
++      return { ...done(`Stopped the running turn of ${where}. The thread stays: message_thread starts it again.`), stopped: true };
+     }
+     return done(await message(bot, input, where));
+   }
+@@ -225,5 +225,36 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
+     }
+   }
+ 
+-  return { act };
++  async function stopAll(from: BotRecord, fromThreadId: string, stopHandOffs: () => string[]): Promise<string> {
++    const teammates = stopHandOffs().map((name) => `the hand-off to ${name}`);
++    const isChild = (threadId: string) => {
++      const up = parentOf(threadId);
++      return up !== undefined && up.deviceId === undefined && up.botId === from.id && up.threadId === fromThreadId;
++    };
++    const threads = [
++      ...store.tasks(from.id).filter((task) => isChild(task.threadId)),
++      ...families.started.filter((record) => record.parent.botId === from.id && record.parent.threadId === fromThreadId),
++    ];
++    const stopped = [...teammates], finished: string[] = [], failed: string[] = [], told: string[] = [];
++    await Promise.all(threads.map(async ({ threadId, title }) => {
++      try {
++        const done = await route({ botId: from.id, threadId, action: "stop", from: { botId: from.id, name: from.name, threadId: fromThreadId, label: "", device: link.name } }, { botId: from.id });
++        deps.workerStopped(threadId);
++        if (done.stopped === undefined) told.push(done.text);
++        else (done.stopped ? stopped : finished).push(`${done.label} on ${done.device}`);
++      } catch (error) {
++        if (!(error instanceof DeviceLinkError)) throw error;
++        failed.push(`#${title}: ${error.message}`);
++      }
++    }));
++    const lines = [
++      ...(stopped.length ? [`Stopped: ${stopped.join("; ")}.`] : []),
++      ...(finished.length ? [`Already finished: ${finished.join("; ")}.`] : []),
++      ...(failed.length ? [`Couldn't stop: ${failed.join("; ")}`] : []),
++      ...told,
++    ];
++    return lines.length ? lines.join("\n") : "Nothing this chat started was running: no threads or teammate hand-offs.";
++  }
++
++  return { act, stopAll };
+ }
+diff --git a/server/runtime-coordinator.ts b/server/runtime-coordinator.ts
+index 1a32f8e55fb6db16333c02d8d067d4c6e4ab0c5d..8ff5b7f70fd49e53424f8ac39c16d5896e153393 100644
+--- a/server/runtime-coordinator.ts
++++ b/server/runtime-coordinator.ts
+@@ -417,10 +417,22 @@ export class RuntimeCoordinator implements Coordinator {
+ 
+   stopAwaitingDirect(threadId: string, reason = STOPPED_BY_USER): void {
+     this.ready();
+-    const stopping = reason === STOPPED_BY_USER ? this.live().filter(n => n.assignee.destination.threadId === threadId) : [];
++    if (reason !== STOPPED_BY_USER) return void this.runtime.stopRequester({ threadId }, reason);
++    this.rememberingStop(threadId, () => this.runtime.stopRequester({ threadId }, reason));
++  }
++
++  stopFromTurn(threadId: string, turnId: string): HandoffView[] {
++    this.ready();
++    const stopped = this.rememberingStop(threadId, () => this.runtime.stopFromTurn({ threadId }, turnId, STOPPED_BY_USER));
++    return stopped.flatMap(id => this.store.get(id) ?? []).map(a => this.project(a));
++  }
++
++  private rememberingStop<T>(threadId: string, stop: () => T): T {
++    const stopping = this.live().filter(n => n.assignee.destination.threadId === threadId);
+     const trees = stopping.map(n => ({ root: this.store.get(n.rootId), work: this.subtree(n).filter(a => !isTerminal(a)) }));
+-    this.runtime.stopRequester({ threadId }, reason);
++    const result = stop();
+     for (const { root, work } of trees) if (root) this.rememberStop(root, work);
++    return result;
+   }
+ 
+   /** The person's stop, remembered (scoped to that request): the bots whose work on it the stop ended don't take the same
+diff --git a/server/runtime/runtime.ts b/server/runtime/runtime.ts
+index cd529901866b800e9b718e89901ff5fac8970067..9be1ed27a3c00fafbfcd4597fbba450cce6cf09d 100644
+--- a/server/runtime/runtime.ts
++++ b/server/runtime/runtime.ts
+@@ -525,21 +525,46 @@ export class Runtime {
+    * conversation. */
+   stopRequester(owner: Owner, reason = "Stopped by user"): void {
+     this.withBatch(() => {
+-      for (const snapshot of this.store.all({ nonTerminal: true })) {
+-        if (!ownsConversation(snapshot, owner)) continue;
+-        const n = this.store.get(snapshot.id);
+-        if (!n || isTerminal(n)) continue;
+-        for (const child of this.store.children(n.id)) {
+-          if (isTerminal(child)) continue;
+-          const unstarted = child.status === "queued" && (child.executions === 0 || child.restart === "rerun");
+-          this.cancelTree(child, !unstarted ? STOPPED_WITH_REQUEST : child.restart === "rerun" ? "Stopped before it resumed" : "Stopped before it started",
+-            "cancelled", "stopped");
+-        }
++      for (const n of this.requesting(owner)) {
++        this.cancelChildren(n);
+         this.settle(n, "cancelled", "stopped", reason);
+       }
+     });
+   }
+ 
++  stopFromTurn(owner: Owner, turnId: string, reason: string): string[] {
++    const stopped: string[] = [];
++    this.withBatch(() => {
++      for (const n of this.requesting(owner)) {
++        const ownTurn = n.id === turnId;
++        if (ownTurn) for (const child of this.store.children(n.id)) if (!isTerminal(child)) { child.reply = "none"; this.store.update(child); }
++        stopped.push(...this.cancelChildren(n));
++        if (!ownTurn) this.settle(n, "cancelled", "stopped", reason);
++      }
++    });
++    return stopped;
++  }
++
++  private *requesting(owner: Owner): Generator<Assignment> {
++    for (const snapshot of this.store.all({ nonTerminal: true })) {
++      if (!ownsConversation(snapshot, owner)) continue;
++      const n = this.store.get(snapshot.id);
++      if (n && !isTerminal(n)) yield n;
++    }
++  }
++
++  private cancelChildren(n: Assignment): string[] {
++    const cancelled: string[] = [];
++    for (const child of this.store.children(n.id)) {
++      if (isTerminal(child)) continue;
++      const unstarted = child.status === "queued" && (child.executions === 0 || child.restart === "rerun");
++      this.cancelTree(child, !unstarted ? STOPPED_WITH_REQUEST : child.restart === "rerun" ? "Stopped before it resumed" : "Stopped before it started",
++        "cancelled", "stopped");
++      cancelled.push(child.id);
++    }
++    return cancelled;
++  }
++
+   status(id: string): StatusView | undefined {
+     const assignment = this.store.get(id);
+     if (!assignment) return undefined;
+diff --git a/server/stop-thread-all.e2e.test.ts b/server/stop-thread-all.e2e.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ad8fc14c17e7b9251ea2b7589dcf6c7114f3aade
+--- /dev/null
++++ b/server/stop-thread-all.e2e.test.ts
+@@ -0,0 +1,66 @@
++import { existsSync, readFileSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import { expect, it } from "vitest";
++import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
++import { request } from "../scripts/mcp-server.ts";
++import { readHandoffs } from "./testing/handoff-rows.ts";
++
++it("stops a running thread and a teammate's hand-off with one stop_thread all call, and the same turn goes on to hand off the new ask", async () => {
++  const session = await launchVerificationServer(process.env, undefined, undefined, undefined, { scripted: true });
++  const cli = (...args: string[]) => runControlDusk(args, { env: { DUSK_URL: session.info.url } }) as Promise<any>;
++  const api = (path: string) => request(path, {}, session.info.url) as Promise<any>;
++  try {
++    const post = (await cli("new-bot", "--name", "Post")).bot;
++    const research = (await cli("new-bot", "--name", "Research")).bot;
++    const planPath = join(session.info.dataDir, "room-plan.json");
++    const never = join(session.info.dataDir, "never");
++    const sweeping = join(session.info.dataDir, "sweep-started");
++    const asked = join(session.info.dataDir, "research-started");
++    writeFileSync(planPath, JSON.stringify({
++      [post.id]: { script: [
++        { key: "S1", match: ["S1-JOB"], steps: [
++          { tool: "start_thread", arguments: { title: "Mail sweep", message: "S1-SWEEP: go through the inbox" } },
++          { tool: "coordinate_bots", arguments: { bot_ids: [research.id], message: "S1-ASK: find the mailbox host" } },
++        ], reply: "S1: on it." },
++        { key: "S1-SWEEP", match: ["S1-SWEEP"], readyFile: sweeping, gateFile: never, reply: "S1-SWEEP late: swept." },
++        { key: "S2", match: ["S2-DROP"], steps: [
++          { tool: "stop_thread", arguments: { all: true } },
++          { tool: "coordinate_bots", arguments: { bot_ids: [research.id], message: "S2-ASK: check my calendar instead" } },
++        ], reply: "Stopped, and asked Research for the calendar." },
++        { key: "S2-BACK", match: ["S2-ASK: the calendar is clear"], reply: "Your calendar is clear." },
++      ] },
++      [research.id]: { script: [
++        { key: "S1-ASK", match: ["S1-ASK"], readyFile: asked, gateFile: never, reply: "S1-ASK late: the host is imap.example.test." },
++        { key: "S2-ASK", match: ["S2-ASK"], reply: "S2-ASK: the calendar is clear." },
++      ] },
++    }));
++    const turns = (): any[] => existsSync(`${planPath}.evidence.jsonl`)
++      ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
++    const tasks = async () => ((await api("/api/bots?messages=0")).bots as any[]).find((bot) => bot.id === post.id).tasks as Array<{ threadId: string; title?: string; busy?: boolean }>;
++    const texts = async (threadId: string) => ((await api(`/api/threads/${threadId}/messages`)).messages as any[]).map((row) => row.text ?? "");
++    const helpers = () => readHandoffs(session.info.dataDir).filter((node) => node.parentId);
++
++    await cli("send", "--bot", post.id, "--task", post.activeTaskId, "--text", "S1-JOB: tidy my mail");
++    await expect.poll(() => existsSync(sweeping) && existsSync(asked), { timeout: 30_000 }).toBe(true);
++    const sweep = (await tasks()).find((task) => task.title === "Mail sweep")!;
++    expect(sweep.busy).toBe(true);
++    expect(helpers().map((node) => node.status)).toEqual(["running"]);
++    await expect.poll(() => turns().some((turn) => turn.planKey === "S1"), { timeout: 30_000 }).toBe(true);
++
++    await cli("send", "--bot", post.id, "--task", post.activeTaskId, "--text", "S2-DROP: forget all of that, check my calendar instead");
++    await expect.poll(() => turns().some((turn) => turn.planKey === "S2"), { timeout: 30_000 }).toBe(true);
++    const [stopped] = turns().find((turn) => turn.planKey === "S2").evidence.filter((entry: any) => entry.step?.tool).map((entry: any) => entry.response.result);
++    expect(stopped.isError).toBeFalsy();
++    expect(stopped.content[0].text).toMatch(/^Stopped: the hand-off to Research; #Mail sweep on [^\n]+\.$/);
++    await expect.poll(async () => (await tasks()).find((task) => task.threadId === sweep.threadId)?.busy, { timeout: 15_000 }).toBeFalsy();
++
++    await expect.poll(() => texts(post.activeTaskId), { timeout: 30_000 }).toContain("Your calendar is clear.");
++    await cli("wait", "--bot", post.id, "--task", post.activeTaskId, "--timeout", "30");
++    expect(helpers().map((node) => node.status)).toEqual(["cancelled", "completed"]);
++    expect((await texts(post.activeTaskId)).filter((text) => /S1-ASK late|S1-SWEEP late/.test(text))).toEqual([]);
++    expect(turns().filter((turn) => turn.threadId === post.activeTaskId).map((turn) => turn.planKey)).toEqual(["S1", "S2", "S2-BACK"]);
++    expect(turns().some((turn) => turn.unplanned)).toBe(false);
++  } finally {
++    await session.close();
++  }
++}, 120_000);

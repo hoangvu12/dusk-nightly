@@ -1,0 +1,52 @@
+From 1fd1a30ce82dabb9ff9b551e0a30ee956aae5971 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 03:00:29 +0000
+Subject: [PATCH] Where a bot works keeps Let it choose after another place is
+ chosen, so a bot switched Off can go back to Auto
+
+---
+ src/components/bot-panel/modals/WhereModal.dom.test.ts | 8 ++++++++
+ src/components/bot-panel/modals/WhereModal.tsx         | 4 +---
+ 2 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/src/components/bot-panel/modals/WhereModal.dom.test.ts b/src/components/bot-panel/modals/WhereModal.dom.test.ts
+index a019b5d0782efd518415c280717499e609f71e87..629015630e975050cd306e136500f3f347f694f3 100644
+--- a/src/components/bot-panel/modals/WhereModal.dom.test.ts
++++ b/src/components/bot-panel/modals/WhereModal.dom.test.ts
+@@ -78,6 +78,14 @@ describe("where a bot works", () => {
+     expect(patch).toHaveBeenCalledWith({ computer: null });
+   });
+ 
++  it("still offers Let it choose to a bot switched Off, so it can go back", () => {
++    headlessServer();
++    expect(choices({ ...bot, computer: "off" })).toEqual(["auto", "cloud", "off"]);
++    expect(checked()).toBe("off");
++    flushSync(() => (document.querySelector('[data-panel-choice="auto"]') as HTMLElement).click());
++    expect(patch).toHaveBeenCalledWith({ computer: null });
++  });
++
+   it("offers This PC in the Windows desktop app", () => {
+     fixture.server = { offersThisComputer: true };
+     fixture.capabilities = {
+diff --git a/src/components/bot-panel/modals/WhereModal.tsx b/src/components/bot-panel/modals/WhereModal.tsx
+index 266e82cf04ecd6cbaf53fc71b2647b8e9be35c5c..9f773a32ae5c68cd9cb5a07d21b2a09d39b348b4 100644
+--- a/src/components/bot-panel/modals/WhereModal.tsx
++++ b/src/components/bot-panel/modals/WhereModal.tsx
+@@ -20,8 +20,6 @@ const PLACE_LINE: Partial<Record<PlaceChoice, (name: string) => string>> = {
+ // steps choosing the cloud row carries out by itself
+ const ON_CHOOSE: ReadonlySet<PlaceActionId> = new Set(["watch", "open-computer-panel", "turn-on-browser", "start", "wake", "try-again"]);
+ 
+-/** Where the bot works, kept to this computer, the private desktop and the cloud desktop: the chosen one checked, and the
+- * cloud's one setup step under its row when it needs one. */
+ export function WhereModal({ bot, derived, onClose }: {
+   bot: Bot;
+   derived: ReturnType<typeof useBotSettingsDerived>;
+@@ -32,7 +30,7 @@ export function WhereModal({ bot, derived, onClose }: {
+   const cloud = usePlaceViews(bot).cloud;
+   const title = t("botPanel.ui.computerSimpleWhereWorks", { name: bot.name });
+   const editable = bot.yourAccess !== "view";
+-  const rows = options.filter((option) => option.value === "local" || option.value === "vm" || option.value === "cloud" || option.value.startsWith("computer:") || option.value === "off" || option.value === current);
++  const rows = current === "browser" ? options : options.filter((option) => option.value !== "browser");
+   const setup = cloud.policy && (!cloud.reachable || placeHasIssue(cloud.view)) && cloud.view.action && !ON_CHOOSE.has(cloud.view.action.id)
+     ? cloud.view.action : null;
+ 

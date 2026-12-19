@@ -1,0 +1,26 @@
+From afe846b1fa503b80e3e25dd70311cf360f56bf80 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 11:47:52 +0000
+Subject: [PATCH] A moved bot can wake its sandbox before the destination
+ refreshes its computer list
+
+---
+ server/computers/computers.ts | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/server/computers/computers.ts b/server/computers/computers.ts
+index b10ca096ce9ee450fdf6c80a2f5afe736159a378..b5759b0a530eb64a7ecf54863c740862b3edad95 100644
+--- a/server/computers/computers.ts
++++ b/server/computers/computers.ts
+@@ -219,7 +219,10 @@ export function startComputers(deps: ComputersDeps) {
+   const choice = createComputerChoice({ dataDir: deps.dataDir, computers: () => current().computers.map(wire) });
+   serveSshLogins(sshLogin);
+   serveComputerHosts({
+-    wake: (computerId, botId) => e2b.wake(computerId, botId),
++    async wake(computerId, botId) {
++      if (!e2bIds(current()).includes(computerId)) await apply();
++      await e2b.wake(computerId, botId);
++    },
+     activity: (computerId, botId) => e2b.activity(computerId, botId),
+     ownerHasComputers: () => current().computers.length > 0,
+     settleAuto: (botId) => auto.settle(botId),

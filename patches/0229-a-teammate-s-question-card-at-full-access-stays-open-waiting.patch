@@ -1,0 +1,239 @@
+From 5cd509292fbdcdc5fe05de73289c9ad717f3dde9 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 22:01:26 +0000
+Subject: [PATCH] A teammate's question card at Full access stays open, waiting
+ on the bot that answers it, until that bot or the person answers
+
+The card no longer says it was answered while nothing has answered it. It carries the bot that answers it (decider) and stays open; nothing about it waits on the person, so it reaches no Needs you, inbox or notification. When that bot answers with answers, the card shows its answer and who gave it; the person can still answer it themselves. Work that ends unanswered closes the card. The default-filling step for these cards is gone.
+---
+ server/host/ask-cards.test.ts       | 16 +++++++---------
+ server/host/ask-cards.ts            | 15 ++++-----------
+ server/host/question-routing.ts     |  3 +--
+ server/index.ts                     |  2 +-
+ server/question-routing.e2e.test.ts |  7 ++++---
+ shared/live-approval.ts             |  2 +-
+ shared/wire.ts                      |  2 ++
+ src/components/QuestionCard.tsx     | 10 +++++-----
+ src/state/store.tsx                 |  1 +
+ 9 files changed, 26 insertions(+), 32 deletions(-)
+
+diff --git a/server/host/ask-cards.test.ts b/server/host/ask-cards.test.ts
+index 1b2cc62d92cdd1e1b4ca590b3417a7dd3ab01cc2..23b128717ba5c2b0f72c7165695e3e120eee3b5d 100644
+--- a/server/host/ask-cards.test.ts
++++ b/server/host/ask-cards.test.ts
+@@ -1,5 +1,6 @@
+ import { describe, expect, it, vi } from "vitest";
+ 
++import { personWait } from "../../shared/person-wait.ts";
+ import type { HandoffView } from "../coordinator.ts";
+ import type { Notification } from "../notify.ts";
+ import type { RequestAuth } from "../request-auth.ts";
+@@ -161,24 +162,21 @@ describe("a teammate's NEEDS INPUT question", () => {
+ });
+ 
+ describe("at Full access a teammate's question goes to its requester", () => {
+-  it("shows who decides, in place of the line, with no chip and no notification, and then what was picked and by whom", () => {
++  it("shows who decides, in place of the line, open and waiting on that bot, not on the person: no chip, notification or inbox line", () => {
+     const w = world({ inboxThread: "inbox" });
+     w.say("work", `Checked.\nNEEDS INPUT: CSV or Excel?`);
+     const node = w.node({ decide: true, question: "CSV or Excel?" });
+     w.cards.park(node, "CSV or Excel?");
+     const card = () => w.rows("work").find((row) => row.card)!.card!;
+     expect(w.rows("work")[0]!.text).toBe("Checked.");
+-    expect(card()).toMatchObject({ subtitle: "CSV or Excel?", options: [], answered: "answer", answeredBy: { kind: "bot", name: "Scout" } });
+-    expect(card().answeredText).toBeUndefined();
++    expect(card()).toMatchObject({ subtitle: "CSV or Excel?", options: [], decider: "Scout" });
++    expect(card().answered).toBeUndefined();
++    expect(card().answeredBy).toBeUndefined();
++    expect(personWait(w.rows("work").find((row) => row.card)!), "nothing waits on the person").toBeNull();
+     expect(w.rows("inbox")).toEqual([]);
+     expect(w.notified).toEqual([]);
+     w.cards.park(node, "CSV or Excel?", true);
+     expect(w.rows("work").filter((row) => row.card)).toHaveLength(1);
+-
+-    w.cards.decided({ ...node, status: "queued", answer: "CSV", answeredBy: { kind: "bot", botId: "ledger" } }, "Ledger");
+-    expect(card()).toMatchObject({ answered: "answer", answeredText: "CSV", answeredBy: { kind: "bot", name: "Ledger" } });
+-    w.cards.closed({ ...node, status: "completed", outcome: "done" });
+-    expect(card(), "a decided question stays decided").toMatchObject({ answered: "answer", answeredText: "CSV" });
+   });
+ 
+   it("closes a question its requester was still deciding when the work ends without it", () => {
+@@ -189,7 +187,7 @@ describe("at Full access a teammate's question goes to its requester", () => {
+     w.cards.closed({ ...node, status: "cancelled", outcome: "stopped" });
+     const card = w.rows("work").find((row) => row.card)!.card!;
+     expect(card).toMatchObject({ answered: "unavailable", dismissed: true, stopped: true });
+-    expect(card.answeredBy).toBeUndefined();
++    expect(card.decider).toBeUndefined();
+   });
+ 
+   it("offers the default a person's question names as a one-tap choice", () => {
+diff --git a/server/host/ask-cards.ts b/server/host/ask-cards.ts
+index b07429123f9914f3fcd44b3e0834145062380d0b..2156fc65917770bbe3bcf508a4855ec948be3dff 100644
+--- a/server/host/ask-cards.ts
++++ b/server/host/ask-cards.ts
+@@ -162,7 +162,7 @@ export function createAskCards(deps: AskCardsDeps) {
+     if (node.decide) {
+       const parent = node.parentId ? deps.node(node.parentId) : undefined;
+       const decider = parent ? store.bot(parent.botId) : undefined;
+-      questionCard(node, question, { answered: "answer", answeredBy: { kind: "bot", name: decider?.name ?? bot.name } });
++      questionCard(node, question, { decider: decider?.name ?? bot.name });
+       return;
+     }
+     const parent = node.parentId ? deps.node(node.parentId) : undefined;
+@@ -196,13 +196,6 @@ export function createAskCards(deps: AskCardsDeps) {
+       { avatarUrl: own?.avatarUrl, ...(room ? { group: { id: room.id, name: room.name } } : {}) }));
+   }
+ 
+-  function decided(node: HandoffView, answerer: string): void {
+-    const card = store.messagesFor(node.threadId).find((message) => message.card?.requestId?.startsWith(`${OPEN_QUESTION}${node.id}-`)
+-      && message.card.answeredBy?.kind === "bot" && message.card.answeredText === undefined);
+-    if (!card?.card) return;
+-    store.patchMessage(node.threadId, card.id, { card: { ...card.card, answeredBy: { kind: "bot", name: answerer }, answeredText: node.answer?.trim() ?? "" } });
+-  }
+-
+   const openQuestionIn = (threadId: string): Message | undefined => openQuestion(store.messagesFor(threadId));
+ 
+   /** The person's own words answered the teammate parked in this conversation: its card says what they answered. */
+@@ -253,9 +246,9 @@ export function createAskCards(deps: AskCardsDeps) {
+     for (const message of askersLines(node)) {
+       const card = message.card;
+       if (!card?.requestId || !(card.requestId.startsWith(`${OPEN_QUESTION}${node.id}-`) || (message.at >= node.createdAt && ownQuestionCard(message)))) continue;
+-      const deciding = card.answeredBy?.kind === "bot" && card.answeredText === undefined;
++      const deciding = card.decider !== undefined && !card.answered;
+       if ((!deciding && liveCardKind(card) === null) || deps.live(node.threadId, card.requestId)) continue;
+-      const { answeredBy: _decider, ...rest } = card;
++      const { decider: _decider, ...rest } = card;
+       store.patchMessage(node.threadId, message.id, { card: node.outcome === "expired" ? { ...rest, expired: true }
+         : { ...rest, answered: "unavailable", dismissed: true, ...(node.outcome === "stopped" ? { stopped: true } : {}) } });
+     }
+@@ -304,5 +297,5 @@ export function createAskCards(deps: AskCardsDeps) {
+     questionCard({ id: `${botId}-${turnId}`, threadId, botId, executions: 1, createdAt: reply.at, startedAt: reply.at } as HandoffView, question);
+   }
+ 
+-  return { park, decided, closed, askedAgain, movedOn, answerParked, answeredInWords, typed, ownQuestion, showWaitingOnPersonChip, settleWaitingOnPersonChips };
++  return { park, closed, askedAgain, movedOn, answerParked, answeredInWords, typed, ownQuestion, showWaitingOnPersonChip, settleWaitingOnPersonChips };
+ }
+diff --git a/server/host/question-routing.ts b/server/host/question-routing.ts
+index cd323bbaa2bac05beed3ec593e8c4069cecfb0b2..4bc90d5b4b79e55f9fd43b5a678949597db1a6be 100644
+--- a/server/host/question-routing.ts
++++ b/server/host/question-routing.ts
+@@ -138,8 +138,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
+           detail: `${target.name} already had two answers from bots and asked again, so "${pick.question}" now waits on the person where it was asked. Tell them in one line what is blocked and what they can do` }) : refused();
+       }
+       if (node.cards?.length) deps.settleSignIns(node);
+-      const asked = store.messagesFor(node.threadId).find((row) => row.card?.requestId?.startsWith(`needs-input-${node.id}-`) && !row.inbox
+-        && (!row.card.answered || (row.card.answeredBy?.kind === "bot" && row.card.answeredText === undefined)));
++      const asked = store.messagesFor(node.threadId).find((row) => row.card?.requestId?.startsWith(`needs-input-${node.id}-`) && !row.inbox && !row.card.answered);
+       if (asked?.card) store.patchMessage(node.threadId, asked.id, { card: { ...asked.card, answered: "answer", answeredText: message, answeredBy: { kind: "bot", name: sender.name } } });
+     }
+     store.appendMessage(input.senderThreadId, { role: "bot", kind: "activity", from: { botId: sender.id, name: sender.name, color: sender.color },
+diff --git a/server/index.ts b/server/index.ts
+index 21dcbc6e227100f2514fbd50d8b6673379936abb..a8d60143c364e513b3899a3ef4ae2d7f10f0be2e 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -4203,7 +4203,7 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
+         return teammates.run(away, node, store.bot(parent.botId)!, parent.threadId, composed.text, actingPeople.handedOrigin(root.origin ?? OUTSIDE, node.id), signal);
+       }
+       const group = node.groupId ? store.group(node.groupId) : undefined;
+-      const bot = store.bot(node.botId)!; if (node.answeredBy) askCards.decided(node, store.bot(node.answeredBy.botId)?.name ?? bot.name);
++      const bot = store.bot(node.botId)!;
+       if (!node.parentId && !group && !resumed) return runRootTurn(node, bot, signal, composed);
+       if (!node.parentId && group && !resumed) return runRoomRootTurn(node, group, bot, signal, composed);
+       const parent = node.parentId ? coordinator.node(node.parentId) : undefined;
+diff --git a/server/question-routing.e2e.test.ts b/server/question-routing.e2e.test.ts
+index c5e87eace4c31568aea622fbb70e9fa8d6ed136c..bad837b7bb995d405de88c25de4cc639198fe1d6 100644
+--- a/server/question-routing.e2e.test.ts
++++ b/server/question-routing.e2e.test.ts
+@@ -13,7 +13,7 @@ const ENGINE = `const dir = process.env.FAKE_CLAUDE_FIXTURE_DIR;
+ process.env.FAKE_CLAUDE_ROOM_PLAN = dir + "/room-plan.json";`;
+ const TOKEN = `ops_fake-team-${randomBytes(8).toString("hex")}`;
+ 
+-type Card = { requestId?: string; requestType?: string; subtitle?: string; options?: string[]; answered?: string; answeredText?: string; dismissed?: boolean;
++type Card = { requestId?: string; requestType?: string; subtitle?: string; options?: string[]; answered?: string; answeredText?: string; dismissed?: boolean; decider?: string;
+   answeredBy?: { kind: string; name?: string } };
+ type Row = { id: string; role: string; kind: string; at: number; text?: string; card?: Card; tool?: { name: string }; signIn?: { site: string; answeredInChat?: boolean };
+   inbox?: { kind: string } };
+@@ -118,7 +118,8 @@ describe("Just do it: nothing a bot can settle reaches the person", () => {
+     const refused = turns(fuchs.id).find((turn) => turn.planKey === "JD1-L-ASKED") as unknown as { evidence: unknown };
+     expect(JSON.stringify(refused.evidence), "the unnamed message was refused").toContain("Never guess an answer");
+     expect(keys(dachs.id, "JD1"), "Dachs stays blocked: nothing guessed for it").toEqual(["JD1-B"]);
+-    expect(await card(), "the card says Fuchs decides, and waits on nobody").toMatchObject({ subtitle: "CSV oder Excel?", answered: "answer", answeredBy: { kind: "bot", name: "Fuchs" } });
++    expect(await card(), "the card stays open, waiting on Fuchs, not on Marco").toMatchObject({ subtitle: "CSV oder Excel?", decider: "Fuchs" });
++    expect((await card()).answered, "nothing answered it yet").toBeUndefined();
+ 
+     const tasksBefore = ((await bots()).find((bot) => bot.id === dachs.id)!.tasks ?? []).length;
+     script(fuchs.id, { key: "JD1-RELAY", match: ["JD1-SAG"], steps: [{ arguments: { bot_ids: [dachs.id], message: "Excel, die Tabelle geht an die Buchhaltung.", answers: asked } }], reply: "JD1-RELAY: weitergegeben." });
+@@ -128,7 +129,7 @@ describe("Just do it: nothing a bot can settle reaches the person", () => {
+     expect(told(dachs.id, "JD1-B2")).toContain('@Fuchs answered: \\"Excel, die Tabelle geht an die Buchhaltung.\\"');
+     expect(told(fuchs.id, "JD1-L-DONE")).toContain("wie Fuchs entschieden hat");
+     expect(((await bots()).find((bot) => bot.id === dachs.id)!.tasks ?? []).length, "no new thread was opened for it").toBe(tasksBefore);
+-    expect(await card()).toMatchObject({ answeredText: "Excel, die Tabelle geht an die Buchhaltung.", answeredBy: { kind: "bot", name: "Fuchs" } });
++    expect(await card()).toMatchObject({ answered: "answer", answeredText: "Excel, die Tabelle geht an die Buchhaltung.", answeredBy: { kind: "bot", name: "Fuchs" } });
+     expect((await messages(inbox)).some((line) => line.tool?.name === "Answered Dachs's question")).toBe(true);
+     expect((await messages(work)).some((line) => line.text?.includes("NEEDS INPUT")), "no raw NEEDS INPUT line").toBe(false);
+     const since = (await notes()).slice(0, (await notes()).length - before);
+diff --git a/shared/live-approval.ts b/shared/live-approval.ts
+index 97c0159a772dd72b95bebd51eb7564ebb09a1f55..80681de16db0e99ffdedb6a748c60d34c109a660 100644
+--- a/shared/live-approval.ts
++++ b/shared/live-approval.ts
+@@ -13,7 +13,7 @@ export type LiveCardKind = "approval" | "review" | "question";
+  * "question": a provider question. An expired proposal is settled: nothing
+  * can answer it any more. */
+ export function liveCardKind(card: OptionCardData | undefined): LiveCardKind | null {
+-  if (!card?.requestId || card.answered || card.dismissed || card.expired) return null;
++  if (!card?.requestId || card.answered || card.decider || card.dismissed || card.expired) return null;
+   if (card.skillRequest || card.routineRequest || card.profileRequest || card.modelRequest || card.teamSetupRequest || card.mcpRequest || card.quotaSwitch ||
+     card.purchase || card.outboundRequest?.purchase || (card.tool && isPurchaseTool(card.tool))) {
+     return "review";
+diff --git a/shared/wire.ts b/shared/wire.ts
+index fe7b49553a2ce4ce6dcb0aa878d3620b64ba7a22..98ec561612814ebb83fdc4a9a03f198ab6de7e8c 100644
+--- a/shared/wire.ts
++++ b/shared/wire.ts
+@@ -723,6 +723,8 @@ export interface OptionCardData extends WaitCardField, AccessRequestCardField, O
+   dismissed?: boolean;
+   /** Who settled the card, when a person or service answered it. */
+   answeredBy?: CardAnswerer;
++  /** The bot that answers this question; until it or the person answers, the card waits on that bot, not the person. */
++  decider?: string;
+   /** Present when this card is a live provider ask (approval/question). */
+   requestId?: string;
+   /** permission cards: the tool being requested. */
+diff --git a/src/components/QuestionCard.tsx b/src/components/QuestionCard.tsx
+index a6d2fff8cdf077d91b28376ab6cc247610d25fa8..838ec55f8af3d6afa8ddc4a59cf153dbdd15e468 100644
+--- a/src/components/QuestionCard.tsx
++++ b/src/components/QuestionCard.tsx
+@@ -236,17 +236,17 @@ export function QuestionCard({
+   );
+ }
+ 
+-/** A bot answered the question instead of the person: it blocks nothing, and the person may still give their own answer. */
+-export const decidedByBot = (card: NonNullable<Message["card"]>): boolean =>
+-  card.answeredBy?.kind === "bot" && card.answered === "answer" && !card.dismissed && !card.expired && !card.stopped;
++/** A bot answers the question instead of the person, or did: it blocks nothing, and the person may still give their own answer. */
++export const decidedByBot = (card: NonNullable<Message["card"]>): boolean => !card.dismissed && !card.expired && !card.stopped
++  && ((card.answered === undefined && card.decider !== undefined) || (card.answered === "answer" && card.answeredBy?.kind === "bot"));
+ 
+ function DecidedQuestion({ threadId, asker, card, questions }: { threadId: string; asker?: Asker; card: NonNullable<Message["card"]>; questions: readonly AskQuestion[] }) {
+   const { dispatch } = useStore();
+   const [open, setOpen] = useState(false);
+   const [draft, setDraft] = useState("");
+   const [state, setState] = useState<"idle" | "sending" | "failed">("idle");
+-  const name = card.answeredBy?.kind === "bot" ? card.answeredBy.name : "";
+-  const picked = card.answeredText;
++  const name = card.answeredBy?.kind === "bot" ? card.answeredBy.name : card.decider ?? "";
++  const picked = card.answered ? card.answeredText : undefined;
+   const question = questions[0]!.question;
+   const send = (text: string) => {
+     if (!card.requestId) return;
+diff --git a/src/state/store.tsx b/src/state/store.tsx
+index 7a52b8afaf8da548b59c061f11afb0d4be32fb2d..932e229aadc9f476bf07e1ff39ec074bd694af26 100644
+--- a/src/state/store.tsx
++++ b/src/state/store.tsx
+@@ -106,6 +106,7 @@ export interface OptionCardData extends Pick<WireOptionCard, "fixedOptions" | "w
+   answered?: string;
+   answeredText?: string;
+   answeredBy?: CardAnswerer;
++  decider?: string;
+   pendingAnswer?: string;
+   dismissed?: boolean;
+   requestId?: string;

@@ -1,4 +1,4 @@
-From 120e6743061f0caaad94e4f3ac3c742c5122991b Mon Sep 17 00:00:00 2001
+From ce6389b1787d917ae7fba2b3c5379ca09d00bf5c Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Thu, 17 Dec 2026 00:24:49 +0000
 Subject: [PATCH] Claude and Pi reach dusk bot's own MCP servers over loopback
@@ -450,7 +450,7 @@ index 72e34205d2c16a04ce9127a3d01f4f5d2a5c490d..5a04470435467f735e5cf797af529921
        const direct = await call(ask, "retry_thread", retry);
        const throughBridge = await use(ask, "retry_thread", retry);
 diff --git a/server/artifacts-switch.e2e.test.ts b/server/artifacts-switch.e2e.test.ts
-index 36234b82d8ceb9147ebb7d7903240704b8a48c36..8ad0ba7d1eac898d5619f13b12d7d4e291d7b2f3 100644
+index 276ee0b63de677d09f16586e41e1d8d4b83e63e5..06b958020302fc5d6c017b3b16cd8738306a7d8e 100644
 --- a/server/artifacts-switch.e2e.test.ts
 +++ b/server/artifacts-switch.e2e.test.ts
 @@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
@@ -459,7 +459,7 @@ index 36234b82d8ceb9147ebb7d7903240704b8a48c36..8ad0ba7d1eac898d5619f13b12d7d4e2
  import { agentsToolList } from "./drivers/agents-mcp.ts";
 +import { agentsEnv } from "./testing/mounted-mcp.ts";
  
- const ARTIFACT_TOOLS = ["create_artifact", "update_artifact", "list_artifacts"];
+ const ARTIFACT_TOOLS = ["create_artifact", "update_artifact", "list_artifacts", "share_artifact"];
  
 @@ -19,12 +20,12 @@ async function observe(artifacts: "0" | undefined) {
      await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "Write me a one-page launch plan.");
@@ -3539,7 +3539,7 @@ index f68d6d380587889f895dabe2d75a3780d2292b16..3cdd0220b8fb41672a8184a897b515b8
            clearTimeout(session.turn.continuationSilence);
            session.turn.continuationSilence = null;
 diff --git a/server/drivers/codex.test.ts b/server/drivers/codex.test.ts
-index e0a30b62fe5b9f2496bc6bf4f1aa4a6e1e2b947c..e1c1e7706456def29546d00245ca942e8a00c19c 100644
+index 30fe406f7eaf326f8fa21c0e318c006d5197e12c..f33d79fef4102b2bd68ebf6cb3311d20d710e6f3 100644
 --- a/server/drivers/codex.test.ts
 +++ b/server/drivers/codex.test.ts
 @@ -4,7 +4,7 @@ import { once } from "node:events";
@@ -3551,7 +3551,7 @@ index e0a30b62fe5b9f2496bc6bf4f1aa4a6e1e2b947c..e1c1e7706456def29546d00245ca942e
  import { SPAWNED_PROXIES } from "../proxy-paths.ts";
  import { homedir, tmpdir } from "node:os";
  import { delimiter, dirname, join, sep } from "node:path";
-@@ -1473,7 +1473,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
+@@ -1489,7 +1489,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
          seenAuth.push(req.headers.authorization);
          const json = (response: ServerResponse, status: number, body: unknown) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
          const readBody = async (request: IncomingMessage) => { let text = ""; for await (const chunk of request) text += chunk; return JSON.parse(text); };
@@ -4169,7 +4169,7 @@ index 6594dd4089f0349c3b4dbf4d25dceb7bca68eab1..e2291a01adce70a7696d636a13bcb133
      const appended = await Promise.all([
        internal(tokenA, "POST", "/api/internal/memory", { botId, threadId: taskA, action: "append", text: "A remembers apples." }),
 diff --git a/server/index.test.ts b/server/index.test.ts
-index 105988464fa48f169c46c29ce0ca62fd8fac87e6..d74bda682cabb7fa4da1e986c16913277890ca72 100644
+index cc58a6d62c40e790d3a2c416dd72ae20d1a75e42..bd7acf84fa5cc2f0a054371ab33b5bce09ee3e68 100644
 --- a/server/index.test.ts
 +++ b/server/index.test.ts
 @@ -40,6 +40,8 @@ import {
@@ -4330,7 +4330,7 @@ index 105988464fa48f169c46c29ce0ca62fd8fac87e6..d74bda682cabb7fa4da1e986c1691327
        const internalHeaders = {
          authorization: `Bearer ${token}`,
 diff --git a/server/index.ts b/server/index.ts
-index 2f8eff42e5b5f745767244d9a3ef8f3936b11e65..049e5b4f206113e665aed0744d4c68d16b1c4116 100644
+index 5bf4ff15988531e93b3de23ca51bd64c4e32ca27..e7801615ff3ed2e9f2601d070db9c61f65e502ee 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -601,7 +601,7 @@ import { PhoneSecretBridge, PhoneSecretSubmissionRegistry } from "./phone-secret
@@ -6603,7 +6603,7 @@ index b39bab5e4977418b13cf825d5542e5e884d96915..7d0bfdc2a9736d5956b56113b9a51a07
      writeFileSync(gate, "finish");
      await control("wait", "--channel", room.id, "--task", room.activeTaskId, "--timeout", "15");
 diff --git a/server/testing/fake-claude-cli.ts b/server/testing/fake-claude-cli.ts
-index dbf1b369709928aabd77b292e5eefba44a6eed9f..8c1954c73900572b80bb622aa9d64665db148d55 100755
+index 78a5785f925b0ff0d332a00576b3316f2b629948..3e4dd61d56a7e4f2b4877c76261c8f85e09d0e4c 100755
 --- a/server/testing/fake-claude-cli.ts
 +++ b/server/testing/fake-claude-cli.ts
 @@ -13,7 +13,9 @@
@@ -6617,7 +6617,7 @@ index dbf1b369709928aabd77b292e5eefba44a6eed9f..8c1954c73900572b80bb622aa9d64665
  //   FAKE_CLAUDE_DUMP_DIR  also keeps each process's latest turn as <dir>/dump-<pid>.json, so turns of other threads that
  //     overlap never overwrite the one a test reads
  //   FAKE_CLAUDE_ELICIT  JSON request body: a "hang" turn (or a failing FAKE_CLAUDE_TRANSIENTS launch) first asks it
-@@ -108,7 +110,8 @@
+@@ -110,7 +112,8 @@
  import { splitLaunchNote } from "./launch-note.ts";
  import { spawn, spawnSync, type ChildProcess } from "node:child_process";
  import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -6627,7 +6627,7 @@ index dbf1b369709928aabd77b292e5eefba44a6eed9f..8c1954c73900572b80bb622aa9d64665
  import { dirname, join } from "node:path";
  import { runRoomHandoffAgent } from "./room-handoff-agent.ts";
  
-@@ -687,8 +690,9 @@ const readLaunchFiles = (): Record<string, unknown> => {
+@@ -689,8 +692,9 @@ const readLaunchFiles = (): Record<string, unknown> => {
  
  const useCloudComputer = () => {
    launchFiles ??= readLaunchFiles();
@@ -6638,7 +6638,7 @@ index dbf1b369709928aabd77b292e5eefba44a6eed9f..8c1954c73900572b80bb622aa9d64665
    if (!server?.command) return;
    const scopedGate = server.env?.DUSK_CONTROL_URL && server.env?.DUSK_CONTROL_TOKEN;
    const harnessProxy = server.args?.at(-1) === "computer" && /harness-mcp-proxy/.test(server.args[0] ?? "");
-@@ -784,15 +788,17 @@ const connectApps = (toolkits: string[]) => callMcpTool("composio", "COMPOSIO_MA
+@@ -786,15 +790,17 @@ const connectApps = (toolkits: string[]) => callMcpTool("composio", "COMPOSIO_MA
  
  const callMcpTool = (serverName: string, tool: string, input: Record<string, unknown>, streamedId?: string): { isError: boolean; text: string } | null => {
    launchFiles ??= readLaunchFiles();
@@ -6661,7 +6661,7 @@ index dbf1b369709928aabd77b292e5eefba44a6eed9f..8c1954c73900572b80bb622aa9d64665
    let reply: { result?: { isError?: boolean; content?: unknown }; error?: { message?: string } } = {};
    try { reply = JSON.parse(ran.stdout.trim().split("\n")[0] ?? ""); } catch { reply = { error: { message: ran.stderr || "no answer" } }; }
    const isError = Boolean(reply.error || reply.result?.isError), content = reply.result?.content ?? reply.error?.message ?? "";
-@@ -801,6 +807,68 @@ const callMcpTool = (serverName: string, tool: string, input: Record<string, unk
+@@ -803,6 +809,68 @@ const callMcpTool = (serverName: string, tool: string, input: Record<string, unk
    return { isError, text };
  };
  
@@ -6730,7 +6730,7 @@ index dbf1b369709928aabd77b292e5eefba44a6eed9f..8c1954c73900572b80bb622aa9d64665
  let volatileNote: string | null = null;
  /** The volatile half of the instructions a user message carries (prompt-split.ts withVolatileNote), if any. */
  const volatileNoteIn = (prompt: JsonValue): string | null => {
-@@ -996,7 +1064,7 @@ const playTurn = (prompt: JsonValue, late = false) => {
+@@ -998,7 +1066,7 @@ const playTurn = (prompt: JsonValue, late = false) => {
      // systemPrompt: what the model is instructed with, the system prompt file plus the
      // volatile half a user message carries (claude.ts keeps the file stable for the cache)
      const systemPrompt = volatileNote && typeof launchFiles.systemPrompt === "string" ? `${launchFiles.systemPrompt}\n\n${volatileNote}` : launchFiles.systemPrompt;
@@ -6739,7 +6739,7 @@ index dbf1b369709928aabd77b292e5eefba44a6eed9f..8c1954c73900572b80bb622aa9d64665
      if (process.env.FAKE_CLAUDE_DUMP) writeDumpAtomic(process.env.FAKE_CLAUDE_DUMP, dump);
      if (process.env.FAKE_CLAUDE_DUMP_DIR) writeDumpAtomic(join(process.env.FAKE_CLAUDE_DUMP_DIR, `dump-${process.pid}.json`), dump);
    }
-@@ -1115,7 +1183,8 @@ const playTurn = (prompt: JsonValue, late = false) => {
+@@ -1117,7 +1185,8 @@ const playTurn = (prompt: JsonValue, late = false) => {
      const toolCall = (phase: "start" | "end", call: { id: string; tool: string; args: unknown; ok?: boolean; text?: string }) => out(phase === "start"
        ? { type: "assistant", message: { content: [{ type: "tool_use", id: call.id, name: `mcp__agents__${call.tool}`, input: call.args }] } }
        : { type: "user", message: { content: [{ type: "tool_result", tool_use_id: call.id, is_error: !call.ok, content: [{ type: "text", text: call.text ?? "" }] }] } });
@@ -6749,7 +6749,7 @@ index dbf1b369709928aabd77b292e5eefba44a6eed9f..8c1954c73900572b80bb622aa9d64665
        replaySteered();
        const contextTokens = Number(process.env.FAKE_CLAUDE_CONTEXT_TOKENS);
        const usage = Number.isSafeInteger(contextTokens) && contextTokens > 0 ? { input_tokens: contextTokens, output_tokens: 5 } : undefined;
-@@ -1457,6 +1526,12 @@ process.stdin.on("data", (c) => {
+@@ -1460,6 +1529,12 @@ process.stdin.on("data", (c) => {
      }
      if ((prompt as { type?: unknown } | null)?.type === "control_response") {
        if (process.env.FAKE_CLAUDE_CONTROL_LOG) appendFileSync(process.env.FAKE_CLAUDE_CONTROL_LOG, `${line}\n`);
@@ -7365,7 +7365,7 @@ index 78348a8deb35acb29f2e012468c344a3457f6558..ba679e2df6d239ee03e453889535ee1a
      }, { timeout: 15_000 }).toBe(true);
      return token;
 diff --git a/src/locales/de.json b/src/locales/de.json
-index 7f4754cbe1b76c8e28b88b2cdf37cec0096ce070..ba7fe6c0b2f3a805b65001e17c23f51134247875 100644
+index 35cccbfb8c6a05d8f52d8949201bd0b0b2657d55..86881d3f5268b504e16c30c4aec33eb1befc692d 100644
 --- a/src/locales/de.json
 +++ b/src/locales/de.json
 @@ -218,7 +218,6 @@
@@ -7377,7 +7377,7 @@ index 7f4754cbe1b76c8e28b88b2cdf37cec0096ce070..ba7fe6c0b2f3a805b65001e17c23f511
    "server.problem.failed": "{bot} hatte ein Problem: Die Ausführung {where} ist fehlgeschlagen",
    "server.problem.failedWhy": "{bot} hatte ein Problem: Die Ausführung {where} ist fehlgeschlagen: „{detail}“",
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 40ef632308f89fefd42263ed4854ed87192c2acf..7a9c24848a52a9b480daf64bc64c6c1a4236fa85 100644
+index d17e095a56582d6cff546b844619ca205392212a..c235fda094ed2936fc1924bd25ab2c76c6424e25 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
 @@ -222,7 +222,6 @@
@@ -7389,7 +7389,7 @@ index 40ef632308f89fefd42263ed4854ed87192c2acf..7a9c24848a52a9b480daf64bc64c6c1a
    "server.problem.failed": "{bot} hit a problem: its run {where} failed",
    "server.problem.failedWhy": "{bot} hit a problem: its run {where} failed: \"{detail}\"",
 diff --git a/src/locales/es.json b/src/locales/es.json
-index 3f22619bbfc97311ac772dfcf740f3e984755b77..4becabeac7dbe4ddb5733363f35f730c6012ae12 100644
+index e3b74d6a6702d60277460c598bd4e2ed31e651fc..13e3a4c6ff2a424ffe515df0cb4496cc76ace5f2 100644
 --- a/src/locales/es.json
 +++ b/src/locales/es.json
 @@ -218,7 +218,6 @@
@@ -7401,7 +7401,7 @@ index 3f22619bbfc97311ac772dfcf740f3e984755b77..4becabeac7dbe4ddb5733363f35f730c
    "server.problem.failed": "{bot} tuvo un problema: su ejecución {where} falló",
    "server.problem.failedWhy": "{bot} tuvo un problema: su ejecución {where} falló: «{detail}»",
 diff --git a/src/locales/fr.json b/src/locales/fr.json
-index 8b3152d7fc3a99a09a1ef6035be2502c6ad0e73b..2562b1cfd39ed6bd4a4f1334d7d6ba85f5e496ca 100644
+index 0e3bd179e9b6ebb6b639ba63b1102021170c72d9..aa21507a319b88dab5f9ee591e1271a15a9bff6b 100644
 --- a/src/locales/fr.json
 +++ b/src/locales/fr.json
 @@ -28,7 +28,6 @@
@@ -7409,11 +7409,11 @@ index 8b3152d7fc3a99a09a1ef6035be2502c6ad0e73b..2562b1cfd39ed6bd4a4f1334d7d6ba85
    "server.retry.why.signIn": "La connexion au compte de l’IA était en cours de renouvellement.",
    "server.retry.why.other": "L’IA n’a pas répondu correctement.",
 -  "server.claude.approvalChannel": "Cette réponse n’a pas pu démarrer : dusk bot n’a pas pu ouvrir le canal privé qui lui permet de te demander ton accord. Réessaie et, si le problème persiste, redémarre dusk bot.",
-   "server.batch.continuing": "Ça continue : {progress}, on passe au reste",
    "server.batch.paused": "En pause à {progress} : le site demande de ralentir, reprise dans environ {minutes} min",
    "server.reports.sent": "Envoyé à l'équipe Dusk (rapport {report}). L'équipe dusk le reçoit par e-mail.",
+   "server.reports.sentReply": "Envoyé à l'équipe Dusk (rapport {report}). L'équipe dusk le reçoit par e-mail et répondra à {contact}.",
 diff --git a/src/locales/hi.json b/src/locales/hi.json
-index 879b10067fa6fbb6f3c1e1a391094813d79e53f0..71d61b1916cd881224a979525c74abae828f4099 100644
+index bc6aa224f537493644af0e35cf914559a6652e4c..8c5062e8ce6f24d233f02b64ac04819ad76b4f1e 100644
 --- a/src/locales/hi.json
 +++ b/src/locales/hi.json
 @@ -28,7 +28,6 @@
@@ -7421,11 +7421,11 @@ index 879b10067fa6fbb6f3c1e1a391094813d79e53f0..71d61b1916cd881224a979525c74abae
    "server.retry.why.signIn": "AI का साइन-इन रीफ़्रेश हो रहा था।",
    "server.retry.why.other": "AI ने ठीक से जवाब नहीं दिया।",
 -  "server.claude.approvalChannel": "यह जवाब शुरू नहीं हो सका: dusk bot आपकी मंज़ूरी माँगने के लिए इस्तेमाल होने वाला निजी चैनल नहीं खोल सका। फिर से कोशिश करें, और अगर ऐसा बार-बार हो, तो dusk bot को रीस्टार्ट करें।",
-   "server.batch.continuing": "जारी है: {progress}, बाकी पर काम चल रहा है",
    "server.batch.paused": "{progress} पर रुका: साइट ने धीमा होने को कहा, लगभग {minutes} मिनट में फिर शुरू",
    "server.reports.sent": "Dusk टीम को भेज दिया गया (रिपोर्ट {report})। dusk टीम को यह ईमेल से मिलेगी।",
+   "server.reports.sentReply": "Dusk टीम को भेज दिया गया (रिपोर्ट {report})। dusk टीम को यह ईमेल से मिलेगी और वह {contact} पर जवाब देगी।",
 diff --git a/src/locales/it.json b/src/locales/it.json
-index 6233f393a55c3a4ffc0b47d8f6cfc0eb32bff09e..6c72074ab9e542b7c1994887c74571c374335bdf 100644
+index 0601d833bc8dd8d167845d32ee197ddb14c331e0..629cc1fa7202c96410840ee32d98cb8c633524fd 100644
 --- a/src/locales/it.json
 +++ b/src/locales/it.json
 @@ -64,7 +64,6 @@
@@ -7433,11 +7433,11 @@ index 6233f393a55c3a4ffc0b47d8f6cfc0eb32bff09e..6c72074ab9e542b7c1994887c74571c3
    "server.retry.why.signIn": "Era in corso il rinnovo dell'accesso al servizio dell'IA.",
    "server.retry.why.other": "L'IA non ha risposto correttamente.",
 -  "server.claude.approvalChannel": "Non è stato possibile avviare questa risposta: dusk bot non è riuscito ad aprire il canale privato che usa per chiedere la tua approvazione. Riprova e, se il problema si ripete, riavvia dusk bot.",
-   "server.batch.continuing": "Si continua: {progress}, avanti con il resto",
    "server.batch.paused": "In pausa a {progress}: il sito ha chiesto di rallentare, si riprende tra circa {minutes} min",
    "server.reports.sent": "Inviata al team di Dusk (segnalazione {report}). Il team di dusk la riceve via email.",
+   "server.reports.sentReply": "Inviata al team di Dusk (segnalazione {report}). Il team di dusk la riceve via email e risponderà a {contact}.",
 diff --git a/src/locales/ja.json b/src/locales/ja.json
-index 7473286ba092a5ce559736d4098e56232e78fd7d..600be34251f50557a4559deeab24cfb64b4af59d 100644
+index 1da2d24cf1536619f5fc247b176aa52e27dfbc55..b8ed081bf9c4c79b0a58909d0ca4e3839108bc57 100644
 --- a/src/locales/ja.json
 +++ b/src/locales/ja.json
 @@ -65,7 +65,6 @@
@@ -7445,11 +7445,11 @@ index 7473286ba092a5ce559736d4098e56232e78fd7d..600be34251f50557a4559deeab24cfb6
    "server.retry.why.signIn": "AIのログイン情報を更新していました。",
    "server.retry.why.other": "AIが正しく応答しませんでした。",
 -  "server.claude.approvalChannel": "返信を開始できませんでした。dusk bot が、あなたに承認をお願いするための専用の接続を開けませんでした。もう一度お試しください。繰り返し起きる場合は、dusk bot を再起動してください。",
-   "server.batch.continuing": "続行中：{progress}、残りを進めています",
    "server.batch.paused": "{progress} で一時停止：サイトから速度を落とすよう求められました。約 {minutes} 分後に再開します",
    "server.reports.sent": "Dusk チームに送信しました（レポート {report}）。dusk チームがメールで受け取ります。",
+   "server.reports.sentReply": "Dusk チームに送信しました（レポート {report}）。dusk チームがメールで受け取り、{contact} に返信します。",
 diff --git a/src/locales/ko.json b/src/locales/ko.json
-index 06b3296b762831eca39ecb19eef00b2cbbfe7dbf..5f5ca5015bbc7b7a80482afc08c7d15ac727b06b 100644
+index 9c9fe7622be1b6f03ead3283ca811134e4b0a488..990a94dda0191af84e47b097e4b152503f087263 100644
 --- a/src/locales/ko.json
 +++ b/src/locales/ko.json
 @@ -92,7 +92,6 @@
@@ -7457,11 +7457,11 @@ index 06b3296b762831eca39ecb19eef00b2cbbfe7dbf..5f5ca5015bbc7b7a80482afc08c7d15a
    "server.retry.why.signIn": "AI의 로그인 정보를 갱신하는 중이었어요.",
    "server.retry.why.other": "AI가 제대로 답하지 못했어요.",
 -  "server.claude.approvalChannel": "dusk bot이 승인을 요청할 때 쓰는 비공개 채널을 열지 못해 응답을 시작할 수 없었어요. 다시 시도하세요. 같은 문제가 계속되면 dusk bot을 다시 시작하세요.",
-   "server.batch.continuing": "계속 진행 중: {progress}, 나머지를 처리하고 있어요",
    "server.batch.paused": "{progress}에서 잠시 멈춤: 사이트가 속도를 줄여 달라고 했어요. 약 {minutes}분 뒤에 이어서 해요",
    "server.reports.sent": "Dusk 팀에 보냈어요(리포트 {report}). dusk 팀이 이메일로 받아요.",
+   "server.reports.sentReply": "Dusk 팀에 보냈어요(리포트 {report}). dusk 팀이 이메일로 받고 {contact}(으)로 답장할 거예요.",
 diff --git a/src/locales/pl.json b/src/locales/pl.json
-index e6db687fab3a36e8b353b59cf63cc8f64fa2db12..119855de03da4a82c28dc56ce81068f02aa4b441 100644
+index 85c02a24a2610d44f4942dd7e3ee4c4e49ebbf25..5e7d453bb5ad619770951e0da3d7eb7ee0533444 100644
 --- a/src/locales/pl.json
 +++ b/src/locales/pl.json
 @@ -65,7 +65,6 @@
@@ -7469,11 +7469,11 @@ index e6db687fab3a36e8b353b59cf63cc8f64fa2db12..119855de03da4a82c28dc56ce81068f0
    "server.retry.why.signIn": "Trwało odświeżanie logowania do AI.",
    "server.retry.why.other": "AI nie odpowiedziała prawidłowo.",
 -  "server.claude.approvalChannel": "Nie udało się rozpocząć tej odpowiedzi: dusk bot nie mógł otworzyć prywatnego kanału, którego używa, by poprosić Cię o zgodę. Spróbuj ponownie, a jeśli problem będzie się powtarzał, uruchom ponownie dusk bot.",
-   "server.batch.continuing": "Kontynuuję: {progress}, reszta w toku",
    "server.batch.paused": "Wstrzymano przy {progress}: strona poprosiła o zwolnienie, wznowienie za około {minutes} min",
    "server.reports.sent": "Wysłano do zespołu Dusk (zgłoszenie {report}). Zespół dusk dostanie je e-mailem.",
+   "server.reports.sentReply": "Wysłano do zespołu Dusk (zgłoszenie {report}). Zespół dusk dostanie je e-mailem i odpowie na adres {contact}.",
 diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
-index 620a7360072b0bb090ecc0700e20af3f97fb4973..dd0c624242f436e04651eb640a895c884dddd7cc 100644
+index 306ff66e02aad0691e2502a6dbc43da2b0676917..006a336f84a24901a68b62d1aadb5cac97a80aa3 100644
 --- a/src/locales/pt-br.json
 +++ b/src/locales/pt-br.json
 @@ -57,7 +57,6 @@
@@ -7481,11 +7481,11 @@ index 620a7360072b0bb090ecc0700e20af3f97fb4973..dd0c624242f436e04651eb640a895c88
    "server.retry.why.signIn": "O acesso à conta da IA estava sendo renovado.",
    "server.retry.why.other": "A IA não respondeu direito.",
 -  "server.claude.approvalChannel": "Não foi possível começar esta resposta: dusk bot não conseguiu abrir o canal privado que usa para pedir sua aprovação. Tente de novo e, se isso continuar acontecendo, reinicie dusk bot.",
-   "server.batch.continuing": "Continuando: {progress}, seguindo com o resto",
    "server.batch.paused": "Pausado em {progress}: o site pediu para ir mais devagar, continua em cerca de {minutes} min",
    "server.reports.sent": "Enviado para a equipe do Dusk (relatório {report}). A equipe do dusk recebe por e-mail.",
+   "server.reports.sentReply": "Enviado para a equipe do Dusk (relatório {report}). A equipe do dusk recebe por e-mail e vai responder para {contact}.",
 diff --git a/src/locales/ru.json b/src/locales/ru.json
-index 9dd6abad8e2ec7c6b3df94aeaac87f1baeaa43b7..12e9d816764541733f0042fd4884c5ffe231f5d1 100644
+index 277f7e207aed906412cec3b42157ae97bd915e77..d446f0640929b2d037684664b127ff5e57708683 100644
 --- a/src/locales/ru.json
 +++ b/src/locales/ru.json
 @@ -65,7 +65,6 @@
@@ -7493,11 +7493,11 @@ index 9dd6abad8e2ec7c6b3df94aeaac87f1baeaa43b7..12e9d816764541733f0042fd4884c5ff
    "server.retry.why.signIn": "Обновлялся вход в сервис ИИ.",
    "server.retry.why.other": "ИИ не смог ответить как следует.",
 -  "server.claude.approvalChannel": "Не удалось начать ответ: dusk bot не смог открыть закрытый канал, через который запрашивает ваше разрешение. Попробуйте снова. Если проблема повторится, перезапустите dusk bot.",
-   "server.batch.continuing": "Продолжаю: {progress}, работаю над остальным",
    "server.batch.paused": "Пауза на {progress}: сайт попросил притормозить, продолжу примерно через {minutes} мин",
    "server.reports.sent": "Отправлено команде Dusk (отчёт {report}). Команда dusk получит его по электронной почте.",
+   "server.reports.sentReply": "Отправлено команде Dusk (отчёт {report}). Команда dusk получит его по электронной почте и ответит на {contact}.",
 diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
-index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345f899ae1c 100644
+index 2246de7781d33759cb2ceade14a087c0934da2b5..9dde414af1825917247f855c39593d7175f701ae 100644
 --- a/src/locales/source-hashes.json
 +++ b/src/locales/source-hashes.json
 @@ -218,7 +218,6 @@
@@ -7508,7 +7508,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.incidents.where.room": "640d4629dbca86f9810977dde9c6dd7f18deeacb3e4994990fc08599faa727d2",
        "server.problem.failed": "92d003a56570fdfece0fce982906152259ab29bbd9a64ed2dbd902184336fe45",
        "server.problem.failedWhy": "cebbed8c25755be99a59ade2310f7724d4d872bed2bbfe1835a58b01dfb7dc52",
-@@ -10130,7 +10129,6 @@
+@@ -10125,7 +10124,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7516,7 +7516,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.incidents.where.room": "640d4629dbca86f9810977dde9c6dd7f18deeacb3e4994990fc08599faa727d2",
        "server.problem.failed": "92d003a56570fdfece0fce982906152259ab29bbd9a64ed2dbd902184336fe45",
        "server.problem.failedWhy": "cebbed8c25755be99a59ade2310f7724d4d872bed2bbfe1835a58b01dfb7dc52",
-@@ -21680,7 +21678,6 @@
+@@ -21671,7 +21669,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7524,7 +7524,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.reports.sent": "e56e8d77e9f0f13e438854bedceb165d982f75cf6c84511c0069fa00cd48c721",
        "server.reports.sentReply": "8ba327c1ce06762bb8d79cf5c8f75012d8bf54975b0b6b05e7b511259cd847b6",
        "server.reports.sentLater": "172cca9ffdd2fa8edd8c887979a36ea922ef8196802bfb0296435be9f6fde6b5",
-@@ -25126,7 +25123,6 @@
+@@ -25113,7 +25110,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7532,7 +7532,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.reports.sent": "e56e8d77e9f0f13e438854bedceb165d982f75cf6c84511c0069fa00cd48c721",
        "server.reports.sentReply": "8ba327c1ce06762bb8d79cf5c8f75012d8bf54975b0b6b05e7b511259cd847b6",
        "server.reports.sentLater": "172cca9ffdd2fa8edd8c887979a36ea922ef8196802bfb0296435be9f6fde6b5",
-@@ -31248,7 +31244,6 @@
+@@ -31231,7 +31227,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7540,7 +7540,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.reports.sent": "e56e8d77e9f0f13e438854bedceb165d982f75cf6c84511c0069fa00cd48c721",
        "server.reports.sentReply": "8ba327c1ce06762bb8d79cf5c8f75012d8bf54975b0b6b05e7b511259cd847b6",
        "server.reports.sentLater": "172cca9ffdd2fa8edd8c887979a36ea922ef8196802bfb0296435be9f6fde6b5",
-@@ -37549,7 +37544,6 @@
+@@ -37528,7 +37523,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7548,7 +7548,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.reports.sent": "e56e8d77e9f0f13e438854bedceb165d982f75cf6c84511c0069fa00cd48c721",
        "server.reports.sentReply": "8ba327c1ce06762bb8d79cf5c8f75012d8bf54975b0b6b05e7b511259cd847b6",
        "server.reports.sentLater": "172cca9ffdd2fa8edd8c887979a36ea922ef8196802bfb0296435be9f6fde6b5",
-@@ -44231,7 +44225,6 @@
+@@ -44206,7 +44200,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7556,7 +7556,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.reports.sent": "e56e8d77e9f0f13e438854bedceb165d982f75cf6c84511c0069fa00cd48c721",
        "server.reports.sentReply": "8ba327c1ce06762bb8d79cf5c8f75012d8bf54975b0b6b05e7b511259cd847b6",
        "server.reports.sentLater": "172cca9ffdd2fa8edd8c887979a36ea922ef8196802bfb0296435be9f6fde6b5",
-@@ -50509,7 +50502,6 @@
+@@ -50480,7 +50473,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7564,7 +7564,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.reports.sent": "e56e8d77e9f0f13e438854bedceb165d982f75cf6c84511c0069fa00cd48c721",
        "server.reports.sentReply": "8ba327c1ce06762bb8d79cf5c8f75012d8bf54975b0b6b05e7b511259cd847b6",
        "server.reports.sentLater": "172cca9ffdd2fa8edd8c887979a36ea922ef8196802bfb0296435be9f6fde6b5",
-@@ -56662,7 +56654,6 @@
+@@ -56629,7 +56621,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7572,7 +7572,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.reports.sent": "e56e8d77e9f0f13e438854bedceb165d982f75cf6c84511c0069fa00cd48c721",
        "server.reports.sentReply": "8ba327c1ce06762bb8d79cf5c8f75012d8bf54975b0b6b05e7b511259cd847b6",
        "server.reports.sentLater": "172cca9ffdd2fa8edd8c887979a36ea922ef8196802bfb0296435be9f6fde6b5",
-@@ -62944,7 +62935,6 @@
+@@ -62907,7 +62898,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7580,7 +7580,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.reports.sent": "e56e8d77e9f0f13e438854bedceb165d982f75cf6c84511c0069fa00cd48c721",
        "server.reports.sentReply": "8ba327c1ce06762bb8d79cf5c8f75012d8bf54975b0b6b05e7b511259cd847b6",
        "server.reports.sentLater": "172cca9ffdd2fa8edd8c887979a36ea922ef8196802bfb0296435be9f6fde6b5",
-@@ -68207,7 +68197,6 @@
+@@ -68166,7 +68156,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7588,7 +7588,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.reports.sent": "e56e8d77e9f0f13e438854bedceb165d982f75cf6c84511c0069fa00cd48c721",
        "server.reports.sentReply": "8ba327c1ce06762bb8d79cf5c8f75012d8bf54975b0b6b05e7b511259cd847b6",
        "server.reports.sentLater": "172cca9ffdd2fa8edd8c887979a36ea922ef8196802bfb0296435be9f6fde6b5",
-@@ -71947,7 +71936,6 @@
+@@ -71902,7 +71891,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7596,7 +7596,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.reports.sent": "e56e8d77e9f0f13e438854bedceb165d982f75cf6c84511c0069fa00cd48c721",
        "server.reports.sentReply": "8ba327c1ce06762bb8d79cf5c8f75012d8bf54975b0b6b05e7b511259cd847b6",
        "server.reports.sentLater": "172cca9ffdd2fa8edd8c887979a36ea922ef8196802bfb0296435be9f6fde6b5",
-@@ -77219,7 +77207,6 @@
+@@ -77170,7 +77158,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7604,7 +7604,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.reports.sent": "e56e8d77e9f0f13e438854bedceb165d982f75cf6c84511c0069fa00cd48c721",
        "server.reports.sentReply": "8ba327c1ce06762bb8d79cf5c8f75012d8bf54975b0b6b05e7b511259cd847b6",
        "server.reports.sentLater": "172cca9ffdd2fa8edd8c887979a36ea922ef8196802bfb0296435be9f6fde6b5",
-@@ -81250,7 +81237,6 @@
+@@ -81197,7 +81184,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7612,7 +7612,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.reports.sent": "e56e8d77e9f0f13e438854bedceb165d982f75cf6c84511c0069fa00cd48c721",
        "server.reports.sentReply": "8ba327c1ce06762bb8d79cf5c8f75012d8bf54975b0b6b05e7b511259cd847b6",
        "server.reports.sentLater": "172cca9ffdd2fa8edd8c887979a36ea922ef8196802bfb0296435be9f6fde6b5",
-@@ -89862,7 +89848,6 @@
+@@ -89805,7 +89791,6 @@
        "server.retry.why.toolCall": "107842f368291f782cf1e21c1a8840732bf7bdcf17df90400f7d89daa21e73ef",
        "server.retry.why.signIn": "ba7221c9442c3445f575f3eee56ee82f62074601cc17621d249f82cc60f59a1c",
        "server.retry.why.other": "c0374272dc489c8bf4c39f8432595d0dc398bd3cdbe8ede9190adcc977eda75d",
@@ -7621,7 +7621,7 @@ index 694bd4f6ac905ba6547012b191ab616b67eeb974..6ffbcc0d482c9af9489a67522a7da345
        "server.reports.sentReply": "8ba327c1ce06762bb8d79cf5c8f75012d8bf54975b0b6b05e7b511259cd847b6",
        "server.reports.sentLater": "172cca9ffdd2fa8edd8c887979a36ea922ef8196802bfb0296435be9f6fde6b5",
 diff --git a/src/locales/tr.json b/src/locales/tr.json
-index 8214d5b7806c55f824c5e87a2c90ea595d031730..485d14fe8c4872319f89f3bf652d3ad31434a4af 100644
+index 9ff177d88fd8d2d804832c3350b8363a184df793..c7bc4c8760c87ac76672f03e56822211b42b82f3 100644
 --- a/src/locales/tr.json
 +++ b/src/locales/tr.json
 @@ -59,7 +59,6 @@
@@ -7629,11 +7629,11 @@ index 8214d5b7806c55f824c5e87a2c90ea595d031730..485d14fe8c4872319f89f3bf652d3ad3
    "server.retry.why.signIn": "Yapay zekanın oturumu yenileniyordu.",
    "server.retry.why.other": "Yapay zeka düzgün bir yanıt vermedi.",
 -  "server.claude.approvalChannel": "Bu yanıt başlatılamadı: dusk bot onayını istemek için kullandığı özel kanalı açamadı. Tekrar dene. Sorun devam ederse dusk bot uygulamasını yeniden başlat.",
-   "server.batch.continuing": "Devam ediliyor: {progress}, kalanlar üzerinde çalışılıyor",
    "server.batch.paused": "{progress} noktasında duraklatıldı: site yavaşlamayı istedi, yaklaşık {minutes} dk sonra devam edecek",
    "server.reports.sent": "Dusk ekibine gönderildi (rapor {report}). dusk ekibi e-postayla alıyor.",
+   "server.reports.sentReply": "Dusk ekibine gönderildi (rapor {report}). dusk ekibi e-postayla alıyor ve {contact} adresine yanıt verecek.",
 diff --git a/src/locales/uk.json b/src/locales/uk.json
-index bbca7d83d8981919460b8c903fb04d1fe1112590..119a4f0d06fc0d8ef5120cb9b53b710768eefb8f 100644
+index e9c916e479648adbb915674dee035073a74c9c87..5a892f045f5812a0cde42f99100200731689ef36 100644
 --- a/src/locales/uk.json
 +++ b/src/locales/uk.json
 @@ -28,7 +28,6 @@
@@ -7641,11 +7641,11 @@ index bbca7d83d8981919460b8c903fb04d1fe1112590..119a4f0d06fc0d8ef5120cb9b53b7107
    "server.retry.why.signIn": "Дані для входу до ШІ оновлювалися.",
    "server.retry.why.other": "ШІ не зміг відповісти належним чином.",
 -  "server.claude.approvalChannel": "Не вдалося почати відповідь: dusk bot не зміг відкрити приватний канал, через який запитує ваш дозвіл. Спробуйте ще раз. Якщо це повторюватиметься, перезапустіть dusk bot.",
-   "server.batch.continuing": "Продовжую: {progress}, працюю над рештою",
    "server.batch.paused": "Пауза на {progress}: сайт попросив пригальмувати, продовжу приблизно за {minutes} хв",
    "server.reports.sent": "Надіслано команді Dusk (звіт {report}). Команда dusk отримає його електронною поштою.",
+   "server.reports.sentReply": "Надіслано команді Dusk (звіт {report}). Команда dusk отримає його електронною поштою і відповість на {contact}.",
 diff --git a/src/locales/vi.json b/src/locales/vi.json
-index 911a31e813736ab2dc8997243b62eceffb2aa989..05c08802a801d9dde291f5c08029f8d8fe4cb213 100644
+index 79c832e40cb882f42ab170e4fa7c88193e388ca0..ebc9b33e4f610d55d7042f0055044bfaf0db0b12 100644
 --- a/src/locales/vi.json
 +++ b/src/locales/vi.json
 @@ -59,7 +59,6 @@
@@ -7653,11 +7653,11 @@ index 911a31e813736ab2dc8997243b62eceffb2aa989..05c08802a801d9dde291f5c08029f8d8
    "server.retry.why.signIn": "Phiên đăng nhập của AI đang được làm mới.",
    "server.retry.why.other": "AI đã không trả lời đúng cách.",
 -  "server.claude.approvalChannel": "Không thể bắt đầu phản hồi này: dusk bot không mở được kênh riêng dùng để xin bạn chấp thuận. Hãy thử lại. Nếu tình trạng này tiếp diễn, hãy khởi động lại dusk bot.",
-   "server.batch.continuing": "Đang tiếp tục: {progress}, làm nốt phần còn lại",
    "server.batch.paused": "Tạm dừng ở {progress}: trang yêu cầu chậm lại, tiếp tục sau khoảng {minutes} phút",
    "server.reports.sent": "Đã gửi cho đội Dusk (báo cáo {report}). Đội dusk sẽ nhận qua email.",
+   "server.reports.sentReply": "Đã gửi cho đội Dusk (báo cáo {report}). Đội dusk sẽ nhận qua email và trả lời tới {contact}.",
 diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
-index 2b3183e45a6623e695c63cb78bd3f648d7ae2354..bbe504ce939617e0916150e63616d85eeed1d498 100644
+index a40d9228ce1bef4ed5b6cf6ca235b930ffaa19b0..5beba42395c8fa85c5678caad730f25692add6b9 100644
 --- a/src/locales/zh-tw.json
 +++ b/src/locales/zh-tw.json
 @@ -120,7 +120,6 @@
@@ -7669,7 +7669,7 @@ index 2b3183e45a6623e695c63cb78bd3f648d7ae2354..bbe504ce939617e0916150e63616d85e
    "server.problem.failed": "{bot} 遇到問題：{where}的執行失敗了",
    "server.problem.failedWhy": "{bot} 遇到問題：{where}的執行失敗了：「{detail}」",
 diff --git a/src/locales/zh.json b/src/locales/zh.json
-index 7c249b31d61102b8742fcce25cdf8860a1e56499..ba946faeefd16fc894909af3db854c2b61876989 100644
+index dee4621a6d021fd5eacadf7536f23b247c3b6067..d654dcb4a050b407bfd9f6bb9efd963427914458 100644
 --- a/src/locales/zh.json
 +++ b/src/locales/zh.json
 @@ -143,7 +143,6 @@

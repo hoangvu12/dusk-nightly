@@ -1,0 +1,823 @@
+From bae6bcbbefd2bad597e74b0633a7a5aa7f83e1f9 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 16:13:13 +0000
+Subject: [PATCH] trigger_info and trigger reach a bot on another Device on
+ that Device, for_bot_id "all" lists every bot's automations with the Devices
+ that couldn't be read and when they were last seen, and each change's receipt
+ reads the stored trigger back with its next run
+
+---
+ server/app-trigger-host-routine.test.ts       |   2 +-
+ server/app-trigger-host.ts                    |  40 +++--
+ server/app-triggers.test.ts                   |  11 +-
+ server/bot-directory.e2e.test.ts              |  41 ++++-
+ server/bot-directory/automations.ts           | 151 ++++++++++++++++++
+ server/bot-directory/bot-directory.ts         |   8 +-
+ server/drivers/agents-call-triggers.test.ts   |   5 +-
+ server/drivers/agents-call-triggers.ts        |  29 +++-
+ .../full.tools-list.json                      |   2 +-
+ .../agents-catalog-goldens/profiles.json      |  72 ++++-----
+ server/drivers/agents-catalog.ts              |   2 +-
+ server/index.ts                               |  20 ++-
+ server/trigger-tools.ts                       |  16 +-
+ 13 files changed, 313 insertions(+), 86 deletions(-)
+ create mode 100644 server/bot-directory/automations.ts
+
+diff --git a/server/app-trigger-host-routine.test.ts b/server/app-trigger-host-routine.test.ts
+index 41094059c443106fecafedd8fcc8a17a627dbdf7..a4343b36c977ee8c046db27f3507666748057143 100644
+--- a/server/app-trigger-host-routine.test.ts
++++ b/server/app-trigger-host-routine.test.ts
+@@ -31,7 +31,7 @@ function setup() {
+   });
+   const call = async (path: string, context: { guestDriven?: boolean; outside?: boolean } = {}) => {
+     let answer: { status: number; body: any } | null = null;
+-    await host.internalRoutes({ from: bots.scout, threadId: "t1", ownsThread: () => true, guestDriven: context.guestDriven ?? false, outsideDriven: () => context.outside ?? false, canCommit: () => true, triggerTarget: async () => ({}) })({
++    await host.internalRoutes({ from: bots.scout, threadId: "t1", ownsThread: () => true, guestDriven: context.guestDriven ?? false, outsideDriven: () => context.outside ?? false, canCommit: () => true, triggerTarget: async () => ({}), everywhere: async () => ({}) })({
+       res: {} as never, url: new URL(`http://x${path}`), path: path.split("?")[0]!, method: "GET",
+       json: ((_res: unknown, status: number, body: unknown) => { answer = { status, body }; }) as never,
+     } as never);
+diff --git a/server/app-trigger-host.ts b/server/app-trigger-host.ts
+index afb6c0b56e20288cc3840eaa7fc79113a4f28f22..e8a494efa25e8b541dad2d052b8897619ddcd3c0 100644
+--- a/server/app-trigger-host.ts
++++ b/server/app-trigger-host.ts
+@@ -1,6 +1,5 @@
+ // Wires app-event automations into the server: the manager over the managed connected-apps service, the routes the
+ // app and the bot tools use, and the chat receipts. index.ts builds it once and hands it what it needs.
+-import type { ServerResponse } from "node:http";
+ 
+ import { botMayWatchApp, type AppEventCatalog } from "../shared/app-triggers.ts";
+ import type { ConnectorToolGrant } from "../shared/wire.ts";
+@@ -13,7 +12,7 @@ import type { RequestAuth } from "./request-auth.ts";
+ import type { RoutineManager } from "./routines.ts";
+ import { PASS, type RouteContext, type RouteHandler } from "./routes/table.ts";
+ import { routineUsageReport, type UsageReportInput } from "./routine-usage-report.ts";
+-import { listTriggers, type triggerTarget } from "./trigger-tools.ts";
++import { listTriggers, type TriggerTarget } from "./trigger-tools.ts";
+ import { addressFor, addressRefusal, routineAddress } from "./webhook-address.ts";
+ import type { WebhookManager } from "./webhooks.ts";
+ import type { JsonValue } from "./schema.ts";
+@@ -56,7 +55,8 @@ export interface InternalTriggerContext {
+   /** A run a webhook or app event started, or work one handed on. */
+   outsideDriven: () => boolean;
+   canCommit: () => boolean;
+-  triggerTarget: (forBotId: unknown) => Promise<ReturnType<typeof triggerTarget>>;
++  triggerTarget: (forBotId: unknown) => Promise<TriggerTarget>;
++  everywhere: () => Promise<Record<string, unknown>>;
+ }
+ 
+ const GUEST_REFUSAL = "Only the Cloud's owner can make a bot watch their connected apps. Tell the person to ask from their own conversation.";
+@@ -168,6 +168,11 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
+     }
+   };
+ 
++  const listingOf = (botId: string, triggerId?: string) => listTriggers({
++    botId, triggerId, routines: deps.routines().listRoutines(),
++    webhooks: deps.webhooks.list(), appTriggers: manager.list(), runs: deps.routines().listRuns(), timeZone: deps.timeZone(), now: Date.now(),
++  });
++
+   /** The bot's side: trigger_info list and events, for the bot whose turn holds the capability. */
+   const internalRoutes = (context: InternalTriggerContext): RouteHandler => async ({ res, url, path, method, json }: RouteContext) => {
+     if (method !== "GET" || (path !== "/api/internal/triggers" && path !== "/api/internal/trigger-events" && path !== "/api/internal/trigger-usage")) return PASS;
+@@ -196,15 +201,17 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
+         return json(res, 200, { error: `The events could not be listed: ${error instanceof Error ? error.message : String(error)}` });
+       }
+     }
+-    const target = await context.triggerTarget(url.searchParams.get("forBotId") ?? undefined);
++    const forBotId = url.searchParams.get("forBotId") ?? undefined;
++    if (forBotId === "all") return json(res, 200, await context.everywhere());
++    const target = await context.triggerTarget(forBotId);
+     if ("error" in target) return json(res, target.status, { error: target.error });
++    const triggerId = url.searchParams.get("triggerId") ?? undefined;
++    const includeAddress = url.searchParams.get("includeAddress") === "1";
++    if ("read" in target) return json(res, 200, await target.read(triggerId, includeAddress));
+     const ownerId = target.forBot?.botId ?? context.from.id;
+-    const listing = listTriggers({
+-      botId: ownerId, triggerId: url.searchParams.get("triggerId") ?? undefined, routines: deps.routines().listRoutines(),
+-      webhooks: deps.webhooks.list(), appTriggers: manager.list(), runs: deps.routines().listRuns(), timeZone: deps.timeZone(), now: Date.now(),
+-    });
++    const listing = listingOf(ownerId, triggerId);
+     const shown = listing.trigger;
+-    if (url.searchParams.get("includeAddress") !== "1" || !shown) return json(res, 200, listing);
++    if (!includeAddress || !shown) return json(res, 200, listing);
+     if (shown.kind === "app_event") return json(res, 200, { ...listing, trigger: { ...shown, addressRefused: "An app-event automation has no address; a webhook or a routine does." } });
+     const owner = deps.store.bot(ownerId);
+     if (!owner) return json(res, 200, listing);
+@@ -224,28 +231,28 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
+   };
+ 
+   /** trigger create (when=app_event) and every change to one: applies at once and leaves the receipt card. */
+-  async function submit(res: ServerResponse, json: RouteContext["json"], input: InternalTriggerContext & {
++  async function apply(input: Pick<InternalTriggerContext, "from" | "threadId" | "guestDriven" | "canCommit"> & {
+     operation: { action: string; trigger?: unknown; triggerId?: string; changes?: unknown };
+     forBot?: { botId: string; name: string };
+     sender?: { botId: string; name: string; color: string };
+     /** run_now: the bot's sample event, run through the real steps. */
+     payload?: JsonValue;
+-  }): Promise<void> {
++  }): Promise<{ status: number; body: Record<string, unknown> }> {
+     // Its events would stream the owner's app data into a conversation someone else drives.
+-    if (input.guestDriven) return json(res, 403, { error: GUEST_REFUSAL });
++    if (input.guestDriven) return { status: 403, body: { error: GUEST_REFUSAL } };
+     const owner = deps.store.bot(input.forBot?.botId ?? input.from.id);
+     const app = input.operation.action === "create" && input.operation.trigger && typeof input.operation.trigger === "object"
+       ? String((input.operation.trigger as { app?: unknown }).app ?? "").toLowerCase() : "";
+     if (owner && app && !botMayWatchApp(owner, app)) {
+-      return json(res, 403, { error: `${owner.name} has not been given access to ${appLabel(app)}. Ask the person to allow it under the bot's Access settings; do not retry until they have.` });
++      return { status: 403, body: { error: `${owner.name} has not been given access to ${appLabel(app)}. Ask the person to allow it under the bot's Access settings; do not retry until they have.` } };
+     }
+     try {
+       const applied = await requests.submit({ botId: input.from.id, threadId: input.threadId, operation: { ...input.operation, forBot: input.forBot }, from: input.sender, canCommit: input.canCommit, ...(input.payload !== undefined ? { payload: input.payload } : {}) });
+       deps.audit({ threadId: input.threadId, requestId: applied.requestId, botId: input.from.id, botName: input.from.name,
+         tool: applied.action === "create" ? "create_trigger" : "manage_trigger", summary: applied.summary });
+-      return json(res, 201, applied);
++      return { status: 201, body: { ...applied } };
+     } catch (error) {
+-      return json(res, status(error), { error: error instanceof Error ? error.message : String(error) });
++      return { status: status(error), body: { error: error instanceof Error ? error.message : String(error) } };
+     }
+   }
+ 
+@@ -253,7 +260,8 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
+     manager,
+     routes,
+     internalRoutes,
+-    submit,
++    apply,
++    listing: listingOf,
+     undo: (args: { botId: string; threadId: string; requestId: string }) => requests.undo(args),
+     isApp: (id: string) => manager.get(id) !== null,
+     start: () => manager.start(),
+diff --git a/server/app-triggers.test.ts b/server/app-triggers.test.ts
+index 8a77a2c642ff80e8b0f7feddd0fc3e2a7d889ce1..5285047e7464c26517e4fbcd0cec7c110098bc55 100644
+--- a/server/app-triggers.test.ts
++++ b/server/app-triggers.test.ts
+@@ -331,21 +331,20 @@ describe("createAppTriggerHost", () => {
+       audit: () => {},
+     });
+     const answers: Array<{ status: number; body: any }> = [];
+-    const json = ((_res: unknown, status: number, body: unknown) => { answers.push({ status, body }); }) as never;
+     const operation = { action: "create", trigger: { name: "Acme", instructions: "Draft a reply.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", filter: { from: "acme.com" } } };
+-    const context = (from: any, guestDriven = false) => ({ from, threadId: "thread-1", ownsThread: () => true, guestDriven, outsideDriven: () => false, canCommit: () => true, triggerTarget: async () => ({}) });
+-    await host.submit({} as never, json, { ...context(bots.scout, true), operation });
++    const context = (from: any, guestDriven = false) => ({ from, threadId: "thread-1", ownsThread: () => true, guestDriven, outsideDriven: () => false, canCommit: () => true });
++    answers.push(await host.apply({ ...context(bots.scout, true), operation }));
+     expect(answers.at(-1)).toMatchObject({ status: 403, body: { error: expect.stringContaining("Only the Cloud's owner") } });
+-    await host.submit({} as never, json, { ...context(bots.narrow), operation });
++    answers.push(await host.apply({ ...context(bots.narrow), operation }));
+     expect(answers.at(-1)).toMatchObject({ status: 403, body: { error: expect.stringContaining("Narrow has not been given access to Gmail") } });
+     expect(host.manager.list()).toEqual([]);
+-    await host.submit({} as never, json, { ...context(bots.scout), operation });
++    answers.push(await host.apply({ ...context(bots.scout), operation }));
+     expect(answers.at(-1)).toMatchObject({ status: 201, body: { state: "applied", action: "create" } });
+     const card = messages.get("thread-1")!.at(-1)!.card;
+     expect(card).toMatchObject({ autoApplied: true, answered: "allow", tool: "create_trigger", appTriggerRequest: { operation: { action: "create" } } });
+     expect(card.subtitle).toBe("When an email arrives in Gmail (sales) from acme.com (it checks every 15 minutes), Scout follows: Draft a reply.");
+     const id = card.appTriggerRequest.resultId as string;
+-    await host.submit({} as never, json, { ...context(bots.scout), operation: { action: "update", triggerId: id, changes: { filter: { from: "globex.com" } } } });
++    answers.push(await host.apply({ ...context(bots.scout), operation: { action: "update", triggerId: id, changes: { filter: { from: "globex.com" } } } }));
+     const updateCard = messages.get("thread-1")!.at(-1)!.card;
+     expect(host.manager.get(id)?.config).toEqual({ query: "from:globex.com" });
+     // An event arriving later does not count as a change, so Undo still applies.
+diff --git a/server/bot-directory.e2e.test.ts b/server/bot-directory.e2e.test.ts
+index 5785a7e3130628f1e04fb4a76a0dfa209ebdc16b..ec524f9bb2d866b84388e5259c2307c46b9de213 100644
+--- a/server/bot-directory.e2e.test.ts
++++ b/server/bot-directory.e2e.test.ts
+@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
+ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+ 
+ import { runControlDusk } from "../scripts/control-dusk.ts";
+-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ 
+ const POLL = { timeout: 60_000, interval: 250 };
+ const FAKE_CLAUDE = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
+@@ -82,11 +82,44 @@ describe("list_bots and get_bot read each bot from the Device it runs on", () =>
+     expect(listed!.text).not.toContain("incomplete:");
+   }, 120_000);
+ 
+-  it("says a bot on another Device runs there when asked for its automations", async () => {
+-    const [info] = await leadSays("Courier's automations 7d1e", [{ tool: "trigger_info", arguments: { for_bot_id: courier.id }, anyOutcome: true }]);
+-    expect(info!.text).toContain("Courier runs on device-b; automations there aren't reachable yet.");
++  it("sets up and pauses an automation of a bot on another Device on that Device, and each receipt reads it back from there", async () => {
++    const [created] = await leadSays("Courier's parcel check 7d1e", [{ tool: "trigger", arguments: {
++      action: "create", when: "schedule", for_bot_id: courier.id, name: "Parcel check", instructions: "Check the parcel queue.", schedule: { type: "daily", time: "09:00" },
++    } }]);
++    expect(created).toMatchObject({ error: false, text: expect.stringContaining(`on device-b. It applied at once; the person sees it in Courier's chat "@Lead · work"`) });
++    expect(created!.text).toMatch(/Read back at \S+: "Parcel check" is stored, on; next run \d{4}-\d\d-\d\dT/);
++    const id = created!.text.match(/trigger id ([\w-]+)/)![1]!;
++    const routinesOn = async (server: LinkedServer) => (await api(server, "GET", "/api/routines")).body.routines as Array<{ id: string; botId: string; enabled: boolean }>;
++    expect((await routinesOn(deviceB)).find((one) => one.id === id)).toMatchObject({ botId: courier.id, enabled: true });
++    expect((await routinesOn(deviceA)).some((one) => one.id === id)).toBe(false);
++
++    const [paused, listed] = await leadSays("Pause Courier's parcel check 4e2a", [
++      { tool: "trigger", arguments: { action: "pause", trigger_id: id, for_bot_id: courier.id } },
++      { tool: "trigger_info", arguments: { action: "list", for_bot_id: courier.id } },
++    ]);
++    expect(paused!.text).toMatch(/Read back at \S+: "Parcel check" is stored, paused; next run none\./);
++    expect((await routinesOn(deviceB)).find((one) => one.id === id)?.enabled).toBe(false);
++    expect(listed).toMatchObject({ error: false, text: expect.stringContaining(`"id": "${id}"`) });
++    expect(listed!.text).toContain('"enabled": false');
+   }, 120_000);
+ 
++  it("lists every bot's automations on every Device, and names a Device that is offline with when it was last seen", async () => {
++    const [online] = await leadSays("Everyone's automations 3c9b", [{ tool: "trigger_info", arguments: { action: "list", for_bot_id: "all" } }]);
++    expect(online!.text).toContain('"bot": "Courier"');
++    expect(online!.text).toContain('"name": "Parcel check"');
++    expect(online!.text).not.toContain("unreachable");
++    await deviceB.stop();
++    try {
++      const [offline] = await leadSays("Everyone's automations now 8f2d", [{ tool: "trigger_info", arguments: { action: "list", for_bot_id: "all" } }]);
++      expect(offline!.text).toContain('"bot": "Lead"');
++      expect(offline!.text).not.toContain('"bot": "Courier"');
++      expect(offline!.text).toContain("unreachable, so its bots' automations are not listed:");
++      expect(offline!.text).toMatch(recentlyOfflineError("device-b", "."));
++    } finally {
++      await deviceB.start();
++    }
++  }, 180_000);
++
+   it("with Home stopped, lists the bots of the Devices that answer, live, says the list is incomplete, and says why work can't be sent", async () => {
+     await homeC.stop();
+     await vi.waitFor(async () => { if ((await api(deviceA, "GET", "/api/bots?messages=0")).body.sharedList !== "home-unreachable") throw new Error("device-a has not noticed Home is gone"); }, POLL);
+diff --git a/server/bot-directory/automations.ts b/server/bot-directory/automations.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..47963e03731aba3a8bf0193641621d0f60ca68c2
+--- /dev/null
++++ b/server/bot-directory/automations.ts
+@@ -0,0 +1,151 @@
++import { z } from "zod";
++
++import type { WireDevice } from "../../shared/device-link.ts";
++import { whyNotOnline, type DeviceLink } from "../device-link/link.ts";
++import { DeviceLinkError, linkRoute, type LinkRoute } from "../device-link/route.ts";
++import type { RosterMember } from "../peer-roster.ts";
++import { setsScript } from "../routine-script.ts";
++import type { JsonValue } from "../schema.ts";
++import type { BotRecord, Store } from "../store.ts";
++import { parseTriggerRequest, setsUpAutomations, triggerTarget, type AutomationsElsewhere, type ParsedTriggerRequest, type TriggerListing, type TriggerReach } from "../trigger-tools.ts";
++
++const DEADLINE_MS = 10_000;
++
++const listing = z.custom<TriggerListing>((value) => typeof value === "object" && value !== null);
++const asker = z.object({ botId: z.string().min(1), name: z.string(), threadId: z.string().min(1) });
++export type Asker = z.output<typeof asker>;
++type Result = { status: number; body: Record<string, unknown> };
++
++export const automationsRead = linkRoute("automations-read",
++  z.object({ botIds: z.array(z.string().min(1)).min(1).max(200), triggerId: z.string().min(1).optional() }),
++  z.object({ listings: z.array(z.object({ botId: z.string(), listing })) }));
++export const automationChange = linkRoute("automation-change",
++  z.object({ botId: z.string().min(1), from: asker, request: z.record(z.string(), z.unknown()) }),
++  z.object({ status: z.number().int(), body: z.record(z.string(), z.unknown()) }));
++
++export interface AutomationsHere {
++  bot(id: string): BotRecord | undefined;
++  listing(botId: string, triggerId?: string): TriggerListing;
++  change(bot: BotRecord, from: Asker, request: Record<string, unknown>): Promise<Result>;
++}
++
++type Parsed = Extract<ParsedTriggerRequest, { ok: true }>;
++export interface ChangeServices {
++  store: Pick<Store, "workThread" | "createTask">;
++  kindOf(id: string): "schedule" | "app" | "webhook";
++  chainRefusal(bot: BotRecord, proposal: Extract<Parsed, { kind: "schedule" }>["proposal"]): string | null;
++  schedule(input: { botId: string; threadId: string; proposal: Extract<Parsed, { kind: "schedule" }>["proposal"] }): Promise<Record<string, unknown>>;
++  webhook(input: { botId: string; threadId: string; operation: Extract<Parsed, { kind: "webhook" }>["operation"]; payload?: JsonValue }): Record<string, unknown>;
++  app(input: { from: BotRecord; threadId: string; operation: Extract<Parsed, { kind: "app" }>["operation"]; payload?: JsonValue }): Promise<Result>;
++}
++
++export function changeHere(services: ChangeServices): AutomationsHere["change"] {
++  return async (bot, from, request) => {
++    const parsed = parseTriggerRequest({ ...request, fromBotId: bot.id, fromThreadId: from.threadId, forBotId: undefined }, services.kindOf);
++    if (!parsed.ok) return { status: 400, body: { error: parsed.error } };
++    const opened = { botId: from.botId, name: from.name, threadId: from.threadId, at: Date.now(), kind: "work" as const };
++    const task = services.store.workThread(bot.id, from.botId, from.threadId) ?? services.store.createTask(bot.id, `@${from.name} · work`, false, undefined, opened)!;
++    const { threadId, title } = task;
++    const where = { where: `in ${bot.name}'s chat "${title}"` };
++    const payload = "payload" in parsed && parsed.payload !== undefined ? { payload: parsed.payload } : {};
++    try {
++      if (parsed.kind === "app") {
++        const applied = await services.app({ from: bot, threadId, operation: parsed.operation, ...payload });
++        return { status: applied.status, body: { ...applied.body, ...where } };
++      }
++      if (parsed.kind === "webhook") return { status: 201, body: { ...services.webhook({ botId: bot.id, threadId, operation: parsed.operation, ...payload }), ...where } };
++      const refused = services.chainRefusal(bot, parsed.proposal);
++      if (refused) return { status: 400, body: { error: refused } };
++      return { status: 201, body: { ...await services.schedule({ botId: bot.id, threadId, proposal: parsed.proposal }), ...where } };
++    } catch (error) {
++      const status = (error as { status?: unknown }).status;
++      return { status: typeof status === "number" ? status : 400, body: { error: error instanceof Error ? error.message : String(error) } };
++    }
++  };
++}
++
++type Placed = RosterMember & { owner: string; device: string };
++
++export interface AutomationsAcrossDeps {
++  link: Pick<DeviceLink, "id" | "name" | "devices" | "call" | "handle">;
++  here: AutomationsHere;
++  directory(): Promise<{ members: Placed[]; incomplete?: string }>;
++}
++
++export function createAutomationsAcross(deps: AutomationsAcrossDeps) {
++  const { link, here } = deps;
++  const missing = (botId: string): TriggerListing => ({ now: new Date().toISOString(), timeZone: "", error: `${botId} doesn't run on ${link.name} now.` });
++
++  link.handle(automationsRead, async ({ botIds, triggerId }) => ({
++    listings: botIds.map((botId) => ({ botId, listing: here.bot(botId) ? here.listing(botId, triggerId) : missing(botId) })),
++  }));
++  link.handle(automationChange, async ({ botId, from, request }) => {
++    const bot = here.bot(botId);
++    if (!bot) throw new DeviceLinkError(404, `That bot doesn't run on ${link.name} now.`);
++    return await here.change(bot, from, request);
++  });
++
++  const deviceOf = (owner: string, name: string): Pick<WireDevice, "id" | "name" | "online" | "lastSeenAt" | "unreachablePort"> =>
++    link.devices().find((one) => one.id === owner) ?? { id: owner, name, online: false };
++
++  async function ask<In extends z.ZodType, Out extends z.ZodType>(owner: string, name: string, route: LinkRoute<In, Out>, input: z.input<In>): Promise<z.output<Out> | string> {
++    const device = deviceOf(owner, name);
++    if (!device.online) return whyNotOnline(device);
++    try {
++      return await link.call(device.id, route, input, { timeoutMs: DEADLINE_MS });
++    } catch (error) {
++      return error instanceof DeviceLinkError && error.status < 500 ? `${device.name}: ${error.message}` : `${device.name} didn't answer in ${DEADLINE_MS / 1_000} s.`;
++    }
++  }
++
++  function elsewhere(from: BotRecord, member: Placed, forBot: AutomationsElsewhere["forBot"]): AutomationsElsewhere {
++    return {
++      forBot,
++      async read(triggerId, includeAddress) {
++        const answer = await ask(member.owner, member.device, automationsRead, { botIds: [member.id], ...(triggerId ? { triggerId } : {}) });
++        if (typeof answer === "string") return { now: new Date().toISOString(), timeZone: "", error: `${answer} ${member.name} runs there, so its automations can't be read now.` };
++        const read = answer.listings[0]?.listing ?? missing(member.id);
++        if (!includeAddress || !read.trigger) return read;
++        return { ...read, trigger: { ...read.trigger, addressRefused: `${member.name} runs on ${member.device}: its address is on the automation's card there, under Copy address.` } };
++      },
++      async change(request, fromThreadId) {
++        if (setsScript(request)) return { status: 403, body: { error: `A check that runs a command is set up from ${member.name}'s own chat on ${member.device}, where the person allows the command.` } };
++        const answer = await ask(member.owner, member.device, automationChange, { botId: member.id, from: { botId: from.id, name: from.name, threadId: fromThreadId }, request });
++        if (typeof answer === "string") return { status: 503, body: { error: `${answer} ${member.name} runs there, so nothing was changed. Read it back with trigger_info before trying again.` } };
++        return { status: answer.status, body: { ...answer.body, device: member.device } };
++      },
++    };
++  }
++
++  return {
++    async target(from: BotRecord, raw: unknown, reach: TriggerReach): Promise<AutomationsElsewhere | { status: number; error: string } | null> {
++      const members = (await deps.directory()).members.filter((one) => one.owner !== link.id);
++      const found = triggerTarget<RosterMember>(from, raw, (id) => members.find((one) => one.id === id), members, reach);
++      if ("error" in found) return found.status === 404 ? null : found;
++      const member = found.forBot && members.find((one) => one.id === found.forBot!.botId);
++      return member ? elsewhere(from, member, found.forBot!) : null;
++    },
++    async everywhere(from: BotRecord, reach: TriggerReach) {
++      const { members, incomplete } = await deps.directory();
++      const owners = new Map<string, Placed[]>();
++      for (const member of members.filter((one) => setsUpAutomations(from, one, reach))) owners.set(member.owner, [...owners.get(member.owner) ?? [], member]);
++      const own = here.listing(from.id);
++      const bots: Array<{ bot: string; botId: string; device: string; triggers: unknown[]; error?: string }> = [];
++      const unreachable: Array<{ device: string; lastSeenAt?: string; error: string }> = [];
++      await Promise.all([...owners].map(async ([owner, placed]) => {
++        const answer = owner === link.id ? { listings: placed.map((one) => ({ botId: one.id, listing: here.listing(one.id) })) }
++          : await ask(owner, placed[0]!.device, automationsRead, { botIds: placed.map((one) => one.id) });
++        if (typeof answer === "string") {
++          const device = deviceOf(owner, placed[0]!.device);
++          return void unreachable.push({ device: device.name, ...(device.lastSeenAt ? { lastSeenAt: device.lastSeenAt } : {}), error: answer });
++        }
++        for (const { botId, listing: read } of answer.listings) {
++          const member = placed.find((one) => one.id === botId)!;
++          bots.push({ bot: member.name, botId, device: member.device, triggers: read.triggers ?? [], ...(read.error ? { error: read.error } : {}) });
++        }
++      }));
++      bots.sort((a, b) => members.findIndex((one) => one.id === a.botId) - members.findIndex((one) => one.id === b.botId));
++      return { now: own.now, timeZone: own.timeZone, bots, ...(unreachable.length ? { unreachable } : {}), ...(incomplete ? { incomplete } : {}) };
++    },
++  };
++}
+diff --git a/server/bot-directory/bot-directory.ts b/server/bot-directory/bot-directory.ts
+index b7ca7c8d31b9292bb590cc2c0792153d30e55db2..7bcbec8f2b6c607e1665f1ed637dab8f4540dd65 100644
+--- a/server/bot-directory/bot-directory.ts
++++ b/server/bot-directory/bot-directory.ts
+@@ -206,13 +206,7 @@ export function createBotDirectory(deps: BotDirectoryDeps) {
+         return { error: `${member.name} runs on ${member.device}, but Home can't be reached, so nothing was sent. Tell the person; it can be sent once Home answers.` };
+       };
+     },
+-    async automationsElsewhere(from: RosterMember, raw: unknown): Promise<string | null> {
+-      if (typeof raw !== "string" || !raw.trim()) return null;
+-      const members = reachablePeers((await directory(false)).members, from).filter((bot) => bot.owner !== link.id);
+-      const resolved = resolveTeammate(members, from, raw.trim());
+-      const member = "id" in resolved ? members.find((bot) => bot.id === resolved.id) : undefined;
+-      return member ? `${member.name} runs on ${member.device}; automations there aren't reachable yet. Hand it the work with coordinate_bots, or tell the person to set it up there.` : null;
+-    },
++    members: () => directory(false),
+     internalRoutes(from: BotRecord): RouteHandler {
+       return async ({ res, url, path, method, json }) => {
+         if (method !== "GET") return PASS;
+diff --git a/server/drivers/agents-call-triggers.test.ts b/server/drivers/agents-call-triggers.test.ts
+index 29b8f4316eddebf239845e9b7957115b4be478fb..339d16a10dc7e1d96f14b23d8b3ca0402f0ed85e 100644
+--- a/server/drivers/agents-call-triggers.test.ts
++++ b/server/drivers/agents-call-triggers.test.ts
+@@ -130,7 +130,10 @@ describe("delete_trigger", () => {
+     const { calls, context: ctx } = context();
+     const result = await callTool("delete_trigger", { trigger_id: " t-1 ", for_bot_id: "helper" }, ctx);
+     expect(result.text).toContain("Applied delete to trigger t-1 (trigger id t-1). It applied at once");
+-    expect(calls).toEqual([{ path: "/api/internal/trigger-requests", body: { fromBotId: "scout", fromThreadId: "thread-1", action: "delete", triggerId: "t-1", forBotId: "helper" } }]);
++    expect(calls).toEqual([
++      { path: "/api/internal/trigger-requests", body: { fromBotId: "scout", fromThreadId: "thread-1", action: "delete", triggerId: "t-1", forBotId: "helper" } },
++      { path: "/api/internal/triggers?fromBotId=scout&fromThreadId=thread-1&triggerId=t-1&forBotId=helper" },
++    ]);
+   });
+ });
+ 
+diff --git a/server/drivers/agents-call-triggers.ts b/server/drivers/agents-call-triggers.ts
+index 5ac4f72a2c8ad6c8effc88cc9980fc78373e40a7..160e57a25a1e19ce76c15b9da1f5510b8d1057e0 100644
+--- a/server/drivers/agents-call-triggers.ts
++++ b/server/drivers/agents-call-triggers.ts
+@@ -422,14 +422,26 @@ function closingWords(r: Json, action: string, forOtherBot: boolean): string {
+   return "Tell the person in one sentence what will happen.";
+ }
+ 
+-function appliedText(r: Json, done: string, action: string, forOtherBot: boolean): ToolCallResult {
++const resultIdOf = (r: Json) => typeof r.resultId === "string" ? r.resultId : jsonRecord(r.result) && typeof r.result.resultId === "string" ? r.result.resultId : "";
++
++async function readBack(id: string, action: string, forBotId: unknown, context: ToolCallContext): Promise<string> {
++  const query = new URLSearchParams({ fromBotId: context.botId, fromThreadId: context.threadId, triggerId: id, ...(typeof forBotId === "string" ? { forBotId } : {}) });
++  const r = await context.client.api(`${LIST_ROUTE}?${query.toString()}`).catch(() => null);
++  if (!r) return "";
++  const at = `Read back at ${typeof r.now === "string" ? r.now : new Date().toISOString()}`;
++  if (!jsonRecord(r.trigger)) return action === "delete" && typeof r.error === "string" && r.error.startsWith("No trigger with that id") ? `\n\n${at}: it is no longer stored.` : `\n\n${at}: ${typeof r.error === "string" ? r.error : "not found"}`;
++  const next = "nextRunAt" in r.trigger ? `; next run ${r.trigger.nextRunAt ?? "none"}` : "";
++  return `\n\n${at}: "${String(r.trigger.name)}" is stored, ${r.trigger.enabled === false ? "paused" : "on"}${next}.`;
++}
++
++function appliedText(r: Json, done: string, action: string, forOtherBot: boolean, stored: string): ToolCallResult {
+   const summary = typeof r.summary === "string" && r.summary.trim() ? `\n\n${r.summary.trim()}` : "";
+   const detail = typeof r.detail === "string" && r.detail.trim() ? `\n\n${r.detail.trim()}` : "";
+-  const id = typeof r.resultId === "string" ? r.resultId : jsonRecord(r.result) && typeof r.result.resultId === "string" ? r.result.resultId : "";
++  const id = resultIdOf(r);
+   const attention = r.settlementPending && typeof r.message === "string" ? `\n\nNeeds attention: ${r.message}`
+     : jsonRecord(r.result) && typeof r.result.message === "string" ? `\n\nNeeds attention: ${r.result.message}` : "";
+   return {
+-    text: `${done}${id ? ` (trigger id ${id})` : ""}. It applied at once; the person sees it right here in the chat, with Pause, Edit and Undo.${summary}${detail}${attention}${addressText(r)}\n\nDo not ask for confirmation. ${closingWords(r, action, forOtherBot)}`,
++    text: `${done}${id ? ` (trigger id ${id})` : ""}${typeof r.device === "string" ? ` on ${r.device}` : ""}. It applied at once; the person sees it ${typeof r.where === "string" ? r.where : "right here in the chat"}, with Pause, Edit and Undo.${summary}${detail}${attention}${addressText(r)}${stored}\n\nDo not ask for confirmation. ${closingWords(r, action, forOtherBot)}`,
+   };
+ }
+ 
+@@ -443,7 +455,9 @@ async function request(body: Json, context: ToolCallContext, done: string): Prom
+     return { text: `The trigger change did not apply: ${error}\n\nDo not claim it was applied. Fix what the error says, or tell the person plainly what is missing.`, isError: true };
+   }
+   if (r.state === "pending") return { text: "Not applied yet: this check runs a command with no AI, so a card in this chat now asks the person to allow it, showing the exact command. It applies once they confirm. Tell them in one sentence and end your turn; do not set it up again." };
+-  return appliedText(r, done, String(body.action ?? ""), typeof body.forBotId === "string" && body.forBotId !== context.botId);
++  const action = String(body.action ?? "");
++  const id = typeof body.triggerId === "string" ? body.triggerId : resultIdOf(r);
++  return appliedText(r, done, action, typeof body.forBotId === "string" && body.forBotId !== context.botId, id ? await readBack(id, action, body.forBotId, context) : "");
+ }
+ 
+ /** Everything a trigger call may carry beyond the fields it sets. */
+@@ -519,12 +533,19 @@ async function listTriggers(args: Json, forBotId: string | undefined, context: T
+   const timeZone = typeof r.timeZone === "string" && r.timeZone ? r.timeZone : "local computer timezone";
+   const clock = `current time: ${now}; timezone: ${timeZone}`;
+   if (typeof r.error === "string") return { text: `${r.error} (${clock})`, isError: true };
++  if (Array.isArray(r.bots)) return { text: `Automations of every bot you set up, on every Device (${clock}):\n${JSON.stringify(r.bots, null, 2)}${unreachableText(r)}` };
+   if (r.trigger) return { text: `Trigger (${clock}):\n${JSON.stringify(r.trigger, null, 2)}` };
+   const triggers = Array.isArray(r.triggers) ? r.triggers : [];
+   if (!triggers.length) return { text: `This bot has no triggers. Current time: ${now}. Timezone: ${timeZone}.${others}` };
+   return { text: `This bot's triggers (${clock}):\n${JSON.stringify(triggers, null, 2)}${tidyText(triggers)}${others}` };
+ }
+ 
++function unreachableText(r: Json): string {
++  const missed = Array.isArray(r.unreachable) ? r.unreachable.filter(jsonRecord) : [];
++  const lines = missed.map((one) => `- ${String(one.device)}: ${String(one.error)}`);
++  return (lines.length ? `\n\nunreachable, so its bots' automations are not listed:\n${lines.join("\n")}` : "") + (typeof r.incomplete === "string" ? `\n\nincomplete: ${r.incomplete}` : "");
++}
++
+ /** The bot's automations that need tidying, as a line to act on: they are its own, so it acts without asking. */
+ function tidyText(triggers: readonly unknown[]): string {
+   const due = triggers.filter((one): one is Json => jsonRecord(one) && typeof one.tidy === "string");
+diff --git a/server/drivers/agents-catalog-goldens/full.tools-list.json b/server/drivers/agents-catalog-goldens/full.tools-list.json
+index b7926b7f895d4a5e4e01f616ab424c877b63add5..4b8344f961e483fa8db9a5aa1772bab2111eeec5 100644
+--- a/server/drivers/agents-catalog-goldens/full.tools-list.json
++++ b/server/drivers/agents-catalog-goldens/full.tools-list.json
+@@ -2367,7 +2367,7 @@
+           },
+           "for_bot_id": {
+             "type": "string",
+-            "description": "list: ANOTHER bot's triggers, from list_bots."
++            "description": "list: ANOTHER bot's triggers (list_bots), or \"all\" across Devices."
+           },
+           "app": {
+             "type": "string",
+diff --git a/server/drivers/agents-catalog-goldens/profiles.json b/server/drivers/agents-catalog-goldens/profiles.json
+index e925c5a66b0f6d67d4183e96ed78bb53d09e49eb..e78f93c35a1817afde2261b34395b859ba955e37 100644
+--- a/server/drivers/agents-catalog-goldens/profiles.json
++++ b/server/drivers/agents-catalog-goldens/profiles.json
+@@ -1,7 +1,7 @@
+ {
+   "default": {
+-    "bytes": 89928,
+-    "sha256": "2d2c235cce4aae5e44fce7d75e7a2ff0c0bafdd348602f7a77eb22844708d824",
++    "bytes": 89951,
++    "sha256": "339054ebefc17b018a4fbf2f8885a5d31395ba133770f3a5141c761c2d736aec",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -79,8 +79,8 @@
+     ]
+   },
+   "voice": {
+-    "bytes": 90706,
+-    "sha256": "63e7e093dd4355db8662071e6d309456f7e071c14b5d6dd5a3bf7c0aa0217ec2",
++    "bytes": 90729,
++    "sha256": "c76c1a60026b5cf76d0bc20d19c8296dcf0dd091de649447939dad6b6d0923ca",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -159,8 +159,8 @@
+     ]
+   },
+   "skills": {
+-    "bytes": 93164,
+-    "sha256": "b5e79f8916df0d7061c06785df82649256451767b9c906c0f3e11f2e0ea37b34",
++    "bytes": 93187,
++    "sha256": "7c5660a95dbd730c47c7b05d2d9cf41e933235a35115ed3545bd0918a313e2c7",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -240,8 +240,8 @@
+     ]
+   },
+   "skills+voice": {
+-    "bytes": 93942,
+-    "sha256": "99f073b1fde88ebf5152e1b3397e0dcb7d270865bf5eee9c38767fe7a1ddddc6",
++    "bytes": 93965,
++    "sha256": "9774fe10d27d72ee0f661404997d56e223befdcb2c2d61450c464c642a6d6fd4",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -322,8 +322,8 @@
+     ]
+   },
+   "non-chief": {
+-    "bytes": 81647,
+-    "sha256": "480dc1447c25563275aee5d62089b75af89cd3b26919f57100772c764b769cff",
++    "bytes": 81670,
++    "sha256": "a71e96ae171f893184c2485ab8819ce9454d822d4e0fa978e6fedc7dfb468d08",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -396,8 +396,8 @@
+     ]
+   },
+   "voice+non-chief": {
+-    "bytes": 82425,
+-    "sha256": "03cb988966ad7b174c5200fb5fc6c9acb62efaa7ac5799f2d5a77d90e151e4d0",
++    "bytes": 82448,
++    "sha256": "cb0c7f4909f458aed9859c106cba180b01525b03f1786ee2264e310941bcfe21",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -471,8 +471,8 @@
+     ]
+   },
+   "skills+non-chief": {
+-    "bytes": 84883,
+-    "sha256": "3256805298c0a4cd30ada1d9c53fd627291acfd7eca7c7eb2a6bf5cfddc0e9d9",
++    "bytes": 84906,
++    "sha256": "f44e30dfc352ec38bfbcd70f23e6bfcc7b5ca84b77dc6417056e767bbf1233b8",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -547,8 +547,8 @@
+     ]
+   },
+   "skills+voice+non-chief": {
+-    "bytes": 85661,
+-    "sha256": "18fee384ac445fc8edae4ed3f99602b04624bf2d1573ad5790b21cf868a09d65",
++    "bytes": 85684,
++    "sha256": "93219279bf412d6f76c84b6791d1ac433aec84b2237ac2825f5fe1c90c71c3ca",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -624,8 +624,8 @@
+     ]
+   },
+   "skills+voice+cloud-home": {
+-    "bytes": 92834,
+-    "sha256": "092578b6cd3b88bc6cd2ccab74897279c1d28443dc85221ea6361c9db03111f1",
++    "bytes": 92857,
++    "sha256": "f2a417cffa2b73d5cfe2d45142e92a25f0480e24f73c30064b12b9e93da0950d",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -705,8 +705,8 @@
+     ]
+   },
+   "skills+voice+non-chief+cloud-home": {
+-    "bytes": 84553,
+-    "sha256": "fad2d6b48258b6f6b72a0a59e13e836b3becf7a00687ccbe916574598059ab53",
++    "bytes": 84576,
++    "sha256": "b7b07c277266dcb58c5b8beed7413dfcf44fdd0654cf9faa0b413f3bce1099a0",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -781,8 +781,8 @@
+     ]
+   },
+   "skills+voice+x": {
+-    "bytes": 102811,
+-    "sha256": "14125664b942b945c9e34a2342badb71041972d54f76fbc6c2a7acbc1abac318",
++    "bytes": 102834,
++    "sha256": "749f20af3067b9fb42f0a9eddcd594c08e7b86eb85e994ed119d54444bc837c7",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -872,8 +872,8 @@
+     ]
+   },
+   "skills+voice+x+team": {
+-    "bytes": 102811,
+-    "sha256": "14125664b942b945c9e34a2342badb71041972d54f76fbc6c2a7acbc1abac318",
++    "bytes": 102834,
++    "sha256": "749f20af3067b9fb42f0a9eddcd594c08e7b86eb85e994ed119d54444bc837c7",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -963,8 +963,8 @@
+     ]
+   },
+   "default+legacy-switches": {
+-    "bytes": 89928,
+-    "sha256": "2d2c235cce4aae5e44fce7d75e7a2ff0c0bafdd348602f7a77eb22844708d824",
++    "bytes": 89951,
++    "sha256": "339054ebefc17b018a4fbf2f8885a5d31395ba133770f3a5141c761c2d736aec",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1042,8 +1042,8 @@
+     ]
+   },
+   "default+dusk": {
+-    "bytes": 90579,
+-    "sha256": "3ff9235da116d2f7b1bb7372dd2f81ee3a61eb6caa807a7bb31bf2bc2654c1bf",
++    "bytes": 90602,
++    "sha256": "179738cc76c253c46ae9a6dc7b7be4deebb62c114039199f959da732a465bac6",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1123,8 +1123,8 @@
+     ]
+   },
+   "skills+voice+dusk": {
+-    "bytes": 94593,
+-    "sha256": "0252d4e261f6cb6891a5014277d794526f0afdb158837cc0f7f41af41020ba07",
++    "bytes": 94616,
++    "sha256": "4b83559bd0d7305b1e4334d133351112653cbc04900d6baba4422ee3baa92c22",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1207,8 +1207,8 @@
+     ]
+   },
+   "default+no-computer-pick": {
+-    "bytes": 88487,
+-    "sha256": "f357ff0a1d478ebb70cfcfe7dfd72bd32be8ac645b0b439084eddb8d950c8a89",
++    "bytes": 88510,
++    "sha256": "38d721e181b097797dff20c80b850e8c8108495e0e1bb3c781c9e7d76e238641",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1285,8 +1285,8 @@
+     ]
+   },
+   "default+room": {
+-    "bytes": 73095,
+-    "sha256": "3d0cb1418fd5aad862375ec6a734c528e2e58ae380bf988522219c184d970060",
++    "bytes": 73118,
++    "sha256": "31e15bb07b97fc3c6363537298935f0b16172086c9846a65c907ba160fafcbd8",
+     "tools": [
+       "set_status",
+       "send_message",
+@@ -1349,8 +1349,8 @@
+     ]
+   },
+   "non-chief+room": {
+-    "bytes": 64814,
+-    "sha256": "37a9dbe84175d8a122ffcbdd12511a15e8cee517bc379e68c2355fa399c1b875",
++    "bytes": 64837,
++    "sha256": "faef44f127628176b20f66bbb3ec4082ded131209ec31555d88c7d0d68de5517",
+     "tools": [
+       "set_status",
+       "send_message",
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index f6ba417be5506357099cea08e97664e5c0832bb0..f0aeee258f8b0bb2e39ae39445dd5264b7131746 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -662,7 +662,7 @@ const TOOL_DEFINITIONS = [
+         action: { type: "string", enum: ["list", "events", "usage"] },
+         trigger_id: { type: "string", description: "list: one trigger's details and recent fires." },
+         include_address: { type: "boolean", description: "list, with a webhook's or routine's trigger_id: also its private address. For the bot that owns it, or a Chief of Staff." },
+-        for_bot_id: { type: "string", description: "list: ANOTHER bot's triggers, from list_bots." },
++        for_bot_id: { type: "string", description: "list: ANOTHER bot's triggers (list_bots), or \"all\" across Devices." },
+         app: { type: "string", description: "events: optional app slug, e.g. gmail." },
+         search: { type: "string", description: "events: optional words in event names." },
+       },
+diff --git a/server/index.ts b/server/index.ts
+index d43c737e6f68cef4a2222c7053e2c0effb73539b..e661743701c392b4a770f57e50ce96eddfa7487c 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -140,7 +140,7 @@ import { bigWorkflowIn, createSkillReview, turnToolSteps } from "./skill-review.
+ import { createSideJobs, helperSelection } from "./side-jobs.ts";
+ import { createAboutMe } from "./about-me.ts"; import { createPersonPreference } from "./host/person-preference.ts";
+ import { botMemoryUpdate, ownersOwnAsk, type WriteTrust } from "./memory-forget.ts";
+-import { canManage, canReach, hasTeamAuthority, peerAllowed, reachRefusal, peerName, peerRosterSystemPrompt, reachablePeers, ROOM_OUTSIDE_PROMPT, roomRosterLine } from "./peer-roster.ts"; import { createBotDirectory } from "./bot-directory/bot-directory.ts"; import { roomPostRefusal, sharedNamesNote, unreachedMentionLines } from "./same-name-mentions.ts";
++import { canManage, canReach, hasTeamAuthority, peerAllowed, reachRefusal, peerName, peerRosterSystemPrompt, reachablePeers, ROOM_OUTSIDE_PROMPT, roomRosterLine } from "./peer-roster.ts"; import { createBotDirectory } from "./bot-directory/bot-directory.ts"; import { changeHere, createAutomationsAcross } from "./bot-directory/automations.ts"; import { roomPostRefusal, sharedNamesNote, unreachedMentionLines } from "./same-name-mentions.ts";
+ import {
+   containerComputerAction,
+   containerComputerFrame,
+@@ -479,7 +479,7 @@ import { screenFrameHash, screenSurfaceForTool, screenTouchingTool, settledFrame
+ import { asSchedule, RoutineRequestService } from "./routine-requests.ts"; import { ownerSpokeOnly } from "./cloud-routine-level.ts"; import { routineRunCard, routineRunFallbackText } from "./routine-run-card.ts";
+ import { createRefusedHandoffs } from "./host/refused-handoffs.ts"; import { automationContextText, createAutomationReports, newestAutomationLines } from "./automation-reports.ts"; import { hideBotMadeChats } from "./background-threads.ts"; import { createAutomationDestinations } from "./automation-destinations.ts"; import { readableRoutineChat, routineChatNote, type RoutineChatGate } from "./routine-chat-since.ts"; import { chainRefusal, requestedChain, routineChainHost } from "./routine-chain.ts"; import { localMinute, routineNewsHeld } from "./host/proactive-prefs.ts"; import { createProactive } from "./host/proactive.ts"; import { READ_AND_DRAFT_PARTS, READ_AND_DRAFT_REFUSAL, READ_AND_DRAFT_TOOLS } from "./read-and-draft.ts"; import { createPresenceRoutes } from "./routes/presence.ts"; import { needsYouNow } from "./today.ts";
+ import { aiProductName, engineLabel, LimitResetClock, nearLimitNote } from "./limit-resets.ts"; import { clearPlanUsageCache, loadPlanUsage, planAccountsFromInstances } from "./plan-usage.ts"; import { LimitFailovers, limitBackupAllowed } from "./limit-failover.ts"; import { createLimitResetRoutes } from "./routes/limit-resets.ts"; import { createComputerEgress } from "./computer-egress.ts"; import { createComputerEgressRoutes } from "./routes/computer-egress.ts"; import { createMobileLink, mobileLookupRelay, notifyPhones, phoneFrame, readOnPhones, turnActivityToPhones } from "./mobile/link.ts"; import { phonePushLog } from "./mobile/push-log.ts"; import { turnActivityAttributes } from "./mobile/turn-activity.ts"; import { isThisServerVps } from "./vps-local.ts";
+-import { listTriggers, parseTriggerRequest, triggerTarget, type TriggerReach } from "./trigger-tools.ts"; import { WebhookRequestError, WebhookRequestService } from "./webhook-requests.ts"; import { createAppTriggerHost } from "./app-trigger-host.ts";
++import { listTriggers, parseTriggerRequest, triggerTarget, type TriggerReach, type TriggerTarget } from "./trigger-tools.ts"; import { WebhookRequestError, WebhookRequestService } from "./webhook-requests.ts"; import { createAppTriggerHost } from "./app-trigger-host.ts";
+ import { appliesNow, directApply, UNDO_STALE, type DirectApply } from "./direct-apply.ts";
+ import { createAgentCard } from "./chat-widgets.ts";
+ import { createChatAppRoutes, createChatApps, createChatAppsMcp } from "./routes/chat-apps.ts";
+@@ -13405,7 +13405,11 @@ settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA
+ const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
+   refusal: ownerControl }); const answerAs = createAnswerAs(PORT); const duskManage = createDuskManage({ config: () => cfg as unknown as Record<string, unknown> });
+ const botDirectory = createBotDirectory({ link: deviceLink, home: () => indexHome(deviceLink, home?.home() ?? null), bots: botsHere, runsCommands: (bot) => runsCommands(bot, registry.get(bot.modelSelection.instanceId)?.driverKind), routableElsewhere: (id) => Boolean(teammateAway(id)), skills: (bot) => listBotSkills(bot).filter((skill) => skill.enabled).map((skill) => skill.name), mcpServers: (bot) => Object.keys(engineMcpServers(bot)), approvalMode: approvalModeForTurn, automations: (botId) => listTriggers({ botId, routines: routines!.listRoutines(), webhooks: webhooks.list(), appTriggers: appTriggers.manager.list(), runs: [], timeZone: "UTC", now: Date.now() }).triggers?.length ?? 0, engines: async () => selectableInstances(await registry.describe()) });
+-const triggerFor = async (from: BotRecord, threadId: string, forBotId: unknown) => { const target = triggerTarget(from, forBotId, (id) => (runsHere(id) ? store.bot(id) : undefined), botsHere(), crossBotReach(from.id, threadId)); return "error" in target && target.status === 404 ? { ...target, error: (await botDirectory.automationsElsewhere(from, forBotId)) ?? target.error } : target; };
++const triggerKind = (id: string) => routines!.listRoutines().some((routine) => routine.id === id) ? "schedule" as const : appTriggers.isApp(id) ? "app" as const : "webhook" as const;
++const automationsAcross = createAutomationsAcross({ link: deviceLink, directory: botDirectory.members, here: { bot: (id) => (runsHere(id) ? store.bot(id) ?? undefined : undefined), listing: appTriggers.listing, change: changeHere({ store, kindOf: triggerKind,
++  chainRefusal: (bot, proposal) => chainRefusal(requestedChain(proposal), { from: bot, owner: bot.id, routineId: proposal.routineId, routines: routines!.listRoutines(), bot: (id) => store.bot(id), group: (id) => store.group(id), confined: false }),
++  schedule: async (input) => ({ ...await routineRequests.submit(input) }), webhook: (input) => ({ ...webhookRequests.submit(input) }), app: (input) => appTriggers.apply({ ...input, guestDriven: false, canCommit: () => true }) }) } });
++const triggerFor = async (from: BotRecord, threadId: string, forBotId: unknown): Promise<TriggerTarget> => { const reach = crossBotReach(from.id, threadId), target = triggerTarget(from, forBotId, (id) => (runsHere(id) ? store.bot(id) : undefined), botsHere(), reach); return "error" in target && target.status === 404 ? (await automationsAcross.target(from, forBotId, reach)) ?? target : target; };
+ const duskActions = createDuskActions({ refusal: ownerControl, workspaceMoving: () => moveFreeze.frozen(), answer: answerAs.answer,
+   actingAs(threadId, generation) {
+     if (!CLOUD_TEAM) return { auth: OWNER, person: false };
+@@ -14425,24 +14429,24 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         }
+         return json(res, 200, { rooms: rooms.slice(0, 50), unpostable: unpostable.slice(0, 50) });
+       }
+-      const triggerContext = { from: internalSender, threadId: internalCapability.threadId, ownsThread: (botId: string, threadId: string) => Boolean(connectorThread(botId, threadId)), guestDriven: cloudGuestDriven(internalCapability.threadId), outsideDriven: () => outsideDrivenThread(internalCapability.threadId), canCommit: () => internalCapabilityIsActive(internalCapability), triggerTarget: (forBotId: unknown) => triggerFor(internalSender, internalCapability.threadId, forBotId) };
++      const triggerContext = { from: internalSender, threadId: internalCapability.threadId, ownsThread: (botId: string, threadId: string) => Boolean(connectorThread(botId, threadId)), guestDriven: cloudGuestDriven(internalCapability.threadId), outsideDriven: () => outsideDrivenThread(internalCapability.threadId), canCommit: () => internalCapabilityIsActive(internalCapability), triggerTarget: (forBotId: unknown) => triggerFor(internalSender, internalCapability.threadId, forBotId), everywhere: () => automationsAcross.everywhere(internalSender, crossBotReach(internalSender.id, internalCapability.threadId)) };
+       if (await dispatchRoutes([appTriggers.internalRoutes(triggerContext)], { req, res, url, path, method, auth, json, readBody })) return;
+       if (path === "/api/internal/bot-mail") { if (!connectorThread(internalSender.id, internalCapability.threadId)) return json(res, 403, { error: "source conversation does not belong to sender" }); const answer = await routineMail.internal({ method, botId: internalSender.id, refused: Boolean(cloudGuestDriven(internalCapability.threadId) || outsideDrivenThread(internalCapability.threadId)), body: readInternalBody }); return json(res, answer.status, answer.body as never); } if (method === "POST" && path === "/api/internal/trigger-requests") {
+         const from = internalSender;
+         const fromThreadId = internalCapability.threadId;
+         const owner = connectorThread(from.id, fromThreadId);
+         if (!owner) return json(res, 403, { error: "source conversation does not belong to sender" });
+-        const rawTrigger = await readInternalBody(), noted = routineNoteRequest(rawTrigger, activeRoutineRunForThread(fromThreadId), (id, notes) => routines!.setNotes(id, notes)) ?? routineFailRequest(rawTrigger, activeRoutineRunForThread(fromThreadId), (runId, reason) => routines!.failOnTurnEnd(runId, reason)) ?? routineAgainRequest(rawTrigger, activeRoutineRunForThread(fromThreadId), (run, at) => routines!.scheduleAgain(run.id, (run.triggerSource === "webhook" ? webhooks.list().find((hook) => hook.id === run.webhookId)?.routineId : run.routineId) ?? "", at, againPerDay(cfg)), Date.now()); if (noted) return json(res, noted.status, noted.body); const request = parseTriggerRequest(rawTrigger, (id) => routines!.listRoutines().some((routine) => routine.id === id) ? "schedule" : appTriggers.isApp(id) ? "app" : "webhook");
+-        if (!request.ok) return json(res, 400, { error: request.error });
+-        const target = await triggerFor(from, fromThreadId, request.forBotId);
++        const rawTrigger = await readInternalBody(), noted = routineNoteRequest(rawTrigger, activeRoutineRunForThread(fromThreadId), (id, notes) => routines!.setNotes(id, notes)) ?? routineFailRequest(rawTrigger, activeRoutineRunForThread(fromThreadId), (runId, reason) => routines!.failOnTurnEnd(runId, reason)) ?? routineAgainRequest(rawTrigger, activeRoutineRunForThread(fromThreadId), (run, at) => routines!.scheduleAgain(run.id, (run.triggerSource === "webhook" ? webhooks.list().find((hook) => hook.id === run.webhookId)?.routineId : run.routineId) ?? "", at, againPerDay(cfg)), Date.now()); if (noted) return json(res, noted.status, noted.body); const target = await triggerFor(from, fromThreadId, (rawTrigger as { forBotId?: unknown } | null)?.forBotId);
+         if ("error" in target) return json(res, target.status, { error: target.error });
++        if ("change" in target) { const changed = await target.change(rawTrigger as Record<string, unknown>, fromThreadId); return json(res, changed.status, changed.body); }
++        const request = parseTriggerRequest(rawTrigger, triggerKind); if (!request.ok) return json(res, 400, { error: request.error });
+         const forBot = target.forBot, scriptGate = "proposal" in request && setsScript(request.proposal) ? scriptCheckGate(jobTurn(internalCapability, from), Boolean(CLOUD_HOME), { unfenced: setsFullAccess(request.proposal) }) : null; if (scriptGate && "refused" in scriptGate) return json(res, 403, { error: scriptGate.refused });
+         const persistence = proposalPersistence(from.id, fromThreadId, false);
+         if (!persistence.ok) {
+           return json(res, persistence.status, { error: persistence.error });
+         }
+         const sender = owner.group ? { botId: from.id, name: from.name, color: from.color } : undefined;
+-        if (request.kind === "app") return appTriggers.submit(res, json, { ...triggerContext, operation: request.operation, forBot, sender, ...(request.payload !== undefined ? { payload: request.payload } : {}) });
++        if (request.kind === "app") { const applied = await appTriggers.apply({ ...triggerContext, operation: request.operation, forBot, sender, ...(request.payload !== undefined ? { payload: request.payload } : {}) }); return json(res, applied.status, applied.body); }
+         if (request.kind === "webhook") {
+           // Its calls start the owner's bot: a turn the Cloud's owner did not drive cannot add or change one.
+           if (cloudGuestDriven(fromThreadId)) return json(res, 403, { error: "Only the Cloud's owner can set up or change webhook triggers. Tell the person to ask from their own conversation." });
+diff --git a/server/trigger-tools.ts b/server/trigger-tools.ts
+index ee7c6c38c6d6142419bd39600e4195135ea01f3a..b468fa9e3f1fa731d6f95ce0bb32d62a76eed823 100644
+--- a/server/trigger-tools.ts
++++ b/server/trigger-tools.ts
+@@ -289,6 +289,20 @@ export function parseTriggerRequest(body: unknown, kindOf: (id: string) => "sche
+  * `none`: a turn from outside, where nothing confines what it starts, reaches no other bot's automations. */
+ export type TriggerReach = "owner" | "managed" | "none";
+ 
++export function setsUpAutomations(from: RosterMember, target: RosterMember, reach: TriggerReach): boolean {
++  if (target.id === from.id) return true;
++  if (reach === "none") return false;
++  return reach === "owner" ? !target.hidden && peerAllowed({ visibility: from.visibility }, target) : canManage(from, target);
++}
++
++export interface AutomationsElsewhere {
++  forBot: { botId: string; name: string };
++  read(triggerId: string | undefined, includeAddress: boolean): Promise<TriggerListing>;
++  change(request: Record<string, unknown>, fromThreadId: string): Promise<{ status: number; body: Record<string, unknown> }>;
++}
++
++export type TriggerTarget = { forBot?: { botId: string; name: string } } | { status: number; error: string } | AutomationsElsewhere;
++
+ export function triggerTarget<T extends RosterMember>(from: T, forBotId: unknown, bot: (id: string) => T | null | undefined, bots?: readonly T[], reach: TriggerReach = "managed"):
+   { forBot?: { botId: string; name: string } } | { status: number; error: string } {
+   if (forBotId === undefined) return {};
+@@ -301,6 +315,6 @@ export function triggerTarget<T extends RosterMember>(from: T, forBotId: unknown
+   if (target?.id === from.id) return {};
+   if (!target) return { status: 404, error: "no bot with that id: call list_bots and copy the exact id from the result" };
+   if (reach === "none") return { status: 403, error: "Only a turn the person started sets up another bot's automations. Tell them what you would set up." };
+-  if (reach === "owner" ? target.hidden || !peerAllowed({ visibility: from.visibility }, target) : !canManage(from, target)) return { status: 403, error: "that bot's automations are set up by its Chief, or it is unavailable. You can still hand it the work itself with coordinate_bots, or tell the person what to set up there." };
++  if (!setsUpAutomations(from, target, reach)) return { status: 403, error: "that bot's automations are set up by its Chief, or it is unavailable. You can still hand it the work itself with coordinate_bots, or tell the person what to set up there." };
+   return { forBot: { botId: target.id, name: target.name } };
+ }

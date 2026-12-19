@@ -1,4 +1,4 @@
-From ad76652fcaae63260592461ca2b83195ea71b0fa Mon Sep 17 00:00:00 2001
+From 35daf29362bd42a91d09289d058f0aff06ab10ba Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 20:20:13 +0000
 Subject: [PATCH] Dusk bot asks first before widening a bot's or the app's
@@ -223,7 +223,7 @@ index c40959cdc96bdedd1596976c3333d1f385b7fad4..2637fe49d6641eccb98eba88ba37842c
 +  });
  });
 diff --git a/server/host/dusk-manage.ts b/server/host/dusk-manage.ts
-index 50bd058e0799cfc9882bf475936d3d150e8d5409..11c3782e2f7832460dce353c650c169db6dfc84b 100644
+index 652288586f448f6c596070b8c428b9e0b2076334..423108e5678a25fb617c352987c110fbe4d3e114 100644
 --- a/server/host/dusk-manage.ts
 +++ b/server/host/dusk-manage.ts
 @@ -4,6 +4,8 @@
@@ -309,7 +309,7 @@ index 50bd058e0799cfc9882bf475936d3d150e8d5409..11c3782e2f7832460dce353c650c169d
      },
    };
 diff --git a/server/index.ts b/server/index.ts
-index 5123bd9b0d9b2c1fc5a25ffa2dbda8b6f2f3762b..a72967b18a70e5002f3deeacf726d32f00556bdf 100644
+index d16c4a826d4c1bbb452e4438b2cde802619774b1..3f6e5851a7c385bac8166a6ea1a25edadb23961e 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -439,7 +439,7 @@ import { spillToolResult, threadToolResultsDir } from "./tool-result-spill.ts";
@@ -321,7 +321,7 @@ index 5123bd9b0d9b2c1fc5a25ffa2dbda8b6f2f3762b..a72967b18a70e5002f3deeacf726d32f
  import { discoverExistingPerBotLocalVms, localVmInventoryEntry } from "./local-vm-inventory.ts";
  import { createLocalVmUpdater, createVpsDesktopUpdater, LOCAL_VM_UPDATING_PROBLEM, VPS_OUTDATED_HINT, vpsDesktopOutdated, vpsDesktopSelfUpdates, withoutHostWhileUpdating } from "./desktop-updates.ts";
  import { keepInstalledAppsBeforeRemove } from "./local-vm-profiles.ts";
-@@ -10707,13 +10707,13 @@ const ROOM_POST_MAX_CHARS = 4_000;
+@@ -10709,13 +10709,13 @@ const ROOM_POST_MAX_CHARS = 4_000;
  // no autoApply: "Ask before contacting other bots" holds at Full access too (server/peer-approval.ts)
  const approvalBus: ApprovalBus = { store, broadcast, notify };
  
@@ -337,7 +337,7 @@ index 5123bd9b0d9b2c1fc5a25ffa2dbda8b6f2f3762b..a72967b18a70e5002f3deeacf726d32f
    if (stale) console.log(`approvals: dismissed ${stale} card(s) left by a previous run`);
  }
  
-@@ -13639,7 +13639,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
+@@ -13641,7 +13641,7 @@ const settingsSync = createSettingsSync({ dataDir: DATA_DIR, config: () => cfg,
  settingsSyncRef = settingsSync; const computers = startComputers({ dataDir: DATA_DIR, vault: savedSecrets, store, language: appLanguage, botChanged: (bot) => broadcast({ kind: "bot", bot: wireBot(bot) }) }); ROUTES.push(computers.routes, startHome({ dataDir: DATA_DIR, link: deviceLink, docs: [...sharedDocs({ dataDir: DATA_DIR, savedSecrets, logins, store, connectors: connectorSync, settings: settingsSync, tokenApps }), computers.doc, botOrder] }).routes); shareComposioKey({ vault: savedSecrets, cfg });
  const appSettings = createAppSettings({ sync: () => (CLOUD_TEAM ? null : settingsSync), changed: () => broadcast({ kind: "ui-prefs" }),
    refusal: ownerControl }); const duskManage = createDuskManage({ bot: (id) => store.bot(id) ?? undefined, bots: () => store.bots, refusal: ownerControl, frozen: () => moveFreeze.frozen(), route: ownerRoute, config: () => cfg as unknown as Record<string, unknown>,
@@ -346,7 +346,7 @@ index 5123bd9b0d9b2c1fc5a25ffa2dbda8b6f2f3762b..a72967b18a70e5002f3deeacf726d32f
  // after the save's own reload of cfg, which the same tick finishes
  onConfigSaved(() => { setImmediate(() => settingsSync.touch()); });
  onAccountChoice(() => settingsSync.touch());
-@@ -14188,6 +14188,12 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+@@ -14190,6 +14190,12 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
        if (!internalSender) {
          return json(res, 401, { error: "unauthorized" });
        }
@@ -359,16 +359,16 @@ index 5123bd9b0d9b2c1fc5a25ffa2dbda8b6f2f3762b..a72967b18a70e5002f3deeacf726d32f
        if (internalCapability.generation === EXTERNAL_RUNTIME_GENERATION && !externalRuntimeMayCall(method, path)) {
          return json(res, 403, { error: "an external runtime can only list its peers, hand them work with coordinate_bots and read assignment_status" });
        }
-@@ -14258,7 +14264,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+@@ -14260,7 +14266,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
          catch (error) { if ((error as { code?: string }).code === "outside_workspace") return null; throw error; }
          try { requireActiveInternalCapability(); return opened; }
          catch (error) { await opened.handle.close(); throw error; }
--      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await computers.choice({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, restartsOnOwnComputer: () => selectTurnPlace(internalCapability, "cloud") }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal }) !== PASS) return;
-+      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await computers.choice({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, restartsOnOwnComputer: () => selectTurnPlace(internalCapability, "cloud") }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ask: askPerson }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal }) !== PASS) return;
+-      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await computers.choice({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, restartsOnOwnComputer: () => selectTurnPlace(internalCapability, "cloud") }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, personAsk: () => personShareAsk({ origin: turnOrigin(internalCapability), outsideDriven: outsideDrivenThread(internalCapability.threadId), notOwner: CLOUD_HOME !== null && ownerTurnRefusal(cloudOwnerTurn(internalCapability)) !== null }), openRefusal: () => internalCapability.roomHandoffId || internalCapability.externalRuntime ? "handed on" : ownerControl(internalSender.id, internalCapability.threadId, true) }) !== PASS) return;
++      } }) !== PASS || await checklistRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await computers.choice({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, restartsOnOwnComputer: () => selectTurnPlace(internalCapability, "cloud") }) !== PASS || await duskManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ask: askPerson }) !== PASS || await botReactions({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await purchaseRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, browserSession: internalCapability.browserSession, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await documentRoutes.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await jobs.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, turn: () => jobTurn(internalCapability, internalSender), folders: async () => (await botFolders()).roots, started: (jobId) => turnWorkers.started(internalCapability.threadId, internalCapability.generation, { kind: "job", botId: internalSender.id, jobId }) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, turn: { generation: internalCapability.generation }, readBody: readInternalBody }) !== PASS || await appSettings.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await botSkillManage.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await slackHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await messengerHost.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS) return; const pagesCall = new AbortController(); res.once("close", () => { if (!res.writableEnded) pagesCall.abort(); }); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (!source.group && bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return; if (artifactsEnabled() && await artifacts.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: pagesCall.signal, personAsk: () => personShareAsk({ origin: turnOrigin(internalCapability), outsideDriven: outsideDrivenThread(internalCapability.threadId), notOwner: CLOUD_HOME !== null && ownerTurnRefusal(cloudOwnerTurn(internalCapability)) !== null }), openRefusal: () => internalCapability.roomHandoffId || internalCapability.externalRuntime ? "handed on" : ownerControl(internalSender.id, internalCapability.threadId, true) }) !== PASS) return;
        const delegatedThisTurn = (taskId: string) => {
          (internalCapability.delegatedThisTurn ??= new Set()).add(taskId);
        };
-@@ -14512,7 +14518,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+@@ -14514,7 +14520,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
          ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)),
          shown: (id) => !proactive.fence.confines(id) && !botApiThread(id) && (CLOUD_TEAM ? teamHost.readableFrom(internalCapability.threadId)(id) : cloudOwnerView(internalCapability) ? cloudOwnerOnlyThread(id) : true),
          threadBusy, queuedThreadPosition, queuedReason: queuedStatus,
@@ -378,7 +378,7 @@ index 5123bd9b0d9b2c1fc5a25ffa2dbda8b6f2f3762b..a72967b18a70e5002f3deeacf726d32f
          const from = internalSender;
          const threadId = internalCapability.threadId;
 diff --git a/server/remote-threads.e2e.test.ts b/server/remote-threads.e2e.test.ts
-index 7feb961e2b5ad56930f77dc61e8fca50d5d4866f..efe6b2c398eaa0e10673c3ef410797ad7d093d69 100644
+index 352f21f14593bcb826372b2ffc6b05b08540a00c..067630f9e412acef4dfa2679814ece9eed45e23d 100644
 --- a/server/remote-threads.e2e.test.ts
 +++ b/server/remote-threads.e2e.test.ts
 @@ -82,6 +82,38 @@ afterAll(async () => {
@@ -386,40 +386,40 @@ index 7feb961e2b5ad56930f77dc61e8fca50d5d4866f..efe6b2c398eaa0e10673c3ef410797ad
  
  describe("threads on another device", () => {
 +  it("at Ask, shows a card naming the Device and the thread, and starts nothing there until the person allows it", async () => {
-+    const patch = (approvalMode: string) => fetch(`${pc.url}/api/bots/${pcBot}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ approvalMode, applyToAllThreads: true }) });
-+    const main = (await bots(pc)).find((bot) => bot.id === pcBot)!.threadId;
++    const patch = (approvalMode: string) => fetch(`${desktopD.url}/api/bots/${desktopDBot}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ approvalMode, applyToAllThreads: true }) });
++    const main = (await bots(desktopD)).find((bot) => bot.id === desktopDBot)!.threadId;
 +    type Card = { tool?: string; title: string; subtitle: string; requestId: string; answered?: string };
-+    const openCard = async () => ((await (await fetch(`${pc.url}/api/threads/${main}/messages?limit=200`)).json()) as { messages: Array<{ card?: Card }> }).messages
++    const openCard = async () => ((await (await fetch(`${desktopD.url}/api/threads/${main}/messages?limit=200`)).json()) as { messages: Array<{ card?: Card }> }).messages
 +      .map((message) => message.card).find((card) => card?.tool === "device_thread" && !card.answered);
 +    const answer = async (behavior: "allow" | "deny") => {
 +      await expect.poll(openCard, { timeout: 60_000 }).toBeDefined();
 +      const card = (await openCard())!;
-+      expect(card).toMatchObject({ title: "linux-sg", subtitle: "#Asked first\n\nDo Asked first." });
-+      expect((await sgTasks()).some((task) => task.title === "Asked first")).toBe(false);
-+      await fetch(`${pc.url}/api/threads/${main}/respond`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId: card.requestId, behavior }) });
++      expect(card).toMatchObject({ title: "server-a", subtitle: "#Asked first\n\nDo Asked first." });
++      expect((await serverATasks()).some((task) => task.title === "Asked first")).toBe(false);
++      await fetch(`${desktopD.url}/api/threads/${main}/respond`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId: card.requestId, behavior }) });
 +    };
 +    expect((await patch("ask")).status).toBe(200);
 +    rmSync(files().release, { force: true });
 +    try {
-+      const [denied] = await Promise.all([pcTurn([startOnSg("Asked first")]), answer("deny")]).then(([texts]) => texts);
-+      expect(denied).toContain("The person did not allow starting #Asked first on linux-sg, so it did not start.");
-+      expect((await sgTasks()).some((task) => task.title === "Asked first")).toBe(false);
++      const [denied] = await Promise.all([desktopDTurn([startOnServerA("Asked first")]), answer("deny")]).then(([texts]) => texts);
++      expect(denied).toContain("The person did not allow starting #Asked first on server-a, so it did not start.");
++      expect((await serverATasks()).some((task) => task.title === "Asked first")).toBe(false);
 +
-+      const [allowed] = await Promise.all([pcTurn([startOnSg("Asked first")]), answer("allow")]).then(([texts]) => texts);
-+      expect(allowed).toMatch(/^Started thread #Asked first on linux-sg/);
-+      expect((await sgTasks()).some((task) => task.title === "Asked first")).toBe(true);
++      const [allowed] = await Promise.all([desktopDTurn([startOnServerA("Asked first")]), answer("allow")]).then(([texts]) => texts);
++      expect(allowed).toMatch(/^Started thread #Asked first on server-a/);
++      expect((await serverATasks()).some((task) => task.title === "Asked first")).toBe(true);
 +    } finally {
 +      writeFileSync(files().release, "");
 +      expect((await patch("full")).status).toBe(200);
 +    }
-+    await expect.poll(async () => (await messages(pc, pcBot, main)).some((message) => message.role === "user" && message.text?.includes("#Asked first on linux-sg finished")), { timeout: 30_000 }).toBe(true);
-+    await runControlDusk(["wait", "--bot", pcBot, "--task", main, "--timeout", "60", "--url", pc.url]);
++    await expect.poll(async () => (await messages(desktopD, desktopDBot, main)).some((message) => message.role === "user" && message.text?.includes("#Asked first on server-a finished")), { timeout: 30_000 }).toBe(true);
++    await runControlDusk(["wait", "--bot", desktopDBot, "--task", main, "--timeout", "60", "--url", desktopD.url]);
 +    rmSync(files().release, { force: true });
 +  }, 240_000);
 +
    it("runs on the other Device with the chosen harness and model, is listed with its Device and state, and resumes its starter with the result", async () => {
-     const [started] = await pcTurn([startOnSg("Count files")]);
-     expect(started).toMatch(/^Started thread #Count files on linux-sg \[thread id: [\w-]+\]\. It is running now\./);
+     const [started] = await desktopDTurn([startOnServerA("Count files")]);
+     expect(started).toMatch(/^Started thread #Count files on server-a \[thread id: [\w-]+\]\. It is running now\./);
 diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
 index 8f98fb4e32855382df6dd94cab15c1a97e7354ce..d08dd70717d40092f956e3cea04377d6973968ed 100644
 --- a/server/remote-threads/remote-threads.ts
@@ -619,10 +619,10 @@ index 21159a716492d729f50a2537b2e5de17a126d483..2aac7f65006b1dce9efc1cf7bb5d07c2
  type Tool = NonNullable<Message["tool"]>;
  
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 3b98d3e9cc08343582b6b8afd2e0e825dae2b623..24b5a28bae39fa8223e929a7a3f29b366c95e78d 100644
+index f674706f4ea10b489861f0a1fc45b893e10f09aa..a789deb04496f7e537cee9269b036156775f8d65 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -1030,6 +1030,9 @@
+@@ -1027,6 +1027,9 @@
    "approval.tool.useTool": "Use a tool",
    "approval.tool.macExec": "Run a command on your Mac",
    "approval.deviceCommand.line": "{name} wants to run a command on {device}",

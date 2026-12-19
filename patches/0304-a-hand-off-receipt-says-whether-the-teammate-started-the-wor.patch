@@ -1,0 +1,452 @@
+From 3783d7666807b4d65abb08bf86b2973b2ffb947c Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 13:25:37 +0000
+Subject: [PATCH] A hand-off receipt says whether the teammate started the work
+ now or what it waits behind, for a teammate on another device too, and a
+ room's in-hand list says the same of queued room work
+
+---
+ server/card-answerers.e2e.test.ts             |  2 +-
+ server/cloud-personal.e2e.test.ts             |  4 ++--
+ .../direct-coordination-follow-up.e2e.test.ts |  3 ++-
+ server/external-runtime-timeout.e2e.test.ts   |  2 +-
+ server/external-runtime.e2e.test.ts           |  2 +-
+ server/group-voice.test.ts                    |  2 ++
+ server/host/handoff-sent.test.ts              | 11 +++++++++-
+ server/host/handoff-sent.ts                   | 16 +++++++++++++++
+ server/independent-threads-api.test.ts        |  4 ++--
+ server/index.ts                               | 20 +++++++++++--------
+ server/notification-routing.e2e.test.ts       |  4 ++--
+ server/peer-allowlist.e2e.test.ts             |  4 ++--
+ server/peer-delivery.ts                       |  4 +---
+ server/room-team-context.ts                   |  7 +++++--
+ server/routine-delegation.e2e.test.ts         |  8 ++++----
+ server/teammates-elsewhere.e2e.test.ts        |  2 +-
+ server/teammates/teammates.ts                 | 11 +++++++---
+ 17 files changed, 72 insertions(+), 34 deletions(-)
+
+diff --git a/server/card-answerers.e2e.test.ts b/server/card-answerers.e2e.test.ts
+index 25bcd701593023b5b2a67a0cd230034ba4ce35b0..aa6332baab87fbb0b1efcf8699112670784bef03 100644
+--- a/server/card-answerers.e2e.test.ts
++++ b/server/card-answerers.e2e.test.ts
+@@ -192,7 +192,7 @@ posixOnly("who may answer a card on a shared workspace", () => {
+     });
+     const openedBody = await opened.json() as { receipts: Array<{ threadId: string; outcome: string }> };
+     expect(opened.status, JSON.stringify(openedBody)).toBe(200);
+-    expect(openedBody.receipts[0]).toMatchObject({ outcome: "queued", threadId: expect.any(String) });
++    expect(openedBody.receipts[0]).toMatchObject({ outcome: "started", threadId: expect.any(String) });
+     const helperThreadId = openedBody.receipts[0]!.threadId;
+     expect((await api("POST", `/api/threads/${opener.threadId}/respond`, { requestId: source, behavior: "allow" }, ADA)).status).toBe(200);
+     const delegated = await openCard(helperThreadId);
+diff --git a/server/cloud-personal.e2e.test.ts b/server/cloud-personal.e2e.test.ts
+index 2af3cd48196d1a035f2f050d001b008efa663aed..27a1d7a7b5b0fa5978b0898092a7fe63651aa01a 100644
+--- a/server/cloud-personal.e2e.test.ts
++++ b/server/cloud-personal.e2e.test.ts
+@@ -594,7 +594,7 @@ it("a follow-up from the same conversation continues the teammate's thread inste
+   };
+   const first = await send("Get the writer drafting.", "Draft the launch post.");
+   // one chat per bot: the writer works in its own chat, which already runs in this folder
+-  expect(first).toMatchObject({ outcome: "queued", threadId: writer.threadId });
++  expect(first).toMatchObject({ outcome: "started", threadId: writer.threadId });
+   await until(async () => (await writerTasks()).find((task) => task.threadId === first.threadId)?.busy === true, "the writer to start");
+   // Every held engine writes the one dump: wait for the writer's, so turn() below cannot read it as the lead's.
+   const engine = () => { try { return JSON.parse(readFileSync(held(), "utf8")); } catch { return undefined; } };
+@@ -605,7 +605,7 @@ it("a follow-up from the same conversation continues the teammate's thread inste
+   expect((await api("POST", `/api/bots/${before.lead.id}/interrupt`, { token: owner, body: { threadId: chat } })).status).toBe(200);
+   await until(async () => ((await api("GET", "/api/bots", { token: owner })).body.bots as any[]).find((bot) => bot.id === before.lead.id)?.busy === false, "the lead to stop");
+   const followUp = await send("Change of plan: keep it short.", "Keep the launch post under 100 words.");
+-  expect(followUp).toMatchObject({ outcome: "queued", threadId: first.threadId });
++  expect(followUp).toMatchObject({ threadId: first.threadId });
+   expect(followUp.detail).toContain('sent to "');
+   expect(await writerTasks()).toHaveLength(opened);
+   await settleAll(owner);
+diff --git a/server/direct-coordination-follow-up.e2e.test.ts b/server/direct-coordination-follow-up.e2e.test.ts
+index c611272d447f039e07db0ee81001dbbc23097fff..dca92992fba04888509ec0d53412512fc732c61e 100644
+--- a/server/direct-coordination-follow-up.e2e.test.ts
++++ b/server/direct-coordination-follow-up.e2e.test.ts
+@@ -46,7 +46,7 @@ it("sends every follow-up from the same conversation to the recipient's one chat
+   for (const brief of briefs) expect(leadTurns.every((turn: any) => !turn.system.includes(brief))).toBe(true);
+   const receipts = sendReceipts(f, f.chief.id);
+   expect(receipts.map((receipt: any) => receipt.threadId)).toEqual([first.threadId, first.threadId, first.threadId]);
+-  for (const receipt of receipts) expect(receipt.detail).toMatch(/^sent to ".+"; it runs after anything still running there$/);
++  for (const receipt of receipts) expect(receipt).toMatchObject({ outcome: "started", detail: expect.stringMatching(/^sent to ".+"; Engineering lead started it now$/) });
+   const chips = (await f.messages(f.chief.activeTaskId)).filter((message: any) => message.threadRef?.threadId === first.threadId);
+   expect(chips.filter((message: any) => message.tool?.name === "Sent to Engineering lead")).toHaveLength(3);
+   expect((await leadTasks()).find((task: any) => task.threadId === f.lead.activeTaskId)).not.toHaveProperty("closedBy");
+@@ -140,6 +140,7 @@ it("runs a teammate's work in the recipient's one chat once the person's own tur
+     writeFileSync(gate, "go");
+     await expect.poll(() => f.nodes().find((n: any) => n.parentId)?.status, { timeout: 15_000 }).toBe("completed");
+     expect((await f.wait()).status).toBe("settled");
++    expect(sendReceipts(f, f.chief.id)).toMatchObject([{ outcome: "queued", detail: expect.stringMatching(/^sent to ".+"; waiting for an earlier turn in that thread to finish$/) }]);
+     const lead = (await f.api("/api/bots")).bots.find((b: any) => b.id === f.lead.id);
+     expect(lead.tasks).toHaveLength(1);
+     const said = (await f.messages(f.lead.activeTaskId)).map((m: any) => m.text);
+diff --git a/server/external-runtime-timeout.e2e.test.ts b/server/external-runtime-timeout.e2e.test.ts
+index 06d8f1df727bba83b44b12cdfc34dbbf8f06798d..d2d27e6e6c6c303db59e812fb827fe5eb521dd18 100644
+--- a/server/external-runtime-timeout.e2e.test.ts
++++ b/server/external-runtime-timeout.e2e.test.ts
+@@ -34,7 +34,7 @@ it("answers an external caller's long ask at once and lets it poll the slow peer
+     const asked = await api("POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "Only this long question.", consult: true }, true);
+     // Immediate: the peer's turn is held open by the gate the whole time.
+     expect(Date.now() - started).toBeLessThan(10_000);
+-    expect(asked).toMatchObject({ rootId: expect.any(String), receipts: [{ botId: peer.id, outcome: "queued", requestId: expect.any(String) }] });
++    expect(asked).toMatchObject({ rootId: expect.any(String), receipts: [{ botId: peer.id, outcome: "started", requestId: expect.any(String) }] });
+     expect(asked.deprecation).toBeUndefined();
+     expect(asked.text).toBeUndefined();
+     expect(asked.timeout).toBeUndefined();
+diff --git a/server/external-runtime.e2e.test.ts b/server/external-runtime.e2e.test.ts
+index 856ab76d4765de9903e5394f803096e53e9c8e20..a1a05cd8e0ad4551a4057c1b83ff42df19e53136 100644
+--- a/server/external-runtime.e2e.test.ts
++++ b/server/external-runtime.e2e.test.ts
+@@ -128,7 +128,7 @@ describe("a bot's external runtime", () => {
+       const delegated = await asRuntime("POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "Peer, take this one" });
+       expect(delegated.status, JSON.stringify(delegated.body)).toBe(200);
+       expect(delegated.body.receipts).toHaveLength(1);
+-      expect(delegated.body.receipts[0]).toMatchObject({ botId: peer.id, outcome: "queued", requestId: expect.any(String) });
++      expect(delegated.body.receipts[0]).toMatchObject({ botId: peer.id, outcome: "started", requestId: expect.any(String) });
+       expect(delegated.body.rootId).toEqual(expect.any(String));
+       expect(String(delegated.body.message)).toContain("assignment_status");
+       expect(delegated.body.deprecation).toBeUndefined();
+diff --git a/server/group-voice.test.ts b/server/group-voice.test.ts
+index ff7595af91fcf8202dfa543272b2c7ee92b0db75..8efabe2389152543a1a3e89cf93c2da688bfce9b 100644
+--- a/server/group-voice.test.ts
++++ b/server/group-voice.test.ts
+@@ -72,6 +72,8 @@ describe("the room's talk rules", () => {
+     expect(workInProgressNote([])).toBe("");
+     expect(workInProgressNote([{ botName: "Ben", task: "Pull last month's\nexport numbers", state: "running" }]))
+       .toContain('- Ben (working on it): "Pull last month\'s export numbers"');
++    expect(workInProgressNote([{ botName: "Ben", task: "Chart it", state: "behind-room-turn" }, { botName: "Ana", task: "Draft it", state: "starting" }]))
++      .toContain('- Ben (queued until the turn running in this room ends): "Chart it"\n- Ana (starting now): "Draft it"');
+   });
+ 
+   it("rides with the talking style in every turn's prompt, for every style", () => {
+diff --git a/server/host/handoff-sent.test.ts b/server/host/handoff-sent.test.ts
+index 136289ab4ee7f7a89a2066999deaff93c0353856..c8ae77b3f45dd50a109e668150e94488ed488e70 100644
+--- a/server/host/handoff-sent.test.ts
++++ b/server/host/handoff-sent.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, it } from "vitest";
+ 
+-import { outsideRoomNote, sentRow } from "./handoff-sent.ts";
++import { awayStart, outsideRoomNote, sentRow } from "./handoff-sent.ts";
+ 
+ const sender = { id: "chief", name: "Chief", color: "blue" };
+ const recipient = { id: "buyer", name: "Buyer Research", color: "green" };
+@@ -46,3 +46,12 @@ describe("outsideRoomNote", () => {
+     expect(outsideRoomNote(undefined, "direct")).toBe("");
+   });
+ });
++
++describe("awayStart", () => {
++  it("says what the other device found in the teammate's thread, and claims nothing when it did not say", () => {
++    expect(awayStart("Scout", "idle")).toBe("Scout starts it there now");
++    expect(awayStart("Scout", "busy")).toBe("it runs there as Scout after the work still going in that thread");
++    expect(awayStart("Scout", "full")).toBe("it runs there as Scout once Scout is free of its other work there");
++    expect(awayStart("Scout", undefined)).toBe("it runs there as Scout");
++  });
++});
+diff --git a/server/host/handoff-sent.ts b/server/host/handoff-sent.ts
+index 29046695d1760d50444da4468ef4752789ea916e..5797893f1faaf8a5cbfe9be86b153daae8ef6d78 100644
+--- a/server/host/handoff-sent.ts
++++ b/server/host/handoff-sent.ts
+@@ -1,5 +1,8 @@
++import type { HandoffView } from "../coordinator.ts";
++import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "../peer-delivery.ts";
+ import { serverLine } from "../server-lines.ts";
+ import type { Message } from "../store.ts";
++import type { RemoteThread } from "../teammates/teammates.ts";
+ 
+ type Who = { id: string; name: string; color: string };
+ 
+@@ -16,6 +19,19 @@ export function outsideRoomNote(room: AddressedRoom | undefined, via: SentVia):
+   return room && via === "direct" ? `it isn't in ${roomWords(room)}, so it got this directly: ` : "";
+ }
+ 
++export function startedOrWaiting(receipt: PeerDeliveryReceipt, node: HandoffView | undefined, waiting: (node: HandoffView) => string): PeerDeliveryReceipt {
++  if (node?.status === "running") return peerDeliveryReceipt({ ...receipt, outcome: "started", detail: `${receipt.detail}; ${receipt.botName ?? "the teammate"} started it now` });
++  if (node?.status === "queued") return peerDeliveryReceipt({ ...receipt, detail: `${receipt.detail}; ${waiting(node)}` });
++  return receipt;
++}
++
++export function awayStart(name: string, thread: RemoteThread | undefined): string {
++  if (thread === "idle") return `${name} starts it there now`;
++  if (thread === "busy") return `it runs there as ${name} after the work still going in that thread`;
++  if (thread === "full") return `it runs there as ${name} once ${name} is free of its other work there`;
++  return `it runs there as ${name}`;
++}
++
+ /** A brief as the opened exchange shows it: its own lines, capped like a teammate's reply. */
+ export function briefText(brief: string, max = 2_000): string {
+   const text = brief.trim();
+diff --git a/server/independent-threads-api.test.ts b/server/independent-threads-api.test.ts
+index 97dd133e30e6bbb0ad52ed0e7d97aafe6786410d..496649bfe1505f95deda8b2c6e68e7d829aceef8 100644
+--- a/server/independent-threads-api.test.ts
++++ b/server/independent-threads-api.test.ts
+@@ -137,7 +137,7 @@ describe("independent bot tasks through the isolated control surface", () => {
+       botId: peer.id,
+       botName: "Mailbox Peer",
+       outcome: "queued",
+-      detail: "sent to \"Review notes\"; it runs after anything still running there",
++      detail: expect.stringMatching(/^sent to "Review notes"; waiting for a free slot: that teammate is waiting on the person's approval in its thread ".+"; tell the person to open it$/),
+       requestId: expect.any(String),
+       threadId: expect.any(String),
+     }]);
+@@ -275,7 +275,7 @@ describe("independent bot tasks through the isolated control surface", () => {
+     const token = agentsEnv((await dump(models[0])).mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN;
+     const delegated = await internal(token, "POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "RELEASE_CHECKS: run the release checks." });
+     expect(delegated.status).toBe(200);
+-    expect(delegated.body.receipts).toEqual([expect.objectContaining({ botId: peer.id, outcome: "queued", requestId: expect.any(String) })]);
++    expect(delegated.body.receipts).toEqual([expect.objectContaining({ botId: peer.id, outcome: "started", detail: expect.stringMatching(/; Delegated Peer started it now$/), requestId: expect.any(String) })]);
+     const requestId = delegated.body.receipts[0].requestId as string;
+     const handoff = () => readHandoffs(session.info.dataDir).find((node) => node.id === requestId);
+     expect(handoff()).toMatchObject({ botId: peer.id, mode: "work", reply: "resume" });
+diff --git a/server/index.ts b/server/index.ts
+index 875418f99aad72655730625522cfb1cc1682ba0d..9484e40bcffc1b8038cef98f9fc2d0dbb849d6c0 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -302,7 +302,7 @@ import { computerEngineMoveText, removedComputerInstanceIds, writeComputerEngine
+ import { cancelPeerApprovalsFor, cancelPeerApprovalsForThread, dismissStalePeerCards, peerApprovalFailure, peerReviewRequired as peerReviewNeeded, requestPeerApproval, resolvePeerComms, type ApprovalBus } from "./peer-approval.ts";
+ import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "./peer-delivery.ts";
+ import { createRoomAccess, PRIVATE_CHAT_ROOM_WRITE } from "./host/room-access.ts";
+-import { outsideRoomNote, sentRow, teammateResultRow } from "./host/handoff-sent.ts";
++import { awayStart, outsideRoomNote, sentRow, startedOrWaiting, teammateResultRow } from "./host/handoff-sent.ts";
+ import { createSubagentViews } from "./host/subagent-views.ts";
+ import { createWebhookRoomPost } from "./host/webhook-room-deps.ts";
+ import { createRoomJobs, parallelRoomJobsEnabled, type RoomRoundLine } from "./host/room-jobs.ts";
+@@ -10735,8 +10735,9 @@ function inHandFor(groupId: string, threadId: string, selfId: string): InHand[]
+   return coordinator.active().flatMap((node) => {
+     if (node.groupId !== groupId || node.threadId !== threadId || !node.parentId || node.botId === selfId) return [];
+     if (node.status !== "queued" && node.status !== "running" && node.status !== "waiting") return [];
+-    const name = store.bot(node.botId)?.name;
+-    return name ? [{ botName: name, task: node.text, state: node.status }] : [];
++    const name = store.bot(node.botId)?.name, state = node.status === "running" ? "running" as const : node.status === "waiting" ? node.question ? "asking" as const : "delegating" as const
++      : queuedDeps.waitsForComputer(node) ? "behind-computer" as const : store.bot(node.botId)?.busy ? "behind-own-work" as const : groupThreadIsWorking(groupId, threadId) ? "behind-room-turn" as const : "starting" as const;
++    return name ? [{ botName: name, task: node.text, state }] : [];
+   });
+ }
+ 
+@@ -13307,7 +13308,7 @@ const workerBatches = createWorkerBatches({ startQueuedTurns: drainQueuedSends,
+ const teammates = createTeammates({ dataDir: DATA_DIR, link: deviceLink, rows: deviceBots.botsElsewhere, store,
+   answered: (nodeId, answer, deviceId) => { const node = coordinator.node(nodeId); return node?.status === "waiting" && teammateAway(node.botId)?.owner === deviceId && coordinator.answerNode(nodeId, answer); },
+   start: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, false, origin, () => {}, asker), stop: (botId, threadId) => stopThreadForPerson(botId, threadId),
+-  unsettled: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) || coordinator.awaitingAnswer(threadId) || coordinator.awaitingTeammateThreads().has(threadId) || coordinator.outstandingFor(threadId).length > 0 });
++  canStart: canAdmitDirectTurn, unsettled: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null || hasQueuedSteeredMessages(botId, threadId) || coordinator.awaitingAnswer(threadId) || coordinator.awaitingTeammateThreads().has(threadId) || coordinator.outstandingFor(threadId).length > 0 });
+ setInterval(() => void retireDuskBotOffHome({ store, self: deviceLink.id, chosenHome: () => home?.home() ?? null, index: deviceBots.index, keepUnder: remoteThreads.keepUnder, moveTo: deviceMoves.moveDuskTo, holdsForHome: () => home?.holdsForHome() ?? true, handOver: vault.handOverBot }), 2_000).unref();
+ // `routines` is assigned at boot, so it is read per request.
+ serveDeviceCommands(deviceLink); const references = createReferences({ store, documentsDir: join(DATA_DIR, "bot-documents"), messageFileRoots: messageFileRootsForThread, attachmentsDir: ATTACHMENTS_DIR, guestChat: cloudGuestOpened, readsThread: (auth, id) => visibleTo(viewerFor(auth)).thread(id) && !cloudThreadRefusal(auth, id), filesAllowed: (auth) => (CLOUD_HOME ? cloudOwnerSession(auth) : ownerOrAdmin(auth)) }); ROUTES.push(createBotMessageRoutes({ startNewChat: (botId, from, auth) => startNewChat(botId, from, auth.kind === "session" ? actorKey(auth) : undefined, (id, key) => threadStarters.set(id, key)), typedOverHeldCards: (threadId) => { outboundRequests.replied(threadId); xAccountCards.replied(threadId); routines?.personWrote(threadId); },
+@@ -15084,7 +15085,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         const reply: NonNullable<HandoffOptions["reply"]> = call.reply === "none" ? "none" : EXTERNAL ? "poll" : "resume";
+         const returns = reply === "none" ? "nothing comes back from it" : reply === "poll" ? "read its result with assignment_status" : "its end wakes you";
+         const inRoom = targets.filter(target => target.groupId).length, lanes = inRoom > 0 && roomJobs.useLanes(destination!, roomThreadId!, inRoom, mode);
+-        const receipts: PeerDeliveryReceipt[] = [], waitingThreads = new Set<string>();
++        const receipts: PeerDeliveryReceipt[] = [], waitingThreads = new Set<string>(), startable: number[] = [];
+         for (let hop = coordinator.node(internalCapability.roomHandoffId ?? generation); hop; hop = hop.parentId ? coordinator.node(hop.parentId) : undefined) waitingThreads.add(hop.threadId);
+         const refused: string[] = [];
+         for (const target of targets) {
+@@ -15103,8 +15104,8 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+               const node = coordinator.enqueue(address, generation, internalCapability.roomHandoffId, { botId: away.id, threadId: opened.threadId }, call.message, {
+                 mode, reply, thread: fresh ? "new" : "standing", approvalGranted, rework: call.rework, ...(call.doneWhen ? { doneWhen: call.doneWhen } : {}),
+               });
+-              receipts.push(peerDeliveryReceipt({ botId: away.id, botName: away.name, outcome: "queued", requestId: node.id, threadId: node.threadId,
+-                detail: `sent to "${opened.title}" on ${away.device}; it runs there as ${away.name}, after anything still running in that thread, and ${returns}` }));
++              receipts.push(peerDeliveryReceipt({ botId: away.id, botName: away.name, outcome: opened.thread === "idle" ? "started" : "queued", requestId: node.id, threadId: node.threadId,
++                detail: `sent to "${opened.title}" on ${away.device}; ${awayStart(away.name, opened.thread)}, and ${returns}` }));
+               if (!EXTERNAL) delegatedThisTurn(node.id);
+               if (fresh && !EXTERNAL) internalCapability.openedThreads += 1;
+               store.appendMessage(address.threadId, sentRow({ sender: internalSender, recipient: away, threadId: node.threadId, via: "direct", language: threadLanguage(address.threadId),
+@@ -15153,6 +15154,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+             }
+             createdThread = undefined;
+             const title = via === "room" ? undefined : store.taskByThread(node.botId, node.threadId)?.title;
++            if (!lane && title) startable.push(receipts.length);
+             receipts.push(peerDeliveryReceipt({
+               botId: node.botId,
+               botName: recipient.name,
+@@ -15160,7 +15162,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+               detail: lane
+                 ? `runs in its own thread "${lane.title}", in parallel with the other room jobs; its result posts in this room and ${returns}`
+                 : title
+-                  ? `${outsideRoomNote(addressedRoom, via)}sent to "${title}"${worktree ? ` in a new git worktree at ${worktree.cwd} on branch ${worktree.branch}, from commit ${worktree.commit}` : ""}; it runs after anything still running there`
++                  ? `${outsideRoomNote(addressedRoom, via)}sent to "${title}"${worktree ? ` in a new git worktree at ${worktree.cwd} on branch ${worktree.branch}, from commit ${worktree.commit}` : ""}`
+                   : "handed to the coordinator; the teammate's turn has not started yet",
+               requestId: node.id,
+               ...(via === "room" ? {} : { threadId: node.threadId }),
+@@ -15178,6 +15180,8 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+             receipts.push(peerDeliveryReceipt({ botId: target.botId, ...(current && !current.hidden ? { botName: current.name } : {}), outcome: "failed", detail: said }));
+           }
+         }
++        if (startable.length) coordinator.tick();
++        for (const at of startable) receipts[at] = startedOrWaiting(receipts[at]!, coordinator.node(receipts[at]!.requestId!), queuedStatus);
+         const sent = refused.length < receipts.length;
+         const lead = destination && sent ? roomJobs.describeRoomJobs(destination, roomThreadId!, receipts,
+           { senderId: internalSender.id, returns, lanes, awaited: reply !== "none" }) : "";
+diff --git a/server/notification-routing.e2e.test.ts b/server/notification-routing.e2e.test.ts
+index 0d3a5e3b7e0d18d8af45d5ae550c581967f07cae..4f0ab2e5cc4ecab5317ded6f0e8db5dd58693170 100644
+--- a/server/notification-routing.e2e.test.ts
++++ b/server/notification-routing.e2e.test.ts
+@@ -413,7 +413,7 @@ describe("bot-to-bot coordination is recorded, not announced", () => {
+         await capability(asker.id, asker.threadId),
+       );
+       expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+-      expect(asked.body.receipts[0]).toMatchObject({ botId: peer.id, outcome: "queued" });
++      expect(asked.body.receipts[0]).toMatchObject({ botId: peer.id, outcome: "started" });
+       const consult = await consultation(asked.body.receipts[0].requestId);
+       expect(consult.threadId).toBe(peer.threadId);
+       await expect.poll(() => handoffs().find((node) => node.id === consult.id)?.status, { timeout: 20_000 }).toBe("completed");
+@@ -451,7 +451,7 @@ describe("bot-to-bot coordination is recorded, not announced", () => {
+         await capability(asker.id, asker.threadId),
+       );
+       expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+-      expect(asked.body.receipts[0]).toMatchObject({ botId: peer.id, outcome: "queued" });
++      expect(asked.body.receipts[0]).toMatchObject({ botId: peer.id, outcome: "started" });
+       const consult = await consultation(asked.body.receipts[0].requestId);
+       expect(consult.threadId).toBe(peer.threadId);
+       await expect.poll(() => handoffs().find((node) => node.id === consult.id)?.status, { timeout: 20_000 }).toBe("failed");
+diff --git a/server/peer-allowlist.e2e.test.ts b/server/peer-allowlist.e2e.test.ts
+index 34ce4f650c6722622e77bda3694d5592e4c799b7..7a3d267e1f3ee64fd8a0812113ae86972110549a 100644
+--- a/server/peer-allowlist.e2e.test.ts
++++ b/server/peer-allowlist.e2e.test.ts
+@@ -191,7 +191,7 @@ describe("peer allow-list", () => {
+       expect(await peerNames(clive.id, token)).toEqual(["Engineer"]);
+       const outcome = await api("POST", "/api/internal/coordinate-bots", { botIds: [specialist.id], message: "Review this small test plan", consult: true }, { authorization: `Bearer ${token}` });
+       expect(outcome.status, JSON.stringify(outcome.body)).toBe(200);
+-      expect(outcome.body.receipts).toEqual([expect.objectContaining({ botId: specialist.id, outcome: "queued" })]);
++      expect(outcome.body.receipts).toEqual([expect.objectContaining({ botId: specialist.id, outcome: "started" })]);
+       await expect.poll(() => botBusy(specialist.id), { timeout: 15_000 }).toBe(false);
+       await api("PATCH", `/api/bots/${clive.id}`, { chiefOfStaff: true });
+       expect((await setupScope(token)).bots).toContain(specialist.id);
+@@ -288,7 +288,7 @@ describe("peer allow-list", () => {
+         { authorization: `Bearer ${token}` },
+       );
+       expect(allowedDelegation.status, JSON.stringify(allowedDelegation.body)).toBe(200);
+-      expect(allowedDelegation.body.receipts).toEqual([expect.objectContaining({ botId: quill.id, outcome: "queued" })]);
++      expect(allowedDelegation.body.receipts).toEqual([expect.objectContaining({ botId: quill.id, outcome: "started" })]);
+     } finally {
+       for (const bot of [asker, quill, patch]) {
+         await api("POST", `/api/bots/${bot.id}/interrupt`, {}).catch(() => undefined);
+diff --git a/server/peer-delivery.ts b/server/peer-delivery.ts
+index 15a78257633e6c653040376651ff24e07367316e..6e452827e794164e1ea1c1bc9b348e3ba14184c6 100644
+--- a/server/peer-delivery.ts
++++ b/server/peer-delivery.ts
+@@ -1,8 +1,6 @@
+-// Receipts for bot-to-bot sends: queued (not started), injected (the recipient's turn started with it) or failed. Never report a delivery that did not happen.
+-
+ import { clip, peerName } from "./peer-roster.ts";
+ 
+-export type PeerDeliveryOutcome = "queued" | "injected" | "failed";
++export type PeerDeliveryOutcome = "queued" | "started" | "injected" | "failed";
+ 
+ export interface PeerDeliveryReceipt {
+   botId: string;
+diff --git a/server/room-team-context.ts b/server/room-team-context.ts
+index 26d8953d4910bbf5e402eaed2ad97d1ba0e8352c..7e22e779f318aad7b578065f7a9b1786a0394ed6 100644
+--- a/server/room-team-context.ts
++++ b/server/room-team-context.ts
+@@ -19,9 +19,12 @@ export function teammatesNote(members: readonly Member[], selfId: string): strin
+   return ["What your teammates here do (leave a part to the one it fits; take it on yourself only when it's yours or nobody else's):", ...lines].join("\n");
+ }
+ 
+-export type InHand = { botName: string; task: string; state: "queued" | "running" | "waiting" };
++export type InHand = { botName: string; task: string; state: "starting" | "behind-computer" | "behind-own-work" | "behind-room-turn" | "running" | "asking" | "delegating" };
+ 
+-const STATE_WORDS: Record<InHand["state"], string> = { queued: "about to start", running: "working on it", waiting: "waiting on an answer" };
++const STATE_WORDS: Record<InHand["state"], string> = {
++  starting: "starting now", "behind-computer": "queued for the computer it needs, which another turn is using", "behind-own-work": "queued until its work elsewhere ends",
++  "behind-room-turn": "queued until the turn running in this room ends", running: "working on it", asking: "waiting on an answer", delegating: "waiting on work it handed out",
++};
+ 
+ /** Work teammates were handed in this conversation and have not reported on yet. */
+ export function workInProgressNote(rows: readonly InHand[]): string {
+diff --git a/server/routine-delegation.e2e.test.ts b/server/routine-delegation.e2e.test.ts
+index f8b342e9c2d5fee714c357ed7a103264eae5a3ed..5a746cc2a0703b2f174907d3dddabd1984be9910 100644
+--- a/server/routine-delegation.e2e.test.ts
++++ b/server/routine-delegation.e2e.test.ts
+@@ -62,10 +62,10 @@ describe("routine delegation through the isolated harness", () => {
+     await expect.poll(async () => (await runState(run.id))?.status, { timeout: 15_000 }).toBe("running");
+     return await runState(run.id);
+   };
+-  const delegate = async (threadId: string) => {
++  const delegate = async (threadId: string, outcome: "queued" | "started" = "started") => {
+     const result = await api("POST", "/api/internal/coordinate-bots", { botIds: [peer.id], message: "Produce the fixture report." }, await token(threadId));
+     expect(result.receipts).toHaveLength(1);
+-    expect(result.receipts[0]).toMatchObject({ botId: peer.id, outcome: "queued", requestId: expect.any(String) });
++    expect(result.receipts[0]).toMatchObject({ botId: peer.id, outcome, requestId: expect.any(String) });
+     expect(result.message).toBe("Sent.");
+     expect(result.next).toContain("Completion wakes this conversation.");
+     return result;
+@@ -111,7 +111,7 @@ describe("routine delegation through the isolated harness", () => {
+     expect((await dump(run.threadId)).systemPrompt).toContain("Execute this routine now. These instructions already run on a schedule");
+     expect((await dump(run.threadId)).systemPrompt).toContain("use coordinate_bots for required handoffs");
+     expect((await dump(run.threadId)).systemPrompt).toContain("after an accepted hand-off, end this turn for automatic resumption");
+-    const { receipts } = await delegate(run.threadId);
++    const { receipts } = await delegate(run.threadId, "queued");
+     finish(run.threadId);
+     await expect.poll(async () => (await runState(run.id))?.status, { timeout: 15_000 }).toBe("waiting");
+     expect((await runState(run.id)).attention).toContain("handed on");
+@@ -255,7 +255,7 @@ describe("routine delegation through the isolated harness", () => {
+     await control(["send", "--bot", peer.id, "--text", "An existing task occupies the peer."]);
+     await dump(peerThread);
+     const run = await start();
+-    const { receipts } = await delegate(run.threadId);
++    const { receipts } = await delegate(run.threadId, "queued");
+     const work = await awaitPeerWork(run.threadId);
+     expect(work).toMatchObject({ id: receipts[0].requestId, status: "queued" });
+     // A workspace Anthropic key reaches the fixture's Claude engine, so the save rebuilds it without a credential probe.
+diff --git a/server/teammates-elsewhere.e2e.test.ts b/server/teammates-elsewhere.e2e.test.ts
+index 77041ce48d64e60b1b171cd46882fec56978a556..95f575e814891d47bec44c557779e04617d0048f 100644
+--- a/server/teammates-elsewhere.e2e.test.ts
++++ b/server/teammates-elsewhere.e2e.test.ts
+@@ -104,7 +104,7 @@ describe("teammates on another Device", () => {
+ 
+     const handed = await say(serverA, planner, "Hand the ledger over 2b7e", "hand");
+     const receipt = JSON.parse(replies(handed)[0]!.text) as { receipts: Array<{ threadId: string; requestId: string; outcome: string; detail: string }> };
+-    expect(receipt.receipts[0]).toMatchObject({ outcome: "queued", detail: expect.stringContaining("on server-b") });
++    expect(receipt.receipts[0]).toMatchObject({ outcome: "started", detail: expect.stringContaining("on server-b; Archivist starts it there now") });
+     const { threadId, requestId } = receipt.receipts[0]!;
+ 
+     await vi.waitFor(() => { if (!turn(serverB, "count")) throw new Error("the Archivist has not run on server-b"); }, POLL);
+diff --git a/server/teammates/teammates.ts b/server/teammates/teammates.ts
+index c2ece4c4fe369ddda6ba8472ac1256e71c727d2d..6ddcc63ec41de7bd3f19071b6b96c22d1a570cc0 100644
+--- a/server/teammates/teammates.ts
++++ b/server/teammates/teammates.ts
+@@ -25,9 +25,12 @@ const carried = z.object({ depth: z.number().int().min(0), requests: z.number().
+ const NOTHING_CARRIED = { depth: 0, requests: 0 };
+ const outcome = z.object({ ok: z.boolean(), result: z.string() });
+ 
++const REMOTE_THREAD = ["idle", "busy", "full"] as const;
++export type RemoteThread = typeof REMOTE_THREAD[number];
++
+ export const teammateOpen = linkRoute("teammate-open",
+   z.object({ botId: z.string().min(1), from: asker, thread: z.string().min(1), title: z.string().optional(), notice: z.boolean() }),
+-  z.object({ threadId: z.string(), title: z.string(), level: z.enum(APPROVAL_MODES) }));
++  z.object({ threadId: z.string(), title: z.string(), level: z.enum(APPROVAL_MODES), thread: z.enum(REMOTE_THREAD).optional() }));
+ export const teammateRun = linkRoute("teammate-run",
+   z.object({ nodeId: z.string().min(1), botId: z.string().min(1), threadId: z.string().min(1), from: asker, text: z.string().min(1), answer: z.string().optional(), origin: workOriginSchema, carried: carried.optional() }),
+   z.object({}));
+@@ -61,6 +64,7 @@ export interface TeammatesDeps {
+   store: Pick<Store, "ownBot" | "taskByThread" | "createTask" | "workThread" | "activePath" | "messagesFor" | "patchMessage" | "onChange" | "setTaskClosedBy">;
+   start(botId: string, threadId: string, text: string, origin: WorkOrigin, asker: { botId: string; name: string }): Promise<Opened>;
+   unsettled(botId: string, threadId: string): boolean;
++  canStart(botId: string, threadId: string): boolean;
+   stop(botId: string, threadId: string): Promise<void>;
+   answered(nodeId: string, answer: string, deviceId: string): boolean;
+ }
+@@ -98,7 +102,7 @@ export function createTeammates(deps: TeammatesDeps) {
+     return new Error(deviceOf(to.owner)?.online ? `${to.device} did not answer, so nothing was sent to ${to.name}.` : offline(to));
+   }
+ 
+-  async function open(to: Teammate, from: BotRecord, fromThreadId: string, thread: string, title: string | undefined, notice: boolean): Promise<{ threadId: string; title: string }> {
++  async function open(to: Teammate, from: BotRecord, fromThreadId: string, thread: string, title: string | undefined, notice: boolean): Promise<{ threadId: string; title: string; thread?: RemoteThread }> {
+     try {
+       const opened = await link.call(to.owner, teammateOpen, { botId: to.id, from: askerOf(from, fromThreadId), thread, title, notice });
+       levels.set(opened.threadId, opened.level);
+@@ -154,7 +158,8 @@ export function createTeammates(deps: TeammatesDeps) {
+       ? store.createTask(target.id, input.title || `From ${input.from.name}`, false, undefined, opened)
+       : store.createTask(target.id, `@${input.from.name} · work`, false, undefined, { ...opened, kind: "work" });
+     if (!task) throw new DeviceLinkError(404, `That bot is no longer on ${link.name}.`);
+-    return { threadId: task.threadId, title: task.title, level: approvalModeFor(task) };
++    const thread: RemoteThread = deps.unsettled(target.id, task.threadId) ? "busy" : deps.canStart(target.id, task.threadId) ? "idle" : "full";
++    return { threadId: task.threadId, title: task.title, level: approvalModeFor(task), thread };
+   });
+ 
+   link.handle(teammateRun, async (input, caller) => {

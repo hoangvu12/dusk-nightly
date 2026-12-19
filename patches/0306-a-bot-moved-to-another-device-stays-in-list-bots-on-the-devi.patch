@@ -1,0 +1,123 @@
+From 4c0f9d71f042f6ea600ab4a56cbaefe52054c77c Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 13:15:03 +0000
+Subject: [PATCH] A bot moved to another device stays in list_bots on the
+ device it left, shown on the device it went to, and bots there can still hand
+ it work: list_bots, the team roster and coordinate_bots take this device's
+ bots that run here and every other bot from the Index, so the hidden copy a
+ move leaves behind no longer hides it from both
+
+---
+ server/device-move.e2e.test.ts | 21 ++++++++++++++++++++-
+ server/index.ts                | 10 +++++-----
+ server/teammates/teammates.ts  |  2 +-
+ 3 files changed, 26 insertions(+), 7 deletions(-)
+
+diff --git a/server/device-move.e2e.test.ts b/server/device-move.e2e.test.ts
+index 0c0c3e975e80ef03a91a48fb764daa240432e496..d22804a4aa1f189a3e11c43ea93e112d4f986da6 100644
+--- a/server/device-move.e2e.test.ts
++++ b/server/device-move.e2e.test.ts
+@@ -20,6 +20,7 @@ let desktopF: LinkedServer;
+ let watcher: LinkedServer;
+ 
+ const OWN_ONLY = { [OWN_ONLY_HEADER]: "1" };
++const CAPABILITY_KEY = "device-move-fixture-capability";
+ 
+ async function api(server: LinkedServer, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
+   const response = await fetch(`${server.url}${path}`, { method, headers: { ...headers, ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+@@ -61,7 +62,7 @@ async function busyBot(name: string, fileBytes: number, routineAt: number) {
+ beforeAll(async () => {
+   writeFileSync(TOOL_CALLS_END_ONCE_THIS_EXISTS, "");
+   Object.assign(process.env, ENGINE);
+-  linked = await launchLinkedServers(["laptop-c", "desktop-f", "desktop-e"]);
++  linked = await launchLinkedServers(["laptop-c", "desktop-f", "desktop-e"], { env: { DUSK_TEST_INTERNAL_CAPABILITY_KEY: CAPABILITY_KEY } });
+   [laptopC, desktopF, watcher] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
+ }, 120_000);
+ 
+@@ -140,6 +141,24 @@ describe("moving a bot to another device", () => {
+     }
+   }, 120_000);
+ 
++  it("lists the bot to a bot on the device it left as on the device it went to, and hands it work there", async () => {
++    const lead = (await api(laptopC, "POST", "/api/bots", { name: "Lead" })).body.bot as { id: string; threadId: string };
++    const bot = (await api(laptopC, "POST", "/api/bots", { name: "Heron" })).body.bot as { id: string };
++    expect((await api(laptopC, "POST", `/api/device-moves/${bot.id}`, { deviceId: desktopF.id })).status).toBe(202);
++    expect(await until(60_000, () => move(bot.id), (view) => view?.state !== "moving")).toEqual({ state: "moved", device: { id: desktopF.id, name: "desktop-f" } });
++    await until(10_000, () => botsOn(laptopC, bot.id), (shown) => shown.length === 1 && shown[0].movedTo === undefined);
++    const minted = await api(laptopC, "POST", "/api/testing/internal-capability", { botId: lead.id, threadId: lead.threadId, kind: "agents" }, { "x-dusk-test-capability": CAPABILITY_KEY });
++    expect(minted.status).toBe(201);
++    const asLead = { authorization: `Bearer ${minted.body.token}` };
++
++    const listed = await api(laptopC, "GET", `/api/internal/agents?self=${lead.id}`, undefined, asLead);
++    expect((listed.body.bots as any[]).filter((one) => one.id === bot.id)).toEqual([expect.objectContaining({ name: "Heron", device: "desktop-f", online: true })]);
++
++    const handed = await api(laptopC, "POST", "/api/internal/coordinate-bots", { botIds: [bot.id], message: "Count the shelves 3b8e." }, asLead);
++    expect(handed.status, JSON.stringify(handed.body)).toBe(200);
++    expect(handed.body.receipts).toEqual([expect.objectContaining({ botId: bot.id, outcome: "queued", detail: expect.stringContaining("on desktopF") })]);
++  }, 120_000);
++
+   it("leaves the bot working where it was, with everything it had, when the other device stops mid-move", async () => {
+     const bot = await busyBot("Wren", 1_500_000, Date.now() + 3_600_000);
+     rmSync(TOOL_CALLS_END_ONCE_THIS_EXISTS);
+diff --git a/server/index.ts b/server/index.ts
+index 4531b8c6ebe7df436ced5f68bb14370d36fa1884..45bd28fff15382fbcdb6ae81ddb74734f70092e2 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -4090,7 +4090,7 @@ const assignmentControl = createAssignmentControl({ node: (id) => coordinator.no
+   readable: (reader, node, fromThreadId) => threadReadableFrom(fromThreadId)(node.threadId) && !cloudGuestDriven(node.threadId) && (node.groupId ? roomSharedWith(reader, store.group(node.groupId), (id) => store.bot(id) ?? undefined) : store.taskByThread(node.botId, node.threadId)?.openedBy !== undefined),
+   steer: async (sender, senderThreadId, node, message) => { const target = store.bot(node.botId); return Boolean(target && await questionRouting.handOn({ sender, senderThreadId, target, message }, node)); }, restart: (id, note) => coordinator.restartAssignment(id, note),
+   cancel: (id, reason, byItsRequester) => coordinator.cancelAssignment(id, reason, byItsRequester), told: (node, sender, reason) => void store.appendMessage(node.threadId, { role: "bot", kind: "activity", tool: { name: serverLine(threadLanguage(node.threadId), "server.teammates.cancelledBy", { bot: `@${sender.name}` }), ok: false, ...(reason ? { output: reason.slice(0, 400) } : {}) } }) });
+-const teammateAway = (botId: string): Teammate | undefined => (store.ownBot(botId) ? undefined : teammates.row(botId));
++const teammateAway = (botId: string): Teammate | undefined => teammates.row(botId);
+ const teammateWho = (botId: string) => store.bot(botId) ?? teammateAway(botId);
+ function teammateAwayProblem(away: Teammate, node: HandoffView, parent?: HandoffView): string | undefined {
+   if (away.hidden) return "The addressed agent no longer exists";
+@@ -9336,7 +9336,7 @@ async function beginTurn(
+         vpsUnavailableNote += desktopDiskNotes.note(teamComputer ? teamComputerOwner(teamComputer.id) : bot.id);
+       }
+       // One reachability rule: a bot is never told about a peer that coordinate_bots would refuse.
+-      const sectionPeers = reachablePeers(store.bots, bot);
++      const sectionPeers = reachablePeers(botsHere(), bot);
+       if (agentsMounted) {
+         integrations.agents = agentsIntegration(bot.id, threadId, commsDepth, skillAuthoring, dispatchClaimId, opts?.coordination?.id, worksInWorkspace, instance.driverKind);
+       }
+@@ -13295,7 +13295,7 @@ ROUTES.push(createStopLineRoutes()); ROUTES.push(createUpdateRoutes(() => update
+ const orgInstallStatuses = () => orgLibrary?.installStatuses() ?? new Map();
+ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstallStatuses })); ROUTES.push(createWorkspaceBannerRoutes({ changed: () => broadcast({ kind: "config", ...configStatus() }) }));
+ const workerThreadHost = createWorkerThreadHost({ store, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), busy: threadBusy, openAsk: (threadId, requestId) => askMessageByRequest.has(`${threadId}:${requestId}`), answerAsk: async (botId, threadId, requestId, text) => await answerRequest(threadId, botForThread(botId, threadId)?.modelSelection.instanceId ?? "", requestId, "answer", text) === "answered", canSteer: canSteerThread, steer: steerThread, startQueuedTurns: drainQueuedSends, stop: (botId, threadId) => stopThreadForPerson(botId, threadId), workerStopped: (threadId) => workerBatches.stopped(threadId), remoteWorkerLive: (threadId) => remoteThreads.workerLive(threadId) });
+-const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED, onTailnetAddress: (address) => webhookIngress?.tailnet.follow(address) }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR, autoChoice: (id) => computers.autoChoice(id), keepAutoChoice: (id, choice) => computers.keepAutoChoice(id, choice) }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const deviceBots = startDeviceBots({ link: deviceLink, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: botRunsHere(store, deviceLink.id), store, chosenHome: () => home?.home() ?? null,
++const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED, onTailnetAddress: (address) => webhookIngress?.tailnet.follow(address) }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR, autoChoice: (id) => computers.autoChoice(id), keepAutoChoice: (id, choice) => computers.keepAutoChoice(id, choice) }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const runsHere = botRunsHere(store, deviceLink.id); const botsHere = () => store.bots.filter((bot) => runsHere(bot.id)); const deviceBots = startDeviceBots({ link: deviceLink, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: runsHere, store, chosenHome: () => home?.home() ?? null,
+   hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; } }); ROUTES.unshift(deviceBots.routes); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: workerThreadHost.workers, results: { deliver: (threadId, ok, queue) => workerBatches.deliver(threadId, ok, queue) } }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
+ const threadDepthHere = (threadId: string) => threadDepth(threadId, (id) => { const owner = store.botByThread(id); const task = owner && store.taskByThread(owner.id, id); return task?.parent?.threadId ?? task?.openedBy?.threadId; }, remoteThreads.hostedDepth);
+ const threadResults = createThreadResults({ store, busy: threadBusy, awaitsAnswerOrHandOff: (threadId) => coordinator.awaitingAnswer(threadId) || coordinator.outstandingDirect(threadId).length > 0, deliver: (bot, task, parentThreadId, { ok, result }, origin) => {
+@@ -14531,7 +14531,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+       }
+       if (method === "GET" && path === "/api/internal/agents") {
+         const sender = internalSender;
+-        const bots = reachablePeers(store.bots, sender)
++        const bots = reachablePeers(botsHere(), sender)
+           .map((b) => {
+             const status = peerStatus(b.activity, b.busy);
+             return {
+@@ -15033,7 +15033,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         if (destination && destination.id !== source?.id && !outsideLineage.mayReach(address.threadId, destination.threadId)) return refuse(403, OUTSIDE_STAYS_HERE);
+         const botIds: string[] = [];
+         for (const raw of call.botIds) {
+-          const resolved = resolveTeammate<RosterMember>([...store.bots, ...teammates.elsewhere()], internalSender, raw, placesElsewhere.explain, (bot) => (CLOUD_TEAM ? lookedAfterBy(bot, teamHost.personName) : null));
++          const resolved = resolveTeammate<RosterMember>([...botsHere(), ...teammates.elsewhere()], internalSender, raw, placesElsewhere.explain, (bot) => (CLOUD_TEAM ? lookedAfterBy(bot, teamHost.personName) : null));
+           if ("error" in resolved) return refuse(403, resolved.error);
+           botIds.push(resolved.id);
+         }
+diff --git a/server/teammates/teammates.ts b/server/teammates/teammates.ts
+index 6ddcc63ec41de7bd3f19071b6b96c22d1a570cc0..600c87afd2ff44e39ff5d768c88d26ff8b4274fc 100644
+--- a/server/teammates/teammates.ts
++++ b/server/teammates/teammates.ts
+@@ -85,7 +85,7 @@ export function createTeammates(deps: TeammatesDeps) {
+   const deviceOf = (id: string) => link.devices().find((device) => device.id === id);
+ 
+   function elsewhere(): Teammate[] {
+-    return deps.rows().filter((row) => !store.ownBot(row.id)).map((row) => ({
++    return deps.rows().map((row) => ({
+       id: row.id, owner: row.owner, name: text(row.name) ?? row.id, title: text(row.title), hidden: row.hidden === true, section: text(row.section),
+       visibility: row.visibility, defaultBot: row.defaultBot as DefaultBotFields["defaultBot"], busy: row.busy === true, activity: text(row.activity) as BotActivity | undefined,
+       color: (text(row.color) ?? "blue") as BotRecord["color"], model: text((row.modelSelection as { model?: unknown } | undefined)?.model),

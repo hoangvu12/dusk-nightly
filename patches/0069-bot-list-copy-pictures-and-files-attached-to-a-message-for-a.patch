@@ -1,4 +1,4 @@
-From bc27f121393115769ebf3c3daf66deafac68dbfd Mon Sep 17 00:00:00 2001
+From 2cdcf6ca65a2e78d4e24a4551ef9aad10c9757db Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:40:54 +0700
 Subject: [PATCH] Bot list: copy pictures and files attached to a message for a
@@ -24,7 +24,7 @@ index 56d42d2359803928c0f8cc60dafef79d7a66a35e..ed609d2419068594a580953614b1e3cb
    "video/mp4": ".mp4",
    "video/webm": ".webm",
 diff --git a/server/device-bots.e2e.test.ts b/server/device-bots.e2e.test.ts
-index 42b3d57b749de128a2a5b3d19fb778ecbe2d45ff..7f54056deddc091567ef1aa432025337e6e18b47 100644
+index 2cc721fe34cecac525a7a625cd334e5faa0d3640..6b0359b377f6b1ac6f0a167020dfa6f506bde0de 100644
 --- a/server/device-bots.e2e.test.ts
 +++ b/server/device-bots.e2e.test.ts
 @@ -1,4 +1,5 @@
@@ -46,29 +46,29 @@ index 42b3d57b749de128a2a5b3d19fb778ecbe2d45ff..7f54056deddc091567ef1aa432025337
      }
    }, 90_000);
  
-+  it("hands a picture and a file sent from pc to the bot on the other Device", async () => {
++  it("hands a picture and a file sent from desktop-d to the bot on the other Device", async () => {
 +    const upload = async (path: string, type: string, body: Buffer) =>
-+      (await (await fetch(`${pc.url}${path}${path.includes("?") ? "&" : "?"}uploadId=${randomUUID()}`, { method: "POST", headers: { "content-type": type }, body })).json() as { path: string }).path;
++      (await (await fetch(`${desktopD.url}${path}${path.includes("?") ? "&" : "?"}uploadId=${randomUUID()}`, { method: "POST", headers: { "content-type": type }, body })).json() as { path: string }).path;
 +    const notes = Buffer.from("Repos to check: web, api\n");
 +    const picture = await upload("/api/attachments", "image/png", PIXEL);
 +    const file = await upload("/api/files?name=notes.txt", "text/plain", notes);
 +    const text = `What is this?\n<attached-image path="${picture}" name="dot.png" />\n<attached-file path="${file}" name="notes.txt" />`;
-+    expect((await api(pc, "POST", `/api/bots/${scout.id}/messages`, { text, threadId: scout.threadId })).status).toBeLessThan(300);
++    expect((await api(desktopD, "POST", `/api/bots/${scout.id}/messages`, { text, threadId: scout.threadId })).status).toBeLessThan(300);
 +
 +    const sent = await vi.waitFor(async () => {
-+      const found = (await messages(sg, scout.threadId)).find((message) => message.role === "user" && String(message.text).startsWith("What is this?"));
-+      if (!found) throw new Error("the message has not reached sg");
++      const found = (await messages(serverA, scout.threadId)).find((message) => message.role === "user" && String(message.text).startsWith("What is this?"));
++      if (!found) throw new Error("the message has not reached server-a");
 +      return String(found.text);
 +    }, POLL);
 +    for (const [kind, bytes] of [["image", PIXEL], ["file", notes]] as const) {
 +      const there = new RegExp(`<attached-${kind} path="([^"]+)"`).exec(sent)![1]!;
-+      expect(there.startsWith(sg.dataDir), kind).toBe(true);
++      expect(there.startsWith(serverA.dataDir), kind).toBe(true);
 +      expect(readFileSync(there).equals(bytes), kind).toBe(true);
 +    }
 +  }, 60_000);
  
-   it("keeps a stopped Device's bots listed as offline, across a restart of pc, and brings them back", async () => {
-     const live = await openSse(`${pc.url}/api/events`);
+   it("keeps a stopped Device's bots listed as offline, across a restart of desktop-d, and brings them back", async () => {
+     const live = await openSse(`${desktopD.url}/api/events`);
 diff --git a/server/device-bots/routes.ts b/server/device-bots/routes.ts
 index 38dae4a31f7b2039a2abaa3b3907c0bd9de6ca5f..b2e029be5b9d0283577ae5b46bf5667a7b8e312b 100644
 --- a/server/device-bots/routes.ts

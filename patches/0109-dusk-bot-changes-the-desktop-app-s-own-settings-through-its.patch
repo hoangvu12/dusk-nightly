@@ -1,4 +1,4 @@
-From d3c4f0d8f37509f675da8f7129269ba06f63653e Mon Sep 17 00:00:00 2001
+From 36a3b4761b74e08ac27d48c25cfd3e6177b9cfe2 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 23:03:04 +0000
 Subject: [PATCH] Dusk bot changes the desktop app's own settings through its
@@ -330,7 +330,7 @@ index 0000000000000000000000000000000000000000..6023ebc668bc109a93b09e319fcddf29
 +  assert.deepEqual(await again.answer, { type: DESKTOP_COMMAND_RESULT, requestId: "r2", ok: false, error: "The settings file is read-only." });
 +});
 diff --git a/electron/main.mjs b/electron/main.mjs
-index 136b8302c5a5af775c94244d2c675bee95f311f6..3fae302da394a9e21492917147d227731b70c7a0 100644
+index 21f6fb80455f1a32423f0035fcb34705880e2b88..a3fdeb58dd0c0784c1370e76dad69d89106536a3 100644
 --- a/electron/main.mjs
 +++ b/electron/main.mjs
 @@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
@@ -498,10 +498,10 @@ index e353ab353487dc01a7d00eaf3a5fbb4e70d9f1ea..b8c137e20d5ea1a635ce96e3056c1ad7
 +  return { look, color };
  }
 diff --git a/electron/preload.cjs b/electron/preload.cjs
-index a496a7d6feae29f8e8d6cc50d757ac5007556376..4947754261234c5cfba33431fc58e5bf15cd2f11 100644
+index ac8b7c6356b56f00054e154e566211b1589ccfbf..877ddd1a44df63fd0eb7bd27183c95a984c14bd6 100644
 --- a/electron/preload.cjs
 +++ b/electron/preload.cjs
-@@ -549,6 +549,11 @@ const bridge = {
+@@ -551,6 +551,11 @@ const bridge = {
      state: () => ipcRenderer.invoke("open-at-login:state"),
      set: on => on !== true || isLocalPage || navigator.userActivation?.isActive === true
        ? ipcRenderer.invoke("open-at-login:set", on === true) : Promise.reject(new Error("Turn on the switch to open dusk bot at login.")),
@@ -692,7 +692,7 @@ index c101e1ba40b48839563137b91f8390806ef262f1..2eda27a1f8090cb53a1b190fb75561f3
    {
 diff --git a/server/desktop-app.e2e.test.ts b/server/desktop-app.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..94eb519bb981d3faebd05f9987d857cd8d161eb0
+index 0000000000000000000000000000000000000000..0b3cea8d50a262dba6747af82fbe4cfb76e82fdb
 --- /dev/null
 +++ b/server/desktop-app.e2e.test.ts
 @@ -0,0 +1,102 @@
@@ -727,7 +727,7 @@ index 0000000000000000000000000000000000000000..94eb519bb981d3faebd05f9987d857cd
 +  mkdirSync(data);
 +  mkdirSync(join(home, "static"));
 +  writeFileSync(join(home, "static", "index.html"), "<title>Desktop app</title>");
-+  writeFileSync(join(data, "devices.json"), JSON.stringify({ self: { name: "PC" } }));
++  writeFileSync(join(data, "devices.json"), JSON.stringify({ self: { name: "Desktop D" } }));
 +  const port = await freePortBlock([0, 1]);
 +  const base = `http://127.0.0.1:${port}`;
 +  let output = "";
@@ -765,37 +765,37 @@ index 0000000000000000000000000000000000000000..94eb519bb981d3faebd05f9987d857cd
 +
 +describe("settings only the desktop app holds, changed through its own server", () => {
 +  it("turns Open at login on and off in the app on that computer", async () => {
-+    const pc = await startServer({ withApp: true });
++    const desktopD = await startServer({ withApp: true });
 +
-+    expect(await pc.call(OPEN_AT_LOGIN, { on: true })).toEqual({ status: 200, body: { state: { available: true, on: true } } });
-+    expect(readFileSync(pc.loginItem, "utf8")).toContain("Exec=\"/opt/dusk/dusk\" --dusk-hidden");
++    expect(await desktopD.call(OPEN_AT_LOGIN, { on: true })).toEqual({ status: 200, body: { state: { available: true, on: true } } });
++    expect(readFileSync(desktopD.loginItem, "utf8")).toContain("Exec=\"/opt/dusk/dusk\" --dusk-hidden");
 +
-+    expect(await pc.call(OPEN_AT_LOGIN, { on: false })).toEqual({ status: 200, body: { state: { available: true, on: false } } });
-+    expect(existsSync(pc.loginItem)).toBe(false);
++    expect(await desktopD.call(OPEN_AT_LOGIN, { on: false })).toEqual({ status: 200, body: { state: { available: true, on: false } } });
++    expect(existsSync(desktopD.loginItem)).toBe(false);
 +  }, 60_000);
 +
 +  it("refuses a setting the app doesn't offer, or a change it can't read, and leaves the app as it was", async () => {
-+    const pc = await startServer({ withApp: true });
-+    await pc.call(OPEN_AT_LOGIN, { on: true });
++    const desktopD = await startServer({ withApp: true });
++    await desktopD.call(OPEN_AT_LOGIN, { on: true });
 +
-+    expect(await pc.call(ISLAND, { dock: false })).toEqual({ status: 409, body: { error: "the app on PC doesn't have this setting" } });
-+    expect((await pc.call(OPEN_AT_LOGIN, { on: "no" })).status).toBe(400);
-+    expect(existsSync(pc.loginItem)).toBe(true);
++    expect(await desktopD.call(ISLAND, { dock: false })).toEqual({ status: 409, body: { error: "the app on Desktop D doesn't have this setting" } });
++    expect((await desktopD.call(OPEN_AT_LOGIN, { on: "no" })).status).toBe(400);
++    expect(existsSync(desktopD.loginItem)).toBe(true);
 +  }, 60_000);
 +
 +  it("takes the change only from the owner, not from a paired device without admin", async () => {
-+    const pc = await startServer({ withApp: true });
-+    const opened = await (await fetch(`${pc.base}/api/auth/pairing`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scopes: ["client"] }) })).json() as { code: string };
-+    const paired = await (await fetch(`${pc.base}/api/auth/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: opened.code }) })).json() as { token: string };
++    const desktopD = await startServer({ withApp: true });
++    const opened = await (await fetch(`${desktopD.base}/api/auth/pairing`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scopes: ["client"] }) })).json() as { code: string };
++    const paired = await (await fetch(`${desktopD.base}/api/auth/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: opened.code }) })).json() as { token: string };
 +
-+    expect((await pc.call(OPEN_AT_LOGIN, { on: true }, paired.token)).status).toBe(403);
-+    expect(existsSync(pc.loginItem)).toBe(false);
++    expect((await desktopD.call(OPEN_AT_LOGIN, { on: true }, paired.token)).status).toBe(403);
++    expect(existsSync(desktopD.loginItem)).toBe(false);
 +  }, 60_000);
 +
 +  it("says the app isn't running when no desktop app started the server", async () => {
-+    const pc = await startServer({ withApp: false });
++    const desktopD = await startServer({ withApp: false });
 +
-+    expect(await pc.call(OPEN_AT_LOGIN, { on: false })).toEqual({ status: 503, body: { error: "the app on PC isn't running" } });
++    expect(await desktopD.call(OPEN_AT_LOGIN, { on: false })).toEqual({ status: 503, body: { error: "the app on Desktop D isn't running" } });
 +  }, 60_000);
 +});
 diff --git a/server/desktop-app.ts b/server/desktop-app.ts
@@ -897,7 +897,7 @@ index 0000000000000000000000000000000000000000..87573e63f664e7dfabbb96a66c07d430
 +  return { routes };
 +}
 diff --git a/server/index.ts b/server/index.ts
-index 0018e4784f035061ec6aa16318f97152a2f25ca2..e636a82febf5610b5b66249c611a542501207696 100644
+index 0fea602de41696b40cbf80e0ce95d72fcae8747c..816a5fcb0752eab7786b323c6bb042375ca287ae 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -437,6 +437,7 @@ import { shellTimeoutHookResult } from "./shell-timeout-hint.ts";
@@ -987,10 +987,10 @@ index 8a06d52491a105bb1b9218b6198cf7a84342fd61..afda23db4355e25cf5761e8870df7bcc
    if (!bridge || !state?.available) return null;
    const set = (on: boolean) => {
 diff --git a/src/types/duskDesktop.d.ts b/src/types/duskDesktop.d.ts
-index 79a635675965e8e2ed228c2806bdc99e8f6ec5c4..898350a72717629aa3d1e61ca3d638b814b60456 100644
+index c27f4278e7d908d75cf7d18ea621b7c55e54954d..ba8f32b3e2455f6467a776aba99542fcec0db603 100644
 --- a/src/types/duskDesktop.d.ts
 +++ b/src/types/duskDesktop.d.ts
-@@ -583,7 +583,12 @@ const __APP_VERSION__: string;
+@@ -586,7 +586,12 @@ const __APP_VERSION__: string;
        /** Opens this app's logs folder in Explorer or Finder and says where it is. */
        openLogsFolder?(): Promise<{ folder: string; opened: boolean; error?: string }>;
        /** This app's own login item, which opens the window. `available`: false in a build that cannot add one. */

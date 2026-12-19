@@ -1,0 +1,379 @@
+From d32576855972b797b88f3daffbc34114731906bb Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:42:59 +0000
+Subject: [PATCH] The desktop's pairing QR is a duskbot://pair link, so the
+ camera opens our phone app (or upstream's) on the pairing screen; older https
+ QRs still pair
+
+---
+ scripts/phone-cold-start.ts                   |  4 +--
+ scripts/phone-shipped-e2e.ts                  |  6 ++--
+ server/cli-pairing.ts                         |  4 +--
+ shared/mobile-link.test.ts                    | 31 ++++++++++---------
+ shared/mobile-link.ts                         | 10 +++---
+ .../MobilePairingCard.renew.test.ts           | 14 ++++-----
+ src/components/MobilePairingCard.tsx          |  4 +--
+ src/lib/phone-relay.ts                        |  4 +--
+ src/mobile/connection/ConnectionGate.test.ts  |  4 +--
+ src/mobile/connection/pair.test.ts            |  6 ++--
+ src/mobile/connection/pair.ts                 |  1 -
+ src/mobile/onboarding/Onboarding.test.ts      |  4 +--
+ 12 files changed, 47 insertions(+), 45 deletions(-)
+
+diff --git a/scripts/phone-cold-start.ts b/scripts/phone-cold-start.ts
+index 31b87bab96b32fe74fceb8d2d7b760ca89defada..d2edb6fae99006be38af622b2466ce872456011a 100644
+--- a/scripts/phone-cold-start.ts
++++ b/scripts/phone-cold-start.ts
+@@ -18,7 +18,7 @@ import { build } from "esbuild";
+ 
+ import { createMobileSessions } from "../apps/companion/src/mobile.ts";
+ import { createProxyHandler } from "../apps/companion/src/proxy.ts";
+-import { universalPairLink, type MobilePairingResponse } from "../shared/mobile-link.ts";
++import { pairingQrLink, type MobilePairingResponse } from "../shared/mobile-link.ts";
+ import { launchVerificationServer } from "./control-dusk.ts";
+ import { fakePlatform, loadShippedPhone, SHIPPED_PHONES, type PhoneRecord, type ShippedPhone } from "./testing/shipped-phone.ts";
+ 
+@@ -170,7 +170,7 @@ async function main() {
+     const offer = await owner(desk, "POST", "/api/mobile/pairing", { companion: [{ url: companion, kind: "lan", priority: 200 }] });
+     const body = offer.body as MobilePairingResponse;
+     const shipped = phones["iPhone 1.2"];
+-    const payload = shipped.readScanned(universalPairLink(body.link, body.code))?.payload;
++    const payload = shipped.readScanned(pairingQrLink(body.link, body.code))?.payload;
+     const paired = await shipped.redeemPairing(payload, fakePlatform("ios", "pairing"));
+     report(`iPhone 1.2 pairs over Wi-Fi with the fixture`, paired.record.transport === "companion");
+     const lan = { kind: "companion", url: companion, net: "lan", priority: 200 };
+diff --git a/scripts/phone-shipped-e2e.ts b/scripts/phone-shipped-e2e.ts
+index 4ab18f7491dd0e22dcd9780866e29abfbad24c21..9fbc1cf70d58b7625cb017e0dc128df38e45282a 100644
+--- a/scripts/phone-shipped-e2e.ts
++++ b/scripts/phone-shipped-e2e.ts
+@@ -25,7 +25,7 @@ import { createProxyHandler } from "../apps/companion/src/proxy.ts";
+ import { createLinkService } from "../apps/link-service/src/app.mjs";
+ import { createPhoneRelay, createRelayTunnel, PHONE_RELAY_BASE } from "../electron/phone-relay.mjs";
+ import { createPhoneHub, x25519Pair } from "../apps/link-service/agent.mjs";
+-import { universalPairLink, type MobilePairingResponse } from "../shared/mobile-link.ts";
++import { pairingQrLink, type MobilePairingResponse } from "../shared/mobile-link.ts";
+ import { smokeAccount } from "./smoke/account.mjs";
+ import { cloudPairingSignature, cloudRequestSignature } from "../server/cloud-home.ts";
+ import { generateEntitlementSigner, signEntitlement } from "../shared/entitlement.ts";
+@@ -397,7 +397,7 @@ async function main() {
+       if (offer.status !== 200) return null;
+       const shipped = build === "shipped" ? builds[kind] : builds[build], platform = build === "1.2.3" || build === "1.2.4" || build === "1.5" ? fakePlatform(kind, name, build) : fakePlatform(kind, name);
+       let payload: unknown;
+-      if (how === "qr") payload = shipped.readScanned(universalPairLink(body.link, body.code))?.payload;
++      if (how === "qr") payload = shipped.readScanned(pairingQrLink(body.link, body.code))?.payload;
+       else payload = await shipped.resolveTypedCode(body.code!, link.base()).catch((error: Error) => { check(`${name}: typed code resolves`, false, error.message); return null; });
+       if (!payload) { check(`${name}: reads the ${how}`, false); return null; }
+       const paired = await shipped.redeemPairing(payload, platform).catch((error: Error & { code?: string }) => { check(`${name}: pairs`, false, error.code ?? error.message); return null; });
+@@ -588,7 +588,7 @@ async function main() {
+       const body = offer?.body as MobilePairingResponse | undefined;
+       if (!check(`${name}: the server's code carries the relay`, Boolean(body), body ? body.payload.via.map((one) => one.kind).join(",") : "no relay")) return null;
+       const shipped = builds[build], platform = fakePlatform(kind, name, build === "1.2.3" || build === "1.2.4" ? build : undefined);
+-      const payload = how === "qr" ? shipped.readScanned(universalPairLink(body!.link, body!.code))?.payload : await shipped.resolveTypedCode(body!.code!, link.base()).catch(() => null);
++      const payload = how === "qr" ? shipped.readScanned(pairingQrLink(body!.link, body!.code))?.payload : await shipped.resolveTypedCode(body!.code!, link.base()).catch(() => null);
+       const paired = payload ? await shipped.redeemPairing(payload, platform).catch(() => null) : null;
+       if (!check(`${name}: pairs with the server by ${how} over the relay`, paired?.record.transport === "relay" && Boolean(paired.record.relay?.agentPub), paired?.record.transport ?? "failed")) return null;
+       await shipped.createConnectionStore(platform).save(paired!.record, paired!.token);
+diff --git a/server/cli-pairing.ts b/server/cli-pairing.ts
+index b44754ce2c7d76bb9d8e1c0a8887d83202edff3a..f37427ed1264f3befbe3e2c696d6baa945a8714d 100644
+--- a/server/cli-pairing.ts
++++ b/server/cli-pairing.ts
+@@ -2,7 +2,7 @@
+ // owner just by being here, so it signs in once with the link printed for it.
+ import qrcode from "qrcode-terminal";
+ 
+-import { universalPairLink, type MobilePairingResponse } from "../shared/mobile-link.ts";
++import { pairingQrLink, type MobilePairingResponse } from "../shared/mobile-link.ts";
+ 
+ /** A sign-in code for a web browser: `url` opens the web app's /pair, `localUrl` signs in a browser on this computer.
+  * It never pairs the phone app (that is `duskbot pair --phone`), so it says so: a phone signed in this way gets no
+@@ -33,7 +33,7 @@ export const PHONE_APP_HINT = "For the phone app, with notifications, run: duskb
+  * server over the link relay, so it needs no public address. */
+ export function phoneAppBlock(pairing: MobilePairingResponse, phone?: "ios" | "android"): string {
+   const how = phone === "android" ? "Scan this in the dusk bot app (Add a computer or server), or with your camera:" : "Scan this with your phone's camera, or in the dusk bot app:";
+-  const link = universalPairLink(pairing.link, pairing.code);
++  const link = pairingQrLink(pairing.link, pairing.code);
+   const lines = [how, "", qrToString(link), "", `or open this link on the phone:  ${link}`];
+   if (pairing.code) lines.push(`or type this code in the app:  ${pairing.code}`);
+   lines.push(`expires:       ${new Date(pairing.expiresAt).toLocaleTimeString()} (single use)`, "Keep this code private.");
+diff --git a/shared/mobile-link.test.ts b/shared/mobile-link.test.ts
+index 1d58a2b042621a06a28ce14cf34764ec03dfa0e7..b05a0906c6a52f3b87985871f76eb110e88cc1b4 100644
+--- a/shared/mobile-link.test.ts
++++ b/shared/mobile-link.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from "vitest";
+-import { appLinkFromUniversal, cleanPairSignIn, pairSignIn, MOBILE_LINK_VERSION, mobileLinkUrl, mobileLinkVersionOf, mobileOpenLink, parseMobileOpenLink, parseMobilePairingLink, parseSignInLink, universalPairLink, universalSignInLink, type MobileLinkPayload } from "./mobile-link.ts";
++import { appLinkFromUniversal, cleanPairSignIn, pairSignIn, MOBILE_LINK_VERSION, mobileLinkUrl, mobileLinkVersionOf, mobileOpenLink, parseMobileOpenLink, parseMobilePairingLink, parseSignInLink, pairingQrLink, universalSignInLink, type MobileLinkPayload } from "./mobile-link.ts";
+ import { phonePairingLink } from "./pairing-link.ts";
+ 
+ const token = `omb_pair_${"a".repeat(43)}`;
+@@ -59,15 +59,18 @@ describe("mobile pairing link adapter", () => {
+     expect(appLinkFromUniversal(`https://dusk.bot/m/pair?${pair.split("?")[1]}`)).toBeNull();
+   });
+ 
+-  it("the desktop's one qr: an https link that pairs in the app and carries the typed code for the store page, all after the #", () => {
+-    const link = universalPairLink(mobileLinkUrl(payload), "ABCD-EFGH-JKLM");
+-    expect(link.startsWith("https://dusk.bot/m/pair#m=")).toBe(true);
++  it("the desktop's one qr: a duskbot:// link any dusk bot app opens from the camera, carrying the typed code too", () => {
++    const link = pairingQrLink(mobileLinkUrl(payload), "ABCD-EFGH-JKLM");
++    expect(link.startsWith("duskbot://pair?m=")).toBe(true);
+     expect(link.endsWith("&c=ABCDEFGHJKLM")).toBe(true);
+-    expect(new URL(link).search).toBe("");
+-    expect(parseMobilePairingLink(appLinkFromUniversal(link)!)).toMatchObject({ v: 2, credential: "s3cret" });
+-    expect(parseMobilePairingLink(link)).toMatchObject({ v: 2, credential: "s3cret" });
++    expect(parseMobilePairingLink(link)).toEqual(parseMobilePairingLink(mobileLinkUrl(payload)));
++    expect(pairingQrLink(mobileLinkUrl(payload), null)).toBe(mobileLinkUrl(payload));
++  });
++
++  it("an older desktop's https qr still pairs", () => {
++    const older = `https://dusk.bot/m/pair#${mobileLinkUrl(payload).split("?")[1]}&c=ABCDEFGHJKLM`;
++    expect(parseMobilePairingLink(older)).toEqual(parseMobilePairingLink(mobileLinkUrl(payload)));
+     expect(parseMobilePairingLink(`https://dusk.bot/m/pair?${mobileLinkUrl(payload).split("?")[1]}`)).toBeNull();
+-    expect(universalPairLink(mobileLinkUrl(payload), null)).not.toContain("c=");
+   });
+ 
+   it("a dusk cloud's qr opens the app's log in with the email filled in", () => {
+@@ -90,13 +93,13 @@ describe("mobile pairing link adapter", () => {
+   });
+ 
+   it("a signed-in desktop's pairing qr carries the account's sign-in beside the pairing", () => {
+-    const link = universalPairLink("duskbot://pair?m=abc", "ABCD-EFGH-JKLM", { code: "WXYZ-QRST", email: "o@b.test", serviceOrigin: "https://dusk.bot" });
+-    expect(link).toBe("https://dusk.bot/m/pair#m=abc&c=ABCDEFGHJKLM&a=WXYZQRST&ae=o%40b.test&as=production");
++    const link = pairingQrLink("duskbot://pair?m=abc", "ABCD-EFGH-JKLM", { code: "WXYZ-QRST", email: "o@b.test", serviceOrigin: "https://dusk.bot" });
++    expect(link).toBe("duskbot://pair?m=abc&c=ABCDEFGHJKLM&a=WXYZQRST&ae=o%40b.test&as=production");
+     expect(pairSignIn(link)).toEqual({ code: "WXYZQRST", email: "o@b.test", service: "production" });
+-    const real = universalPairLink(mobileLinkUrl(payload), null, { code: "WXYZQRST", email: "o@b.test" });
+-    expect(parseMobilePairingLink(appLinkFromUniversal(real)!), "apps that predate it still pair").toEqual(parseMobilePairingLink(mobileLinkUrl(payload)));
+-    expect(parseMobilePairingLink(mobileLinkUrl(payload))).not.toBeNull();
+-    expect(pairSignIn(universalPairLink("duskbot://pair?m=abc", null))).toBeNull();
++    expect(pairSignIn("https://dusk.bot/m/pair#m=abc&a=WXYZQRST&ae=o%40b.test")).toEqual({ code: "WXYZQRST", email: "o@b.test" });
++    const real = pairingQrLink(mobileLinkUrl(payload), null, { code: "WXYZQRST", email: "o@b.test" });
++    expect(parseMobilePairingLink(real), "apps that predate it still pair").toEqual(parseMobilePairingLink(mobileLinkUrl(payload)));
++    expect(pairSignIn(pairingQrLink("duskbot://pair?m=abc", null))).toBeNull();
+     const carried = cleanPairSignIn({ code: "wxyz-qrst", email: " o@b.test ", serviceOrigin: "https://preview.dusk.bot" });
+     expect(carried).toEqual({ code: "WXYZQRST", email: "o@b.test", service: "preview" });
+     const withSignIn = mobileLinkUrl({ ...payload, signIn: carried! });
+diff --git a/shared/mobile-link.ts b/shared/mobile-link.ts
+index 581aacb68a5d722ce2800cd3d2b318de916484d2..d3b600ae5cbe101f128d2e178ff0e7bd47987235 100644
+--- a/shared/mobile-link.ts
++++ b/shared/mobile-link.ts
+@@ -1,7 +1,7 @@
+ // The phone link: how the mobile app pairs with one workspace (a VPS or a Mac) and reaches it from anywhere.
+ //
+ // A desktop owner or admin opens a short-lived grant (POST /api/mobile/pairing). It is shown three ways: a QR of
+-// `mobileLinkUrl(payload)`, the same `duskbot://pair?m=...` deep link, and a typed code. The phone redeems the
++// `pairingQrLink(mobileLinkUrl(payload))`, the same `duskbot://pair?m=...` deep link, and a typed code. The phone redeems the
+ // grant once (POST /api/mobile/redeem) and from then on holds one workspace session token, the same credential on
+ // every route: a direct HTTPS origin, the link relay (a VPS without public ingress) or the Mac's companion sidecar.
+ //
+@@ -431,9 +431,9 @@ export const UNIVERSAL_LINK_HOSTS: readonly string[] = ["dusk.bot"];
+  * account and pairs in one step; apps that predate it pair alone. */
+ export type PairSignIn = { code: string; email: string; service?: SignInService };
+ 
+-/** The desktop's one QR: `https://dusk.bot/m/pair#m=...&c=CODE`. With the app, iOS opens it there (the `m` pairs); without
+- * it, the site's page sends them to the store and shows the typed code. Both ride after the `#`, which no server sees. */
+-export function universalPairLink(deepLink: string, code: string | null, signIn?: { code: string; email: string; serviceOrigin?: string | null } | null): string {
++/** The desktop's one QR: `duskbot://pair?m=...&c=CODE`. A camera opens whichever dusk bot app is installed with it, as no
++ * https link can for an app the link's site does not vouch for; `c` is the code to type instead. */
++export function pairingQrLink(deepLink: string, code: string | null, signIn?: { code: string; email: string; serviceOrigin?: string | null } | null): string {
+   let query = "";
+   try { query = new URL(deepLink).search.slice(1); } catch {}
+   const typed = code?.replace(/[^a-z0-9]/gi, "").toUpperCase();
+@@ -441,7 +441,7 @@ export function universalPairLink(deepLink: string, code: string | null, signIn?
+   const service = signIn?.serviceOrigin ? SIGN_IN_SERVICES[signIn.serviceOrigin] : undefined;
+   const fields = [query, ...(typed ? [`c=${typed}`] : []), ...(account && signIn?.email.trim() ? [`a=${account}`, `ae=${encodeURIComponent(signIn.email.trim())}`] : []),
+     ...(account && service ? [`as=${service}`] : [])].filter(Boolean);
+-  return `https://${UNIVERSAL_LINK_HOSTS[0]}/m/pair#${fields.join("&")}`;
++  return `duskbot://pair?${fields.join("&")}`;
+ }
+ 
+ /** Validates and normalizes a desktop account sign-in carried alongside a pairing offer, or returns null. */
+diff --git a/src/components/MobilePairingCard.renew.test.ts b/src/components/MobilePairingCard.renew.test.ts
+index 7000b8279b5544d3e552af804ccf7ddd84be7d57..90d33a4cc9f5d20d5082bd7716a30d946c47e3da 100644
+--- a/src/components/MobilePairingCard.renew.test.ts
++++ b/src/components/MobilePairingCard.renew.test.ts
+@@ -75,7 +75,7 @@ it("opens Android's link page with the APK download beside the same qr", async (
+   expect(apk.getAttribute("href")).toBe("https://github.com/hoangvu12/dusk-nightly/releases");
+   expect(apk.textContent).toBe("Download");
+   expect(apk.getAttribute("aria-label")).toBe("Download dusk bot for Android");
+-  expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("https://dusk.bot/m/pair#m=offer1&c=ABCDEFGH0001");
++  expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("duskbot://pair?m=offer1&c=ABCDEFGH0001");
+ });
+ 
+ it("always opens on the phone picker, then shows the iPhone's two numbered steps beside one qr", async () => {
+@@ -89,7 +89,7 @@ it("always opens on the phone picker, then shows the iPhone's two numbered steps
+   expect(host.textContent).toContain("Link your iPhone");
+   expect(minted).toBe(1);
+   expect(qrs()).toBe(1);
+-  expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("https://dusk.bot/m/pair#m=offer1&c=ABCDEFGH0001");
++  expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("duskbot://pair?m=offer1&c=ABCDEFGH0001");
+   const steps = host.querySelector("[data-phone-steps=ios]")!;
+   expect(steps.querySelectorAll(":scope > li")).toHaveLength(2);
+   expect(steps.textContent).toContain("Get the dusk bot app");
+@@ -360,7 +360,7 @@ describe("a dusk cloud in the desktop app", () => {
+     await flush();
+     expect(signIns).toEqual([]);
+     expect(minted).toBe(1);
+-    expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("https://dusk.bot/m/pair#m=offer1&c=ABCDEFGH0001");
++    expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("duskbot://pair?m=offer1&c=ABCDEFGH0001");
+   });
+ });
+ 
+@@ -423,7 +423,7 @@ describe("the presence check before a plain QR", () => {
+     await click("[data-pairing-failed] button");
+     await flush();
+     expect(host.querySelector("[data-pairing-failed]")).toBeNull();
+-    expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("https://dusk.bot/m/pair#m=offer1&c=ABCDEFGH0001");
++    expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("duskbot://pair?m=offer1&c=ABCDEFGH0001");
+   });
+ });
+ 
+@@ -475,7 +475,7 @@ describe("the Mac app's own account", () => {
+     expect(minted).toBe(0);
+     await click("[data-phone-plain-qr]");
+     await flush();
+-    expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("https://dusk.bot/m/pair#m=offer1&c=ABCDEFGH0001");
++    expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("duskbot://pair?m=offer1&c=ABCDEFGH0001");
+     expect(bridge.phoneSignIn).toHaveBeenCalledOnce();
+     bridge.phoneSignIn.mockResolvedValue({ outcome: "code", code: "WXYZ-QRST", expiresAt: Date.now() + 5 * 60_000, email: "owner@example.test" });
+     await click("[data-phone-include-sign-in]");
+@@ -496,7 +496,7 @@ describe("the Mac app's own account", () => {
+     const bridge = desktop(true);
+     await mount({ remote: false });
+     expect(bridge.phoneSignIn).toHaveBeenCalledOnce();
+-    expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("https://dusk.bot/m/pair#m=offer1&c=ABCDEFGH0001&a=WXYZQRST&ae=owner%40example.test&as=preview");
++    expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("duskbot://pair?m=offer1&c=ABCDEFGH0001&a=WXYZQRST&ae=owner%40example.test&as=preview");
+     expect(host.querySelector("[data-phone-account-as]")?.textContent).toBe("Logs in as owner@example.test");
+     const pairCall = api.mock.calls.find(([path]) => path === "/api/mobile/pairing");
+     expect(JSON.parse(String((pairCall?.[1] as { body?: string } | undefined)?.body ?? "{}"))).toMatchObject({
+@@ -507,7 +507,7 @@ describe("the Mac app's own account", () => {
+   it("an account service that makes no phone codes yet still shows a QR that pairs", async () => {
+     desktop(true, { outcome: "unsupported" });
+     await mount({ remote: false });
+-    expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("https://dusk.bot/m/pair#m=offer1&c=ABCDEFGH0001");
++    expect(host.querySelector("[data-phone-qr]")?.getAttribute("data-phone-qr")).toBe("duskbot://pair?m=offer1&c=ABCDEFGH0001");
+   });
+ 
+   it("the Connect your phone dialog: one QR at once that also logs the phone in, for either phone, one Touch ID, Done closes it", async () => {
+diff --git a/src/components/MobilePairingCard.tsx b/src/components/MobilePairingCard.tsx
+index 8dbfb290ac347c346da7a5fa65573e376f0b8fb9..d9509bdc110ba60593116d2733d528acbf1af7fb 100644
+--- a/src/components/MobilePairingCard.tsx
++++ b/src/components/MobilePairingCard.tsx
+@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
+ import { Apple, ChevronLeft } from "../icons";
+ import { PairingQr } from "./PairingQr";
+ 
+-import { cleanPairSignIn, universalPairLink, universalSignInLink, type MobileDevice, type MobilePairingRequest, type MobilePairingResponse } from "../../shared/mobile-link";
++import { cleanPairSignIn, pairingQrLink, universalSignInLink, type MobileDevice, type MobilePairingRequest, type MobilePairingResponse } from "../../shared/mobile-link";
+ import type { CloudPhoneSignIn, CloudPlanBridge } from "../../electron/cloud-account.mjs";
+ import { companionBridge } from "@/lib/companion-bridge";
+ import { desktopShowsOtherServer } from "@/lib/other-server";
+@@ -389,7 +389,7 @@ export function MobilePairingCard({ remote, cloudHome = false, email, direct, ch
+     const carried = signIn ? cleanPairSignIn(signIn) : null;
+     if (carried) request.signIn = carried;
+     const body = await api<MobilePairingResponse>("/api/mobile/pairing", { method: "POST", body: JSON.stringify(request) });
+-    return { qr: universalPairLink(body.link, body.code, signIn), code: body.code, expiresAt: signIn ? Math.min(body.expiresAt, signIn.expiresAt) : body.expiresAt, ...(signIn ? { email: signIn.email } : {}) };
++    return { qr: pairingQrLink(body.link, body.code, signIn), code: body.code, expiresAt: signIn ? Math.min(body.expiresAt, signIn.expiresAt) : body.expiresAt, ...(signIn ? { email: signIn.email } : {}) };
+   }
+ 
+   function pick(next: PhoneKind) {
+diff --git a/src/lib/phone-relay.ts b/src/lib/phone-relay.ts
+index 9a17610fc3c07b2843cbd5c5b418c7aa851f054a..1dde30976bd0ad5bce6b82558f30192b44a83b00 100644
+--- a/src/lib/phone-relay.ts
++++ b/src/lib/phone-relay.ts
+@@ -1,6 +1,6 @@
+ import { useCallback, useEffect, useRef, useState } from "react";
+ 
+-import { universalPairLink, type MobileDevice, type MobilePairingRequest, type MobilePairingResponse } from "../../shared/mobile-link";
++import { pairingQrLink, type MobileDevice, type MobilePairingRequest, type MobilePairingResponse } from "../../shared/mobile-link";
+ import type { PhoneRelayState } from "../types/duskDesktop";
+ import { companionBridge } from "./companion-bridge";
+ import { t } from "./i18n";
+@@ -42,7 +42,7 @@ export async function mintRelayOffer(): Promise<RelayOffer> {
+   }
+   await relayBeforePairing();
+   const body = await api<MobilePairingResponse>("/api/mobile/pairing", { method: "POST", body: JSON.stringify(request) });
+-  return { qr: universalPairLink(body.link, body.code), code: body.code, expiresAt: body.expiresAt, anywhere: body.payload.via.some((route) => route.kind === "relay") };
++  return { qr: pairingQrLink(body.link, body.code), code: body.code, expiresAt: body.expiresAt, anywhere: body.payload.via.some((route) => route.kind === "relay") };
+ }
+ 
+ export function newPhone(baseline: readonly string[], devices: readonly MobileDevice[]): MobileDevice | null {
+diff --git a/src/mobile/connection/ConnectionGate.test.ts b/src/mobile/connection/ConnectionGate.test.ts
+index 64555ed781bc87f3b94715f6521269e914a7b663..f12111c5d43ded74bbe32cb69811a21f88810483 100644
+--- a/src/mobile/connection/ConnectionGate.test.ts
++++ b/src/mobile/connection/ConnectionGate.test.ts
+@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
+ import { setLocale } from "@/lib/i18n";
+ import { sessionCheck, sessionEnded } from "@/lib/session-ended";
+ import { api } from "@/state/api";
+-import { MOBILE_LINK_VERSION, mobileLinkUrl, universalPairLink, type MobileConnectionRecord, type MobileLinkPayload } from "../../../shared/mobile-link";
++import { MOBILE_LINK_VERSION, mobileLinkUrl, pairingQrLink, type MobileConnectionRecord, type MobileLinkPayload } from "../../../shared/mobile-link";
+ import { holdSignInForService } from "../account/environment";
+ import { PlatformContext, SecretsLocked, webPlatform, type MobilePlatform } from "../platform";
+ import { ConnectionGate, pairedButUnreachable } from "./ConnectionGate";
+@@ -371,7 +371,7 @@ it("restores a held universal pairing QR after a service-switch reload", async (
+     grant: { id: "g-pc", secret: "s3cret", expiresAt: Date.now() + 600_000 },
+     via: [{ kind: "https", url: "https://pc.example.test" }],
+   };
+-  const qr = universalPairLink(mobileLinkUrl(linkPayload), "ABCD-EFGH-JKLM", { code: "WXYZQRST", email: "owner@example.test", serviceOrigin: "https://dusk.bot" });
++  const qr = pairingQrLink(mobileLinkUrl(linkPayload), "ABCD-EFGH-JKLM", { code: "WXYZQRST", email: "owner@example.test", serviceOrigin: "https://dusk.bot" });
+   holdSignInForService("https://dusk.bot", qr);
+   prefs = new Map();
+   platform = { ...platform, native: true, onAppUrl: () => () => {} };
+diff --git a/src/mobile/connection/pair.test.ts b/src/mobile/connection/pair.test.ts
+index 8e9740278577ce57de51c18ade036ecf50700967..575b5f12534cba8bcc9bda18c27dacaedd2066ec 100644
+--- a/src/mobile/connection/pair.test.ts
++++ b/src/mobile/connection/pair.test.ts
+@@ -4,7 +4,7 @@ import { mobileLinkUrl, pairingFromPayload, type MobileLinkPayload, type MobileP
+ import type { MobilePlatform } from "../platform";
+ import { connectToWorkspace, createConnectionStore, PlaceGoneError } from "./connections";
+ import { LINK_DEADLINE_MS, linkDeadline, PairError, pairError, pairingLinkIsNewer, parseTypedPairing, readScanned, redeemPairing, relaySecrets, resolveTypedCode } from "./pair";
+-import { MOBILE_LINK_VERSION, universalPairLink, universalSignInLink } from "../../../shared/mobile-link";
++import { MOBILE_LINK_VERSION, pairingQrLink, universalSignInLink } from "../../../shared/mobile-link";
+ import * as relay from "../transport/relay";
+ import * as linkCrypto from "../transport/link-crypto";
+ import { createRelaySecrets, UnsupportedCryptoError } from "../transport/link-crypto";
+@@ -632,8 +632,8 @@ describe("the app's own scanner reads every qr the desktop, the site or an older
+     via: [{ kind: "relay", base: "https://link.dusk.bot", channel: "abcdefghij", token: "tok_1", key: "k".repeat(43) }],
+   });
+ 
+-  it("pairs from this computer's qr, the https link and its duskbot:// form alike", () => {
+-    for (const text of [universalPairLink(v2, "QWER-TYPL-KMNB"), universalPairLink(v2, null), v2, ` ${v2} `]) {
++  it("pairs from this computer's qr, an older desktop's https qr and the bare duskbot:// link alike", () => {
++    for (const text of [pairingQrLink(v2, "QWER-TYPL-KMNB"), pairingQrLink(v2, null), `https://dusk.bot/m/pair#${v2.split("?")[1]}&c=QWERTYPLKMNB`, v2, ` ${v2} `]) {
+       expect(readScanned(text), text).toMatchObject({ kind: "pair", payload: { v: 2, credential: "s3cret", grantId: "g1" } });
+     }
+   });
+diff --git a/src/mobile/connection/pair.ts b/src/mobile/connection/pair.ts
+index 3388febe76a16fbde0f9eb103bfbb18f61120058..f0eda97ac3ff5dbbf78b96e3e6fee1022a2f79d6 100644
+--- a/src/mobile/connection/pair.ts
++++ b/src/mobile/connection/pair.ts
+@@ -81,7 +81,6 @@ export function pairingLinkIsNewer(input: string): boolean {
+ }
+ 
+ export function parseTypedPairing(input: string): MobilePairingPayload | TypedCode | null {
+-  // the desktop's qr is an https link (a camera opens the app with it); the app's own scanner reads it the same way
+   const value = appLinkFromUniversal(input) ?? input.trim();
+   if (value.startsWith("duskbot:")) return parseMobilePairingLink(value);
+   const browserQr = serverSignInQr(value);
+diff --git a/src/mobile/onboarding/Onboarding.test.ts b/src/mobile/onboarding/Onboarding.test.ts
+index 9a344b148728709da37afbd0dbf3f918ba228c64..e8bf7be74d4376eb495ec82924d34965b64af644 100644
+--- a/src/mobile/onboarding/Onboarding.test.ts
++++ b/src/mobile/onboarding/Onboarding.test.ts
+@@ -9,7 +9,7 @@ import { PlatformContext, webPlatform, type MobilePlatform } from "../platform";
+ import { firstStep, Onboarding } from "./Onboarding";
+ import { typedCodeComplete } from "./code-field";
+ import { redeemPairing } from "../connection/pair";
+-import { MOBILE_LINK_VERSION, mobileLinkUrl, universalPairLink, type MobileLinkPayload } from "../../../shared/mobile-link";
++import { MOBILE_LINK_VERSION, mobileLinkUrl, pairingQrLink, type MobileLinkPayload } from "../../../shared/mobile-link";
+ import { sealLookup } from "../../../server/mobile/lookup";
+ 
+ vi.mock("@/components/Avatar", () => ({ MausAvatar: () => createElement("span"), BotAvatar: () => createElement("span") }));
+@@ -537,7 +537,7 @@ describe("a signed-in desktop's QR signs the phone in as it pairs", () => {
+     grant: { id: "grant-1", secret: "s3cret", expiresAt: Date.now() + 5 * 60_000 },
+     via: [{ kind: "https", url: "https://mac.example.org" }],
+   } as MobileLinkPayload;
+-  const qr = universalPairLink(mobileLinkUrl(linkPayload), null, { code: "WXYZQRST", email: "owner@example.com" });
++  const qr = pairingQrLink(mobileLinkUrl(linkPayload), null, { code: "WXYZQRST", email: "owner@example.com" });
+   const owner = { id: "owner", email: "owner@example.com" };
+   const phoneCalls = () => fetcher.mock.calls.filter(([input]) => String(input).endsWith("/api/cloud/app/sign-in/phone"));
+   const scanning = () => ({ ...platform, camera: {

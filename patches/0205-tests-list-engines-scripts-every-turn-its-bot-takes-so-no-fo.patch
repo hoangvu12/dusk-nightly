@@ -1,0 +1,68 @@
+From 062689d3cf02e3a116229f86ff98aa05791cb6e8 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 20:23:39 +0000
+Subject: [PATCH] tests: list-engines scripts every turn its bot takes, so no
+ follow-up turn races the next message
+
+The laptop-b test timed out waiting for T52-START's turn (and, once off CI, T52-OFFLINE's)
+because the test's fixture turns set off product turns of their own, which then raced the
+test's next message:
+
+- Each request said "<key>: do it for me.", an order to act. A turn that only looks something
+  up, or whose call fails, has not done the order, so the finish guard sends an "order held"
+  carry-on turn 400 ms after it ends. When the test's next message arrives while that turn is
+  running, it is steered into it and never runs as its own turn, so its plan key never shows up
+  in the evidence. Before this change that carry-on came in every run, usually twice.
+- The three steps meant to fail (a model laptop-b does not offer, an unknown device, an offline
+  device) had no expectError, so the scripted turn threw and the whole engine turn failed. The
+  product reads a turn that failed before showing anything as a provider failure and moves the
+  thread to the backup engine (the fake Pi), which writes no evidence. The next message could
+  then be answered by Pi.
+- laptop-b's "#Bravo work ... finished" result comes back as a turn no script entry matched, so
+  it also failed and could set off the same switch.
+
+The request now hands work over without ordering it, the failing steps say expectError, and
+the result turn has its own entry. Every run now takes the same seven turns: none unplanned,
+none failed, no engine switch and no carry-on.
+---
+ server/list-engines.e2e.test.ts | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/server/list-engines.e2e.test.ts b/server/list-engines.e2e.test.ts
+index 527c9f7c4c01c5058aab30ce569be1acd7ad3665..6f0c5c0d54903f9236b4b0c3bed024ece5ebb0c9 100644
+--- a/server/list-engines.e2e.test.ts
++++ b/server/list-engines.e2e.test.ts
+@@ -33,8 +33,8 @@ const cards = async () => (await messages()).filter((row) => row.card);
+ const configs = () => [serverA, laptopB].map((server) => readFileSync(join(server.dataDir, "config.json"), "utf8"));
+ 
+ async function duskBotTurn(key: string, steps: unknown[]): Promise<Called[]> {
+-  writeFileSync(serverA.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }] } }));
+-  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: do it for me.`, threadId: duskBot.threadId });
++  writeFileSync(serverA.planPath, JSON.stringify({ [duskBot.id]: { script: [{ key, match: [key], steps, reply: `${key} done.`, timeoutMs: 90_000 }, { key: "result", match: [" finished [thread id: "], repeat: true, reply: "Noted." }] } }));
++  const sent = await api(serverA, "POST", `/api/bots/${duskBot.id}/messages`, { text: `${key}: over to you.`, threadId: duskBot.threadId });
+   expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
+   const evidence = `${serverA.planPath}.evidence.jsonl`;
+   const turn = () => existsSync(evidence)
+@@ -104,7 +104,7 @@ describe("bots list engines and models, here or on another Device", () => {
+ 
+     const chosen = { instanceId: "pi", model: ids[1]! };
+     const [guessed] = await duskBotTurn("T52-GUESS", [
+-      { tool: "start_thread", arguments: { title: "Guessed work", message: "Do guessed work.", device: "laptop-b", model_selection: { instanceId: "pi", model: "bravo-three" } } },
++      { tool: "start_thread", arguments: { title: "Guessed work", message: "Do guessed work.", device: "laptop-b", model_selection: { instanceId: "pi", model: "bravo-three" } }, expectError: true },
+     ]);
+     const [started] = await duskBotTurn("T52-START", [
+       { tool: "start_thread", arguments: { title: "Bravo work", message: "Do bravo work.", device: "laptop-b", model_selection: chosen } },
+@@ -118,11 +118,11 @@ describe("bots list engines and models, here or on another Device", () => {
+   }, 240_000);
+ 
+   it("names an unknown Device and an offline one, with the Devices that are online", async () => {
+-    const [unknown] = await duskBotTurn("T52-UNKNOWN", [{ tool: "list_engines", arguments: { device: "laptop-z" } }]);
++    const [unknown] = await duskBotTurn("T52-UNKNOWN", [{ tool: "list_engines", arguments: { device: "laptop-z" }, expectError: true }]);
+     expect(unknown).toEqual({ isError: true, text: 'No device is named "laptop-z". Online now: server-a (this device), laptop-b.' });
+ 
+     await laptopB.stop();
+-    const [offline] = await duskBotTurn("T52-OFFLINE", [{ tool: "list_models", arguments: { engine: "pi", device: "laptop-b" } }]);
++    const [offline] = await duskBotTurn("T52-OFFLINE", [{ tool: "list_models", arguments: { engine: "pi", device: "laptop-b" }, expectError: true }]);
+     expect(offline).toEqual({ isError: true, text: "laptop-b is offline. Online now: server-a (this device)." });
+   }, 240_000);
+ });

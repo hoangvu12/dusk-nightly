@@ -1,4 +1,4 @@
-From 12d7f6d1d9286cb89d8e3196728e155924798063 Mon Sep 17 00:00:00 2001
+From e83731542a2a9d5776be0b51bbdc016838bdf9fb Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 15:18:37 +0000
 Subject: [PATCH] Computers: a bot's own Auto or E2B host is not asked over ssh
@@ -123,7 +123,7 @@ index ed4832d78c2595f51988af958e0589b25cf2bdd4..aa058c66f9c82168fc53bb51f3977afc
      const removed = await api<{ computers: WireComputer[] }>(`/api/computers/${computer.id}`, { method: "DELETE" });
      expect(removed.status, JSON.stringify(removed.body)).toBe(200);
 diff --git a/server/index.ts b/server/index.ts
-index 3cda2a522706f3ae3945809cca4537ec35a900f6..b1a8871543dafac7364061e140313debfa1d417a 100644
+index 412dcbd0ca43a7e0f51f4eb9a0dbd04f60a4edb0..29bcbb0ef94672a1c5db8a4915427ec695b0ac8a 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -220,7 +220,7 @@ import {

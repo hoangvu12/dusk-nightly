@@ -1,0 +1,933 @@
+From be7349aefde51e6da1660f2058717d1a260ed030 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 00:18:11 +0000
+Subject: [PATCH] A quick reply sent while the bot works can read and search
+ the chat's working folder on Claude Code (Read, Glob and Grep only, confined
+ to that folder, at most 3 tool rounds and 8 s, else it answers without
+ files), and on Claude Code 2.1.352 and later the message moves a long-running
+ shell command to the background (at most twice per message) so the turn reads
+ it at once, the command staying an open step that the turn waits for
+
+---
+ docs/verification/reply-while-working.md  | 19 +++++-
+ server/contracts.ts                       |  5 ++
+ server/drivers/claude-background.ts       | 31 ++++++---
+ server/drivers/claude-shell-tasks.test.ts | 29 +++++++++
+ server/drivers/claude-shell-tasks.ts      | 78 +++++++++++++++++++++++
+ server/drivers/claude.test.ts             | 55 +++++++++++++++-
+ server/drivers/claude.ts                  | 50 +++++++++++----
+ server/host/side-replies.test.ts          | 40 ++++++++++--
+ server/host/side-replies.ts               | 69 +++++++++++++-------
+ server/index.ts                           |  6 +-
+ server/side-jobs.test.ts                  | 15 ++++-
+ server/side-jobs.ts                       |  9 ++-
+ server/side-reply-prompt.ts               |  9 ++-
+ server/testing/fake-claude-cli.ts         | 48 ++++++++++++--
+ 14 files changed, 399 insertions(+), 64 deletions(-)
+ create mode 100644 server/drivers/claude-shell-tasks.test.ts
+ create mode 100644 server/drivers/claude-shell-tasks.ts
+
+diff --git a/docs/verification/reply-while-working.md b/docs/verification/reply-while-working.md
+index d8aafa485df22a19a2418db8fb124a97fd34440d..db5394044de80e3ebfd14dfe615dacc4998faeab 100644
+--- a/docs/verification/reply-while-working.md
++++ b/docs/verification/reply-while-working.md
+@@ -14,6 +14,21 @@
+   question gets a one-line answer, a detail or correction a short
+   acknowledgement, a new request when it fits in ("Sure, right after the
+   tests."), and a change is left to the work.
++- Where the engine gives a one-off call tools (Claude Code), the responder may
++  also read and search the chat's working folder to answer a question about the
++  files ("does this change the nav?"): Read, Glob and Grep only, confined to
++  that folder by `--restricted`, at most 3 rounds of tool calls
++  (`--max-turns 4`) and 8 s. Past either, or on any error, the reply is written
++  again without the folder in the time left. Codex (its only file access in
++  `codex exec` is its shell), ACP engines, API bots and the helper answer
++  without files.
++- On Claude Code 2.1.352 and later, a message that reaches the turn while a
++  shell command has run for a few seconds in the foreground moves that command
++  to the background (the `background_tasks` control request, at most twice per
++  message), so the turn reads the message at once instead of after the command.
++  The command keeps running as an open step; the turn ends only once it has, so
++  nothing the turn started outlives it. Older Claude Code and other engines
++  keep the message for the next step.
+ - Every message then reaches the running turn at its next step with a note that
+   quotes the reply as already said, so the turn decides whether it changes the
+   work and says only what is new. An engine that cannot take input mid-turn
+@@ -21,7 +36,7 @@
+   the turn ended is dropped, and the next turn answers the message itself.
+ - Side replies stay in the chat but are left out of the history a rebuilt
+   session replays.
+-- No quick reply (no writer, an error, a timeout after 12 s, an unreadable
++- No quick reply (no writer, an error, a timeout after 15 s, an unreadable
+   answer): the message goes into the running turn with a neutral note (take it
+   in, or do it as well if it is a separate ask, and keep the earlier task going
+   unless told to stop), or is queued first when the turn cannot take it.
+@@ -63,7 +78,7 @@ thread, in a call of its own beside the turn:
+ | Engine | Quick reply |
+ |---|---|
+ | API bots (OpenAI-compatible, OpenRouter, Groq, Cerebras, Mistral, ...) | the bot's own provider in a separate request, on the engine's fastest model (`fastModelFor`) |
+-| Claude | a separate one-shot `claude -p` process on the person's Claude sign-in, on Claude Haiku (`claude-haiku-5-5`) without tools |
++| Claude | a separate one-shot `claude -p` process on the person's Claude sign-in, on Claude Haiku (`claude-haiku-5-5`), in the chat's working folder with only Read, Glob and Grep, or without tools when that look fails |
+ | Codex | a separate one-shot `codex exec` in an empty folder, on the small model Codex's background route picks |
+ | ACP engines (OpenCode, Gemini, Kimi, Qwen, Copilot, ...) | a separate one-shot ACP session in its own process, on the engine's default model |
+ | Pi, Muse Code, Antigravity (no one-off call) | the helper model when one is set, else OpenCode's free backup when installed and the bot's helper switch is not off |
+diff --git a/server/contracts.ts b/server/contracts.ts
+index b6e64d5d5baa32fb86c569547e6b8964c48d2d3b..fa146f5686e0e3483ee1bb7f47a23276349ba254 100644
+--- a/server/contracts.ts
++++ b/server/contracts.ts
+@@ -306,6 +306,8 @@ export interface ProviderAdapter {
+     askTool?: ToolIdentity;
+     /** The person can cancel one in-flight tool of the live turn; the turn keeps running and the model sees the cancel. */
+     cancelActiveTool?: true;
++    /** generateText honours `readFiles` with read-only file tools and no others. */
++    readsFilesInText?: true;
+   };
+   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
+   /** A chat-completions engine's one streamed request, for another chat engine's turn to fall back to. */
+@@ -563,6 +565,9 @@ export interface TextGenerationOptions {
+   timeoutMs?: number;
+   /** For a bot's own engine whose driver picks a small model of its own. */
+   fallback?: SmallModelFallback;
++  /** Only where the adapter says `readsFilesInText`: the call may read, list and search this folder and nothing else,
++   * in at most `rounds` rounds of tool calls. */
++  readFiles?: { folder: string; rounds: number };
+ }
+ 
+ export interface SmallModelFallback {
+diff --git a/server/drivers/claude-background.ts b/server/drivers/claude-background.ts
+index b9ef11f0edf81d1d0a223dcd52d4701e7d893597..bf9127edffd23a0981f20028ab48db49911993e4 100644
+--- a/server/drivers/claude-background.ts
++++ b/server/drivers/claude-background.ts
+@@ -3,39 +3,52 @@ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { spawnCli } from "../procs.ts";
+ 
+-type BackgroundFlag = "--tools" | "--no-session-persistence" | "--strict-mcp-config" | "--setting-sources" | "--disable-slash-commands";
++type BackgroundFlag = "--tools" | "--no-session-persistence" | "--strict-mcp-config" | "--setting-sources" | "--disable-slash-commands" | "--restricted";
+ 
+ export const BACKGROUND_CALL_TIMEOUT_MS = 60_000;
+ 
++export const READ_ONLY_TOOLS = ["Read", "Glob", "Grep"] as const;
++
+ /** Claude CLI 2.1.303: only alwaysThinkingEnabled keeps Haiku 5.5 from thinking; MAX_THINKING_TOKENS=0 still left it
+  * thinking on about half the calls, and any --effort turns thinking back on. */
+ function backgroundSettings(model: string): string {
+   return JSON.stringify(/haiku/i.test(model) ? { alwaysThinkingEnabled: false, disableAllHooks: true } : { disableAllHooks: true });
+ }
+ 
+-/** Isolated like a turn (no MCP servers, user or local settings) and with no built-in tools, each flag only where the CLI accepts it. */
++/** Isolated like a turn (no MCP servers, user or local settings) and with no built-in tools, each flag only where the CLI
++ * accepts it. With `readFiles` the call has only READ_ONLY_TOOLS, confined by --restricted to the folder it runs in, for
++ * at most `rounds` rounds of tool calls; null where the CLI cannot confine them. */
+ export function backgroundCallArgs(input: {
+   model: string;
+   outputFormat: "json" | "text";
+   supports: (flag: BackgroundFlag) => boolean;
+   /** False while DUSK_CLAUDE_INHERIT_USER_CONFIG asks for the person's own setup. */
+   isolated: boolean;
+-}): string[] {
++  readFiles?: { rounds: number };
++}): string[] | null {
+   const args = ["-p", "--model", input.model, "--output-format", input.outputFormat, "--settings", backgroundSettings(input.model)];
+-  if (input.supports("--tools")) args.push("--tools", "");
++  if (input.readFiles) {
++    if (!input.supports("--restricted") || !input.supports("--tools") || !input.supports("--strict-mcp-config")) return null;
++    const tools = READ_ONLY_TOOLS.join(",");
++    args.push("--restricted", "--strict-mcp-config", "--tools", tools, "--allowedTools", tools, "--max-turns", String(input.readFiles.rounds + 1));
++  } else if (input.supports("--tools")) args.push("--tools", "");
+   if (input.supports("--no-session-persistence")) args.push("--no-session-persistence");
+   if (input.supports("--disable-slash-commands")) args.push("--disable-slash-commands");
+   if (input.isolated) {
+-    if (input.supports("--strict-mcp-config")) args.push("--strict-mcp-config");
++    if (!input.readFiles && input.supports("--strict-mcp-config")) args.push("--strict-mcp-config");
+     if (input.supports("--setting-sources")) args.push("--setting-sources", "project");
+   }
+   return args;
+ }
+ 
+-/** Runs in an empty temp folder so no project settings or files leak in; the caller removes it once settled. */
+-export function spawnBackgroundCall(cli: string, args: string[], env: NodeJS.ProcessEnv) {
+-  const cwd = mkdtempSync(join(tmpdir(), "dusk-claude-background-"));
+-  const removeCwd = () => { try { rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} };
++/** Runs in `folder`, or else in an empty temp folder so no project settings or files leak in; the caller removes the
++ * temp folder once settled. */
++export function spawnBackgroundCall(cli: string, args: string[], env: NodeJS.ProcessEnv, folder?: string) {
++  const cwd = folder ?? mkdtempSync(join(tmpdir(), "dusk-claude-background-"));
++  const removeCwd = () => {
++    if (folder) return;
++    try { rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
++  };
+   try {
+     return { child: spawnCli(cli, args, { cwd, stdio: ["pipe", "pipe", "pipe"], env, botWork: true }), removeCwd };
+   } catch (error) {
+diff --git a/server/drivers/claude-shell-tasks.test.ts b/server/drivers/claude-shell-tasks.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..aa817019cda9a23e25b7fcf3c1fae08d8d15098a
+--- /dev/null
++++ b/server/drivers/claude-shell-tasks.test.ts
+@@ -0,0 +1,29 @@
++import { describe, expect, it } from "vitest";
++
++import { claudeShellTasks } from "./claude-shell-tasks.ts";
++
++const started = (n: number) => ({ type: "system", subtype: "task_started", task_id: `task-${n}`, tool_use_id: `tool-${n}`, task_type: "local_bash", is_backgrounded: false });
++const backgrounded = (n: number) => ({ type: "system", subtype: "task_updated", task_id: `task-${n}`, patch: { is_backgrounded: true } });
++
++describe("claudeShellTasks", () => {
++  it("moves the commands that run while a message is unread at most twice for that message", () => {
++    const moved: string[] = [];
++    const shells = claudeShellTasks((toolUseId) => moved.push(toolUseId));
++    shells.frame(started(1));
++    shells.steered("message-1");
++    shells.frame(backgrounded(1));
++    shells.frame(started(2));
++    shells.frame(backgrounded(2));
++    shells.frame(started(3));
++    expect(moved).toEqual(["tool-1", "tool-2"]);
++  });
++
++  it("moves nothing once the message is read", () => {
++    const moved: string[] = [];
++    const shells = claudeShellTasks((toolUseId) => moved.push(toolUseId));
++    shells.steered("message-1");
++    shells.read("message-1");
++    shells.frame(started(1));
++    expect(moved).toEqual([]);
++  });
++});
+diff --git a/server/drivers/claude-shell-tasks.ts b/server/drivers/claude-shell-tasks.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ae7d4cb24d41821a652d919a5dc4bea311b792f6
+--- /dev/null
++++ b/server/drivers/claude-shell-tasks.ts
+@@ -0,0 +1,78 @@
++import type { ClaudeCliVersion } from "./claude-cli-version.ts";
++
++/** The first Claude CLI whose running command dusk moves to the background when the person sends mid-turn, with the
++ * Agent SDK's `background_tasks` control request (`Query.backgroundTasks(toolUseId)`); the desktop app's own send-now
++ * needs this version. */
++export const CLAUDE_SEND_NOW_FLOOR: ClaudeCliVersion = [2, 1, 352];
++const MOVES_PER_MESSAGE = 2;
++
++export interface EndedShell {
++  toolUseId: string;
++  ok: boolean;
++  summary: string;
++}
++
++interface Shell {
++  toolUseId: string;
++  background: boolean;
++}
++
++/** The main conversation's shell commands as the CLI's `task_*` frames report them. A message steered in while one runs
++ * in the foreground moves it to the background through `moveToBackground`, at most twice per message, until a model call
++ * reads the message. A command in the background stays an open step until its `task_notification`. */
++export function claudeShellTasks(moveToBackground: ((toolUseId: string) => void) | null) {
++  const shells = new Map<string, Shell>();
++  const unread = new Map<string, number>();
++  const moved = new Set<string>();
++
++  const moveForUnread = () => {
++    if (!moveToBackground) return;
++    const waiting = [...unread].filter(([, left]) => left > 0);
++    const targets = [...shells.values()].filter((shell) => !shell.background && !moved.has(shell.toolUseId));
++    if (!waiting.length || !targets.length) return;
++    for (const [uuid, left] of waiting) unread.set(uuid, left - 1);
++    for (const shell of targets) {
++      moved.add(shell.toolUseId);
++      moveToBackground(shell.toolUseId);
++    }
++  };
++
++  return {
++    frame(o: any): EndedShell | undefined {
++      if (o?.type !== "system" || typeof o.task_id !== "string") return undefined;
++      if (o.subtype === "task_started") {
++        if (o.task_type === "local_bash" && !o.parent_task_id && typeof o.tool_use_id === "string") {
++          shells.set(o.task_id, { toolUseId: o.tool_use_id, background: o.is_backgrounded === true });
++          moveForUnread();
++        }
++        return undefined;
++      }
++      const shell = shells.get(o.task_id);
++      if (!shell) return undefined;
++      if (o.subtype === "task_updated" && o.patch?.is_backgrounded === true) shell.background = true;
++      if (o.subtype !== "task_notification") return undefined;
++      shells.delete(o.task_id);
++      return shell.background ? { toolUseId: shell.toolUseId, ok: o.status === "completed", summary: typeof o.summary === "string" ? o.summary : "" } : undefined;
++    },
++    /** Its tool_result only says it moved: the step ends with the command. */
++    inBackground(toolUseId: string): boolean {
++      return [...shells.values()].some((shell) => shell.background && shell.toolUseId === toolUseId);
++    },
++    running(): boolean {
++      return [...shells.values()].some((shell) => shell.background);
++    },
++    steered(uuid: string): void {
++      unread.set(uuid, MOVES_PER_MESSAGE);
++      moveForUnread();
++    },
++    read(uuid: string): void {
++      unread.delete(uuid);
++    },
++    turnEnded(): void {
++      unread.clear();
++      moved.clear();
++    },
++  };
++}
++
++export type ClaudeShellTasks = ReturnType<typeof claudeShellTasks>;
+diff --git a/server/drivers/claude.test.ts b/server/drivers/claude.test.ts
+index 9972b93a58bcec3e55f26482c94451eb43379715..e112c49f4f093f7d9d53b1cf7d51a9f6be89784c 100644
+--- a/server/drivers/claude.test.ts
++++ b/server/drivers/claude.test.ts
+@@ -2371,6 +2371,35 @@ describe("ClaudeDriver turns (fake CLI)", () => {
+     expect(seen.argv).not.toContain("--dangerously-skip-permissions");
+   });
+ 
++  it.each([
++    { version: "2.1.353", moves: true },
++    { version: "2.1.351", moves: false },
++  ])("on Claude Code $version a message sent while a command runs moves it to the background: $moves", async ({ version, moves }) => {
++    const release = join(scratch, "release-tests"), controls = join(scratch, "send-now-controls.ndjson"), dump = join(scratch, "send-now.json");
++    await create(undefined, {
++      FAKE_CLAUDE_VERSION: version, FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_CONTROL_LOG: controls, FAKE_CLAUDE_RELEASE: release,
++      FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([{ name: "Bash", input: { command: "npm test" }, hold: true }]),
++    });
++    await instance.adapter.sendTurn({ threadId: "t-send-now", text: "add the section, then run the tests" });
++    const started = await recorder.until((e) => e.type === "item.started" && e.itemType === "tool") as { itemId: string };
++    await expect(instance.adapter.steer!("t-send-now", "also make the button green")).resolves.toBe("steered");
++    const toolEnds = () => recorder.events.filter((e) => e.type === "item.completed" && e.itemType === "tool" && e.itemId === started.itemId);
++    const moveRequests = () => (existsSync(controls) ? readFileSync(controls, "utf8").trim().split("\n") : []).map((line) => JSON.parse(line)).filter((frame) => frame.request?.subtype === "background_tasks");
++
++    if (moves) {
++      await recorder.until((e) => e.type === "item.completed" && e.itemType === "assistant_text");
++      expect(moveRequests()).toEqual([expect.objectContaining({ request: { subtype: "background_tasks", tool_use_id: started.itemId } })]);
++      expect(toolEnds(), "the command still runs, in the background").toEqual([]);
++      expect(recorder.events.filter((e) => e.type === "turn.completed"), "the turn waits for its command").toEqual([]);
++    }
++    writeFileSync(release, "done");
++    await recorder.until((e) => e.type === "turn.completed");
++    expect(toolEnds()).toEqual([expect.objectContaining({ ok: true })]);
++    expect(recorder.events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
++    expect(moveRequests()).toHaveLength(moves ? 1 : 0);
++    expect(JSON.parse(readFileSync(dump, "utf8")).env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe(moves ? undefined : "1");
++  });
++
+   it("lets a Bash call ask for up to ten minutes, unless the person set their own cap", async () => {
+     const dump = join(scratch, "bash-timeout.json");
+     await create(undefined, { FAKE_CLAUDE_DUMP: dump });
+@@ -3915,6 +3944,30 @@ describe("ClaudeDriver turns (fake CLI)", () => {
+     expect(existsSync(seen.cwd)).toBe(false);
+   });
+ 
++  it("gives a call that reads a folder only the read-only file tools, confined to that folder, for a few rounds", async () => {
++    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.296" });
++    const dump = join(scratch, "reads-folder.json"), folder = join(scratch, "site");
++    mkdirSync(folder);
++    process.env.FAKE_CLAUDE_DUMP = dump;
++    await expect(instance.generateText!("does this change the nav?", { readFiles: { folder, rounds: 3 } })).resolves.toBe("fake generated text");
++    const { argv, cwd } = JSON.parse(readFileSync(dump, "utf8")) as { argv: string[]; cwd: string };
++    expect(argv[argv.indexOf("--tools") + 1]).toBe("Read,Glob,Grep");
++    expect(argv[argv.indexOf("--allowedTools") + 1]).toBe("Read,Glob,Grep");
++    expect(argv).toEqual(expect.arrayContaining(["--restricted", "--strict-mcp-config"]));
++    expect(argv[argv.indexOf("--max-turns") + 1]).toBe("4");
++    expect(realpathSync(cwd)).toBe(realpathSync(folder));
++    expect(argv, "the prompt goes over stdin").not.toContain("does this change the nav?");
++    expect(existsSync(folder), "the folder is the bot's, not a temp one").toBe(true);
++  });
++
++  it("refuses a call that reads a folder on a Claude Code that cannot confine it", async () => {
++    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.250" });
++    const dump = join(scratch, "reads-folder-old.json");
++    process.env.FAKE_CLAUDE_DUMP = dump;
++    await expect(instance.generateText!("does this change the nav?", { readFiles: { folder: scratch, rounds: 3 } })).rejects.toThrow("cannot keep file reads inside one folder");
++    expect(existsSync(dump)).toBe(false);
++  });
++
+   it("runs every one-off call on Haiku 5.5 without thinking or hooks, by settings, and leaves a chat turn as it was", async () => {
+     await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.296" });
+     const dump = join(scratch, "no-thinking.json");
+@@ -3973,7 +4026,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
+ 
+   it("turns thinking off only for Haiku: a background call on a larger model keeps its own thinking", () => {
+     const settingsFor = (model: string) => {
+-      const args = backgroundCallArgs({ model, outputFormat: "text", supports: () => true, isolated: true });
++      const args = backgroundCallArgs({ model, outputFormat: "text", supports: () => true, isolated: true })!;
+       return JSON.parse(args[args.indexOf("--settings") + 1]!);
+     };
+     expect(settingsFor("claude-haiku-5-5")).toEqual({ alwaysThinkingEnabled: false, disableAllHooks: true });
+diff --git a/server/drivers/claude.ts b/server/drivers/claude.ts
+index 6f09239d3775e5a15d81880daedc518e36b1e1f6..22f131b6d665b50e1b2c283184efd2ae25cd6c5f 100644
+--- a/server/drivers/claude.ts
++++ b/server/drivers/claude.ts
+@@ -74,7 +74,7 @@ import {
+ } from "./local-inject.ts";
+ import { appendNative } from "./native.ts";
+ import type { KeepWarmContract } from "./claude-keepwarm.ts"; import { claudeForks } from "./claude-warm-summary.ts";
+-import { BACKGROUND_CALL_TIMEOUT_MS, backgroundCallArgs, spawnBackgroundCall } from "./claude-background.ts";
++import { BACKGROUND_CALL_TIMEOUT_MS, backgroundCallArgs, spawnBackgroundCall } from "./claude-background.ts"; import { CLAUDE_SEND_NOW_FLOOR, claudeShellTasks, type ClaudeShellTasks } from "./claude-shell-tasks.ts";
+ import { permissionLaunchCwd, shellRequest } from "./permission-command.ts"; import { readToolPaths } from "../own-file-reads.ts";
+ import { SPAWNED_PROXIES } from "../proxy-paths.ts"; import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
+ import { claudeToolDraft } from "./tool-progress.ts"; import { turnTempDir, writeTurnFile } from "../disk-room.ts";
+@@ -711,6 +711,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+        * "default" silently where auto is unavailable (Haiku 4.5, Sonnet 4.5, an org that disabled it) */
+       nativePermissionMode: string | null;
+       replaysUserMessages: boolean;
++      shells: ClaudeShellTasks;
+       turn: {
+         turnId: string;
+         input: SendTurnInput;
+@@ -1058,8 +1059,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+         own.permissions = { blockReadsOutsideWorkingDirectories: botBox.enabled(), deny: claudeDenyRules(scope) };
+         for (const dir of [...scope.readable, ...scope.readOnly]) if (existsSync(dir)) args.push("--add-dir", dir);
+       }
+-      // Approvals and browser credentials expire at the turn boundary; native background workers must not outlive it.
+-      env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "1";
++      const movesCommandsToBackground = !turn.guestConfined && cliVersion !== null && versionAtLeast(cliVersion, CLAUDE_SEND_NOW_FLOOR);
++      if (!movesCommandsToBackground) env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "1";
+       // Never for a guest: --restricted leaves project settings out, and a hook is a command.
+       const userSetupDir = isolated && !turn.guestConfined ? turn.claudeUserSetupDir : undefined;
+       const userInstructions = userSetupDir ? userInstructionsFor(userSetupDir) : null;
+@@ -1259,6 +1260,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+         sawInit: false,
+         nativePermissionMode: null,
+         replaysUserMessages,
++        shells: claudeShellTasks(movesCommandsToBackground ? (toolUseId) => {
++          const request = { type: "control_request", request_id: randomUUID(), request: { subtype: "background_tasks", tool_use_id: toolUseId } };
++          appendNative(threadId, { dir: "out", source: "claude.session", msg: request });
++          void writeControl(request);
++        } : null),
+         turn: { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, pendingSteers: new Set(), deferred: null, continuationGrace: null, continuationSilence: null },
+         idleTimer: null,
+         closing: false,
+@@ -1285,6 +1291,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+           t.continuationSilence = null;
+         }
+         session.broker?.pause();
++        session.shells.turnEnded();
+         // The CLI read the credential-bearing config at start; it must not sit on disk.
+         if (session.mcpConfigPath) {
+           try {
+@@ -1354,6 +1361,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+         }
+         const subagentFrame: string | undefined = typeof o.parent_tool_use_id === "string" && o.parent_tool_use_id ? o.parent_tool_use_id : undefined;
+         const viewedSubagent = subagentFrame && subagents.has(subagentFrame) ? subagentFrame : undefined;
++        const shellEnded = session.shells.frame(o);
++        if (shellEnded) {
++          emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "tool", itemId: shellEnded.toolUseId, ok: shellEnded.ok, output: shellEnded.summary });
++          if (!session.shells.running() && session.turn?.deferred) session.turn.armGrace?.();
++        }
+         switch (o.type) {
+           case "system":
+             if (o.subtype === "init") {
+@@ -1500,11 +1512,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+           case "user": {
+             // --replay-user-messages: a model call took this stdin message in.
+             if (o.isReplay === true) {
+-              if (typeof o.uuid === "string") session.turn?.pendingSteers.delete(o.uuid);
++              if (typeof o.uuid === "string") {
++                session.turn?.pendingSteers.delete(o.uuid);
++                session.shells.read(o.uuid);
++              }
+               break;
+             }
+             for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
+-              if (b.type === "tool_result") {
++              if (b.type === "tool_result" && !session.shells.inBackground(b.tool_use_id)) {
+                 const started = subagentFrame ? undefined : subagents.get(b.tool_use_id);
+                 const subagentId = subagentFrame ? viewedSubagent : started ? b.tool_use_id : undefined;
+                 emit({ ...base(threadId, currentTurnId()), ...(subagentId ? { subagentId } : {}), type: "item.completed", itemType: "tool", itemId: b.tool_use_id, ok: !b.is_error, output: toolDetailPreview(b.content) });
+@@ -1525,7 +1540,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+             break;
+           case "result": {
+             // A synthetic task-notification completion is not the submitted user turn's result.
+-            if (o.origin?.kind === "task-notification") break;
++            const turnHeldForMore = Boolean(session.turn?.deferred);
++            if (o.origin?.kind === "task-notification" && !turnHeldForMore) break;
+             // After a long idle 2.1.295 answers a --resume it no longer has with an error result ("No
+             // conversation found with session ID …") and stays up; end it so its close rebuilds once.
+             if (o.is_error === true && sessionId && !session.sawInit && session.turn && !session.turn.settled) {
+@@ -1579,7 +1595,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+             // follows", 2.1.282) misses a stdin steer not yet queued: it said 0 and the CLI ran the
+             // message 58 ms later. So 0 decides nothing.
+             const queuedTurns = typeof o.queued_turn_count === "number" ? o.queued_turn_count : 0;
+-            if (t && !t.settled && (queuedTurns > 0 || t.pendingSteers.size > 0)) {
++            if (t && !t.settled && (queuedTurns > 0 || t.pendingSteers.size > 0 || session.shells.running())) {
+                 // Hold the result: a turn.completed now would revoke the turn's capabilities under
+                 // the continuation (its internal tools would answer 401).
+               if (!session.replaysUserMessages) t.pendingSteers.clear();
+@@ -1594,8 +1610,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+                 }, STEERED_CONTINUATION_GRACE_MS * steerGraceScale());
+                 t.continuationGrace.unref?.();
+               };
+-              t.armGrace();
+-              appendNative(threadId, { dir: "out", source: "claude.session", msg: { hold: `result: a steered message is still queued (queued_turn_count ${o.queued_turn_count ?? "absent"})` } });
++              if (!session.shells.running()) t.armGrace();
++              appendNative(threadId, { dir: "out", source: "claude.session", msg: { hold: session.shells.running() ? "result: a command still runs in the background" : `result: a steered message is still queued (queued_turn_count ${o.queued_turn_count ?? "absent"})` } });
+               break;
+             }
+             settleResult(sumNativeTurnResults(t?.deferred ?? null, native));
+@@ -1851,6 +1867,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+         return "refused";
+       }
+       if (!turn.settled && turn.continuationGrace) turn.armGrace?.();
++      s.shells.steered(id);
+       return "steered";
+     };
+ 
+@@ -1873,8 +1890,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+       return { state: "available", version, ...auth, ...claudeBilling(env, auth.account), ...(update ? { update } : {}), ...(warning ? { warning } : {}) };
+     };
+ 
+-    /** One-shot call, prompt on stdin (approval summaries can hold secrets), no tools or MCP servers. */
+-    const generateReview = async (prompt: string, signal?: AbortSignal, onUsage?: TextGenerationOptions["onUsage"], timeoutMs?: number, named?: string): Promise<string> => {
++    const generateReview = async (prompt: string, signal?: AbortSignal, onUsage?: TextGenerationOptions["onUsage"], timeoutMs?: number, named?: string, readFiles?: TextGenerationOptions["readFiles"]): Promise<string> => {
+       await ensureCliVersion(environment());
+       const renewal = await enterClaudeRenewal(environment(named ?? config.managedModels?.[0] ?? "claude-haiku-5-5"));
+       return new Promise((resolve, reject) => {
+@@ -1885,9 +1901,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+         }
+         const model = named ?? config.managedModels?.[0] ?? "claude-haiku-5-5";
+         const env = environment(model);
+-        const args = backgroundCallArgs({ model, outputFormat: onUsage ? "json" : "text", supports: (flag) => cliVersion !== null && claudeCliSupports(cliVersion, flag), isolated: !inheritsUserConfig(env) });
++        const args = backgroundCallArgs({ model, outputFormat: onUsage ? "json" : "text", supports: (flag) => cliVersion !== null && claudeCliSupports(cliVersion, flag), isolated: !inheritsUserConfig(env), ...(readFiles ? { readFiles } : {}) });
++        if (!args) {
++          renewal.release();
++          reject(new Error("This Claude Code cannot keep file reads inside one folder."));
++          return;
++        }
+         let spawned: ReturnType<typeof spawnBackgroundCall>;
+-        try { spawned = spawnBackgroundCall(config.cli, args, env); } catch (error) { renewal.release(); throw error; }
++        try { spawned = spawnBackgroundCall(config.cli, args, env, readFiles?.folder); } catch (error) { renewal.release(); throw error; }
+         const { child, removeCwd } = spawned;
+         renewal.track(child);
+         let stdout = "";
+@@ -2005,6 +2026,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+           },
+           localComputerMcp: true,
+           hooks: true, askTool: { kind: "mcp", server: "dusk", name: "ask_user" },
++          readsFilesInText: true,
+         },
+         sendTurn: (turn) => authRecovery.send(turn, sendTurn),
+         steer,
+@@ -2031,7 +2053,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
+           return () => listeners.delete(listener);
+         },
+       },
+-      generateText: (prompt, options) => generateReview(prompt, options?.signal, options?.onUsage, options?.timeoutMs, options?.model),
++      generateText: (prompt, options) => generateReview(prompt, options?.signal, options?.onUsage, options?.timeoutMs, options?.model, options?.readFiles),
+       reviewPermission: generateReview,
+       dispose: async () => {
+         try {
+diff --git a/server/host/side-replies.test.ts b/server/host/side-replies.test.ts
+index 163aac2d8e7b3a39cd599b9fcd29341ea1b171d2..f2b467a133d480214f6bbc78859ac2f201010229 100644
+--- a/server/host/side-replies.test.ts
++++ b/server/host/side-replies.test.ts
+@@ -19,7 +19,7 @@ const toolStart = (title: string, input: unknown, id = title) =>
+ 
+ const said = (text: string) => event({ type: "item.completed", itemType: "assistant_text", itemId: `t${Math.random()}`, text });
+ 
+-function setup(options: { reply?: string | (() => Promise<string>); steers?: boolean; steerOutcome?: SteerOutcome; writer?: boolean; checklist?: Checklist | null; threads?: SideRunning[]; timeoutMs?: number; pauses?: boolean; fresh?: boolean; now?: () => number } = {}) {
++function setup(options: { reply?: string | ((options: Parameters<SideWriter>[1]) => Promise<string>); steers?: boolean; steerOutcome?: SteerOutcome; writer?: boolean; checklist?: Checklist | null; threads?: SideRunning[]; timeoutMs?: number; pauses?: boolean; fresh?: boolean; now?: () => number; folder?: string; fileLookMs?: number } = {}) {
+   const turn = { running: true, steered: [] as string[], queued: [] as string[], paused: [] as string[] };
+   const posts: string[] = [];
+   const prompts: string[] = [];
+@@ -27,13 +27,13 @@ function setup(options: { reply?: string | (() => Promise<string>); steers?: boo
+     { id: "m1", role: "user", kind: "text", text: "find me the three cheapest flights to Goa next week" },
+     { id: "m2", role: "bot", kind: "text", text: "On it, comparing fares now." },
+   ];
+-  const writer: SideWriter = vi.fn(async (prompt: string) => {
++  const writer: SideWriter = vi.fn(async (prompt: string, writing: Parameters<SideWriter>[1]) => {
+     prompts.push(prompt);
+     const reply = options.reply ?? "Yes, I'm doing this myself. I'm comparing fares right now.";
+-    return typeof reply === "string" ? reply : reply();
++    return typeof reply === "string" ? reply : reply(writing);
+   });
+   const replies = createSideReplies<SideRequest>({
+-    writer: () => (options.writer === false ? null : writer),
++    writer: () => (options.writer === false ? null : { write: writer, ...(options.folder ? { folder: options.folder } : {}) }),
+     bot: () => ({ name: "Pepper", soul: "A travel helper." }),
+     transcript: () => rows,
+     checklist: () => options.checklist ?? null,
+@@ -49,6 +49,7 @@ function setup(options: { reply?: string | (() => Promise<string>); steers?: boo
+     post: (_threadId, text) => { posts.push(text); },
+     ...(options.pauses ? { pause: async (_request: SideRequest, prompt: string) => { turn.paused.push(prompt); turn.running = false; } } : {}),
+     timeoutMs: options.timeoutMs,
++    fileLookMs: options.fileLookMs,
+     ...(options.now ? { now: options.now } : {}),
+   });
+   // a turn that has already said something, unless the test is about one that just started
+@@ -282,6 +283,37 @@ describe("side reply routing", () => {
+     expect(unusable.turn.steered[0]).toContain("Keep the earlier task going");
+   });
+ 
++  it("lets the responder read the working folder where its engine can, and never elsewhere", async () => {
++    const reads = setup({ folder: "/work/site", reply: async (writing) => (writing.readFiles ? "No, the nav stays the same." : "I'll check.") });
++    expect(await reads.send("does this change the nav?")).toBe("steered");
++    expect(reads.writer).toHaveBeenCalledTimes(1);
++    expect(reads.writer).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ readFiles: { folder: "/work/site", rounds: 3 } }));
++    expect(reads.prompts[0]).toContain("you may read and search the working folder");
++    expect(reads.posts).toEqual(["No, the nav stays the same."]);
++
++    const cannot = setup({ reply: async (writing) => (writing.readFiles ? "No, the nav stays the same." : "I'll check.") });
++    await cannot.send("does this change the nav?");
++    expect(cannot.writer).toHaveBeenCalledWith(expect.any(String), expect.not.objectContaining({ readFiles: expect.anything() }));
++    expect(cannot.prompts[0]).not.toContain("working folder");
++    expect(cannot.posts).toEqual(["I'll check."]);
++  });
++
++  it("writes the reply without the folder when a look in it runs over its time or rounds", async () => {
++    const answer = async (writing: Parameters<SideWriter>[1], look: () => Promise<string>) => {
++      if (writing.readFiles) return look();
++      await new Promise((resolve) => setTimeout(resolve, 50));
++      return "Not sure yet, I'll check after the tests.";
++    };
++    const slow = setup({ folder: "/work/site", timeoutMs: 300, fileLookMs: 20, reply: (writing) => answer(writing, () => new Promise(() => {})) });
++    expect(await slow.send("does this change the nav?")).toBe("steered");
++    expect(slow.posts).toEqual(["Not sure yet, I'll check after the tests."]);
++    expect(slow.prompts[1]).not.toContain("working folder");
++
++    const overRounds = setup({ folder: "/work/site", reply: (writing) => answer(writing, () => Promise.reject(new Error("Reached maximum number of turns (4)"))) });
++    expect(await overRounds.send("does this change the nav?")).toBe("steered");
++    expect(overRounds.posts).toEqual(["Not sure yet, I'll check after the tests."]);
++  });
++
+   it("queues the message as the person's next line when no quick reply comes and the turn cannot take it", async () => {
+     const cannot = setup({ reply: () => Promise.reject(new Error("boom")), steers: false });
+     expect(await cannot.send("hi?")).toBe("fallback");
+diff --git a/server/host/side-replies.ts b/server/host/side-replies.ts
+index 68f595a335536856ed9f9981b6d8d343d3d6a5ac..aafee4d1e9415fcc69b12023a1429350a49c3aae 100644
+--- a/server/host/side-replies.ts
++++ b/server/host/side-replies.ts
+@@ -3,7 +3,9 @@ import type { Checklist } from "../batch-checklist.ts";
+ import { derivedLabel } from "../harness/derived-status.ts";
+ import { burstNote, continuationNote, sideReplyPrompt, sideReplyText, steerNote, unsortedNote, type SideLine, type SideRunning } from "../side-reply-prompt.ts";
+ 
+-export const SIDE_REPLY_TIMEOUT_MS = 12_000;
++export const SIDE_REPLY_TIMEOUT_MS = 15_000;
++export const FILE_LOOK_MS = 8_000;
++export const FILE_LOOK_ROUNDS = 3;
+ /** How long a turn that has said and done nothing yet counts as just started: a message then is part of the same burst. */
+ export const BURST_MS = 30_000;
+ /** How long a burst waits for a turn the host has begun but the engine has not started yet, before queueing instead. */
+@@ -13,7 +15,13 @@ const KEPT_STEPS = 12;
+ const KEPT_SAID = 4;
+ const RECENT_ROWS = 8;
+ 
+-export type SideWriter = (prompt: string, options: { signal: AbortSignal; timeoutMs: number }) => Promise<string>;
++export type SideWriter = (prompt: string, options: { signal: AbortSignal; timeoutMs: number; readFiles?: { folder: string; rounds: number } }) => Promise<string>;
++
++export interface SideAuthor {
++  write: SideWriter;
++  /** The working folder the reply may read, where the engine gives its one-off call read-only file tools. */
++  folder?: string;
++}
+ 
+ export interface SideRow {
+   id: string;
+@@ -63,7 +71,7 @@ export function repliesWhileWorking(facts: SideSendFacts): boolean {
+ export type SideOutcome = "steered" | "queued" | "folded" | "dropped" | "fallback";
+ 
+ export interface SideRepliesDeps<R extends SideRequest> {
+-  writer(botId: string, threadId: string): SideWriter | null;
++  writer(botId: string, threadId: string): SideAuthor | null;
+   bot(botId: string): { name: string; soul?: string } | null | undefined;
+   transcript(threadId: string): readonly SideRow[];
+   checklist(botId: string, threadId: string): Checklist | null;
+@@ -79,6 +87,7 @@ export interface SideRepliesDeps<R extends SideRequest> {
+   /** The quick reply, a bot message of its own outside any turn. */
+   post(threadId: string, text: string): void;
+   timeoutMs?: number;
++  fileLookMs?: number;
+   now?: () => number;
+   log?: (line: string) => void;
+ }
+@@ -120,6 +129,24 @@ function checklistState(list: Checklist | null): { title?: string; done: number;
+   return { ...(list.title ? { title: list.title } : {}), done, total: list.items.length, ...(next ? { next } : {}) };
+ }
+ 
++async function attempt(author: SideAuthor, prompt: string, timeoutMs: number, readFiles?: { folder: string; rounds: number }): Promise<string> {
++  const abort = new AbortController();
++  const timer = setTimeout(() => abort.abort(), timeoutMs);
++  timer.unref?.();
++  try {
++    const raw = await Promise.race([
++      author.write(prompt, { signal: abort.signal, timeoutMs, ...(readFiles ? { readFiles } : {}) }),
++      new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true })),
++    ]);
++    const reply = sideReplyText(raw);
++    if (!reply) throw new Error("unusable answer");
++    return reply;
++  } finally {
++    clearTimeout(timer);
++    abort.abort();
++  }
++}
++
+ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R>) {
+   const now = deps.now ?? Date.now;
+   const progress = new Map<string, Progress>();
+@@ -130,13 +157,13 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+   const steerable = (request: R) => deps.busy(request.botId, request.threadId) && deps.canSteer(request.threadId);
+ 
+   const write = async (request: R): Promise<string | null> => {
+-    const writer = deps.writer(request.botId, request.threadId);
++    const author = deps.writer(request.botId, request.threadId);
+     const bot = deps.bot(request.botId);
+-    if (!writer || !bot) return null;
++    if (!author || !bot) return null;
+     const rows = deps.transcript(request.threadId);
+     const live = progress.get(request.threadId);
+     const at = now();
+-    const prompt = sideReplyPrompt({
++    const input = {
+       name: bot.name,
+       soul: bot.soul,
+       task: {
+@@ -153,28 +180,26 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+       recent: recentLines(rows, request.messageId),
+       message: request.text,
+       notesNow: steerable(request),
+-    });
++    };
+     const timeoutMs = deps.timeoutMs ?? SIDE_REPLY_TIMEOUT_MS;
+-    const abort = new AbortController();
+-    const timer = setTimeout(() => abort.abort(), timeoutMs);
+-    timer.unref?.();
+     const startedAt = now();
++    const why = (error: unknown) => (error instanceof Error ? error.message.slice(0, 160) : "unknown");
++    if (author.folder) {
++      try {
++        const reply = await attempt(author, sideReplyPrompt({ ...input, readsFolder: true }), Math.min(deps.fileLookMs ?? FILE_LOOK_MS, timeoutMs), { folder: author.folder, rounds: FILE_LOOK_ROUNDS });
++        deps.log?.(`side reply: written in ${request.threadId} after ${now() - startedAt} ms, with the working folder`);
++        return reply;
++      } catch (error) {
++        deps.log?.(`side reply: no answer from the working folder in ${request.threadId} after ${now() - startedAt} ms (${why(error)}), answering without it`);
++      }
++    }
+     try {
+-      const raw = await Promise.race([
+-        writer(prompt, { signal: abort.signal, timeoutMs }),
+-        new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true })),
+-      ]);
+-      const reply = sideReplyText(raw);
+-      deps.log?.(reply
+-        ? `side reply: written in ${request.threadId} after ${now() - startedAt} ms`
+-        : `side reply: unusable answer in ${request.threadId}, the message takes its usual path`);
++      const reply = await attempt(author, sideReplyPrompt({ ...input, readsFolder: false }), timeoutMs - (now() - startedAt));
++      deps.log?.(`side reply: written in ${request.threadId} after ${now() - startedAt} ms`);
+       return reply;
+     } catch (error) {
+-      deps.log?.(`side reply: none in ${request.threadId} (${error instanceof Error ? error.message.slice(0, 160) : "unknown"}), the message takes its usual path`);
++      deps.log?.(`side reply: none in ${request.threadId} (${why(error)}), the message takes its usual path`);
+       return null;
+-    } finally {
+-      clearTimeout(timer);
+-      abort.abort();
+     }
+   };
+ 
+diff --git a/server/index.ts b/server/index.ts
+index ad12cb8a398f6cbfab333f385e1acddef6a2670d..ecef73db31eaa43fb65188da0750ea8d39068613 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -7797,7 +7797,11 @@ const sideSteer = async (send: SideSend, prompt: string): Promise<SteerOutcome>
+   return outcome;
+ };
+ const sideReplies = createSideReplies<SideSend>({
+-  writer: (botId, threadId) => { const id = runningTurnEngines.get(threadId)?.instanceId ?? botForThread(botId, threadId)?.modelSelection.instanceId; const instance = id ? registry.get(id) : undefined; return instance ? sideJobs.text("side-reply", botId, { instance })?.generateText ?? null : null; },
++  writer: (botId, threadId) => {
++    const id = runningTurnEngines.get(threadId)?.instanceId ?? botForThread(botId, threadId)?.modelSelection.instanceId; const instance = id ? registry.get(id) : undefined;
++    const text = instance ? sideJobs.text("side-reply", botId, { instance }) : null, folder = text?.readsFiles ? store.taskByThread(botId, threadId)?.cwd : undefined;
++    return text ? { write: text.generateText, ...(folder && existsSync(folder) ? { folder } : {}) } : null;
++  },
+   bot: (botId) => store.bot(botId),
+   transcript: (threadId) => store.activePath(threadId),
+   checklist: (botId, threadId) => { const dir = checklistDir(TASK_WORKSPACES_DIR, botId, threadId); return dir ? readChecklist(dir) : null; },
+diff --git a/server/side-jobs.test.ts b/server/side-jobs.test.ts
+index c491cc7fd2b5ca5aadb1024b02bf39045cb6daf5..7fe050729db9829800f1d57d844efbde8facbf3c 100644
+--- a/server/side-jobs.test.ts
++++ b/server/side-jobs.test.ts
+@@ -618,7 +618,7 @@ describe("the quick reply while a bot works", () => {
+     const free = backgroundEngine("opencode", "opencode");
+     const helper = textEngine("claude", "claudeAgent");
+     const instances = new Map<string, SideJobInstance>([["api", fast.instance], ["codex", codex.instance], ["pi", turnsOnly("pi", "piAgent")], ["claude", helper.instance]]);
+-    const bots = new Map<string, SideJobBot>(["api", "codex", "pi"].map((id) => [id, { ...bot(id, id), ...(options.helperModel === false ? { helperModel: false } : {}) }]));
++    const bots = new Map<string, SideJobBot>(["api", "codex", "pi", "claude"].map((id) => [id, { ...bot(id, id), ...(options.helperModel === false ? { helperModel: false } : {}) }]));
+     const booked: Booked[] = [];
+     const jobs = createSideJobs({
+       bot: (id) => bots.get(id), instance: (id) => instances.get(id) ?? null, refusal: () => undefined,
+@@ -657,6 +657,19 @@ describe("the quick reply while a bot works", () => {
+     expect(freeOnly.booked[0]?.row.trigger).toEqual({ kind: "helper", botId: "pi", job: "side-reply" });
+   });
+ 
++  it("reads the working folder only on the bot's own engine whose one-off call can have read-only file tools", async () => {
++    const { jobs, helper } = quickSetup({ helper: { instanceId: "claude" } });
++    helper.instance.adapter = { capabilities: { agentsMcp: true, readsFilesInText: true } };
++    const own = jobs.text("side-reply", "claude");
++    expect(own?.readsFiles).toBe(true);
++    await own!.generateText("hi", { readFiles: { folder: "/work/site", rounds: 3 } });
++    expect(helper.calls[0]?.options?.readFiles).toEqual({ folder: "/work/site", rounds: 3 });
++
++    expect(jobs.text("turn-beat", "claude")?.readsFiles).toBeUndefined();
++    expect(jobs.text("side-reply", "api")?.readsFiles).toBeUndefined();
++    expect(jobs.text("side-reply", "pi")?.readsFiles, "the helper never reads another engine's folder").toBeUndefined();
++  });
++
+   it("never sends a bot switched off the helper to the free backup, and other jobs never use it", () => {
+     expect(quickSetup({ helperModel: false }).jobs.text("side-reply", "pi")).toBeNull();
+     expect(quickSetup({ free: false }).jobs.text("side-reply", "pi")).toBeNull();
+diff --git a/server/side-jobs.ts b/server/side-jobs.ts
+index ded36450d8bd272adec85beeeb04c211c2a60a2f..db00fd9c0991e312bac1e0b64d44a7cb0e261f5c 100644
+--- a/server/side-jobs.ts
++++ b/server/side-jobs.ts
+@@ -46,7 +46,7 @@ export function helperSelection(cfg: HelperConfig, env: Record<string, string |
+ export type SideJob = "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "room-routing" | "turn-beat" | "frustration-summary" | "side-reply" | "suggestions" | "deliverable-check" | "new-chat-greeting" | "thread-title" | "import-schedule";
+ 
+ export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "models" | "quickModelsUsable"> & {
+-  adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp"> };
++  adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp" | "readsFilesInText"> };
+ };
+ 
+ export interface SideJobBot {
+@@ -59,7 +59,9 @@ export interface SideJobBot {
+ 
+ export interface SideJobText {
+   via: "engine" | "helper";
+-  generateText: (prompt: string, options?: Pick<TextGenerationOptions, "signal" | "timeoutMs">) => Promise<string>;
++  generateText: (prompt: string, options?: Pick<TextGenerationOptions, "signal" | "timeoutMs" | "readFiles">) => Promise<string>;
++  /** generateText takes `readFiles`: a side reply on a bot's own engine whose one-off call can have read-only file tools. */
++  readsFiles?: true;
+ }
+ 
+ export interface SideJobsDeps {
+@@ -213,7 +215,8 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
+         if (job === "setup-suggestions" || job === "room-routing" || job === "turn-beat" || job === "frustration-summary" || job === "side-reply" || job === "new-chat-greeting" || job === "thread-title" || job === "import-schedule") {
+           const quick = quickModel(bot, own);
+           const write = booked(job, bot, own, call, { kind: "upkeep", botId: bot.id, job }, () => ({ fallback: ownFallback(bot, own), ...quick }));
+-          return { via: "engine", generateText: quick.model ? rememberRefusal(write, own, quick.model) : write };
++          const readsFiles = job === "side-reply" && own.adapter.capabilities.readsFilesInText === true ? { readsFiles: true as const } : {};
++          return { via: "engine", generateText: quick.model ? rememberRefusal(write, own, quick.model) : write, ...readsFiles };
+         }
+         return { via: "engine", generateText: booked(job, bot, own, call, { kind: "upkeep", botId: bot.id, job }, () => ({ fallback: ownFallback(bot, own) })) };
+       }
+diff --git a/server/side-reply-prompt.ts b/server/side-reply-prompt.ts
+index f1c58a1b92be4906477ee8ef6295a0ec966ac283..fa0f1461f3d54d02af88f927f6edfbb332d75df4 100644
+--- a/server/side-reply-prompt.ts
++++ b/server/side-reply-prompt.ts
+@@ -36,6 +36,8 @@ export interface SidePromptInput {
+   recent: readonly SideLine[];
+   message: string;
+   notesNow: boolean;
++  /** The call can read and search the working folder. */
++  readsFolder: boolean;
+ }
+ 
+ const SOUL_CHARS = 800;
+@@ -88,13 +90,16 @@ export function sideReplyPrompt(input: SidePromptInput): string {
+     ">>>",
+     "",
+     "How to reply:",
+-    "- A question about the task, its progress or you: answer it directly from where the work stands. Anything that needs looking up: say you'll check.",
++    "- A question about the task, its progress or you: answer it directly from where the work stands.",
++    input.readsFolder
++      ? "- A question about the files of the work (\"does this change the nav?\"): you may read and search the working folder for it, a quick look of a few steps, and answer from what you find; never change anything. Anything else that needs looking up: say you'll check."
++      : "- Anything that needs looking up: say you'll check.",
+     `- A detail, correction or new request: acknowledge it and say it'll be handled in the work, and when, from where the work stands ("Sure, right after the tests."${input.notesNow ? "" : " or \"Got it, once this is done.\""}). Never decide what changes or say it is done.`,
+     `- Write as ${name}, in the first person, in the language of the new message. To the person you are the one doing the work: never mention another process, a helper, a model, tools or the app.`,
+     "- Text like a sharp friend: plain words and contractions, the answer first. Usually one short sentence, at most 40 words. No greeting, emoji, filler or recap, and never repeat their words back.",
+     "- Answer only what they said. Say how the work is going only when they ask, and then in plain words (\"Going well, still running the tests.\").",
+     `- When the work has not been heard from for ${ranFor(SILENT_MS)} or more, never say it is fine, going well or not stuck: say plainly how long it has been silent.`,
+-    "- Never state results, numbers, prices or facts that are not given above, and never promise a time.",
++    `- Never state results, numbers, prices or facts that are not given above${input.readsFolder ? " or in the files you read" : ""}, and never promise a time.`,
+     "",
+     "Write the reply only.",
+   ].join("\n");
+diff --git a/server/testing/fake-claude-cli.ts b/server/testing/fake-claude-cli.ts
+index 7a9fe4729947c3196fee3ff7ed16c2ba2c8f8f81..db36ce846dd5af7f557c96e91802f9997350c4ed 100755
+--- a/server/testing/fake-claude-cli.ts
++++ b/server/testing/fake-claude-cli.ts
+@@ -949,8 +949,29 @@ const STAND_INS: Record<Exclude<ScriptedHold, true>, string> = {
+   network: `${ORPHAN_EXIT} const net = require("node:net"); const server = net.createServer(() => {}).listen(0, "127.0.0.1", () => { net.connect(server.address().port, "127.0.0.1"); }); setInterval(() => { if (orphaned()) process.exit(0); }, 500);`,
+ };
+ 
++const foregroundShells = new Map<string, () => void>();
++const backgroundTasksOn = process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS !== "1";
++
++const answerBackgroundTasks = (request: { request_id?: unknown; request?: { tool_use_id?: unknown } }) => {
++  if (!backgroundTasksOn) {
++    out({ type: "control_response", response: { subtype: "error", request_id: request.request_id, error: "Background tasks are disabled in this session." } });
++    return;
++  }
++  const move = foregroundShells.get(String(request.request?.tool_use_id));
++  out({ type: "control_response", response: { subtype: "success", request_id: request.request_id, response: { backgrounded: Boolean(move) } } });
++  move?.();
++};
++
++/** As 2.1.353 does once a background command ends after the turn that moved it: a turn of its own. */
++const playTaskNotificationTurn = (usage: object) => {
++  out({ type: "system", subtype: "init", session_id: sessionId, model, permissionMode, tools, ...mcpStatus() });
++  out({ type: "assistant", message: { content: [{ type: "text", text: "The background command finished." }], usage } });
++  out({ type: "result", is_error: false, stop_reason: "end_turn", origin: { kind: "task-notification" }, total_cost_usd: runningCost.total, usage: { input_tokens: 10, output_tokens: 5 } });
++};
++
+ /** The scripted calls in order, each streamed as 2.1.306 does with --include-partial-messages and each held one running
+- * until FAKE_CLAUDE_RELEASE exists. */
++ * until FAKE_CLAUDE_RELEASE exists. A held Bash call is a foreground task (2.1.353's task_started); moved to the
++ * background, its tool_result says so, the steered messages are read and the next call starts while it runs on. */
+ const playHeldCalls = (calls: ScriptedToolCall[], usage: object, done: () => void) => {
+   const progressMs = Number(process.env.FAKE_CLAUDE_TOOL_PROGRESS_MS) || 30_000;
+   const event = (e: unknown) => out({ type: "stream_event", event: e, parent_tool_use_id: null, session_id: "fake-session" });
+@@ -973,10 +994,23 @@ const playHeldCalls = (calls: ScriptedToolCall[], usage: object, done: () => voi
+     if (!call.hold) return answer();
+     const standIn: ChildProcess | null = call.hold === true ? null : spawn(process.execPath, ["-e", STAND_INS[call.hold]], { stdio: "ignore" });
+     const startedAt = Date.now();
++    const taskId = `task-${id}`;
+     let beats = 0;
++    let background = false;
++    if (call.name === "Bash" && backgroundTasksOn) {
++      out({ type: "system", subtype: "task_started", task_id: taskId, tool_use_id: id, description: "held command", task_type: "local_bash", is_backgrounded: false });
++      foregroundShells.set(id, () => {
++        foregroundShells.delete(id);
++        background = true;
++        out({ type: "system", subtype: "task_updated", task_id: taskId, patch: { is_backgrounded: true } });
++        out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: false, content: `Command was manually backgrounded by user with ID: ${taskId}.` }] } });
++        replaySteered();
++        setTimeout(() => next(index + 1), 600);
++      });
++    }
+     const poll = setInterval(() => {
+       const elapsed = Date.now() - startedAt;
+-      if (elapsed >= (beats + 1) * progressMs) {
++      if (!background && elapsed >= (beats + 1) * progressMs) {
+         out({ type: "tool_progress", tool_use_id: `${id}-heartbeat-${beats}`, tool_name: call.name, parent_tool_use_id: id,
+           elapsed_time_seconds: Math.round(elapsed / 1000), heartbeat: true });
+         beats += 1;
+@@ -985,7 +1019,10 @@ const playHeldCalls = (calls: ScriptedToolCall[], usage: object, done: () => voi
+       if (!release || !existsSync(release)) return;
+       clearInterval(poll);
+       standIn?.kill();
+-      answer();
++      foregroundShells.delete(id);
++      if (call.name === "Bash" && backgroundTasksOn) out({ type: "system", subtype: "task_notification", task_id: taskId, tool_use_id: id, status: "completed", summary: `Background command "held command" completed (exit code 0)` });
++      if (!background) return answer();
++      if (!turnRunning) playTaskNotificationTurn(usage);
+     }, 100);
+   };
+   next(0);
+@@ -1555,9 +1592,10 @@ process.stdin.on("data", (c) => {
+       continue;
+     }
+     if ((prompt as { type?: unknown } | null)?.type === "control_request") {
+-      const request = prompt as { request_id?: unknown };
++      const request = prompt as { request_id?: unknown; request?: { subtype?: unknown; tool_use_id?: unknown } };
+       if (process.env.FAKE_CLAUDE_CONTROL_LOG) appendFileSync(process.env.FAKE_CLAUDE_CONTROL_LOG, `${line}\n`);
+-      out({ type: "control_response", response: { subtype: "success", request_id: request.request_id } });
++      if (request.request?.subtype === "background_tasks") answerBackgroundTasks(request);
++      else out({ type: "control_response", response: { subtype: "success", request_id: request.request_id } });
+       continue;
+     }
+     if ((prompt as { type?: unknown } | null)?.type === "control_response") {

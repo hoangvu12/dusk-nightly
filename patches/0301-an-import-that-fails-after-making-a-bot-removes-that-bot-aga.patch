@@ -1,0 +1,54 @@
+From d7c92c1cc50b8874820fd78ab50aa4cfb7ba9f46 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 11:23:40 +0000
+Subject: [PATCH] An import that fails after making a bot removes that bot
+ again: the bot is recorded for the rollback before its skills start focused,
+ and the agents proxy test lists read_skill and start_thread's skills as the
+ catalog now has them
+
+---
+ server/drivers/agents-proxy.test.ts | 5 +++--
+ server/package-import.ts            | 2 +-
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/server/drivers/agents-proxy.test.ts b/server/drivers/agents-proxy.test.ts
+index fc0871dd804d99fdb6d790e734a0d39a7adb1cf8..ce66bd2723adea12116f6b104f3ec8a6bc380baf 100644
+--- a/server/drivers/agents-proxy.test.ts
++++ b/server/drivers/agents-proxy.test.ts
+@@ -738,6 +738,7 @@ describe("agents-proxy MCP surface", () => {
+       "background_job",
+       "propose_profile",
+       "propose_model",
++      "read_skill",
+       "skills_list",
+       "skill_manage",
+       "mcp_server",
+@@ -1042,11 +1043,11 @@ describe("agents-proxy MCP surface", () => {
+     for (const list of [await rpc("tools/list"), await roomRpc("tools/list")]) {
+       const start = list.result.tools.find((tool: { name: string }) => tool.name === "start_thread");
+       expect(start.inputSchema.required).toEqual(["title", "message"]);
+-      expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "model_selection"]);
++      expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "skills", "model_selection"]);
+     }
+     const start = (await roomRpc("tools/list")).result.tools.find((tool: { name: string }) => tool.name === "start_thread");
+     expect(start.description).toContain("Open a thread of your own under this conversation");
+-    expect(start.description).toContain("For a teammate, use coordinate_bots instead.");
++    expect(start.description).toContain("For a teammate, use coordinate_bots.");
+     expect(start.description).toContain("do not retry it");
+     expect(start.description).not.toMatch(/\b(delegate_bot|ask_bot)\b/);
+   });
+diff --git a/server/package-import.ts b/server/package-import.ts
+index d4d4ea8034e13489e3eea08390c9338e74b63e3e..8e557d0925dee91c9118f446ddf55cfdbcb5d0e6 100644
+--- a/server/package-import.ts
++++ b/server/package-import.ts
+@@ -309,9 +309,9 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
+         },
+         { seedMessages: false },
+       );
+-      startFocused(created.id);
+       importedBots.push(created);
+       botIds.set(member.key, created.id);
++      startFocused(created.id);
+       const playbooks = (agent?.playbooks ?? []).flatMap((key) => {
+         const playbook = playbookByKey.get(key);
+         return playbook ? [{ ...playbook }] : [];

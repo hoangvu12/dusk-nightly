@@ -1,4 +1,4 @@
-From c06f6a0a93f8ad1914566d32aadb48b0d200cad8 Mon Sep 17 00:00:00 2001
+From b235f448bc9bc80bff711ff6cfd174963c395a93 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 07:02:04 +0700
 Subject: [PATCH] Threads: message a parent, child or sibling thread on another
@@ -255,7 +255,7 @@ index 0000000000000000000000000000000000000000..27b99ac020f1af897890eadb85bfc95e
 +}
 diff --git a/server/thread-messages.e2e.test.ts b/server/thread-messages.e2e.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..da75d8291d6f274611cdcf4809cf2ebfcc75b157
+index 0000000000000000000000000000000000000000..9634be5a040ea6750112184a2ddc2c9e9efeeb37
 --- /dev/null
 +++ b/server/thread-messages.e2e.test.ts
 @@ -0,0 +1,179 @@
@@ -272,7 +272,7 @@ index 0000000000000000000000000000000000000000..da75d8291d6f274611cdcf4809cf2ebf
 +const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "testing", "fake-claude-cli.ts");
 +const HELD = [{ name: "Bash", input: { command: "sleep 600" }, hold: true }];
 +
-+type Host = "pc" | "sg" | "us";
++type Host = "desktopD" | "serverA" | "serverB";
 +type Call = { tool: string; arguments: Record<string, unknown> };
 +type Bot = { id: string; name: string; threadId: string; busy?: boolean; tasks: Array<{ threadId: string; title: string; busy?: boolean }> };
 +type Line = { role: string; kind: string; text?: string; tool?: { name: string }; peerAsk?: { name: string } };
@@ -305,7 +305,7 @@ index 0000000000000000000000000000000000000000..da75d8291d6f274611cdcf4809cf2ebf
 +const threadIdIn = (text: string) => /thread id: ([\w-]+)/.exec(text)![1]!;
 +
 +async function quiet(): Promise<void> {
-+  const busy = async () => (await Promise.all((["pc", "sg", "us"] as const).map(bots))).flat().some((bot) => bot.busy || bot.tasks.some((task) => task.busy));
++  const busy = async () => (await Promise.all((["desktopD", "serverA", "serverB"] as const).map(bots))).flat().some((bot) => bot.busy || bot.tasks.some((task) => task.busy));
 +  await vi.waitFor(async () => {
 +    expect(await busy()).toBe(false);
 +    await new Promise((resolve) => setTimeout(resolve, 750));
@@ -322,10 +322,10 @@ index 0000000000000000000000000000000000000000..da75d8291d6f274611cdcf4809cf2ebf
 +  return results(host).slice(before);
 +}
 +
-+async function pcTurn(bot: Bot, calls: Call[]): Promise<string[]> {
++async function desktopDTurn(bot: Bot, calls: Call[]): Promise<string[]> {
 +  await quiet();
-+  const said = await scripted("pc", calls, () => runControlDusk(["send", "--bot", bot.id, "--text", "go", "--url", servers.pc.url]));
-+  await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", servers.pc.url]);
++  const said = await scripted("desktopD", calls, () => runControlDusk(["send", "--bot", bot.id, "--text", "go", "--url", servers.desktopD.url]));
++  await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", servers.desktopD.url]);
 +  return said;
 +}
 +
@@ -342,9 +342,9 @@ index 0000000000000000000000000000000000000000..da75d8291d6f274611cdcf4809cf2ebf
 +
 +beforeAll(async () => {
 +  scratch = mkdtempSync(join(tmpdir(), "dusk-thread-messages-"));
-+  linked = await launchLinkedServers(["pc", "linux-sg", "linux-us"]);
-+  [servers.pc, servers.sg, servers.us] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
-+  for (const host of ["pc", "sg", "us"] as const) {
++  linked = await launchLinkedServers(["desktop-d", "server-a", "server-b"]);
++  [servers.desktopD, servers.serverA, servers.serverB] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
++  for (const host of ["desktopD", "serverA", "serverB"] as const) {
 +    tools(host, []);
 +    mkdirSync(file(`${host}-dumps`));
 +    await engines(host);
@@ -353,7 +353,7 @@ index 0000000000000000000000000000000000000000..da75d8291d6f274611cdcf4809cf2ebf
 +    const views = await Promise.all(Object.values(servers).map(async (server) => (await (await fetch(`${server.url}/api/devices`)).json()) as DevicesView));
 +    expect(views.every((view) => view.devices.length === 3 && view.devices.every((device) => device.online))).toBe(true);
 +  }, { timeout: 30_000, interval: 250 });
-+  for (const host of ["pc", "sg", "us"] as const) helpers[host] = (await bots(host))[0]!;
++  for (const host of ["desktopD", "serverA", "serverB"] as const) helpers[host] = (await bots(host))[0]!;
 +}, 240_000);
 +
 +afterAll(async () => {
@@ -365,84 +365,84 @@ index 0000000000000000000000000000000000000000..da75d8291d6f274611cdcf4809cf2ebf
 +  let steered: string;
 +
 +  it("a parent's follow-up reaches its running child on another device, shows in both histories, and the child reads it on its next turn", async () => {
-+    const parent = helpers.pc;
-+    tools("sg", HELD);
-+    steered = threadIdIn((await pcTurn(parent, [startOn("linux-sg", "Steer me")]))[0]!);
-+    await expect.poll(async () => (await bots("sg"))[0]!.tasks.find((task) => task.threadId === steered)?.busy, { timeout: 30_000 }).toBe(true);
++    const parent = helpers.desktopD;
++    tools("serverA", HELD);
++    steered = threadIdIn((await desktopDTurn(parent, [startOn("server-a", "Steer me")]))[0]!);
++    await expect.poll(async () => (await bots("serverA"))[0]!.tasks.find((task) => task.threadId === steered)?.busy, { timeout: 30_000 }).toBe(true);
 +
-+    const [sent] = await scripted("pc", [message(steered, "Also count the folders.")], () => runControlDusk(["send", "--bot", parent.id, "--text", "go", "--url", servers.pc.url]));
-+    expect(sent).toBe("Sent to #Steer me on linux-sg. It is running, so it reads this when its current turn ends.");
-+    await runControlDusk(["wait", "--bot", parent.id, "--task", parent.threadId, "--timeout", "60", "--url", servers.pc.url]);
-+    expect(await activities("pc", parent.id, parent.threadId)).toContain("Sent a message to #Steer me on linux-sg");
++    const [sent] = await scripted("desktopD", [message(steered, "Also count the folders.")], () => runControlDusk(["send", "--bot", parent.id, "--text", "go", "--url", servers.desktopD.url]));
++    expect(sent).toBe("Sent to #Steer me on server-a. It is running, so it reads this when its current turn ends.");
++    await runControlDusk(["wait", "--bot", parent.id, "--task", parent.threadId, "--timeout", "60", "--url", servers.desktopD.url]);
++    expect(await activities("desktopD", parent.id, parent.threadId)).toContain("Sent a message to #Steer me on server-a");
 +
-+    const line = `From your parent thread ${await threadLabel("pc", parent.threadId)} on pc [thread id: ${parent.threadId}]:\n\nAlso count the folders.`;
-+    expect(await userLines("sg", helpers.sg.id, steered)).not.toContain(line);
++    const line = `From your parent thread ${await threadLabel("desktopD", parent.threadId)} on desktop-d [thread id: ${parent.threadId}]:\n\nAlso count the folders.`;
++    expect(await userLines("serverA", helpers.serverA.id, steered)).not.toContain(line);
 +    writeFileSync(file("release"), "");
-+    await expect.poll(() => userLines("sg", helpers.sg.id, steered), { timeout: 30_000 }).toContain(line);
-+    const page = (await (await fetch(`${servers.sg.url}/api/threads/${steered}/messages?limit=200`)).json()) as { messages: Line[] };
++    await expect.poll(() => userLines("serverA", helpers.serverA.id, steered), { timeout: 30_000 }).toContain(line);
++    const page = (await (await fetch(`${servers.serverA.url}/api/threads/${steered}/messages?limit=200`)).json()) as { messages: Line[] };
 +    expect(page.messages.find((one) => one.text === line)?.peerAsk?.name).toBe(parent.name);
-+    await expect.poll(() => readdirSync(file("sg-dumps")).some((name) => readFileSync(join(file("sg-dumps"), name), "utf8").includes("Also count the folders.")), { timeout: 30_000 }).toBe(true);
-+    await expect.poll(async () => (await userLines("pc", parent.id, parent.threadId)).filter((text) => text.startsWith(`#Steer me on linux-sg finished [thread id: ${steered}]`)), { timeout: 30_000 }).toHaveLength(1);
-+    tools("sg", []);
++    await expect.poll(() => readdirSync(file("serverA-dumps")).some((name) => readFileSync(join(file("serverA-dumps"), name), "utf8").includes("Also count the folders.")), { timeout: 30_000 }).toBe(true);
++    await expect.poll(async () => (await userLines("desktopD", parent.id, parent.threadId)).filter((text) => text.startsWith(`#Steer me on server-a finished [thread id: ${steered}]`)), { timeout: 30_000 }).toHaveLength(1);
++    tools("serverA", []);
 +    rmSync(file("release"));
 +  }, 240_000);
 +
 +  it("a message to a finished child starts a new turn there, whose result resumes the parent again", async () => {
-+    const parent = helpers.pc;
-+    const [sent] = await pcTurn(parent, [message(steered, "One more: name the biggest file.")]);
-+    expect(sent).toBe("Sent to #Steer me on linux-sg. It was not running, so this starts a new turn there.");
++    const parent = helpers.desktopD;
++    const [sent] = await desktopDTurn(parent, [message(steered, "One more: name the biggest file.")]);
++    expect(sent).toBe("Sent to #Steer me on server-a. It was not running, so this starts a new turn there.");
 +    await expect.poll(async () => {
-+      const lines = await history("sg", helpers.sg.id, steered);
++      const lines = await history("serverA", helpers.serverA.id, steered);
 +      const asked = lines.findIndex((one) => one.role === "user" && one.text?.endsWith("\n\nOne more: name the biggest file."));
 +      return asked >= 0 && lines.slice(asked + 1).some((one) => one.role === "bot" && one.kind === "text");
 +    }, { timeout: 30_000 }).toBe(true);
-+    await expect.poll(async () => (await userLines("pc", parent.id, parent.threadId)).filter((text) => text.startsWith(`#Steer me on linux-sg finished [thread id: ${steered}]`)), { timeout: 30_000 }).toHaveLength(2);
++    await expect.poll(async () => (await userLines("desktopD", parent.id, parent.threadId)).filter((text) => text.startsWith(`#Steer me on server-a finished [thread id: ${steered}]`)), { timeout: 30_000 }).toHaveLength(2);
 +  }, 240_000);
 +
 +  it("two siblings on different devices message each other, and a child messages its parent", async () => {
-+    const parent = helpers.pc;
-+    const [leftStarted, rightStarted] = await pcTurn(parent, [startOn("linux-sg", "Left"), startOn("linux-us", "Right")]);
++    const parent = helpers.desktopD;
++    const [leftStarted, rightStarted] = await desktopDTurn(parent, [startOn("server-a", "Left"), startOn("server-b", "Right")]);
 +    const [left, right] = [threadIdIn(leftStarted!), threadIdIn(rightStarted!)];
 +    await quiet();
 +
-+    const [leftSaid] = await scripted("sg", [message(right, "I take files A to M.")], () => pcTurn(parent, [message(left, "Agree a split with Right.")]));
-+    expect(leftSaid).toBe("Sent to #Right on linux-us. It was not running, so this starts a new turn there.");
-+    await expect.poll(() => userLines("us", helpers.us.id, right), { timeout: 30_000 }).toContain(`From your sibling thread #Left on linux-sg [thread id: ${left}]:\n\nI take files A to M.`);
-+    expect(await activities("sg", helpers.sg.id, left)).toContain("Sent a message to #Right on linux-us");
++    const [leftSaid] = await scripted("serverA", [message(right, "I take files A to M.")], () => desktopDTurn(parent, [message(left, "Agree a split with Right.")]));
++    expect(leftSaid).toBe("Sent to #Right on server-b. It was not running, so this starts a new turn there.");
++    await expect.poll(() => userLines("serverB", helpers.serverB.id, right), { timeout: 30_000 }).toContain(`From your sibling thread #Left on server-a [thread id: ${left}]:\n\nI take files A to M.`);
++    expect(await activities("serverA", helpers.serverA.id, left)).toContain("Sent a message to #Right on server-b");
 +    await quiet();
 +
-+    const said = await scripted("us", [message(left, "Fine, I take N to Z."), message(parent.threadId, "We split the files.")], () => pcTurn(parent, [message(right, "Answer Left.")]));
++    const said = await scripted("serverB", [message(left, "Fine, I take N to Z."), message(parent.threadId, "We split the files.")], () => desktopDTurn(parent, [message(right, "Answer Left.")]));
 +    expect(said).toEqual([
-+      "Sent to #Left on linux-sg. It was not running, so this starts a new turn there.",
-+      `Sent to ${await threadLabel("pc", parent.threadId)} on pc. It was not running, so this starts a new turn there.`,
++      "Sent to #Left on server-a. It was not running, so this starts a new turn there.",
++      `Sent to ${await threadLabel("desktopD", parent.threadId)} on desktop-d. It was not running, so this starts a new turn there.`,
 +    ]);
-+    await expect.poll(() => userLines("sg", helpers.sg.id, left), { timeout: 30_000 }).toContain(`From your sibling thread #Right on linux-us [thread id: ${right}]:\n\nFine, I take N to Z.`);
-+    await expect.poll(() => userLines("pc", parent.id, parent.threadId), { timeout: 30_000 }).toContain(`From your child thread #Right on linux-us [thread id: ${right}]:\n\nWe split the files.`);
-+    expect(await activities("us", helpers.us.id, right)).toEqual(expect.arrayContaining(["Sent a message to #Left on linux-sg", `Sent a message to ${await threadLabel("pc", parent.threadId)} on pc`]));
++    await expect.poll(() => userLines("serverA", helpers.serverA.id, left), { timeout: 30_000 }).toContain(`From your sibling thread #Right on server-b [thread id: ${right}]:\n\nFine, I take N to Z.`);
++    await expect.poll(() => userLines("desktopD", parent.id, parent.threadId), { timeout: 30_000 }).toContain(`From your child thread #Right on server-b [thread id: ${right}]:\n\nWe split the files.`);
++    expect(await activities("serverB", helpers.serverB.id, right)).toEqual(expect.arrayContaining(["Sent a message to #Left on server-a", `Sent a message to ${await threadLabel("desktopD", parent.threadId)} on desktop-d`]));
 +  }, 240_000);
 +
 +  it("refuses messages to threads outside the sender's family, from a parent and from a child", async () => {
-+    const parent = helpers.pc;
-+    await runControlDusk(["new-bot", "--name", "Other", "--url", servers.pc.url]);
-+    const other = (await bots("pc")).find((bot) => bot.name === "Other")!;
-+    const stranger = threadIdIn((await pcTurn(other, [startOn("linux-sg", "Stranger")]))[0]!);
-+    const left = (await bots("sg"))[0]!.tasks.find((task) => task.title === "Left")!.threadId;
++    const parent = helpers.desktopD;
++    await runControlDusk(["new-bot", "--name", "Other", "--url", servers.desktopD.url]);
++    const other = (await bots("desktopD")).find((bot) => bot.name === "Other")!;
++    const stranger = threadIdIn((await desktopDTurn(other, [startOn("server-a", "Stranger")]))[0]!);
++    const left = (await bots("serverA"))[0]!.tasks.find((task) => task.title === "Left")!.threadId;
 +    const refusal = (threadId: string) => `Couldn't send that message: Thread ${threadId} is not in this thread's family. A thread can message only its parent, the threads it started on other devices, and its siblings (the other threads its parent started there).`;
 +
-+    expect(await pcTurn(parent, [message(stranger, "Hi."), message(helpers.sg.threadId, "Hi.")])).toEqual([refusal(stranger), refusal(helpers.sg.threadId)]);
++    expect(await desktopDTurn(parent, [message(stranger, "Hi."), message(helpers.serverA.threadId, "Hi.")])).toEqual([refusal(stranger), refusal(helpers.serverA.threadId)]);
 +    await quiet();
-+    expect(await scripted("sg", [message(stranger, "Hi."), message(helpers.sg.threadId, "Hi.")], () => pcTurn(parent, [message(left, "Say hi around.")])))
-+      .toEqual([refusal(stranger), refusal(helpers.sg.threadId)]);
++    expect(await scripted("serverA", [message(stranger, "Hi."), message(helpers.serverA.threadId, "Hi.")], () => desktopDTurn(parent, [message(left, "Say hi around.")])))
++      .toEqual([refusal(stranger), refusal(helpers.serverA.threadId)]);
 +    await quiet();
-+    expect((await userLines("sg", helpers.sg.id, stranger)).filter((text) => text.startsWith("From "))).toEqual([]);
-+    expect((await userLines("sg", helpers.sg.id, helpers.sg.threadId)).filter((text) => text.startsWith("From "))).toEqual([]);
++    expect((await userLines("serverA", helpers.serverA.id, stranger)).filter((text) => text.startsWith("From "))).toEqual([]);
++    expect((await userLines("serverA", helpers.serverA.id, helpers.serverA.threadId)).filter((text) => text.startsWith("From "))).toEqual([]);
 +  }, 240_000);
 +});
 diff --git a/src/locales/de.json b/src/locales/de.json
-index cb5d44d1ddd0af6ec9aab6474f31d21bc760e694..4d27a510454fa1f500fb6d11754dbca539505a1a 100644
+index 9157c113bedcb1ca34202223d78e7f0f05f4fa0e..9775f0f2d1b3f470f4e31cde9159db1b384a7a34 100644
 --- a/src/locales/de.json
 +++ b/src/locales/de.json
-@@ -437,6 +437,7 @@
+@@ -432,6 +432,7 @@
    "server.rooms.postedIn": "Gepostet in {room}",
    "server.rooms.openedThread": "Thread #{title} geöffnet",
    "server.remoteThreads.started": "Thread #{title} auf {device} gestartet",
@@ -451,10 +451,10 @@ index cb5d44d1ddd0af6ec9aab6474f31d21bc760e694..4d27a510454fa1f500fb6d11754dbca5
    "server.rooms.finishedNoSummary": "{bot} ist ohne Zusammenfassung fertig geworden",
    "server.rooms.finishedNoSummaryAsking": "{bot} ist ohne Zusammenfassung fertig geworden, ich frage nach einem kurzen Ergebnis",
 diff --git a/src/locales/en.json b/src/locales/en.json
-index d9c8d896280c1644a400936186cb49becb209fba..df29d016b109e0687fb74e34675ba231b1b93d5c 100644
+index 466c1d8ed7d36633a6d8e28bba622e5f534dd12c..67ee7e0338deafff0955e6d7f752c5dc5ac09b4c 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -441,6 +441,7 @@
+@@ -436,6 +436,7 @@
    "server.rooms.postedIn": "Posted in {room}",
    "server.rooms.openedThread": "Opened thread #{title}",
    "server.remoteThreads.started": "Started thread #{title} on {device}",
@@ -463,10 +463,10 @@ index d9c8d896280c1644a400936186cb49becb209fba..df29d016b109e0687fb74e34675ba231
    "server.rooms.finishedNoSummary": "{bot} finished without a summary",
    "server.rooms.finishedNoSummaryAsking": "{bot} finished without a summary, asking for a short result",
 diff --git a/src/locales/es.json b/src/locales/es.json
-index ff00c873f1503d2a41109ecbcbf6e404a0388058..c6052b61a5cdec306b9dce24291a4ff27b5d0d64 100644
+index 0743dcb9bdfcf8ff01a666e1729548b74f9d569d..fa96e38cb0a599f50d0714cf823381a16fc4879f 100644
 --- a/src/locales/es.json
 +++ b/src/locales/es.json
-@@ -396,6 +396,7 @@
+@@ -392,6 +392,7 @@
    "server.rooms.postedIn": "Publicado en {room}",
    "server.rooms.openedThread": "Hilo #{title} abierto",
    "server.remoteThreads.started": "Hilo #{title} iniciado en {device}",
@@ -475,10 +475,10 @@ index ff00c873f1503d2a41109ecbcbf6e404a0388058..c6052b61a5cdec306b9dce24291a4ff2
    "server.rooms.finishedNoSummary": "{bot} terminó sin un resumen",
    "server.rooms.finishedNoSummaryAsking": "{bot} terminó sin un resumen; le pido un resultado breve",
 diff --git a/src/locales/fr.json b/src/locales/fr.json
-index 373dcabefd78f9a78bd8ddcd9f386070f315edf6..33a023f58750bf7c3278024c176636cc2ed6f672 100644
+index fe78d7f0589c7538dcdb479295f7780106331558..0dc58faa7c5a0b1de2ed2cb0e350162ff10f4563 100644
 --- a/src/locales/fr.json
 +++ b/src/locales/fr.json
-@@ -201,6 +201,7 @@
+@@ -197,6 +197,7 @@
    "server.rooms.postedIn": "Publié dans {room}",
    "server.rooms.openedThread": "Fil #{title} ouvert",
    "server.remoteThreads.started": "Fil #{title} lancé sur {device}",
@@ -487,10 +487,10 @@ index 373dcabefd78f9a78bd8ddcd9f386070f315edf6..33a023f58750bf7c3278024c176636cc
    "server.rooms.finishedNoSummary": "{bot} a terminé sans résumé",
    "server.rooms.finishedNoSummaryAsking": "{bot} a terminé sans résumé : je lui demande un bref résultat",
 diff --git a/src/locales/hi.json b/src/locales/hi.json
-index 13e47bd435a7a4a9658e06083f35709fdb5c8723..d4a37bc8a3316b2cb5a0f5b96602f258c305ed1b 100644
+index 503432d1c5c9e91a43c68639b251a9727a7d4b0a..db8235f65f1c8bee3e0498e5c3e6d56ece1b884d 100644
 --- a/src/locales/hi.json
 +++ b/src/locales/hi.json
-@@ -201,6 +201,7 @@
+@@ -197,6 +197,7 @@
    "server.rooms.postedIn": "{room} में पोस्ट किया",
    "server.rooms.openedThread": "थ्रेड #{title} खोला",
    "server.remoteThreads.started": "{device} पर थ्रेड #{title} शुरू किया",
@@ -499,10 +499,10 @@ index 13e47bd435a7a4a9658e06083f35709fdb5c8723..d4a37bc8a3316b2cb5a0f5b96602f258
    "server.rooms.finishedNoSummary": "{bot} ने बिना सारांश के काम पूरा किया",
    "server.rooms.finishedNoSummaryAsking": "{bot} ने बिना सारांश के काम पूरा किया; छोटा नतीजा माँगा जा रहा है",
 diff --git a/src/locales/it.json b/src/locales/it.json
-index 1185faf62280122b73928b8673d7e4751c29e3e8..5026b095b4b7a1639f704bb55edf53f36f30bee4 100644
+index 7bb21e564b3a760a71519c4370d27655217bcfce..ddb61f5a7e8a9ca20dd979176a1cd9194e5f4cbf 100644
 --- a/src/locales/it.json
 +++ b/src/locales/it.json
-@@ -239,6 +239,7 @@
+@@ -235,6 +235,7 @@
    "server.rooms.postedIn": "Pubblicato in {room}",
    "server.rooms.openedThread": "Thread #{title} aperto",
    "server.remoteThreads.started": "Thread #{title} avviato su {device}",
@@ -511,10 +511,10 @@ index 1185faf62280122b73928b8673d7e4751c29e3e8..5026b095b4b7a1639f704bb55edf53f3
    "server.rooms.finishedNoSummary": "{bot} ha finito senza un riepilogo",
    "server.rooms.finishedNoSummaryAsking": "{bot} ha finito senza un riepilogo: gli chiedo un breve risultato",
 diff --git a/src/locales/ja.json b/src/locales/ja.json
-index c66666bebab0a8dd8799a7c30e0a91cb8d4fb504..f89138341989f5996844047ebd77a3fd380bf8db 100644
+index f26ab87d8d7bc6af30401ed3adfbb9a78fc3b921..974f156a77ceda7ad6a0269e4a7b0b2c75fa88e2 100644
 --- a/src/locales/ja.json
 +++ b/src/locales/ja.json
-@@ -240,6 +240,7 @@
+@@ -236,6 +236,7 @@
    "server.rooms.postedIn": "{room} に投稿しました",
    "server.rooms.openedThread": "スレッド #{title} を開きました",
    "server.remoteThreads.started": "{device} でスレッド #{title} を開始しました",
@@ -523,10 +523,10 @@ index c66666bebab0a8dd8799a7c30e0a91cb8d4fb504..f89138341989f5996844047ebd77a3fd
    "server.rooms.finishedNoSummary": "{bot} は要約なしで終了しました",
    "server.rooms.finishedNoSummaryAsking": "{bot} は要約なしで終了しました。短い結果を求めています",
 diff --git a/src/locales/ko.json b/src/locales/ko.json
-index 91c2397f2dd3e80982a093c6d56038a4e340e4db..579a188c806de8a70efd12177b93d4a5fe06307d 100644
+index 907e5dd39a03bb8b9ceb7eb0fcae416d35344318..68d1f0c562bebce1dc561fe4f9978cb32e558b0f 100644
 --- a/src/locales/ko.json
 +++ b/src/locales/ko.json
-@@ -267,6 +267,7 @@
+@@ -263,6 +263,7 @@
    "server.rooms.postedIn": "{room}에 게시했어요",
    "server.rooms.openedThread": "스레드 #{title}을(를) 열었어요",
    "server.remoteThreads.started": "{device}에서 스레드 #{title}을(를) 시작했어요",
@@ -535,10 +535,10 @@ index 91c2397f2dd3e80982a093c6d56038a4e340e4db..579a188c806de8a70efd12177b93d4a5
    "server.rooms.finishedNoSummary": "{bot}이(가) 요약 없이 끝냈어요",
    "server.rooms.finishedNoSummaryAsking": "{bot}이(가) 요약 없이 끝냈어요. 짧은 결과를 요청하는 중이에요",
 diff --git a/src/locales/pl.json b/src/locales/pl.json
-index 663f77121f2cf878564ef224520755b05712d49d..0ca9a8a56e61020a561c6784ab087ebeefcf1f7c 100644
+index fb37c002aab92ce13c8480c8f27743c019353094..aebb800062bae6a1f09298aff2e684de3f46eec1 100644
 --- a/src/locales/pl.json
 +++ b/src/locales/pl.json
-@@ -240,6 +240,7 @@
+@@ -236,6 +236,7 @@
    "server.rooms.postedIn": "Opublikowano w {room}",
    "server.rooms.openedThread": "Otwarto wątek #{title}",
    "server.remoteThreads.started": "Uruchomiono wątek #{title} na {device}",
@@ -547,10 +547,10 @@ index 663f77121f2cf878564ef224520755b05712d49d..0ca9a8a56e61020a561c6784ab087ebe
    "server.rooms.finishedNoSummary": "{bot} skończył bez podsumowania",
    "server.rooms.finishedNoSummaryAsking": "{bot} skończył bez podsumowania; proszę o krótki wynik",
 diff --git a/src/locales/pt-br.json b/src/locales/pt-br.json
-index e6fe804a0818e71a766e760986f308fb8a1463bd..00443a439e76a8403302e03346a7ca715fba9251 100644
+index e50eb04e448cc83d82f3d4b0ff61878208a4028a..095a572279ef696cc73c4f1cda676b21780387a6 100644
 --- a/src/locales/pt-br.json
 +++ b/src/locales/pt-br.json
-@@ -232,6 +232,7 @@
+@@ -228,6 +228,7 @@
    "server.rooms.postedIn": "Publicado em {room}",
    "server.rooms.openedThread": "Conversa #{title} aberta",
    "server.remoteThreads.started": "Conversa #{title} iniciada em {device}",
@@ -559,10 +559,10 @@ index e6fe804a0818e71a766e760986f308fb8a1463bd..00443a439e76a8403302e03346a7ca71
    "server.rooms.finishedNoSummary": "{bot} terminou sem um resumo",
    "server.rooms.finishedNoSummaryAsking": "{bot} terminou sem um resumo; pedindo um resultado curto",
 diff --git a/src/locales/ru.json b/src/locales/ru.json
-index 2f42743c758d204e37595ea81c1ea165ab19eb22..e8124eea4b67e9cd1f44adeb2cd61e09cc3a96fb 100644
+index 6118d60f84f188f4ee8f3c188ff95ae751d7ca5b..f6c2ea0a7e39f9cb7f1d0a1a9cc658e1d71d87d5 100644
 --- a/src/locales/ru.json
 +++ b/src/locales/ru.json
-@@ -240,6 +240,7 @@
+@@ -236,6 +236,7 @@
    "server.rooms.postedIn": "Опубликовано в {room}",
    "server.rooms.openedThread": "Открыта ветка #{title}",
    "server.remoteThreads.started": "Запущена ветка #{title} на {device}",
@@ -571,10 +571,10 @@ index 2f42743c758d204e37595ea81c1ea165ab19eb22..e8124eea4b67e9cd1f44adeb2cd61e09
    "server.rooms.finishedNoSummary": "{bot} закончил без итога",
    "server.rooms.finishedNoSummaryAsking": "{bot} закончил без итога, прошу краткий результат",
 diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
-index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695be993afeb 100644
+index bb64f21f101288290397c6082d3f7313c443524f..64a3d9f7bd2d8a0ec4b41a61f9b9ea0fee00d62e 100644
 --- a/src/locales/source-hashes.json
 +++ b/src/locales/source-hashes.json
-@@ -9891,7 +9891,8 @@
+@@ -9886,7 +9886,8 @@
        "server.status.runningCommand": "1216a55213e64862106f23afd0324829d15ec37e25f894a00a59c47c61cf1484",
        "server.status.editingFiles": "d868fdd01755f295f90b7740277dbc994ecb847e29a06c2db5d72ef66e898764",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -584,7 +584,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "es": {
        "updates.updated": "da0fcccdc519425a9c333fda0838bbdd50d67fb0266194753bd1044abd0ecbb4",
-@@ -19736,7 +19737,8 @@
+@@ -19727,7 +19728,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -594,7 +594,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "fr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -23162,7 +23164,8 @@
+@@ -23149,7 +23151,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -604,7 +604,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "hi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -26586,7 +26589,8 @@
+@@ -26569,7 +26572,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -614,7 +614,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "it": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -32681,7 +32685,8 @@
+@@ -32660,7 +32664,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -624,7 +624,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "ja": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -38962,7 +38967,8 @@
+@@ -38937,7 +38942,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -634,7 +634,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "ko": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -45628,7 +45634,8 @@
+@@ -45599,7 +45605,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -644,7 +644,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "pl": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -51883,7 +51890,8 @@
+@@ -51850,7 +51857,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -654,7 +654,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "pt-br": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -58015,7 +58023,8 @@
+@@ -57978,7 +57986,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -664,7 +664,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "ru": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -64277,7 +64286,8 @@
+@@ -64236,7 +64245,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -674,7 +674,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "tr": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -69524,7 +69534,8 @@
+@@ -69479,7 +69489,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -684,7 +684,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "uk": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -73249,7 +73260,8 @@
+@@ -73200,7 +73211,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -694,7 +694,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "vi": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -78496,7 +78508,8 @@
+@@ -78443,7 +78455,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -704,7 +704,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "zh": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -86269,7 +86282,8 @@
+@@ -86212,7 +86225,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -714,7 +714,7 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
      },
      "zh-tw": {
        "settings.talkingStyle.title": "b1f52e3d447b7f2c73e754991ee9eeb710a8a24af163d861ebdf33e22b87fe50",
-@@ -92493,7 +92507,8 @@
+@@ -92432,7 +92446,8 @@
        "giveFeedback.historyOneImage": "9ee7a5815f0d143edb57cf90ff0ca573604460241f5a36383ecf84858520175a",
        "giveFeedback.historyImages": "644997c376dd84279c5f9d7d2065fc2e6b7fdba0713a36c9cf69c31aa481c0a8",
        "server.remoteThreads.started": "26652df61587dea1ab3baf1ca50afb99a23b5b02e58070db87a5a1ede25d6884",
@@ -725,10 +725,10 @@ index 7ec921fa6169be1e228160508cfa5eaf224106fe..ef7fc05401a640ecb9fb95b21e81695b
    }
  }
 diff --git a/src/locales/tr.json b/src/locales/tr.json
-index 210e3777672e07a29ad46cbff0bd3fd84d02ff4d..425f2b780c625153b923b957add572d1a43bb020 100644
+index 46c1389746a6802b808710c09b155aec3173236f..4178f7b0f5511fed6d747634e1223bc75113f3cf 100644
 --- a/src/locales/tr.json
 +++ b/src/locales/tr.json
-@@ -234,6 +234,7 @@
+@@ -230,6 +230,7 @@
    "server.rooms.postedIn": "{room} odasında paylaşıldı",
    "server.rooms.openedThread": "#{title} konusu açıldı",
    "server.remoteThreads.started": "{device} üzerinde #{title} konusu başlatıldı",
@@ -737,10 +737,10 @@ index 210e3777672e07a29ad46cbff0bd3fd84d02ff4d..425f2b780c625153b923b957add572d1
    "server.rooms.finishedNoSummary": "{bot} özet olmadan bitirdi",
    "server.rooms.finishedNoSummaryAsking": "{bot} özet olmadan bitirdi; kısa bir sonuç isteniyor",
 diff --git a/src/locales/uk.json b/src/locales/uk.json
-index 564ecc9be0312c1106856d6e199c30e07409040b..2b30edf4b0d4eacfea4e49bbdf77d73d7fdbb005 100644
+index 2754f7e502085b020c5d85f0f36bcf35f6c3d050..653c5f592aaf70596431a84f9ebe449f3ef6e489 100644
 --- a/src/locales/uk.json
 +++ b/src/locales/uk.json
-@@ -202,6 +202,7 @@
+@@ -198,6 +198,7 @@
    "server.rooms.postedIn": "Опубліковано в {room}",
    "server.rooms.openedThread": "Відкрито гілку #{title}",
    "server.remoteThreads.started": "Запущено гілку #{title} на {device}",
@@ -749,10 +749,10 @@ index 564ecc9be0312c1106856d6e199c30e07409040b..2b30edf4b0d4eacfea4e49bbdf77d73d
    "server.rooms.finishedNoSummary": "{bot} завершив без підсумку",
    "server.rooms.finishedNoSummaryAsking": "{bot} завершив без підсумку, прошу короткий результат",
 diff --git a/src/locales/vi.json b/src/locales/vi.json
-index 2140416423e4344ee581780a3d4cfbbfc96b2fc7..8eed2600ec0e1dec25c9356b2587e7b15c6b82b3 100644
+index 7b0b94991b04b741d77510a3e18247a59039188c..46e8de45b526984792ef8850ecdce1fa2e2e0315 100644
 --- a/src/locales/vi.json
 +++ b/src/locales/vi.json
-@@ -234,6 +234,7 @@
+@@ -230,6 +230,7 @@
    "server.rooms.postedIn": "Đã đăng trong {room}",
    "server.rooms.openedThread": "Đã mở luồng #{title}",
    "server.remoteThreads.started": "Đã bắt đầu luồng #{title} trên {device}",
@@ -761,10 +761,10 @@ index 2140416423e4344ee581780a3d4cfbbfc96b2fc7..8eed2600ec0e1dec25c9356b2587e7b1
    "server.rooms.finishedNoSummary": "{bot} đã xong mà không có tóm tắt",
    "server.rooms.finishedNoSummaryAsking": "{bot} đã xong mà không có tóm tắt; đang xin một kết quả ngắn",
 diff --git a/src/locales/zh-tw.json b/src/locales/zh-tw.json
-index de7095c7d1377be9008796f106348659bbe65a52..5a8b905525eb578206e39f065937d69c0f97c174 100644
+index 523bbe5d2957b5bbbf5938a12da32cc486dabb60..7211ecce4ebdc07a462520262fcb47af4bcc24d5 100644
 --- a/src/locales/zh-tw.json
 +++ b/src/locales/zh-tw.json
-@@ -266,6 +266,7 @@
+@@ -262,6 +262,7 @@
    "server.rooms.postedIn": "已發布到 {room}",
    "server.rooms.openedThread": "已開啟對話 #{title}",
    "server.remoteThreads.started": "已在 {device} 開啟對話 #{title}",
@@ -773,10 +773,10 @@ index de7095c7d1377be9008796f106348659bbe65a52..5a8b905525eb578206e39f065937d69c
    "server.rooms.finishedNoSummary": "{bot} 結束了，但沒有摘要",
    "server.rooms.finishedNoSummaryAsking": "{bot} 結束了，但沒有摘要；正在請它給出簡短結果",
 diff --git a/src/locales/zh.json b/src/locales/zh.json
-index 688bd0ab5b6b8a1519a8158da67fe6e9516ebe43..2180a22d74b25fe59b80c033582bef0b37a3a374 100644
+index 1c46d9d8f5c5c081168ee44f1cd6add127346f36..c48572cb2e2fa94f9f1c5d460fee606818736676 100644
 --- a/src/locales/zh.json
 +++ b/src/locales/zh.json
-@@ -290,6 +290,7 @@
+@@ -286,6 +286,7 @@
    "server.rooms.postedIn": "已发布到 {room}",
    "server.rooms.openedThread": "已打开对话 #{title}",
    "server.remoteThreads.started": "已在 {device} 上开始对话 #{title}",

@@ -1,4 +1,4 @@
-From f1e2c617d2bdda60bd45b7bb2cf8d4c293933c51 Mon Sep 17 00:00:00 2001
+From ff07e768e4cc5fbbb31bc3f45f733055cacfcf13 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 22:39:56 +0000
 Subject: [PATCH] Settings: a Devices list with names, online state and Always
@@ -111,10 +111,10 @@ index 09537cb40d8210aa894c5e40e2341a426630f662..a691db0404d817de0f6c98e05bff1fc5
        <AdvancedFold open={more} onToggle={() => setMore(!more)}>
          {has("computer") && (
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 210aaaab26e9586ef97953334eb2e25d098c3558..7a513fecd8a10015ccd84544e1b7da2937f89c67 100644
+index 5e6730eff8b95c1313f3965878ccae80718f11de..7e57e24fcf4d2f704df851c2b6a5e887ec89b065 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -6180,6 +6180,16 @@
+@@ -6186,6 +6186,16 @@
    "remote.computerName.helpNoPhone": "What your other devices call this computer. Leave it empty to use the default.",
    "remote.computerName.placeholder": "e.g. office PC",
    "remote.computerName.error": "Couldn't save the name: {error}",

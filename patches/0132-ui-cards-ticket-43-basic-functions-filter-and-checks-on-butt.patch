@@ -1,0 +1,1367 @@
+From de287cc692c32b381c212e48def5c464dfd01071 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 01:47:42 +0000
+Subject: [PATCH] UI cards ticket 43: basic functions, filter, and checks on
+ Buttons
+
+---
+ scripts/testing/chat-gallery/fixtures.ts     |  53 ++-
+ shared/ui-card-functions.ts                  | 409 +++++++++++++++++++
+ shared/ui-card.test.ts                       |  54 +++
+ shared/ui-card.ts                            | 120 +++---
+ shared/ui-regex.ts                           | 263 ++++++++++++
+ src/components/ui-card/UiCardMessage.test.ts | 131 ++++++
+ src/components/ui-card/UiCardMessage.tsx     |  32 +-
+ src/locales/en.json                          |   1 +
+ 8 files changed, 999 insertions(+), 64 deletions(-)
+ create mode 100644 shared/ui-card-functions.ts
+ create mode 100644 shared/ui-regex.ts
+
+diff --git a/scripts/testing/chat-gallery/fixtures.ts b/scripts/testing/chat-gallery/fixtures.ts
+index 6b250eabf2f5305726a6c6d538459833a78d0f9d..10a64d11dda24be62fe4352c2de797abf6274e71 100644
+--- a/scripts/testing/chat-gallery/fixtures.ts
++++ b/scripts/testing/chat-gallery/fixtures.ts
+@@ -4,7 +4,8 @@ import type { Message } from "../../../src/state/store";
+ import { CUSTOM_SECRET_TARGET } from "../../../shared/credential-request";
+ import { WIDGET_SAMPLES } from "../../../shared/widget-samples";
+ import { parseWidgetInput, widgetToText, type WidgetPayload } from "../../../shared/widget";
+-import { parseShowUi, UI_BASIC_CATALOG, UI_DUSK_CATALOG, uiCardText, type UiCardPayload } from "../../../shared/ui-card";
++import { parseShowUi, uiCardText, type UiCardPayload } from "../../../shared/ui-card";
++import { UI_BASIC_CATALOG, UI_DUSK_CATALOG } from "../../../shared/ui-card-functions";
+ import { ADVANCED_SCENARIOS } from "./advanced-fixtures";
+ import type { ChatArtifactCard } from "../../../shared/artifacts";
+ 
+@@ -117,6 +118,44 @@ const PREFERENCES = [
+   { id: "send", component: "Button", child: "send_label", variant: "primary", action: { event: { name: "save" } } },
+ ];
+ 
++const RUNS_BY_ENGINE = [
++  { id: "root", component: "Card", child: "body" },
++  { id: "body", component: "Column", children: ["title", "limit", "engine", "runs"] },
++  { id: "title", component: "Text", text: "#### Runs this week" },
++  { id: "limit", component: "Text", variant: "caption", text: { "@call": "formatString", args: {
++    value: "${formatCurrency(value: ${/used}, currency: 'USD')} of ${formatCurrency(value: ${/limit}, currency: 'USD', decimals: 0)} used this month",
++  } } },
++  { id: "engine", component: "ChoicePicker", label: "Engine", variant: "multipleSelection", displayStyle: "chips",
++    options: [{ label: "Claude", value: "Claude" }, { label: "Codex", value: "Codex" }, { label: "Pi", value: "Pi" }], value: { "@path": "/engine" } },
++  { id: "runs", component: "Table", "@accessibility": { label: "Runs this week" },
++    columns: [{ header: "Day", field: "day" }, { header: "Engine", field: "engine" }, { header: "Task", field: "task" }, { header: "Cost", field: "cost", align: "end" }],
++    rows: { "@call": "filter", args: { array: { "@path": "/runs" }, field: "engine", operator: "equals", value: { "@path": "/engine" } } } },
++];
++const RUNS_THIS_WEEK = {
++  used: 186.4, limit: 300, engine: [],
++  runs: [
++    { day: "Dec 11", engine: "Claude", task: "Inbox digest", cost: "$2.10" },
++    { day: "Dec 11", engine: "Pi", task: "Price watch: headphones", cost: "$0.18" },
++    { day: "Dec 12", engine: "Claude", task: "Refactor billing module", cost: "$7.40" },
++    { day: "Dec 12", engine: "Codex", task: "Fix flaky test suite", cost: "$3.20" },
++    { day: "Dec 13", engine: "Codex", task: "Move config to env", cost: "$4.15" },
++    { day: "Dec 14", engine: "Claude", task: "Weekly report", cost: "$5.59" },
++  ],
++};
++
++const MENU_BY_EMAIL = [
++  { id: "root", component: "Card", child: "body" },
++  { id: "body", component: "Column", children: ["title", "email", "actions"] },
++  { id: "title", component: "Text", text: "#### Get the Osteria Lume menu" },
++  { id: "email", component: "TextField", label: "Email", placeholder: "you@example.com", value: { "@path": "/email" } },
++  { id: "actions", component: "Row", justify: "end", children: ["send"] },
++  { id: "send_label", component: "Text", text: "Send the menu" },
++  { id: "send", component: "Button", child: "send_label", variant: "primary", action: { event: { name: "send_menu" } }, "@checks": [
++    { condition: { "@call": "required", args: { value: { "@path": "/email" } } }, message: "Enter the email to send it to." },
++    { condition: { "@call": "email", args: { value: { "@path": "/email" } } }, message: "That email does not look complete. Check the part after the @." },
++  ] },
++];
++
+ const secret = (overrides: Partial<NonNullable<Message["secret"]>> = {}): NonNullable<Message["secret"]> => ({
+   target: CUSTOM_SECRET_TARGET, label: "Stripe API key", description: "Used to read this month's payouts.", placeholder: "sk_live_...",
+   helpUrl: "", requestKey: id("secret-key"), delivery: "ref", reason: "I need it to read this month's payouts for the report.", ...overrides,
+@@ -332,6 +371,18 @@ const RAW_SCENARIOS: GalleryScenario[] = [
+       uiCard(BOOKING_FORM, { version: 2, done: true }, { catalogId: UI_DUSK_CATALOG, dataModel: { booking: { ...BOOKING_PICKED.booking, note: "Window seat if possible", texts: true } } }),
+     ],
+   },
++  {
++    id: "ui-card-functions",
++    title: "UI cards: a filter chip narrowing a table, and a Button whose email check fails",
++    messages: () => [
++      user("How much have my bots used this week?"),
++      bot("Here are this week's runs. Tap an engine to narrow the table down."),
++      uiCard(RUNS_BY_ENGINE, { version: 1 }, { catalogId: UI_DUSK_CATALOG, dataModel: RUNS_THIS_WEEK }),
++      user("Can Osteria Lume send me their menu?"),
++      bot("They can email it. Put in your address and tap Send the menu."),
++      uiCard(MENU_BY_EMAIL, { version: 1 }, { dataModel: { email: "ana@example" } }),
++    ],
++  },
+   {
+     id: "runs",
+     title: "Routine runs, team goal runs, calls, published pages and notices",
+diff --git a/shared/ui-card-functions.ts b/shared/ui-card-functions.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..21cdfa156d85b04a3a29dcb1ce49f59d2e212204
+--- /dev/null
++++ b/shared/ui-card-functions.ts
+@@ -0,0 +1,409 @@
++import { isRecord, type JsonObject, type JsonValue } from "./json.ts";
++import { regexProblem, UI_REGEX_MAX_VALUE } from "./ui-regex.ts";
++
++export const UI_BASIC_CATALOG = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
++/** dusk's own catalog: every basic component and function plus dusk's extras. */
++export const UI_DUSK_CATALOG = "https://dusk.bot/a2ui/v1_0/catalog.json";
++export const UI_CATALOGS = [UI_BASIC_CATALOG, UI_DUSK_CATALOG];
++
++export const UI_FILTER_OPERATORS = ["equals", "notEquals", "contains"] as const;
++
++const LOCALE_SHARED_BY_CARD_AND_BOT = "en-US";
++const MAX_NESTING = 20;
++
++type Problem = string | undefined;
++type Dynamic = "value" | "string" | "number" | "boolean" | "url";
++type Arg = Dynamic | "booleans" | "pattern" | "count" | "limit" | "field" | "operator";
++
++interface FunctionSpec {
++  args: Record<string, Arg>;
++  required: string[];
++  minOrMax?: true;
++  dusk?: true;
++  onPress?: true;
++}
++
++const FUNCTIONS: Record<string, FunctionSpec> = {
++  required: { args: { value: "value" }, required: ["value"] },
++  regex: { args: { value: "string", pattern: "pattern" }, required: ["value", "pattern"] },
++  length: { args: { value: "value", min: "count", max: "count" }, required: ["value"], minOrMax: true },
++  numeric: { args: { value: "number", min: "limit", max: "limit" }, required: ["value"], minOrMax: true },
++  email: { args: { value: "string" }, required: ["value"] },
++  formatString: { args: { value: "string" }, required: ["value"] },
++  formatNumber: { args: { value: "number", decimals: "number", grouping: "boolean" }, required: ["value"] },
++  formatCurrency: { args: { value: "number", currency: "string", decimals: "number", grouping: "boolean" }, required: ["value", "currency"] },
++  formatDate: { args: { value: "value", format: "string" }, required: ["value", "format"] },
++  pluralize: { args: { value: "number", zero: "string", one: "string", two: "string", few: "string", many: "string", other: "string" }, required: ["value", "other"] },
++  openUrl: { args: { url: "url" }, required: ["url"], onPress: true },
++  and: { args: { values: "booleans" }, required: ["values"] },
++  or: { args: { values: "booleans" }, required: ["values"] },
++  not: { args: { value: "boolean" }, required: ["value"] },
++  filter: { args: { array: "value", field: "field", operator: "operator", value: "value" }, required: ["array", "field", "operator", "value"], dusk: true },
++};
++
++const BASIC_NAMES = Object.keys(FUNCTIONS).filter((name) => !FUNCTIONS[name]!.dusk);
++const CAN_CALL = `This card can call ${BASIC_NAMES.join(", ")}, and from dusk's catalog filter.`;
++
++export function uiPointerProblem(path: string): Problem {
++  return /~(?![01])/.test(path) ? "is not a JSON Pointer; write ~ as ~0 and / inside a key as ~1" : undefined;
++}
++
++function plain(value: unknown): boolean {
++  if (Array.isArray(value)) return value.every(plain);
++  if (!isRecord(value)) return value === null || ["string", "number", "boolean"].includes(typeof value);
++  return Object.entries(value).every(([key, inner]) => !key.startsWith("@") && plain(inner));
++}
++
++function indexProblem(call: Record<string, unknown>): Problem {
++  const unknown = Object.keys(call).find((key) => key !== "@call" && key !== "args");
++  if (unknown) return `@index has an unknown field "${unknown}"`;
++  const { args } = call;
++  if (args === undefined) return undefined;
++  if (!isRecord(args) || Object.keys(args).some((key) => key !== "offset")) return "@index args must be {offset?}";
++  return args.offset === undefined || (typeof args.offset === "number" && Number.isInteger(args.offset)) ? undefined : "@index offset must be a whole number";
++}
++
++/** Why a bound value (a data binding or a function call) is not one this card can use, if it is not. `catalog` is the
++ * surface's catalog, which a call without its own catalogId resolves against. */
++export function uiBoundProblem(value: Record<string, unknown>, catalog: string | undefined, depth = 0): Problem {
++  if ("@path" in value) {
++    if (Object.keys(value).length !== 1) return "a data binding is {\"@path\": path} and nothing else";
++    return typeof value["@path"] === "string" ? undefined : "@path must be a string";
++  }
++  return callProblem(value, catalog, false, depth);
++}
++
++const bound = (value: unknown): value is Record<string, unknown> => isRecord(value) && ("@path" in value || "@call" in value);
++
++function dynamicProblem(value: unknown, kind: Dynamic, catalog: string | undefined, depth: number): Problem {
++  if (bound(value)) return uiBoundProblem(value, catalog, depth);
++  switch (kind) {
++    case "string": return typeof value === "string" ? undefined : "must be a string, a data binding or a function call";
++    case "number": return typeof value === "number" ? undefined : "must be a number, a data binding or a function call";
++    case "boolean": return typeof value === "boolean" ? undefined : "must be true, false, a data binding or a function call";
++    case "url": return typeof value === "string" && /^https?:\/\/\S+$/i.test(value) ? undefined : "must be an http:// or https:// address, a data binding or a function call";
++    case "value": return plain(value) ? undefined : "keys starting with @ are only @path and @call";
++  }
++}
++
++function argProblem(kind: Arg, value: unknown, catalog: string | undefined, depth: number): Problem {
++  switch (kind) {
++    case "pattern": return typeof value === "string" ? regexProblem(value) : "must be a regular expression written as a string";
++    case "count": return Number.isInteger(value) && (value as number) >= 0 ? undefined : "must be a whole number from 0";
++    case "limit": return typeof value === "number" && Number.isFinite(value) ? undefined : "must be a number";
++    case "field": return typeof value === "string" && value ? undefined : "must be the name of a field in each item";
++    case "operator": return typeof value === "string" && (UI_FILTER_OPERATORS as readonly string[]).includes(value) ? undefined : `must be one of ${UI_FILTER_OPERATORS.join(", ")}`;
++    case "booleans": {
++      if (!Array.isArray(value) || value.length < 2) return "must be a list of at least 2 values";
++      for (const [index, inner] of value.entries()) {
++        const problem = dynamicProblem(inner, "boolean", catalog, depth);
++        if (problem) return `[${index}] ${problem}`;
++      }
++      return undefined;
++    }
++    default: return dynamicProblem(value, kind, catalog, depth);
++  }
++}
++
++function callProblem(call: Record<string, unknown>, catalog: string | undefined, onPress: boolean, depth: number): Problem {
++  if (depth > MAX_NESTING) return `function calls nest deeper than ${MAX_NESTING}`;
++  const name = call["@call"];
++  if (typeof name !== "string") return "@call must be a function name";
++  if (name === "@index") return indexProblem(call);
++  const unknownKey = Object.keys(call).find((key) => !["@call", "args", "catalogId"].includes(key));
++  if (unknownKey) return `${name} has an unknown field "${unknownKey}"`;
++  if (call.catalogId !== undefined && !UI_CATALOGS.includes(call.catalogId as string)) return `${name} catalogId must be ${UI_CATALOGS.join(" or ")}`;
++  const spec = Object.hasOwn(FUNCTIONS, name) ? FUNCTIONS[name]! : undefined;
++  if (!spec) return `unknown function "${name}". ${CAN_CALL}`;
++  const resolved = (call.catalogId as string | undefined) ?? catalog;
++  if (spec.dusk && resolved !== UI_DUSK_CATALOG) return `"${name}" is in dusk's catalog; set catalogId on createSurface, or catalogId on this call, to ${UI_DUSK_CATALOG}`;
++  if (spec.onPress && !onPress) return `${name} runs only when the person presses a Button: action {"functionCall": {"@call": "${name}", ...}}`;
++  const { args } = call;
++  if (!isRecord(args)) return `${name} needs args`;
++  const unknownArg = Object.keys(args).find((key) => !Object.hasOwn(spec.args, key));
++  if (unknownArg) return `${name} has no argument "${unknownArg}"`;
++  const missing = spec.required.find((key) => args[key] === undefined);
++  if (missing) return `${name} needs args.${missing}`;
++  if (spec.minOrMax && args.min === undefined && args.max === undefined) return `${name} needs args.min, args.max or both`;
++  for (const [key, value] of Object.entries(args)) {
++    const problem = argProblem(spec.args[key]!, value, resolved, depth + 1);
++    if (problem) return `${name} args.${key} ${problem}`;
++  }
++  if (name === "formatString" && typeof args.value === "string") {
++    const parsed = uiTemplate(args.value);
++    if (typeof parsed === "string") return `formatString args.value ${parsed}`;
++    for (const part of parsed) {
++      if (typeof part === "string") continue;
++      const problem = typeof part["@path"] === "string" ? uiPointerProblem(part["@path"]) : uiBoundProblem(part, resolved, depth + 1);
++      if (problem) return `formatString args.value ${problem}`;
++    }
++  }
++  return undefined;
++}
++
++/** Why a Button's {"functionCall": ...} action is not one this card can run, if it is not. */
++export function uiPressCallProblem(call: unknown, catalog: string | undefined): Problem {
++  if (!isRecord(call)) return "functionCall must be {\"@call\": name, args}";
++  if (call["@call"] !== "openUrl") return "a functionCall action can only run openUrl; to tell the bot, use {event:{name}}";
++  return callProblem(call, catalog, true, 0);
++}
++
++type TemplatePart = string | Record<string, JsonValue>;
++
++class Scanner {
++  at = 0;
++  readonly text: string;
++  constructor(text: string) {
++    this.text = text;
++  }
++  peek(ahead = 0): string { return this.text[this.at + ahead] ?? ""; }
++  starts(word: string): boolean { return this.text.startsWith(word, this.at); }
++  space(): void { while (/\s/.test(this.peek())) this.at += 1; }
++}
++
++class TemplateError extends Error {}
++
++function inside(scanner: Scanner): string {
++  const start = scanner.at;
++  let open = 1;
++  while (open > 0) {
++    const next = scanner.peek();
++    if (!next) throw new TemplateError("has a ${ with no closing }");
++    scanner.at += 1;
++    if (next === "{") open += 1;
++    else if (next === "}") open -= 1;
++    else if (next === "'" || next === "\"") {
++      while (scanner.peek() && scanner.peek() !== next) scanner.at += scanner.peek() === "\\" ? 2 : 1;
++      scanner.at += 1;
++    }
++  }
++  return scanner.text.slice(start, scanner.at - 1);
++}
++
++function expression(text: string, depth: number): JsonValue {
++  if (depth > MAX_NESTING) throw new TemplateError(`nests deeper than ${MAX_NESTING}`);
++  const scanner = new Scanner(text.trim());
++  const value = operand(scanner, depth);
++  scanner.space();
++  if (scanner.peek()) throw new TemplateError(`has "${scanner.text.slice(scanner.at)}" where the expression should end`);
++  return value;
++}
++
++function operand(scanner: Scanner, depth: number): JsonValue {
++  scanner.space();
++  if (scanner.starts("${")) {
++    scanner.at += 2;
++    return expression(inside(scanner), depth + 1);
++  }
++  const quote = scanner.peek();
++  if (quote === "'" || quote === "\"") {
++    scanner.at += 1;
++    let text = "";
++    while (scanner.peek() !== quote) {
++      if (!scanner.peek()) throw new TemplateError(`has a string with no closing ${quote}`);
++      const next = scanner.text[scanner.at++]!;
++      if (next !== "\\") text += next;
++      else {
++        const escaped = scanner.text[scanner.at++] ?? "";
++        text += ({ n: "\n", t: "\t", r: "\r" } as Record<string, string>)[escaped] ?? escaped;
++      }
++    }
++    scanner.at += 1;
++    return text;
++  }
++  const number = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(scanner.text.slice(scanner.at));
++  if (number) {
++    scanner.at += number[0].length;
++    return Number(number[0]);
++  }
++  const word = /^@?[^\s(),:'"{}$]*/.exec(scanner.text.slice(scanner.at))![0];
++  scanner.at += word.length;
++  scanner.space();
++  if (scanner.peek() !== "(") {
++    if (word === "true" || word === "false") return word === "true";
++    if (word === "null") return null;
++    if (!word || word.startsWith("@")) throw new TemplateError(`has "${word}" where a path, a value or a call should be`);
++    return { "@path": word };
++  }
++  scanner.at += 1;
++  const args: JsonObject = {};
++  for (scanner.space(); scanner.peek() !== ")"; scanner.space()) {
++    const name = /^[A-Za-z_]\w*/.exec(scanner.text.slice(scanner.at))?.[0];
++    if (!name) throw new TemplateError(`calls ${word} with an argument that has no name; write name: value`);
++    scanner.at += name.length;
++    scanner.space();
++    if (scanner.peek() !== ":") throw new TemplateError(`calls ${word} without a : after ${name}`);
++    scanner.at += 1;
++    Object.defineProperty(args, name, { value: operand(scanner, depth + 1), enumerable: true, writable: true, configurable: true });
++    scanner.space();
++    if (scanner.peek() === ",") scanner.at += 1;
++    else if (scanner.peek() !== ")") throw new TemplateError(`calls ${word} without a closing )`);
++  }
++  scanner.at += 1;
++  return { "@call": word, args };
++}
++
++/** A formatString template as its plain text and its `${...}` parts, each a data binding or a function call; or why it
++ * does not parse. */
++export function uiTemplate(text: string): TemplatePart[] | string {
++  const scanner = new Scanner(text);
++  const parts: TemplatePart[] = [];
++  let plainText = "";
++  try {
++    while (scanner.peek()) {
++      if (scanner.starts("\\${")) {
++        plainText += "${";
++        scanner.at += 3;
++      } else if (scanner.starts("${")) {
++        scanner.at += 2;
++        const value = expression(inside(scanner), 1);
++        parts.push(plainText, isRecord(value) ? value : String(value ?? ""));
++        plainText = "";
++      } else {
++        plainText += scanner.peek();
++        scanner.at += 1;
++      }
++    }
++  } catch (error) {
++    if (error instanceof TemplateError) return error.message;
++    throw error;
++  }
++  parts.push(plainText);
++  return parts.filter((part) => part !== "");
++}
++
++export interface UiEvaluation {
++  value(input: JsonValue | undefined): JsonValue | undefined;
++  index?: number;
++}
++
++/** A value as text, converted as A2UI converts it: nothing is "", an object or array is its JSON. */
++export function uiText(value: JsonValue | undefined): string {
++  if (value === undefined || value === null) return "";
++  return typeof value === "object" ? JSON.stringify(value) : String(value);
++}
++
++/** A2UI's DynamicBoolean coercion: a validation result is its `valid`, "true" in any case is true, 0 and nothing are false. */
++export function uiTruthy(value: JsonValue | undefined): boolean {
++  if (typeof value === "boolean") return value;
++  if (isRecord(value)) return value.valid === true;
++  if (typeof value === "string") return value.toLowerCase() === "true";
++  return typeof value === "number" && value !== 0;
++}
++
++function numeric(value: JsonValue | undefined): number {
++  if (typeof value === "number") return value;
++  if (typeof value === "boolean") return value ? 1 : 0;
++  if (typeof value === "string" && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())) return Number(value.trim());
++  return Number.NaN;
++}
++
++const checked = (valid: boolean): JsonObject => ({ valid });
++const within = (amount: number, min: unknown, max: unknown) => !(typeof min === "number" && amount < min) && !(typeof max === "number" && amount > max);
++const EMAIL = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
++const DATE_TOKENS = /yyyy|yy|MMMM|MMM|MM|M|EEEE|E|dd|d|HH|H|hh|h|mm|ss|a/g;
++
++function numberFormat(decimals: JsonValue | undefined, grouping: JsonValue | undefined, currency?: string): Intl.NumberFormat {
++  const places = typeof decimals === "number" && Number.isFinite(decimals) ? Math.min(20, Math.max(0, Math.round(decimals))) : undefined;
++  return new Intl.NumberFormat(LOCALE_SHARED_BY_CARD_AND_BOT, {
++    ...(currency ? { style: "currency", currency } : {}),
++    ...(places !== undefined ? { minimumFractionDigits: places, maximumFractionDigits: places } : {}),
++    useGrouping: grouping === undefined || uiTruthy(grouping),
++  });
++}
++
++function formatDate(value: JsonValue | undefined, pattern: string): string {
++  const written = /^([+-]?\d{4,6})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.exec(uiText(value));
++  if (!written) return "";
++  const [year, month, day, hours = 0, minutes = 0, seconds = 0] = written.slice(1, 7).map((part) => (part === undefined ? undefined : Number(part))) as number[];
++  const date = new Date(Date.UTC(year!, month! - 1, day!, hours, minutes, seconds));
++  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month! - 1 || date.getUTCDate() !== day || date.getUTCHours() !== hours || date.getUTCMinutes() !== minutes) return "";
++  if (pattern === "ISO") return new Date(written[7] ? uiText(value) : `${uiText(value)}Z`).toISOString();
++  const name = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(LOCALE_SHARED_BY_CARD_AND_BOT, { ...options, timeZone: "UTC" }).format(date);
++  const pad = (amount: number) => String(amount).padStart(2, "0");
++  const tokens: Record<string, () => string> = {
++    yyyy: () => String(year), yy: () => String(year).slice(-2),
++    MMMM: () => name({ month: "long" }), MMM: () => name({ month: "short" }), MM: () => pad(month!), M: () => String(month),
++    EEEE: () => name({ weekday: "long" }), E: () => name({ weekday: "short" }),
++    dd: () => pad(day!), d: () => String(day),
++    HH: () => pad(hours), H: () => String(hours), hh: () => pad(hours % 12 || 12), h: () => String(hours % 12 || 12),
++    mm: () => pad(minutes), ss: () => pad(seconds), a: () => (hours < 12 ? "AM" : "PM"),
++  };
++  return pattern.replace(DATE_TOKENS, (token) => tokens[token]!());
++}
++
++function matches(value: JsonValue | undefined, pattern: string): boolean {
++  const text = uiText(value);
++  if ([...text].length > UI_REGEX_MAX_VALUE || regexProblem(pattern)) return false;
++  return new RegExp(pattern, "u").test(text);
++}
++
++function filtered(items: JsonValue | undefined, field: string, operator: unknown, wanted: JsonValue | undefined): JsonValue[] {
++  if (!Array.isArray(items)) return [];
++  const values = (Array.isArray(wanted) ? wanted : [wanted]).map(uiText).map((value) => value.trim()).filter(Boolean);
++  if (!values.length) return items;
++  const fieldOf = (item: JsonValue) => uiText(isRecord(item) ? item[field] : undefined);
++  if (operator === "contains") return items.filter((item) => values.some((value) => fieldOf(item).toLocaleLowerCase().includes(value.toLocaleLowerCase())));
++  const equal = (item: JsonValue) => values.includes(fieldOf(item));
++  return items.filter((item) => (operator === "notEquals" ? !equal(item) : equal(item)));
++}
++
++/** Runs a function call the way the renderer does. A call never has a side effect here: openUrl runs only from a press. */
++export function uiCall(call: Record<string, JsonValue>, at: UiEvaluation): JsonValue | undefined {
++  const args = isRecord(call.args) ? call.args : {};
++  const arg = (key: string) => at.value(args[key]);
++  switch (call["@call"]) {
++    case "@index": {
++      const offset = arg("offset");
++      return at.index === undefined ? undefined : at.index + (typeof offset === "number" ? offset : 0);
++    }
++    case "required": {
++      const value = arg("value");
++      return checked(!(value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0)));
++    }
++    case "regex": return checked(matches(arg("value"), String(args.pattern)));
++    case "length": {
++      const value = arg("value");
++      return checked(within(typeof value === "string" || Array.isArray(value) ? value.length : 0, args.min, args.max));
++    }
++    case "numeric": {
++      const amount = numeric(arg("value"));
++      return checked(Number.isFinite(amount) && within(amount, args.min, args.max));
++    }
++    case "email": {
++      const value = arg("value");
++      return checked(typeof value === "string" && EMAIL.test(value));
++    }
++    case "formatString": {
++      const template = uiTemplate(uiText(arg("value")));
++      return typeof template === "string" ? "" : template.map((part) => (typeof part === "string" ? part : uiText(at.value(part)))).join("");
++    }
++    case "formatNumber": {
++      const amount = numeric(arg("value"));
++      return Number.isFinite(amount) ? numberFormat(arg("decimals"), arg("grouping")).format(amount) : "";
++    }
++    case "formatCurrency": {
++      const amount = numeric(arg("value"));
++      if (!Number.isFinite(amount)) return "";
++      const currency = uiText(arg("currency")).toUpperCase();
++      const decimals = arg("decimals") ?? 2;
++      try {
++        return numberFormat(decimals, arg("grouping"), currency).format(amount);
++      } catch {
++        return `${currency} ${numberFormat(decimals, arg("grouping")).format(amount)}`;
++      }
++    }
++    case "formatDate": return formatDate(arg("value"), uiText(arg("format")) || "yyyy-MM-dd");
++    case "pluralize": {
++      const amount = numeric(arg("value"));
++      const exact = amount === 0 ? "zero" : amount === 1 ? "one" : amount === 2 ? "two" : undefined;
++      const category = exact && args[exact] !== undefined ? exact : Number.isFinite(amount) ? new Intl.PluralRules(LOCALE_SHARED_BY_CARD_AND_BOT).select(amount) : "other";
++      return uiText(arg(args[category] === undefined ? "other" : category));
++    }
++    case "and": return Array.isArray(args.values) && args.values.every((value) => uiTruthy(at.value(value)));
++    case "or": return Array.isArray(args.values) && args.values.some((value) => uiTruthy(at.value(value)));
++    case "not": return !uiTruthy(arg("value"));
++    case "filter": return filtered(arg("array"), String(args.field), args.operator, arg("value"));
++    default: return undefined;
++  }
++}
+diff --git a/shared/ui-card.test.ts b/shared/ui-card.test.ts
+index 9fd2ebbfda844f72aa17f95edecc6d46a37d5213..d8f8e0ec496a479106769ba46e2967d7dc1560af 100644
+--- a/shared/ui-card.test.ts
++++ b/shared/ui-card.test.ts
+@@ -342,3 +342,57 @@ describe("parseShowUi with inputs", () => {
+       .toBe('component "seating": options has the value "in" twice.');
+   });
+ });
++
++describe("parseShowUi with functions", () => {
++  const text = (value: unknown, catalogId = BASIC) => [
++    { version: "1.0", createSurface: { surfaceId: "s", catalogId, dataModel: { runs: [] } } },
++    { version: "1.0", updateComponents: { surfaceId: "s", components: [{ id: "root", component: "Text", text: value }] } },
++  ];
++  const button = (extra: Record<string, unknown>) => card([
++    { id: "root", component: "Button", child: "label", action: { event: { name: "go" } }, ...extra },
++    { id: "label", component: "Text", text: "Go" },
++  ]);
++  const FUNCTIONS = "required, regex, length, numeric, email, formatString, formatNumber, formatCurrency, formatDate, pluralize, openUrl, and, or, not, and from dusk's catalog filter";
++
++  it("names an unknown function, in a field or inside a formatString", () => {
++    expect(refusal(text({ "@call": "upper", args: { value: "x" } }))).toBe(`component "root": text unknown function "upper". This card can call ${FUNCTIONS}.`);
++    expect(refusal(text({ "@call": "formatString", args: { value: "Hi ${upper(value: ${/name})}" } })))
++      .toBe(`component "root": text formatString args.value unknown function "upper". This card can call ${FUNCTIONS}.`);
++  });
++
++  it("names a function's missing or unknown argument", () => {
++    expect(refusal(text({ "@call": "formatCurrency", args: { value: 3 } }))).toBe('component "root": text formatCurrency needs args.currency.');
++    expect(refusal(text({ "@call": "formatNumber", args: { value: 3, places: 2 } }))).toBe('component "root": text formatNumber has no argument "places".');
++  });
++
++  it("refuses a regex outside A2UI's dialect or one that could run for a very long time", () => {
++    const regex = (pattern: string) => button({ "@checks": [{ condition: { "@call": "regex", args: { value: { "@path": "/code" }, pattern } } }] });
++    expect(parseShowUi(regex("^[a-z]+@[a-z]+\\.com$")).ok).toBe(true);
++    expect(parseShowUi(regex("^(?=.*\\d).{8,}$")).ok).toBe(true);
++    expect(refusal(regex("(a+)+$"))).toBe('component "root": @checks[0].condition regex args.pattern could run for a very long time: it repeats a part that already repeats without limit.');
++    expect(refusal(regex("(a|ab)*c"))).toMatch(/could run for a very long time: it repeats a choice/);
++    expect(refusal(regex("\\d+\\s*\\d+"))).toMatch(/could run for a very long time: two parts next to each other/);
++    expect(refusal(regex("(\\w)\\1"))).toMatch(/A2UI regex dialect does not allow: backreferences/);
++  });
++
++  it("takes filter only from dusk's catalog", () => {
++    const filter = { "@call": "filter", args: { array: { "@path": "/runs" }, field: "engine", operator: "equals", value: "Claude" } };
++    expect(refusal(text(filter))).toBe(`component "root": text "filter" is in dusk's catalog; set catalogId on createSurface, or catalogId on this call, to ${DUSK}.`);
++    expect(parseShowUi(text(filter, DUSK)).ok).toBe(true);
++    expect(refusal(text({ ...filter, args: { ...filter.args, operator: "sortBy" } }, DUSK))).toBe('component "root": text filter args.operator must be one of equals, notEquals, contains.');
++  });
++
++  it("runs openUrl only from a Button's press", () => {
++    expect(refusal(text({ "@call": "openUrl", args: { url: "https://example.com" } })))
++      .toBe('component "root": text openUrl runs only when the person presses a Button: action {"functionCall": {"@call": "openUrl", ...}}.');
++    expect(parseShowUi(button({ action: { functionCall: { "@call": "openUrl", args: { url: "https://example.com/menu" } } } })).ok).toBe(true);
++    expect(refusal(button({ action: { functionCall: { "@call": "openUrl", args: { url: "file:///etc/passwd" } } } })))
++      .toBe('component "root": action openUrl args.url must be an http:// or https:// address, a data binding or a function call.');
++  });
++
++  it("takes @checks on a Button and points checks on an input to the Button", () => {
++    expect(parseShowUi(button({ "@checks": [{ condition: { "@call": "required", args: { value: { "@path": "/name" } } }, message: "Enter a name." }] })).ok).toBe(true);
++    expect(refusal(card([{ id: "root", component: "CheckBox", label: "Terms", value: { "@path": "/terms" }, "@checks": [{ condition: { "@path": "/terms" } }] }])))
++      .toBe('component "root": @checks is only for a Button for now; put the checks on the Button that sends what the person entered.');
++  });
++});
+diff --git a/shared/ui-card.ts b/shared/ui-card.ts
+index ded88e9f39f2a9007be64e155f37324734b7341d..fadf19479ec4663cbc10ed5a09b975060cfd6814 100644
+--- a/shared/ui-card.ts
++++ b/shared/ui-card.ts
+@@ -1,9 +1,8 @@
+ import { isRecord, type JsonObject, type JsonValue } from "./json.ts";
++import { UI_CATALOGS, UI_DUSK_CATALOG, uiBoundProblem, uiCall, uiPointerProblem, uiPressCallProblem, uiText, uiTruthy } from "./ui-card-functions.ts";
+ import { UI_ICON_NAMES } from "./ui-icons.ts";
+ import { WIDGET_LIMITS } from "./widget.ts";
+ 
+-export const UI_BASIC_CATALOG = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+-
+ export const UI_CARD_LIMITS = { bytes: WIDGET_LIMITS.bytes, nodes: WIDGET_LIMITS.nodes, depth: WIDGET_LIMITS.depth, text: WIDGET_LIMITS.text, fallback: WIDGET_LIMITS.fallback };
+ 
+ /** One A2UI v1.0 component as the bot wrote it: `id`, `component` and that component's fields. */
+@@ -28,10 +27,6 @@ export interface UiCardPayload extends UiCard {
+   deleted?: true;
+ }
+ 
+-/** dusk's own catalog: every basic component plus dusk's extras. */
+-export const UI_DUSK_CATALOG = "https://dusk.bot/a2ui/v1_0/catalog.json";
+-const CATALOGS = [UI_BASIC_CATALOG, UI_DUSK_CATALOG];
+-
+ const BASIC_COMPONENTS = [
+   "Text", "Image", "Icon", "Video", "AudioPlayer", "Row", "Column", "List", "Card", "Tabs", "Divider", "Modal", "Button",
+   "TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput",
+@@ -62,7 +57,7 @@ const UI_CHART_SERIES = 4;
+ const LIVE = ["off", "polite", "assertive"];
+ 
+ type Problem = string | undefined;
+-type Check = (value: unknown) => Problem;
++type Check = (value: unknown, catalog?: string) => Problem;
+ 
+ const bound = (value: unknown) => isRecord(value) && ("@path" in value || "@call" in value);
+ 
+@@ -72,21 +67,7 @@ function literalString(value: unknown): Problem {
+   return value.length > UI_CARD_LIMITS.text ? `must be at most ${UI_CARD_LIMITS.text} characters` : undefined;
+ }
+ 
+-function binding(value: Record<string, unknown>): Problem {
+-  if ("@path" in value) {
+-    if (Object.keys(value).length !== 1) return "a data binding is {\"@path\": path} and nothing else";
+-    return typeof value["@path"] === "string" ? undefined : "@path must be a string";
+-  }
+-  if (value["@call"] !== "@index") return "functions other than @index are not supported yet";
+-  const unknown = Object.keys(value).find((key) => key !== "@call" && key !== "args");
+-  if (unknown) return `@index has an unknown field "${unknown}"`;
+-  const args = value.args;
+-  if (args === undefined) return undefined;
+-  if (!isRecord(args) || Object.keys(args).some((key) => key !== "offset")) return "@index args must be {offset?}";
+-  return args.offset === undefined || (typeof args.offset === "number" && Number.isInteger(args.offset)) ? undefined : "@index offset must be a whole number";
+-}
+-
+-const dynamicString: Check = (value) => (bound(value) ? binding(value as Record<string, unknown>) : literalString(value));
++const dynamicString: Check = (value, catalog) => (bound(value) ? uiBoundProblem(value as Record<string, unknown>, catalog) : literalString(value));
+ 
+ const oneOf = (values: readonly string[]): Check => (value) =>
+   typeof value === "string" && values.includes(value) ? undefined : `must be one of ${values.join(", ")}; got ${JSON.stringify(value)}`;
+@@ -102,14 +83,14 @@ const children: Check = (value) => {
+   return Array.isArray(value) && value.every((id) => typeof id === "string") ? undefined : "must be a list of component ids or a template {componentId, path}";
+ };
+ 
+-const tabs: Check = (value) => {
++const tabs: Check = (value, catalog) => {
+   if (!Array.isArray(value) || value.length === 0) return "must be a non-empty list of {title, child}";
+   for (const [index, tab] of value.entries()) {
+     if (!isRecord(tab)) return `[${index}] must be {title, child}`;
+     const unknown = Object.keys(tab).find((key) => key !== "title" && key !== "child");
+     if (unknown) return `[${index}] has an unknown field "${unknown}"`;
+     if (tab.title === undefined || tab.child === undefined) return `[${index}] needs title and child`;
+-    const title = dynamicString(tab.title);
++    const title = dynamicString(tab.title, catalog);
+     if (title) return `[${index}].title ${title}`;
+     if (typeof tab.child !== "string") return `[${index}].child must be a component id`;
+   }
+@@ -130,7 +111,7 @@ const inputValue: Check = (value) =>
+ const textFieldVariant: Check = (value) =>
+   value === "obscured" ? "obscured is not supported: a card stays in the chat, so never ask for a password or key in one" : oneOf(UI_TEXT_FIELD_VARIANTS)(value);
+ 
+-const options: Check = (value) => {
++const options: Check = (value, catalog) => {
+   if (!Array.isArray(value) || value.length === 0) return "must be a non-empty list of {label, value}";
+   const seen = new Set<string>();
+   for (const option of value) {
+@@ -138,7 +119,7 @@ const options: Check = (value) => {
+     if (typeof option.value !== "string" || !option.value) return "value must be a non-empty string";
+     if (seen.has(option.value)) return `has the value ${JSON.stringify(option.value)} twice`;
+     seen.add(option.value);
+-    const problem = dynamicString(option.label);
++    const problem = dynamicString(option.label, catalog);
+     if (problem) return `label ${problem}`;
+   }
+   return undefined;
+@@ -163,10 +144,10 @@ const iconName: Check = (value) => {
+ const fraction: Check = (value) =>
+   typeof value === "number" && value >= 0 && value <= 1 ? undefined : `must be a number from 0 to 1; got ${JSON.stringify(value)}`;
+ 
+-function dynamicValue(value: unknown): Problem {
+-  if (bound(value)) return binding(value as Record<string, unknown>);
++function dynamicValue(value: unknown, catalog: string | undefined): Problem {
++  if (bound(value)) return uiBoundProblem(value as Record<string, unknown>, catalog);
+   if (isRecord(value) && Object.keys(value).some((key) => key.startsWith("@"))) return "keys starting with @ are only @path and @call";
+-  return literalValue(value) ? undefined : "must be a literal value, a data binding or @index";
++  return literalValue(value) ? undefined : "must be a literal value, a data binding or a function call";
+ }
+ 
+ function literalValue(value: unknown): boolean {
+@@ -175,9 +156,9 @@ function literalValue(value: unknown): boolean {
+   return isRecord(value) ? Object.values(value).every(literalValue) : value === null || ["string", "number", "boolean"].includes(typeof value);
+ }
+ 
+-const action: Check = (value) => {
+-  if (isRecord(value) && "functionCall" in value) return "functionCall actions are not supported yet; use {event:{name}}";
+-  if (!isRecord(value) || !isRecord(value.event) || Object.keys(value).length !== 1) return "must be {event:{name, context?}}";
++const action: Check = (value, catalog) => {
++  if (isRecord(value) && "functionCall" in value && Object.keys(value).length === 1) return uiPressCallProblem(value.functionCall, catalog);
++  if (!isRecord(value) || !isRecord(value.event) || Object.keys(value).length !== 1) return "must be {event:{name, context?}} or {functionCall:{\"@call\": \"openUrl\", args:{url}}}";
+   const { name, context, userMessage, ...rest } = value.event;
+   if (Object.keys(rest).length) return `event has an unknown field "${Object.keys(rest)[0]}"`;
+   if (typeof name !== "string" || !name.trim()) return "event.name must be a non-empty string";
+@@ -185,14 +166,14 @@ const action: Check = (value) => {
+   if (context === undefined) return undefined;
+   if (!isRecord(context)) return "event.context must be an object";
+   for (const [key, inner] of Object.entries(context)) {
+-    const problem = dynamicValue(inner);
++    const problem = dynamicValue(inner, catalog);
+     if (problem) return `event.context.${key} ${problem}`;
+   }
+   return undefined;
+ };
+ 
+-const rowList: Check = (value) => {
+-  if (bound(value)) return binding(value as Record<string, unknown>);
++const rowList: Check = (value, catalog) => {
++  if (bound(value)) return uiBoundProblem(value as Record<string, unknown>, catalog);
+   return Array.isArray(value) && value.every((row) => isRecord(row) && literalValue(row)) ? undefined : "must be a list of row objects or a data binding";
+ };
+ 
+@@ -235,11 +216,23 @@ const accessibility: Check = (value) => {
+   return undefined;
+ };
+ 
++const checks: Check = (value, catalog) => {
++  if (!Array.isArray(value) || value.length === 0) return "must be a non-empty list of {condition, message?}";
++  for (const [index, rule] of value.entries()) {
++    if (!isRecord(rule) || Object.keys(rule).some((key) => key !== "condition" && key !== "message")) return `[${index}] must be {condition, message?}`;
++    const condition = bound(rule.condition) ? uiBoundProblem(rule.condition as Record<string, unknown>, catalog) : "must be a data binding or a function call";
++    if (condition) return `[${index}].condition ${condition}`;
++    const message = rule.message === undefined ? undefined : literalString(rule.message);
++    if (message) return `[${index}].message ${message}`;
++  }
++  return undefined;
++};
++
+ const COMMON: Record<string, Check> = {
+-  "@catalogId": (value) => (typeof value === "string" && CATALOGS.includes(value) ? undefined : `must be ${CATALOGS.join(" or ")}`),
++  "@catalogId": (value) => (typeof value === "string" && UI_CATALOGS.includes(value) ? undefined : `must be ${UI_CATALOGS.join(" or ")}`),
+   "@accessibility": accessibility,
+   "@metadata": (value) => (isRecord(value) ? undefined : "must be an object"),
+-  "@checks": () => "checks are not supported yet",
++  "@checks": () => "is only for a Button for now; put the checks on the Button that sends what the person entered",
+ };
+ 
+ const FIELDS: Record<UiComponentName, { required: string[]; fields: Record<string, Check>; whole?: (component: Record<string, unknown>) => Problem }> = {
+@@ -247,7 +240,7 @@ const FIELDS: Record<UiComponentName, { required: string[]; fields: Record<strin
+   Row: { required: ["children"], fields: { children, justify: oneOf(UI_ROW_JUSTIFY), align: oneOf(UI_ALIGN), weight } },
+   Column: { required: ["children"], fields: { children, justify: oneOf(UI_ROW_JUSTIFY), align: oneOf(UI_ALIGN), weight } },
+   Card: { required: ["child"], fields: { child: reference, weight } },
+-  Button: { required: ["child", "action"], fields: { child: reference, variant: oneOf(UI_BUTTON_VARIANTS), action, weight } },
++  Button: { required: ["child", "action"], fields: { child: reference, variant: oneOf(UI_BUTTON_VARIANTS), action, "@checks": checks, weight } },
+   List: { required: ["children"], fields: { children, direction: oneOf(UI_LIST_DIRECTIONS), align: oneOf(UI_ALIGN), weight } },
+   Tabs: { required: ["tabs"], fields: { tabs, weight } },
+   Modal: { required: ["trigger", "content"], fields: { trigger: reference, content: reference, weight } },
+@@ -295,10 +288,6 @@ export interface UiScope {
+ 
+ export const UI_ROOT_SCOPE: UiScope = { path: "" };
+ 
+-function pointerProblem(path: string): Problem {
+-  return /~(?![01])/.test(path) ? "is not a JSON Pointer; write ~ as ~0 and / inside a key as ~1" : undefined;
+-}
+-
+ const isRelative = (path: string) => !path.startsWith("/") && path !== "" && path !== ".";
+ 
+ function keysOf(path: string, scope: UiScope): string[] {
+@@ -349,18 +338,12 @@ function updateDataModel(data: JsonValue | undefined, path: string, valueOrRemov
+ export function uiValue(value: JsonValue | undefined, scope: UiScope, data: JsonValue | undefined): JsonValue | undefined {
+   if (!isRecord(value)) return value;
+   if (typeof value["@path"] === "string") return uiRead(data, value["@path"], scope);
+-  if (value["@call"] === "@index") {
+-    const offset = isRecord(value.args) && typeof value.args.offset === "number" ? value.args.offset : 0;
+-    return scope.index === undefined ? undefined : scope.index + offset;
+-  }
++  if (typeof value["@call"] === "string") return uiCall(value, { value: (inner) => uiValue(inner, scope, data), ...(scope.index !== undefined ? { index: scope.index } : {}) });
+   return value;
+ }
+ 
+-/** A field's value as text, converted as A2UI converts it: nothing is "", an object or array is its JSON. */
+ export function uiString(value: JsonValue | undefined, scope: UiScope, data: JsonValue | undefined): string {
+-  const resolved = uiValue(value, scope, data);
+-  if (resolved === undefined || resolved === null) return "";
+-  return typeof resolved === "object" ? JSON.stringify(resolved) : String(resolved);
++  return uiText(uiValue(value, scope, data));
+ }
+ 
+ export function uiChildIds(component: UiComponent): string[] {
+@@ -410,9 +393,10 @@ function* uiDrawn(card: CardData, from: UiPlace = { id: "root", scope: UI_ROOT_S
+ function bindingsOf(component: Record<string, unknown>): Array<{ field: string; path?: string }> {
+   const found: Array<{ field: string; path?: string }> = [];
+   const scan = (value: unknown, field: string): void => {
+-    if (bound(value)) {
+-      const path = (value as Record<string, unknown>)["@path"];
+-      found.push(typeof path === "string" ? { field, path } : { field });
++    if (isRecord(value) && typeof value["@path"] === "string") {
++      found.push({ field, path: value["@path"] });
++    } else if (isRecord(value) && value["@call"] === "@index") {
++      found.push({ field });
+     } else if (Array.isArray(value)) {
+       value.forEach((inner) => scan(inner, field));
+     } else if (isRecord(value)) {
+@@ -449,7 +433,7 @@ function componentProblem(raw: Record<string, unknown>, surfaceCatalog: string |
+     if (field === "id" || field === "component") continue;
+     const check = spec.fields[field] ?? COMMON[field];
+     if (!check) return `unknown field "${field}" for ${name}`;
+-    const problem = check(value);
++    const problem = check(value, surfaceCatalog);
+     if (problem) return `${field}${problem.startsWith("[") ? "" : " "}${problem}`;
+   }
+   const whole = spec.whole?.(raw);
+@@ -457,7 +441,7 @@ function componentProblem(raw: Record<string, unknown>, surfaceCatalog: string |
+   const input = UI_INPUTS.has(name) ? inputProblem(raw, name) : undefined;
+   if (input) return input;
+   for (const { field, path } of bindingsOf(raw)) {
+-    const problem = path === undefined ? undefined : pointerProblem(path);
++    const problem = path === undefined ? undefined : uiPointerProblem(path);
+     if (problem) return `${field} path ${JSON.stringify(path)} ${problem}`;
+   }
+   return undefined;
+@@ -561,7 +545,7 @@ function dataUpdate(body: Record<string, unknown>, at: string, data: JsonValue |
+   if (!("value" in body)) return fail(`${at}.updateDataModel.value: is required; null removes what is at the path.`);
+   if (path !== undefined && typeof path !== "string") return fail(`${at}.updateDataModel.path: must be a string.`);
+   if (path !== undefined && !path.startsWith("/")) return fail(`${at}.updateDataModel.path: ${JSON.stringify(path)} must start with /.`);
+-  const problem = path === undefined ? undefined : pointerProblem(path);
++  const problem = path === undefined ? undefined : uiPointerProblem(path);
+   if (problem) return fail(`${at}.updateDataModel.path: ${JSON.stringify(path)} ${problem}.`);
+   return { ok: true, value: updateDataModel(data, path ?? "/", value as JsonValue) };
+ }
+@@ -625,7 +609,7 @@ export function parseShowUi(messages: unknown): UiParse<UiCard> {
+       const { surfaceId, catalogId, components: inline, dataModel, sendDataModel, metadata, ...rest } = body;
+       if (Object.keys(rest).length) return fail(`${at}.createSurface: unknown field "${Object.keys(rest)[0]}".`);
+       if (typeof surfaceId !== "string" || !surfaceId.trim()) return fail(`${at}.createSurface.surfaceId: must be a non-empty string.`);
+-      if (catalogId !== undefined && (typeof catalogId !== "string" || !CATALOGS.includes(catalogId))) return fail(`${at}.createSurface.catalogId: must be ${CATALOGS.join(" or ")}.`);
++      if (catalogId !== undefined && (typeof catalogId !== "string" || !UI_CATALOGS.includes(catalogId))) return fail(`${at}.createSurface.catalogId: must be ${UI_CATALOGS.join(" or ")}.`);
+       if (dataModel !== undefined && !isRecord(dataModel)) return fail(`${at}.createSurface.dataModel: must be an object.`);
+       if (sendDataModel !== undefined && typeof sendDataModel !== "boolean") return fail(`${at}.createSurface.sendDataModel: must be true or false.`);
+       if (metadata !== undefined && !isRecord(metadata)) return fail(`${at}.createSurface.metadata: must be an object.`);
+@@ -696,6 +680,28 @@ export function uiButtonLabel(card: CardData, button: UiComponent, scope: UiScop
+   return textsDrawn(card, { id: button.id, scope }).join(" ") || accessibleLabel(button) || "";
+ }
+ 
++/** The first of a Button's @checks that fails where it is drawn, with the message A2UI says to show for it, if any. */
++export function uiFailedCheck(card: CardData, button: UiComponent, scope: UiScope): { message?: string } | undefined {
++  for (const rule of Array.isArray(button["@checks"]) ? button["@checks"] : []) {
++    if (!isRecord(rule)) continue;
++    const outcome = uiValue(rule.condition, scope, card.dataModel);
++    if (uiTruthy(outcome)) continue;
++    const own = typeof rule.message === "string" ? rule.message : undefined;
++    const given = isRecord(outcome) && typeof outcome.message === "string" ? outcome.message : undefined;
++    const message = isRecord(rule.condition) && "@path" in rule.condition ? given ?? own : own ?? given;
++    return message ? { message } : {};
++  }
++  return undefined;
++}
++
++/** Where a Button whose action is openUrl goes, if it is one: the address when it is http or https, else "". */
++export function uiButtonLink(card: CardData, button: UiComponent, scope: UiScope): string | undefined {
++  const call = isRecord(button.action) && isRecord(button.action.functionCall) ? button.action.functionCall : undefined;
++  if (!call || !isRecord(call.args)) return undefined;
++  const url = uiString(call.args.url, scope, card.dataModel);
++  return /^https?:\/\/\S+$/i.test(url) ? url : "";
++}
++
+ /** The card as plain lines, for clients that cannot draw it and for the bot's history. */
+ export function uiCardText(card: UiCard): string {
+   const text = textsDrawn(card).join("\n");
+diff --git a/shared/ui-regex.ts b/shared/ui-regex.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..751863757b483a34d21a4b1e510d577bdd1ec947
+--- /dev/null
++++ b/shared/ui-regex.ts
+@@ -0,0 +1,263 @@
++type Ranges = ReadonlyArray<readonly [number, number]>;
++
++type Node =
++  | { kind: "set"; ranges: Ranges }
++  | { kind: "empty" }
++  | { kind: "look"; body: Node }
++  | { kind: "seq"; items: Node[] }
++  | { kind: "alt"; branches: Node[] }
++  | { kind: "group"; body: Node }
++  | { kind: "repeat"; body: Node; min: number; max?: number };
++
++const MAX_PATTERN = 256;
++export const UI_REGEX_MAX_VALUE = 4096;
++const TOP = 0x10ffff;
++
++const DIGIT: Ranges = [[0x30, 0x39]];
++const WORD: Ranges = [[0x30, 0x39], [0x41, 0x5a], [0x5f, 0x5f], [0x61, 0x7a]];
++const SPACE: Ranges = [[0x09, 0x0d], [0x20, 0x20], [0xa0, 0xa0], [0x1680, 0x1680], [0x2000, 0x200a], [0x2028, 0x2029], [0x202f, 0x202f], [0x205f, 0x205f], [0x3000, 0x3000], [0xfeff, 0xfeff]];
++const LINE: Ranges = [[0x0a, 0x0a], [0x0d, 0x0d], [0x2028, 0x2029]];
++const CONTROL: Record<string, number> = { t: 0x09, n: 0x0a, v: 0x0b, f: 0x0c, r: 0x0d };
++const SYNTAX = new Set("^$\\.*+?()[]{}|/-");
++
++function complement(ranges: Ranges): Ranges {
++  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
++  const gaps: Array<[number, number]> = [];
++  let next = 0;
++  for (const [low, high] of sorted) {
++    if (low > next) gaps.push([next, low - 1]);
++    next = Math.max(next, high + 1);
++  }
++  if (next <= TOP) gaps.push([next, TOP]);
++  return gaps;
++}
++
++const overlap = (a: Ranges, b: Ranges) => a.some(([low, high]) => b.some(([from, to]) => low <= to && from <= high));
++
++const CLASS_ESCAPES: Record<string, Ranges> = { d: DIGIT, D: complement(DIGIT), w: WORD, W: complement(WORD), s: SPACE, S: complement(SPACE) };
++
++class Unsupported extends Error {}
++
++class Parser {
++  at = 0;
++  readonly points: string[];
++  constructor(points: string[]) {
++    this.points = points;
++  }
++  peek(ahead = 0): string | undefined { return this.points[this.at + ahead]; }
++  take(): string { return this.points[this.at++]!; }
++  done(): boolean { return this.at >= this.points.length; }
++}
++
++function hex(parser: Parser, digits: number): number {
++  let text = "";
++  for (let index = 0; index < digits; index += 1) text += parser.take();
++  return parseInt(text, 16);
++}
++
++function escape(parser: Parser, inClass: boolean): Ranges | "boundary" {
++  const letter = parser.take();
++  if (CLASS_ESCAPES[letter]) return CLASS_ESCAPES[letter];
++  if (letter === "b" || letter === "B") {
++    if (inClass && letter === "b") return [[0x08, 0x08]];
++    return "boundary";
++  }
++  if (CONTROL[letter] !== undefined) return [[CONTROL[letter], CONTROL[letter]]];
++  if (letter === "0" && !/\d/.test(parser.peek() ?? "")) return [[0, 0]];
++  if (letter === "x") {
++    const code = hex(parser, 2);
++    return [[code, code]];
++  }
++  if (letter === "u") {
++    let code: number;
++    if (parser.peek() === "{") {
++      parser.take();
++      let text = "";
++      while (parser.peek() !== "}") text += parser.take();
++      parser.take();
++      code = parseInt(text, 16);
++    } else code = hex(parser, 4);
++    return [[code, code]];
++  }
++  if (/[1-9]/.test(letter) || letter === "k") throw new Unsupported("backreferences are not allowed");
++  if (letter === "p" || letter === "P") throw new Unsupported("\\p{...} is not allowed");
++  if (letter === "c") throw new Unsupported("\\c is not allowed");
++  if (SYNTAX.has(letter)) {
++    const code = letter.codePointAt(0)!;
++    return [[code, code]];
++  }
++  throw new Unsupported(`\\${letter} is not allowed`);
++}
++
++function characterClass(parser: Parser): Node {
++  const negated = parser.peek() === "^";
++  if (negated) parser.take();
++  const ranges: Array<readonly [number, number]> = [];
++  const atom = (): Ranges => {
++    if (parser.peek() !== "\\") {
++      const code = parser.take().codePointAt(0)!;
++      return [[code, code]];
++    }
++    parser.take();
++    const escaped = escape(parser, true);
++    return escaped === "boundary" ? [] : escaped;
++  };
++  while (parser.peek() !== "]") {
++    const low = atom();
++    if (parser.peek() === "-" && parser.peek(1) !== "]" && low.length === 1 && low[0]![0] === low[0]![1]) {
++      parser.take();
++      const high = atom();
++      ranges.push([low[0]![0], high[0]![1]]);
++    } else ranges.push(...low);
++  }
++  parser.take();
++  return { kind: "set", ranges: negated ? complement(ranges) : ranges };
++}
++
++function group(parser: Parser): Node {
++  if (parser.peek() !== "?") return { kind: "group", body: disjunction(parser, true) };
++  parser.take();
++  const kind = parser.take();
++  if (kind === ":") return { kind: "group", body: disjunction(parser, true) };
++  if (kind === "=" || kind === "!") return { kind: "look", body: disjunction(parser, true) };
++  if (kind === "<") throw new Unsupported(parser.peek() === "=" || parser.peek() === "!" ? "lookbehind is not allowed" : "named groups are not allowed");
++  throw new Unsupported("inline flags are not allowed");
++}
++
++function atom(parser: Parser): Node {
++  const next = parser.take();
++  if (next === "^" || next === "$") return { kind: "empty" };
++  if (next === ".") return { kind: "set", ranges: complement(LINE) };
++  if (next === "(") return group(parser);
++  if (next === "[") return characterClass(parser);
++  if (next === "\\") {
++    const escaped = escape(parser, false);
++    return escaped === "boundary" ? { kind: "empty" } : { kind: "set", ranges: escaped };
++  }
++  const code = next.codePointAt(0)!;
++  return { kind: "set", ranges: [[code, code]] };
++}
++
++function quantified(parser: Parser, body: Node): Node {
++  const sign = parser.peek();
++  let bounds: { min: number; max?: number } | undefined;
++  if (sign === "*") bounds = { min: 0 };
++  else if (sign === "+") bounds = { min: 1 };
++  else if (sign === "?") bounds = { min: 0, max: 1 };
++  else if (sign === "{") {
++    const rest = parser.points.slice(parser.at).join("");
++    const braces = /^\{(\d+)(,(\d*))?\}/.exec(rest);
++    if (braces) {
++      bounds = { min: Number(braces[1]), ...(braces[2] === undefined ? { max: Number(braces[1]) } : braces[3] ? { max: Number(braces[3]) } : {}) };
++      parser.at += [...braces[0]].length - 1;
++    }
++  }
++  if (!bounds) return body;
++  parser.take();
++  if (parser.peek() === "?") parser.take();
++  return { kind: "repeat", body, ...bounds };
++}
++
++function disjunction(parser: Parser, closes = false): Node {
++  const branches: Node[] = [];
++  for (;;) {
++    const items: Node[] = [];
++    while (!parser.done() && parser.peek() !== "|" && parser.peek() !== ")") items.push(quantified(parser, atom(parser)));
++    branches.push(items.length === 1 ? items[0]! : { kind: "seq", items });
++    if (parser.peek() !== "|") break;
++    parser.take();
++  }
++  if (closes) parser.take();
++  return branches.length === 1 ? branches[0]! : { kind: "alt", branches };
++}
++
++const unwrap = (node: Node): Node => (node.kind === "group" ? unwrap(node.body) : node);
++
++function nullable(node: Node): boolean {
++  switch (node.kind) {
++    case "set": return false;
++    case "empty": case "look": return true;
++    case "seq": return node.items.every(nullable);
++    case "alt": return node.branches.some(nullable);
++    case "group": return nullable(node.body);
++    case "repeat": return node.min === 0 || nullable(node.body);
++  }
++}
++
++function first(node: Node): Ranges {
++  switch (node.kind) {
++    case "set": return node.ranges;
++    case "empty": case "look": return [];
++    case "seq": {
++      const found: Array<readonly [number, number]> = [];
++      for (const item of node.items) {
++        found.push(...first(item));
++        if (!nullable(item)) break;
++      }
++      return found;
++    }
++    case "alt": return node.branches.flatMap(first);
++    case "group": case "repeat": return first(node.body);
++  }
++}
++
++function chars(node: Node): Ranges {
++  switch (node.kind) {
++    case "set": return node.ranges;
++    case "empty": return [];
++    case "seq": return node.items.flatMap(chars);
++    case "alt": return node.branches.flatMap(chars);
++    case "look": case "group": case "repeat": return chars(node.body);
++  }
++}
++
++const children = (node: Node): Node[] =>
++  node.kind === "seq" ? node.items : node.kind === "alt" ? node.branches : node.kind === "set" || node.kind === "empty" ? [] : [node.body];
++
++const unbounded = (node: Node): boolean => (node.kind === "repeat" && node.max === undefined) || children(node).some(unbounded);
++const looseRepeat = (node: Node): boolean => {
++  const inner = unwrap(node);
++  return inner.kind === "repeat" && inner.max === undefined;
++};
++
++function backtracks(node: Node): string | undefined {
++  if (node.kind === "repeat" && (node.max === undefined || node.max > 1) && unbounded(node.body)) return "it repeats a part that already repeats without limit";
++  if (node.kind === "repeat" && node.max === undefined) {
++    const body = unwrap(node.body);
++    if (body.kind === "alt" && body.branches.some((one, index) => body.branches.slice(index + 1).some((other) => overlap(first(one), first(other))))) {
++      return "it repeats a choice whose branches can start with the same character";
++    }
++  }
++  if (node.kind === "seq") {
++    for (const [index, item] of node.items.entries()) {
++      if (!looseRepeat(item)) continue;
++      for (const later of node.items.slice(index + 1)) {
++        if (looseRepeat(later) && overlap(chars(unwrap(item)), chars(unwrap(later)))) return "two parts next to each other repeat without limit over the same characters";
++        if (!nullable(later)) break;
++      }
++    }
++  }
++  for (const child of children(node)) {
++    const found = backtracks(child);
++    if (found) return found;
++  }
++  return undefined;
++}
++
++/** Why a pattern is outside A2UI v1.0's regex dialect or could backtrack catastrophically, if it is. */
++export function regexProblem(pattern: string): string | undefined {
++  const points = [...pattern];
++  if (points.length > MAX_PATTERN) return `must be at most ${MAX_PATTERN} characters`;
++  try {
++    new RegExp(pattern, "u");
++  } catch {
++    return "is not a valid regular expression";
++  }
++  try {
++    const why = backtracks(disjunction(new Parser(points)));
++    return why ? `could run for a very long time: ${why}` : undefined;
++  } catch (error) {
++    if (error instanceof Unsupported) return `uses something the A2UI regex dialect does not allow: ${error.message}`;
++    throw error;
++  }
++}
+diff --git a/src/components/ui-card/UiCardMessage.test.ts b/src/components/ui-card/UiCardMessage.test.ts
+index c7805e940d1d9154d90d2614ba8b132464c940a2..1a3be6bc1b20eea3cc04d814bf208e5db8df4700 100644
+--- a/src/components/ui-card/UiCardMessage.test.ts
++++ b/src/components/ui-card/UiCardMessage.test.ts
+@@ -627,3 +627,134 @@ describe("display components in a UI card", () => {
+     expect(part("root")!.textContent).toBe("This video is no longer available");
+   });
+ });
++
++describe("functions on a UI card", () => {
++  const call = (name: string, args: Record<string, unknown>) => ({ "@call": name, args });
++  const shown = (text: unknown, data: Record<string, unknown>) => {
++    mount(stored([{ id: "root", component: "Text", text }], 1, data));
++    return part("root")!.textContent;
++  };
++
++  it.each<[string, unknown, Record<string, unknown>, string]>([
++    ["formatString", call("formatString", { value: "Table for ${/party} at ${formatDate(value: ${/when}, format: 'h:mm a')}, not \\${this}" }), { party: 2, when: "2026-12-18T19:30" }, "Table for 2 at 7:30 PM, not ${this}"],
++    ["formatNumber", call("formatNumber", { value: { "@path": "/tokens" }, decimals: 1 }), { tokens: 182040 }, "182,040.0"],
++    ["formatNumber without grouping", call("formatNumber", { value: 182040, grouping: false }), {}, "182040"],
++    ["formatCurrency", call("formatCurrency", { value: { "@path": "/cost" }, currency: "usd" }), { cost: 25.99 }, "$25.99"],
++    ["formatDate", call("formatDate", { value: { "@path": "/when" }, format: "EEEE, d MMMM yyyy HH:mm" }), { when: "2026-12-18T19:30" }, "Friday, 18 December 2026 19:30"],
++    ["pluralize", call("pluralize", { value: { "@path": "/count" }, one: "1 guest", other: call("formatString", { value: "${/count} guests" }) }), { count: 3 }, "3 guests"],
++    ["pluralize with zero", call("pluralize", { value: { "@path": "/count" }, zero: "No guests yet", one: "1 guest", other: "guests" }), { count: 0 }, "No guests yet"],
++  ])("shows %s", (_, text, data, expected) => {
++    expect(shown(text, data)).toBe(expected);
++  });
++
++  const checked = async (condition: unknown, version: number, data: Record<string, unknown>) => {
++    mount(stored([
++      { id: "root", component: "Column", children: ["go"] },
++      { id: "go_label", component: "Text", text: "Go" },
++      { id: "go", component: "Button", child: "go_label", action: { event: { name: "go" } }, "@checks": [{ condition, message: "Not yet." }] },
++    ], version, data));
++    await tap("go");
++    return fetchMock.mock.calls.length ? "sent" : host.querySelector('[role="alert"]')?.textContent;
++  };
++  const required = (path: string) => call("required", { value: { "@path": path } });
++
++  it.each<[string, unknown, Record<string, unknown>, Record<string, unknown>]>([
++    ["required", required("/name"), { name: "Ana" }, { name: "" }],
++    ["regex", call("regex", { value: { "@path": "/phone" }, pattern: "^\\d{10}$" }), { phone: "0612345678" }, { phone: "06123" }],
++    ["length", call("length", { value: { "@path": "/code" }, min: 4, max: 6 }), { code: "LUME" }, { code: "LU" }],
++    ["numeric", call("numeric", { value: { "@path": "/party" }, min: 1, max: 8 }), { party: 2 }, { party: 9 }],
++    ["email", call("email", { value: { "@path": "/email" } }), { email: "ana@example.com" }, { email: "ana@example" }],
++    ["and", call("and", { values: [required("/name"), required("/email")] }), { name: "Ana", email: "a@b.co" }, { name: "Ana" }],
++    ["or", call("or", { values: [required("/email"), required("/phone")] }), { phone: "0612345678" }, {}],
++    ["not", call("not", { value: required("/declined") }), {}, { declined: "yes" }],
++  ])("runs a %s check on a Button: it sends when the check passes and shows the check's message when it fails", async (_, condition, passing, failing) => {
++    expect(await checked(condition, 1, failing)).toBe("Not yet.");
++    expect(fetchMock).not.toHaveBeenCalled();
++    expect(await checked(condition, 2, passing)).toBe("sent");
++  });
++
++  const type = (element: HTMLInputElement, value: string) => act(() => {
++    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, value);
++    element.dispatchEvent(new Event("input", { bubbles: true }));
++  });
++  const actionsSent = () => fetchMock.mock.calls.filter(([path]) => path.endsWith("/messages"));
++
++  it("shows why a Button's required or email check fails and sends nothing until the entry is fixed", async () => {
++    mount(stored([
++      { id: "root", component: "Column", children: ["email", "send"] },
++      { id: "email", component: "TextField", label: "Email", value: { "@path": "/email" } },
++      { id: "send_label", component: "Text", text: "Send the menu" },
++      { id: "send", component: "Button", child: "send_label", action: { event: { name: "send_menu" } }, "@checks": [
++        { condition: required("/email"), message: "Enter your email." },
++        { condition: call("email", { value: { "@path": "/email" } }), message: "That email does not look right." },
++      ] },
++    ], 1, { email: "" }));
++    await tap("send");
++    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Enter your email.");
++    const field = part("email")!.querySelector("input")!;
++    await type(field, "ana@example");
++    expect(host.querySelector('[role="alert"]')).toBeNull();
++    await tap("send");
++    expect(host.querySelector('[role="alert"]')?.textContent).toBe("That email does not look right.");
++    expect(actionsSent()).toEqual([]);
++    await type(field, "ana@example.com");
++    await tap("send");
++    expect(host.querySelector('[role="alert"]')).toBeNull();
++    expect(actionsSent().map(([, init]) => JSON.parse(String(init?.body)).uiAction)).toEqual([{ messageId: "u1", componentId: "send", version: 1 }]);
++  });
++
++  it("says a failed check needs fixing when the check has no message of its own", async () => {
++    mount(stored([
++      { id: "root", component: "Button", child: "label", action: { event: { name: "go" } }, "@checks": [{ condition: required("/name") }] },
++      { id: "label", component: "Text", text: "Go" },
++    ], 2, {}));
++    await tap("root");
++    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Check what you entered and try again.");
++  });
++
++  const RUNS = [
++    { day: "Dec 11", engine: "Claude", task: "Inbox digest" },
++    { day: "Dec 12", engine: "Codex", task: "Fix flaky test suite" },
++    { day: "Dec 13", engine: "Pi", task: "Price watch: headphones" },
++    { day: "Dec 14", engine: "Claude", task: "Refactor billing module" },
++  ];
++  const filteredTable = (picker: Record<string, unknown>, operator: string) => [
++    { id: "root", component: "Column", children: ["pick", "runs"] },
++    { id: "pick", ...picker },
++    { id: "runs", component: "Table", columns: [{ header: "Day", field: "day" }, { header: "Task", field: "task" }],
++      rows: call("filter", { array: { "@path": "/runs" }, field: picker.component === "TextField" ? "task" : "engine", operator, value: { "@path": "/pick" } }) },
++  ];
++  const tasks = () => [...part("runs")!.querySelectorAll("tbody tr")].map((row) => row.children[1]!.textContent);
++
++  it("narrows a Table at once when a ChoicePicker bound to its filter changes, with no card action sent", async () => {
++    mount(stored(filteredTable({ component: "ChoicePicker", label: "Engine", variant: "multipleSelection", displayStyle: "chips",
++      options: [{ label: "Claude", value: "Claude" }, { label: "Codex", value: "Codex" }, { label: "Pi", value: "Pi" }], value: { "@path": "/pick" } }, "equals"), 1, { pick: [], runs: RUNS }, false, DUSK));
++    expect(tasks()).toEqual(["Inbox digest", "Fix flaky test suite", "Price watch: headphones", "Refactor billing module"]);
++    await act(() => part("pick")!.querySelector<HTMLInputElement>('input[value="Claude"]')!.click());
++    expect(tasks()).toEqual(["Inbox digest", "Refactor billing module"]);
++    await act(() => part("pick")!.querySelector<HTMLInputElement>('input[value="Pi"]')!.click());
++    expect(tasks()).toEqual(["Inbox digest", "Price watch: headphones", "Refactor billing module"]);
++    expect(actionsSent()).toEqual([]);
++  });
++
++  it("narrows a Table as the person types in a search field bound to a contains filter", async () => {
++    mount(stored(filteredTable({ component: "TextField", label: "Search runs", value: { "@path": "/pick" } }, "contains"), 1, { pick: "", runs: RUNS }, false, DUSK));
++    await type(part("pick")!.querySelector("input")!, "fix");
++    expect(tasks()).toEqual(["Fix flaky test suite"]);
++    await type(part("pick")!.querySelector("input")!, "zzz");
++    expect(part("runs")!.textContent).toContain("This table has no data rows.");
++    expect(actionsSent()).toEqual([]);
++  });
++
++  it("opens an openUrl Button's address on a press and sends no card action", async () => {
++    const opened = vi.spyOn(window, "open").mockReturnValue(null);
++    mount(stored([
++      { id: "root", component: "Button", child: "label", action: { functionCall: call("openUrl", { url: { "@path": "/menu" } }) } },
++      { id: "label", component: "Text", text: "See the menu" },
++    ], 1, { menu: "https://example.com/menu" }));
++    await tap("root");
++    expect(opened).toHaveBeenCalledWith("https://example.com/menu", "_blank", "noopener,noreferrer");
++    expect(fetchMock).not.toHaveBeenCalled();
++    opened.mockRestore();
++  });
++});
+diff --git a/src/components/ui-card/UiCardMessage.tsx b/src/components/ui-card/UiCardMessage.tsx
+index 8c00729bfbfe6ad29d6a041618229861c5beb01d..3d6a7d0ac6df0b023f7b1e1d37f694dba6ec8443 100644
+--- a/src/components/ui-card/UiCardMessage.tsx
++++ b/src/components/ui-card/UiCardMessage.tsx
+@@ -5,8 +5,11 @@ import { isRecord, type JsonValue } from "../../../shared/json";
+ import { cn } from "@/lib/cn";
+ import { friendlyError } from "@/lib/plain-error";
+ import { randomUuid } from "@/lib/random-uuid";
++import { openExternalLink } from "@/lib/app-links";
+ import { t } from "@/lib/i18n";
+-import { UI_INPUTS, UI_ROOT_SCOPE, uiButtonLabel, uiChildIds, uiChildren, uiHeading, uiInputWrite, uiString, type UiCardPayload, type UiComponent, type UiScope } from "../../../shared/ui-card";
++import {
++  UI_INPUTS, UI_ROOT_SCOPE, uiButtonLabel, uiButtonLink, uiChildIds, uiChildren, uiFailedCheck, uiHeading, uiInputWrite, uiString, type UiCardPayload, type UiComponent, type UiScope,
++} from "../../../shared/ui-card";
+ import { ASK_CARD_LIFT, ASK_CARD_RING } from "../AskCard";
+ import { formCloseCls, GrokDialog } from "../ui/GrokDialog";
+ import { SegmentedTabs } from "../ui/SegmentedTabs";
+@@ -47,7 +50,7 @@ interface Tap extends UiInputPlace {
+   components: ReadonlyMap<string, UiComponent>;
+   card: UiCardPayload;
+   pending?: string;
+-  tap(componentId: string, scope: UiScope): void;
++  tap(componentId: string, scope: UiScope): boolean;
+   imagesAllowed: boolean;
+   allowImages(): void;
+ }
+@@ -117,7 +120,7 @@ function UiNode({ id, scope, at, opens }: Place & { opens?: () => void }): React
+           aria-busy={busy || undefined}
+           aria-label={accessibleLabel(component)}
+           onClick={(event) => {
+-            if (!opens) return at.tap(id, scope);
++            if (!opens) return void at.tap(id, scope);
+             event.currentTarget.focus();
+             opens();
+           }}
+@@ -200,7 +203,14 @@ function UiModal({ id, scope, at }: Place) {
+   const trigger = String(component.trigger);
+   const [open, setOpen] = useState(false);
+   const button = at.components.get(trigger);
+-  const inside: Tap = { ...at, tap: (componentId, where) => { setOpen(false); at.tap(componentId, where); } };
++  const inside: Tap = {
++    ...at,
++    tap: (componentId, where) => {
++      const went = at.tap(componentId, where);
++      if (went) setOpen(false);
++      return went;
++    },
++  };
+   useEffect(() => {
+     if (!open) return;
+     // a browser's default for a press on the scrim blurs whatever the closing dialog handed focus back to
+@@ -355,6 +365,7 @@ function UiCard({ botId, threadId, messageId, card: stored, name, notice, onStal
+   }, []);
+ 
+   const enter = (componentId: string, scope: UiScope, value: JsonValue) => {
++    setProblem(undefined);
+     setDataModel((data) => {
+       const written = uiInputWrite({ components: stored.components, dataModel: data }, { componentId, value, ...(scope.path ? { scope: scope.path } : {}) });
+       return written.ok ? written.value : data;
+@@ -373,11 +384,19 @@ function UiCard({ botId, threadId, messageId, card: stored, name, notice, onStal
+   }, [botBusy, pending, accepted]);
+ 
+   const tap = (componentId: string, scope: UiScope) => {
+-    if (sending.current) return;
++    if (sending.current) return false;
++    const button = components.get(componentId)!;
++    const unmet = uiFailedCheck(card, button, scope);
++    setProblem(unmet && (unmet.message ?? t("uiCard.checkFailed")));
++    if (unmet) return false;
++    const link = uiButtonLink(card, button, scope);
++    if (link !== undefined) {
++      if (link) void openExternalLink(link);
++      return true;
++    }
+     sending.current = true;
+     turnSeen.current = false;
+     setPending(tapKey(componentId, scope));
+-    setProblem(undefined);
+     void save().then((saveFailure) => saveFailure ?? api(`/api/bots/${botId}/messages`, {
+       method: "POST",
+       body: JSON.stringify({ threadId, sendId: randomUuid(), uiAction: { messageId, componentId, version: card.version, ...(scope.path ? { scope: scope.path } : {}) } }),
+@@ -391,6 +410,7 @@ function UiCard({ botId, threadId, messageId, card: stored, name, notice, onStal
+       setPending(undefined);
+       setProblem(failure);
+     });
++    return true;
+   };
+ 
+   const root = components.get("root");
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 29d6b343836d49732e62cb4d355c26d85333990d..80e901be1570608c1d9dbffe912b5fa060ed44f6 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -7026,6 +7026,7 @@
+   "uiCard.more": "One more",
+   "uiCard.date": "Date for {label}",
+   "uiCard.time": "Time for {label}",
++  "uiCard.checkFailed": "Check what you entered and try again.",
+   "widget.days.everyDay": "Every day",
+   "widget.days.weekdays": "Weekdays",
+   "widget.days.weekends": "Weekends",

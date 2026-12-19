@@ -1,4 +1,4 @@
-From 21c1634ae9bac0f4d3bab3677df02f2e81625a73 Mon Sep 17 00:00:00 2001
+From 3d3343b2853ecf9ed5ca0061658b4ba18ff50ed6 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 21:53:03 +0000
 Subject: [PATCH] The Index follows a Home change at once, and other Devices'
@@ -76,13 +76,13 @@ index 83bb6f427623ca462292ef2e809ef186c587a90a..755f5335a85056be4cad626f3ad94ce7
        const offline = status >= 502;
        const offlineReason = method === "GET" || method === "HEAD" ? `${name} is offline.` : `${name} is offline, so nothing was changed.`;
 diff --git a/server/home-index.e2e.test.ts b/server/home-index.e2e.test.ts
-index 7650e234b30a03bdba04007c7bf468f73b387a18..4c85d3b2f32945765ad88e793bb3728920be9712 100644
+index d0c561451dda946b963aa8fbb14cb5af7c8685c9..287e82d876dd4a8c6df465a203b0d8df69f843cf 100644
 --- a/server/home-index.e2e.test.ts
 +++ b/server/home-index.e2e.test.ts
 @@ -47,7 +47,7 @@ beforeAll(async () => {
-   [pc, laptop, sg] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
-   expect((await api(pc, "PUT", "/api/home", { home: sg.id })).status).toBe(200);
-   for (const server of [pc, laptop]) {
+   [desktopD, laptopC, serverA] = linked.servers as [LinkedServer, LinkedServer, LinkedServer];
+   expect((await api(desktopD, "PUT", "/api/home", { home: serverA.id })).status).toBe(200);
+   for (const server of [desktopD, laptopC]) {
 -    await vi.waitFor(async () => { if ((await chat(server)).sharedList !== null) throw new Error(`${server.host} does not read the Index yet`); }, POLL);
 +    await vi.waitFor(async () => { if ((await chat(server)).sharedList !== null) throw new Error(`${server.host} does not read the Index on the chosen Home yet`); }, { timeout: 3_000, interval: 100 });
    }

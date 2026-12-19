@@ -1,0 +1,40 @@
+From 3a91e38454f72e24d262089e444c26cb35434d90 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 02:06:32 +0000
+Subject: [PATCH] UI cards e2e reads the turn token through agentsEnv, since
+ Claude's agents server is now mounted over loopback HTTP
+
+---
+ server/ui-cards.e2e.test.ts | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/server/ui-cards.e2e.test.ts b/server/ui-cards.e2e.test.ts
+index bd859847e058f1c071dc96d9655dc08c0db6ca31..67957e0084811eb10505b8172b832450cc3caed1 100644
+--- a/server/ui-cards.e2e.test.ts
++++ b/server/ui-cards.e2e.test.ts
+@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
+ 
+ import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
+ import { removeTempDir } from "./testing/cleanup.ts";
++import { agentsEnv } from "./testing/mounted-mcp.ts";
+ 
+ const BASIC = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+ 
+@@ -83,7 +84,7 @@ it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap
+     let token = "";
+     await expect.poll(() => {
+       try {
+-        const env = dump().mcpConfig.mcpServers.agents.env;
++        const env = agentsEnv(dump().mcpConfig.mcpServers.agents);
+         token = env.DUSK_THREAD_ID === threadId ? env.DUSK_COMMS_TOKEN : "";
+       } catch { return false; }
+       return Boolean(token);
+@@ -266,7 +267,7 @@ it("updates a UI card in place with a higher version, refuses a tap on an older
+     let token = "";
+     await expect.poll(() => {
+       try {
+-        const env = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents.env;
++        const env = agentsEnv(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).mcpConfig.mcpServers.agents);
+         token = env.DUSK_THREAD_ID === bot.threadId ? env.DUSK_COMMS_TOKEN : "";
+       } catch { return false; }
+       return Boolean(token);

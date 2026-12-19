@@ -1,0 +1,245 @@
+From e40d346d93e79ae23360930272219d532438f019 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 13:15:09 +0000
+Subject: [PATCH] Bots a bot makes start on the person's New bot defaults for
+ where they work: create_bot and propose_team_setup give each new bot the
+ default computer and whether auto may start its cloud computer, shown on the
+ setup card, and team apply does the same for a bot its file gives no computer
+
+---
+ server/create-bot-model.e2e.test.ts |  4 +++-
+ server/headless/team-apply.test.ts  | 12 +++++++++---
+ server/headless/team-apply.ts       |  4 +++-
+ server/index.ts                     |  4 ++--
+ server/new-bot-defaults.ts          |  7 +++++++
+ server/team-setup-requests.test.ts  |  2 +-
+ server/team-setup-requests.ts       | 12 ++++++++----
+ shared/team-setup.ts                |  5 ++++-
+ 8 files changed, 37 insertions(+), 13 deletions(-)
+
+diff --git a/server/create-bot-model.e2e.test.ts b/server/create-bot-model.e2e.test.ts
+index 49238b3c19e0a13bdd2ea0ca34504199fedddb30..8acb16483f84c08b0ccda383b3642ad7233cc0ad 100644
+--- a/server/create-bot-model.e2e.test.ts
++++ b/server/create-bot-model.e2e.test.ts
+@@ -6,7 +6,7 @@ import { launchVerificationServer } from "../scripts/control-dusk.ts";
+ import { removeTempDir } from "./testing/cleanup.ts";
+ import { agentsEnv } from "./testing/mounted-mcp.ts";
+ 
+-it("Chief creation uses the workspace default or a validated explicit model without inheriting permissions", async () => {
++it("Chief creation uses the workspace default or a validated explicit model and the person's New bot computer, without inheriting permissions", async () => {
+   const temp = mkdtempSync(join(tmpdir(), "dusk-create-model-"));
+   const gate = join(temp, "finish");
+   const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate }, undefined, undefined, undefined, undefined, ["codex"]);
+@@ -26,6 +26,7 @@ it("Chief creation uses the workspace default or a validated explicit model with
+     const defaultModel = { instanceId: "codex", model: codex.models.default, effort: "low" };
+     await api("PATCH", "/api/config", { defaultModelSelection: defaultModel });
+     expect((await api("GET", "/api/config")).defaultModelSelection, "Settings reads the default to keep its account from removal").toEqual(defaultModel);
++    await api("PATCH", "/api/config", { newBotDefaults: { profile: { modelSelection: defaultModel, computer: "off", autoStartVps: false }, memory: {}, skills: [], routines: [] } });
+     const chiefModel = { instanceId: "claude", model: claude.models.default };
+     const chief = (await api("POST", "/api/bots", { name: "Chief", section: "Design", modelSelection: chiefModel }, 201)).bot;
+     // At Ask too, each creation applies at once: dusk bot adds no card of its own.
+@@ -68,6 +69,7 @@ it("Chief creation uses the workspace default or a validated explicit model with
+     for (const [id, modelSelection] of [[first.id, defaultModel], [second.id, explicit]]) {
+       expect(bots.find((bot: any) => bot.id === id)).toMatchObject({
+         section: "Design", modelSelection, approvalMode: "full", autoApprove: false, approvePeerComms: false, connectorScopes: { apps: { gmail: "read" } },
++        computer: "off", autoStartVps: false,
+         soul: "Complete assigned work.",
+       });
+     }
+diff --git a/server/headless/team-apply.test.ts b/server/headless/team-apply.test.ts
+index c2003eb4ca64cdda234884087cf162a0321f72ff..f552414f79aa0860d26939e5b520b5d2baab25b5 100644
+--- a/server/headless/team-apply.test.ts
++++ b/server/headless/team-apply.test.ts
+@@ -15,7 +15,7 @@ import { loadTeamFile, type DesiredBot, type TeamFile } from "./team-file.ts";
+ 
+ type Rec = Record<string, any>;
+ 
+-function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; config?: Rec } = {}) {
++function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; config?: Rec; defaults?: Rec } = {}) {
+   const state = {
+     bots: (seed.bots ?? []).map((bot) => ({ busy: false, title: "", description: "", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, ...bot })) as Rec[],
+     groups: seed.groups ?? [],
+@@ -37,7 +37,7 @@ function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; co
+       if (method === "PUT") for (const [name, value] of Object.entries(body as Rec)) state.config[name] = { ...state.config[name], configured: true, ...(value.everyClaudeBot !== undefined ? { everyClaudeBot: value.everyClaudeBot } : {}) };
+       return state.config;
+     }
+-    if (url.pathname === "/api/bot-defaults") return { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } };
++    if (url.pathname === "/api/bot-defaults") return { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, defaults: seed.defaults ?? { profile: {}, memory: {}, skills: [], routines: [] } };
+     if (url.pathname === "/api/instances") return { instances: [{ instanceId: "claude", driverKind: "claudeAgent", snapshot: { state: "available" }, models: { default: "claude-sonnet-5", options: [{ id: "claude-sonnet-5" }, { id: "claude-haiku-5" }] } }] };
+     if (url.pathname === "/api/sidebar-sections") {
+       if (method === "POST") state.sections.push(body.name);
+@@ -50,7 +50,7 @@ function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; co
+     }
+     if (url.pathname === "/api/bots" && method === "GET") return { bots: state.bots, groups: state.groups };
+     if (url.pathname === "/api/bots" && method === "POST") {
+-      const bot = { id: `bot-${++ids}`, busy: false, name: body.name, title: body.title ?? "", description: body.description ?? "",
++      const bot = { ...body.settings, id: `bot-${++ids}`, busy: false, name: body.name, title: body.title ?? "", description: body.description ?? "",
+         ...(body.section ? { section: body.section } : {}), modelSelection: body.modelSelection ?? { instanceId: "claude", model: "claude-sonnet-5" } };
+       state.bots.push(bot);
+       return { bot };
+@@ -136,6 +136,12 @@ describe("team apply", () => {
+     expect(writes).toEqual([]);
+   });
+ 
++  it("starts a bot the file gives no computer on the person's New bot default", async () => {
++    const { client, state } = workspace({ defaults: { profile: { computer: "off", autoStartVps: false }, memory: {}, skills: [], routines: [] } });
++    await reconcile(client, file({ bots: [{ ...lead, computer: undefined }, priya] }), options());
++    expect(state.bots.find((bot) => bot.name === "Room Lead")).toMatchObject({ computer: "off", autoStartVps: false });
++  });
++
+   it("changes only what differs, with the words for it", async () => {
+     const { client, writes } = workspace();
+     await reconcile(client, file(), options());
+diff --git a/server/headless/team-apply.ts b/server/headless/team-apply.ts
+index 0e5747d0a599ccb9a80bcb833adc36b358de310e..863f0134668e98da81efe18dac6f22a42767ac75 100644
+--- a/server/headless/team-apply.ts
++++ b/server/headless/team-apply.ts
+@@ -9,6 +9,7 @@ import { approvalModeFor } from "../../shared/approval-mode.ts";
+ import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
+ import { lineDiff } from "../../shared/line-diff.ts";
+ import { mask, redactSecretsInText } from "../../shared/redact.ts";
++import { botMadeDefaults } from "../new-bot-defaults.ts";
+ import { describeMs, EXIT, flag, HeadlessError, parseDuration, usageError } from "./args.ts";
+ import { explain, type HeadlessClient } from "./client.ts";
+ import type { VerbContext, VerbOutcome } from "./context.ts";
+@@ -213,7 +214,8 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
+       created.add(key(desired.name));
+       if (!options.apply) continue;
+       const made = await write("/api/bots", { method: "POST", body: JSON.stringify({
+-        useDefaults: false, name: desired.name, ...(desired.title !== undefined ? { title: desired.title } : {}),
++        useDefaults: false, ...(desired.computer ? {} : { settings: botMadeDefaults((await client.json<Rec>("/api/bot-defaults")).defaults) }),
++        name: desired.name, ...(desired.title !== undefined ? { title: desired.title } : {}),
+         ...(desired.description !== undefined ? { description: desired.description } : {}), ...(teamOf(desired) ? { section: teamOf(desired) } : {}),
+         ...(desired.model ? { modelSelection: { ...desired.model, ...(desired.effort ? { effort: desired.effort } : {}) }, requireAvailableModel: true } : {}),
+       }) });
+diff --git a/server/index.ts b/server/index.ts
+index 45bd28fff15382fbcdb6ae81ddb74734f70092e2..ad397b495185b147b0fffc800da3891763de7ce6 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -405,7 +405,7 @@ import { skillReferencesSha256 } from "./skill-storage.ts";
+ import { createSkillsLibraryHost } from "./host/skills-library.ts";
+ import { skillExport } from "./skill-export.ts";
+ import { pickBotName } from "./names.ts";
+-import { botSkillTemplateSchema, newBotDefaultsSchema } from "./new-bot-defaults.ts";
++import { botMadeDefaults, botSkillTemplateSchema, newBotDefaultsSchema } from "./new-bot-defaults.ts";
+ import { expandLearnTurnText, learnSource } from "./skill-learn.ts";
+ import { skillCurator, skillsReadInTurn } from "./skill-curator.ts"; import { createSkillLearning } from "./host/skill-learning.ts"; import { startFocused } from "./skill-choices.ts"; import { setThreadSkills, withThreadMcp } from "./thread-picks.ts";
+ import { connectedAppsForSetup, expandSetupTurnText, setupModeActive, setupSystemPrompt, type SetupConnectedApps } from "./setup-mode.ts"; import { forgetSetupPresser, setupPresser, setupTurnText, takeSetupRequest } from "./setup-request.ts"; import { setupSuggestionsFor } from "./setup-suggestions.ts"; import { createSetupRequestRoutes } from "./routes/setup-request.ts";
+@@ -10329,7 +10329,7 @@ const modelRequests = new ModelRequestService({
+ });
+ const teamSetupTeams = () => [...new Set(["", ...readSections(), ...store.bots.map((bot) => sectionKey(bot.section)), ...store.groups.map((group) => sectionKey(group.section))])];
+ const teamSetupRequests = new TeamSetupRequestService({
+-  store, teams: teamSetupTeams, hasTeamAuthority, canPersist: proposalPersistence, maxBots: MAX_WORKSPACE_BOTS, botLimit, onBotCreated: startFocused,
++  store, teams: teamSetupTeams, hasTeamAuthority, canPersist: proposalPersistence, maxBots: MAX_WORKSPACE_BOTS, botLimit, onBotCreated: startFocused, newBotDefaults: () => botMadeDefaults(cfg.newBotDefaults),
+   autoApply: appliesDirectly,
+   validateChange: (before, fields, asking) => assertTeamComputerChangeIdle(before, { ...before, ...fields }, asking),
+   prepareChange: (before, fields, asking) => prepareTeamComputerChange(before, { ...before, ...fields }, asking),
+diff --git a/server/new-bot-defaults.ts b/server/new-bot-defaults.ts
+index dd85f68d7c16c0dc27916a23775b761769e1db87..f49c8185985ec9006e04c71a1b272c0bd5ef0d44 100644
+--- a/server/new-bot-defaults.ts
++++ b/server/new-bot-defaults.ts
+@@ -4,6 +4,7 @@ import { EFFORT_LEVELS, MAUS_COLOR_NAMES } from "../shared/wire.ts";
+ import { isModelVariant } from "./contracts.ts";
+ import { normalizeCronSchedule } from "../shared/routine-schedule.ts";
+ import { parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
++import type { TeamSetupFields } from "../shared/team-setup.ts";
+ 
+ const strings = (max: number, length: number) => z.array(z.string().max(length)).max(max);
+ const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+@@ -109,6 +110,12 @@ export const newBotDefaultsSchema = z.object({
+   "Bot defaults must fit within 900 KB");
+ 
+ export type NewBotDefaults = z.infer<typeof newBotDefaultsSchema>;
++
++export function botMadeDefaults(saved: NewBotDefaults | undefined): Pick<TeamSetupFields, "computer" | "autoStartVps"> {
++  const { computer, autoStartVps } = saved?.profile ?? {};
++  return { ...(computer ? { computer } : {}), ...(autoStartVps === undefined ? {} : { autoStartVps }) };
++}
++
+ /** The first thing wrong, as one sentence: a field's own message, else which field is not valid. */
+ function settingsError(error: z.ZodError): string {
+   const issue = error.issues[0];
+diff --git a/server/team-setup-requests.test.ts b/server/team-setup-requests.test.ts
+index 2fe13b63a026a927f420102210fa89465c51a593..79cd55a5be69294c45163f1b7193dd88db5d66b6 100644
+--- a/server/team-setup-requests.test.ts
++++ b/server/team-setup-requests.test.ts
+@@ -50,7 +50,7 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean
+   const canPersist = vi.fn((): { ok: true } | { ok: false; status: number; error: string } => ({ ok: true }));
+   const created = vi.fn();
+   const service = new TeamSetupRequestService({ store, teams: () => teams, maxBots: 100, hasTeamAuthority, botLimit: createBotLimit({ starter: () => plan.starter, bots: () => bots }),
+-    canPersist, ownsThread: () => sourceExists, targetBusy, deleteBot, autoApply, validateChange, onBotCreated: created,
++    canPersist, ownsThread: () => sourceExists, targetBusy, deleteBot, autoApply, validateChange, onBotCreated: created, newBotDefaults: () => ({}),
+     validateModel: (selection, current) => {
+       if (!({ claude: ["sonnet", "opus"], codex: ["gpt-fixture"] }[selection.instanceId]?.includes(selection.model))) return "Model is not in the current catalog";
+       return current?.approvalMode === "full" && selection.instanceId !== current.modelSelection.instanceId ? "Existing permissions are incompatible" : null;
+diff --git a/server/team-setup-requests.ts b/server/team-setup-requests.ts
+index a18499cfa8e148878ade0eec9a08807d1e635711..35470ae256624e3291dc5738f69ec71e1f11e4e9 100644
+--- a/server/team-setup-requests.ts
++++ b/server/team-setup-requests.ts
+@@ -16,7 +16,8 @@ import type { TeamSetupFields, TeamSetupOperation, TeamSetupRequest, TeamSetupRe
+ 
+ const section = (value?: string) => value?.trim() || "";
+ const teamName = z.string().trim().min(1).max(60).refine(fitsOnOneLine).refine((value) => redactSecretsInText(value) === value, "Team names cannot contain credentials");
+-const FIELD_LABELS: Record<string, string> = { name: "Name", title: "Title", description: "Description", section: "Sidebar section", cwd: "Working folder", mcpServers: "MCP servers" };
++const FIELD_LABELS: Record<string, string> = { name: "Name", title: "Title", description: "Description", section: "Sidebar section", cwd: "Working folder", mcpServers: "MCP servers",
++  computer: "Works on (your New bot default)", autoStartVps: "Auto may start its cloud computer (your New bot default)" };
+ const modelSelectionText = (selection: ModelSelection) =>
+   `${selection.instanceId}/${selection.model}${selection.variant ? ` (variant ${selection.variant})` : " (no variant)"}${selection.effort ? ` (effort ${selection.effort})` : ""}`;
+ const fieldsSchema = z.object({
+@@ -95,6 +96,7 @@ interface Options {
+   /** `request` only for a reviewed deletion; Undo of a creation deletes without one. */
+   deleteBot(botId: string, revalidate: () => void, request?: TeamSetupRequest): Promise<void>;
+   onBotCreated?(botId: string): void;
++  newBotDefaults(): Pick<TeamSetupFields, "computer" | "autoStartVps">;
+ }
+ 
+ /** What a bot that is not a Chief may do when its person asks it for a new bot: make exactly that one, in its own
+@@ -130,14 +132,16 @@ export class TeamSetupRequestService {
+     return scope;
+   }
+ 
+-  private fields(input: z.infer<typeof fieldsSchema>, current?: BotRecord): TeamSetupFields {
+-    const { section: targetSection, modelSelection, chiefOfStaff, cwd: rawCwd, color, mcpServers, ...profile } = input;
++  private fields(input: z.infer<typeof fieldsSchema> & Pick<TeamSetupFields, "computer" | "autoStartVps">, current?: BotRecord): TeamSetupFields {
++    const { section: targetSection, modelSelection, chiefOfStaff, cwd: rawCwd, color, mcpServers, computer, autoStartVps, ...profile } = input;
+     // the look is chosen once, at creation; the person changes it in the app
+     if (current && (color !== undefined || profile.mascotBody !== undefined)) throw new TeamSetupError("A bot's colour and body can only be chosen when creating it; the person changes them in the app");
+     const safe = Object.fromEntries(Object.entries(profile).map(([key, value]) => [key, redactSecretsInText(value!)]));
+     const parsed = parseBotProfilePatch(safe, true);
+     if (!parsed.ok) throw new TeamSetupError(parsed.error);
+     const result: TeamSetupFields = { ...parsed.patch };
++    if (computer !== undefined) result.computer = computer;
++    if (autoStartVps !== undefined) result.autoStartVps = autoStartVps;
+     if (targetSection !== undefined) result.section = targetSection;
+     if (chiefOfStaff !== undefined) result.chiefOfStaff = chiefOfStaff;
+     if (color !== undefined) result.color = color;
+@@ -229,7 +233,7 @@ export class TeamSetupRequestService {
+     if (combined.size > 8) throw new TeamSetupError("Review at most eight bots in one setup");
+     const operations: TeamSetupOperation[] = [...combined.values()].map((operation) => {
+       const target = operation.action === "update" ? this.options.store.bot(operation.botId) : undefined;
+-      const fields = this.fields({ ...operation.fields, section: operation.fields.section ?? target?.section ?? chief.section ?? "" }, target ?? undefined);
++      const fields = this.fields({ ...(operation.action === "create" ? this.options.newBotDefaults() : {}), ...operation.fields, section: operation.fields.section ?? target?.section ?? chief.section ?? "" }, target ?? undefined);
+       return { action: operation.action, botId: operation.action === "create" ? newId() : operation.botId,
+         ...(operation.action === "create" ? { threadId: newId() } : {}),
+         fields,
+diff --git a/shared/team-setup.ts b/shared/team-setup.ts
+index 61bca3858d1d0c4b025e4cdef65e810648887733..9934b92a7de6dc47c7501bf9eb80742019d3903a 100644
+--- a/shared/team-setup.ts
++++ b/shared/team-setup.ts
+@@ -1,5 +1,5 @@
+ import type { StoredBodyId } from "./bot-body.ts";
+-import type { MausColor, ModelSelection } from "./wire.ts";
++import type { MausColor, ModelSelection, Surface } from "./wire.ts";
+ 
+ export interface TeamSetupFields {
+   name?: string;
+@@ -13,6 +13,9 @@ export interface TeamSetupFields {
+   mascotBody?: StoredBodyId | null;
+   /** Create only: the MCP servers its role needs; every other starts off for it. */
+   mcpServers?: string[];
++  /** Create only: where the new bot works, from the person's New bot defaults; never chosen by a bot. */
++  computer?: Surface | "off";
++  autoStartVps?: boolean;
+   section?: string;
+   modelSelection?: ModelSelection;
+   chiefOfStaff?: boolean;

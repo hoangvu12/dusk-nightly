@@ -1,4 +1,4 @@
-From d5f1c5e6790934e60d921cddb9d388f3542001e1 Mon Sep 17 00:00:00 2001
+From 4a29dfa7c5f5aac5cc2a1630911b9228255d60da Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 12:16:50 +0700
 Subject: [PATCH] Computers: delete the Local VM start-up recovery, which

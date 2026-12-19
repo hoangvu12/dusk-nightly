@@ -1,0 +1,2206 @@
+From 030f2b38c4e97db3387f40e97d094d26a6a3c374 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 23:10:10 +0000
+Subject: [PATCH] A message sent while the bot works never stops the turn: it
+ gets a quick reply that sees the running steps and their age and only
+ answers, and the message reaches the running turn, or the next one where the
+ engine can't take it mid-turn, with that reply quoted as already said
+
+---
+ docs/verification/chat-turns.md           |  26 ---
+ docs/verification/reply-while-working.md  |  59 +++--
+ scripts/control-dusk.ts                   |   2 -
+ scripts/testing/vitest-shard-weights.json |   1 -
+ server/host/person-first.test.ts          | 182 ---------------
+ server/host/person-first.ts               | 177 ---------------
+ server/host/person-stop.ts                |   5 -
+ server/host/side-replies.test.ts          | 263 +++++++++-------------
+ server/host/side-replies.ts               | 124 ++++------
+ server/host/silence-restart.ts            |   5 +-
+ server/host/turn-workers.ts               |   4 +
+ server/index.ts                           |  22 +-
+ server/person-first.e2e.test.ts           | 122 ----------
+ server/reply-habits.ts                    |   2 +-
+ server/routes/bot-messages-refs.test.ts   |   1 -
+ server/side-reply-prompt.ts               | 127 ++++-------
+ server/skill-command.test.ts              |  11 +-
+ server/steer-e2e.test.ts                  | 130 +++++++++--
+ server/testing/fake-acp-cli.ts            |   9 +
+ server/testing/fake-claude-cli.ts         |   2 +
+ shared/skill-command.ts                   |   4 +
+ src/locales/de.json                       |   6 +-
+ src/locales/en.json                       |   6 +-
+ src/locales/es.json                       |   6 +-
+ src/locales/source-hashes.json            |  18 +-
+ src/locales/zh.json                       |   6 +-
+ 26 files changed, 377 insertions(+), 943 deletions(-)
+ delete mode 100644 server/host/person-first.test.ts
+ delete mode 100644 server/host/person-first.ts
+ delete mode 100644 server/person-first.e2e.test.ts
+
+diff --git a/docs/verification/chat-turns.md b/docs/verification/chat-turns.md
+index 2450a1b7cefdb4055a4ca15bd6fa98b5fe8fd858..d892e9f18a570bd03cfe8495bc4d8f0e2f5a0e39 100644
+--- a/docs/verification/chat-turns.md
++++ b/docs/verification/chat-turns.md
+@@ -248,32 +248,6 @@ do not substitute for that native check.
+ Processes that intentionally detach into a different group are not owned by
+ this POSIX group-based cancellation.
+ 
+-## The person's message during a long tool call
+-
+-```sh
+-pnpm exec vitest run server/person-first.e2e.test.ts server/host/person-first.test.ts
+-```
+-
+-A message from the person in their own chat never waits behind a long tool
+-call. The e2e test launches the isolated fixture as the desktop app runs it
+-(the owner capability makes the send the person's own), scripts one Bash call
+-that holds like a CI poll, and sends a second message, which is steered into
+-the turn and stays unread. `DUSK_PERSON_FIRST_MS=1500` stands in for the minute a
+-tool call may hold it. The turn must be stopped with the row "Stopped a step
+-that had run for N s, to answer you first", the person's message must stay one
+-row, and the next turn must lead with their words and the note naming the
+-stopped step, so the bot's reply answers them. A message from a room, a
+-routine, a teammate or an app never stops a turn this way, and neither does
+-one sent while the turn waits on the person or a computer
+-(`server/host/person-first.test.ts`).
+-
+-### Last exercised
+-
+-2026-10-30, macOS, isolated fixture from the e2e test: the scripted CI poll
+-was stopped 1.5 s after the steered question, and the fake engine answered the
+-question in the next turn. With the steered message's watch removed, the
+-question stayed unanswered for 30 s and the test failed.
+-
+ ## Threads of one bot at the same time
+ 
+ Different threads of one bot run at once. A saved `threads.maxConcurrentPerBot` sets how many. With none saved, a Cloud
+diff --git a/docs/verification/reply-while-working.md b/docs/verification/reply-while-working.md
+index 8acb208010fe4372059511c2e955efb1941f68dc..d8aafa485df22a19a2418db8fb124a97fd34440d 100644
+--- a/docs/verification/reply-while-working.md
++++ b/docs/verification/reply-while-working.md
+@@ -6,31 +6,30 @@
+   gets a quick reply from a small fast model in a separate call, usually within
+   a few seconds, as an ordinary bot message (`sideReply: true`, no `turnId`,
+   so no tool chips, receipts or "Worked for" fold). The working line stays
+-  below it.
+-- The same call decides what happens to the running task:
+-  - **answer** (a question or small talk): only the reply; the turn runs on
+-    untouched and never sees the question.
+-  - **steer** (extra information or a correction): an acknowledgement, and the
+-    person's words go into the running turn with a note not to answer them on
+-    their own. An engine that cannot take input mid-turn, or a turn that is
+-    ending, gets them first in the queue, so its continuation runs them.
+-  - **task** (a separate new ask: something else to find, make or check, or a
+-    question that needs a lookup): an acknowledgement, and the ask goes into the
+-    running turn with a note to do it alongside the first and open each result
+-    with which ask it finishes; the first task is never stopped. An engine that
+-    cannot take input mid-turn gets it first in the queue, and the reply says it
+-    starts once the current task is done. Later quick replies see every ask the
+-    turn has taken on.
+-  - **stop**: the reply, then the person's own Stop.
+-  - **redirect**: the reply, the new ask queued first, then Stop, so it runs next.
++  below it. The turn never pauses or stops for it.
++- The responder sees where the work stands: the ask, the status line, each
++  step still running and for how long, subagents and threads the request
++  started that still run, the steps done, the checklist and what the bot told
++  the person. It only answers, and never decides what happens to the work: a
++  question gets a one-line answer, a detail or correction a short
++  acknowledgement, a new request when it fits in ("Sure, right after the
++  tests."), and a change is left to the work.
++- Every message then reaches the running turn at its next step with a note that
++  quotes the reply as already said, so the turn decides whether it changes the
++  work and says only what is new. An engine that cannot take input mid-turn
++  gets it first in the queue for the next turn. A reply that is ready only after
++  the turn ended is dropped, and the next turn answers the message itself.
++- Side replies stay in the chat but are left out of the history a rebuilt
++  session replays.
+ - No quick reply (no writer, an error, a timeout after 12 s, an unreadable
+   answer): the message goes into the running turn with a neutral note (take it
+   in, or do it as well if it is a separate ask, and keep the earlier task going
+-  unless told to stop), or is queued first when the turn cannot take it, with
+-  person-first.
++  unless told to stop), or is queued first when the turn cannot take it.
++- Only bare stop words stop the turn (the person's own Stop); anything longer
++  is a message like any other.
+ - Never in rooms: room messages keep queueing for the room's next turn and room
+   routing picks who answers. Never for apps, teammates, routines, relayed
+-  lines, calls, images, an explicit queue or restart choice, a turn waiting on
++  lines, calls, images, slash commands, an explicit Queue or Send now, a turn waiting on
+   the person, or with `features.quickUpdates` off (the default; it is on only
+   once the person turns on Quick updates while working).
+ 
+@@ -40,7 +39,8 @@ In a one-to-one chat Enter (a tap of Send on a phone) steers by default: the
+ line shows in the chat at once as an ordinary user bubble and nothing waits
+ above the composer. Ctrl/⌘+Enter (a held Send on a phone) is the explicit
+ queue: only that message waits in the card above the composer, until the turn
+-ends, on every engine. Settings can swap the two.
++ends, on every engine. Settings can swap the two. The send menu's Send now
++stops the turn and starts over with the message.
+ 
+ | Engine | How a steer reaches the running turn |
+ |---|---|
+@@ -48,7 +48,7 @@ ends, on every engine. Settings can swap the two.
+ | Codex | `turn/steer` on the app-server's live turn |
+ | API bots (OpenAI-compatible, OpenRouter, Groq, Cerebras, Mistral, Claude API, xAI, ...) | added to the running loop's messages before its next request |
+ | Pi, Muse Code | the engine's own mid-turn input |
+-| ACP engines (OpenCode, Gemini, Kimi, Qwen, Copilot, Cursor, Cline, Grok, Droid, Antigravity, Hermes) | no mid-turn input: the quick reply's `steer` stops the turn and carries on with the line; with no quick reply the line is shown at once, runs first after the turn, and person-first stops a tool call it has waited 60 s on |
++| ACP engines (OpenCode, Gemini, Kimi, Qwen, Copilot, Cursor, Cline, Grok, Droid, Antigravity, Hermes) | no mid-turn input: the line is shown at once and runs first after the turn, which is never stopped for it; only a burst into a turn that has said and done nothing yet stops it so one turn takes both lines |
+ 
+ In advanced mode (`features.advancedStopInComposer`, which follows advanced mode
+ unless set) the composer's call button is Stop while a turn runs and the call
+@@ -88,9 +88,8 @@ FAKE_CLAUDE_TEXT_ROUTES=$PWD/routes.json \
+ 
+ ```json
+ {
+-  "<<<\nok please stop now": "{\"kind\":\"stop\",\"reply\":\"Okay, I've stopped.\"}",
+-  "<<<\nonly direct flights please": "{\"kind\":\"steer\",\"reply\":\"Got it, direct flights only.\"}",
+-  "<<<\nare you doing this yourself?": "{\"kind\":\"answer\",\"reply\":\"Yes, I'm doing this myself.\"}"
++  "<<<\nonly direct flights please": "Got it, direct flights only.",
++  "<<<\nare you doing this yourself?": "Yes, I'm doing this myself."
+ }
+ ```
+ 
+@@ -106,13 +105,13 @@ renderer shows the result over SSE.
+ 
+ Expected, in `GET /api/bots`: the question's row is `steered: true`, a
+ `sideReply` bot row follows it within a second and the turn stays busy with its
+-next tool call after it; the steer gets its `sideReply` acknowledgement and the
+-turn then says the `ifSteered` text; the stop gets its reply, a
++next tool call after it; the correction gets its `sideReply` acknowledgement and
++the turn then says the `ifSteered` text. A bare "stop" gets no reply, a
+ `stopped: You stopped this.` row and `busy: false`. The server log has one
+-`side reply: answer|steer|stop in THREAD after N ms` line per message.
++`side reply: written in THREAD after N ms` line per message.
+ 
+-The permanent form is the `replies while working` and `several things at once
+-in one chat` cases in `server/steer-e2e.test.ts`; routing, timeouts, ordering and who gets a quick
++The permanent form is the `replies while working`, `several things at once in
++one chat` and `long step` cases in `server/steer-e2e.test.ts`; routing, timeouts, ordering and who gets a quick
+ reply are in `server/host/side-replies.test.ts`, and the writer choice in
+ `server/side-jobs.test.ts`.
+ 
+diff --git a/scripts/control-dusk.ts b/scripts/control-dusk.ts
+index c1a54c7320fb91b5d95f5b00e7f8b28d13ffe39b..8f16c11effc7eacc7cf0de329cd147645a66f348 100644
+--- a/scripts/control-dusk.ts
++++ b/scripts/control-dusk.ts
+@@ -260,8 +260,6 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
+   if (parentEnv.DUSK_TEST_LOCAL_BROWSER_GUARD === "1") childEnv.DUSK_TEST_LOCAL_BROWSER_GUARD = "1";
+   // The first-reply rescue's delay in ms, so a check need not sit through 20 s of silence.
+   if (/^\d{1,6}$/.test(parentEnv.DUSK_FIRST_REPLY_NOTICE_MS ?? "")) childEnv.DUSK_FIRST_REPLY_NOTICE_MS = parentEnv.DUSK_FIRST_REPLY_NOTICE_MS;
+-  // How long a tool call may hold the person's message unread, in ms, so a check need not sit through a minute.
+-  if (/^\d{1,6}$/.test(parentEnv.DUSK_PERSON_FIRST_MS ?? "")) childEnv.DUSK_PERSON_FIRST_MS = parentEnv.DUSK_PERSON_FIRST_MS;
+   // How often @devs reports are asked about, in ms, so a check sees a fix arrive without an hour's wait.
+   if (/^\d{1,7}$/.test(parentEnv.DUSK_DEVS_STATUS_MS ?? "")) childEnv.DUSK_DEVS_STATUS_MS = parentEnv.DUSK_DEVS_STATUS_MS;
+   // The quiet-status knobs in ms, so a long tool call shows its sign of life without a minute's wait.
+diff --git a/scripts/testing/vitest-shard-weights.json b/scripts/testing/vitest-shard-weights.json
+index a9069c1fab3c4740dc12a34cade4689aeb5f7fc3..26de0d0c9832396b9915c283f4b99ccc6c4f18ca 100644
+--- a/scripts/testing/vitest-shard-weights.json
++++ b/scripts/testing/vitest-shard-weights.json
+@@ -651,7 +651,6 @@
+     "server/pdf-extract.e2e.test.ts": 8,
+     "server/peer-allowlist.e2e.test.ts": 17,
+     "server/peer-approval.e2e.test.ts": 10,
+-    "server/person-first.e2e.test.ts": 6,
+     "server/person-only-answers.e2e.test.ts": 4,
+     "server/person-stop.e2e.test.ts": 8,
+     "server/person-waits.e2e.test.ts": 35,
+diff --git a/server/host/person-first.test.ts b/server/host/person-first.test.ts
+deleted file mode 100644
+index f2b69f33c281a9ade9018fdc7fa16cb435be97d0..0000000000000000000000000000000000000000
+--- a/server/host/person-first.test.ts
++++ /dev/null
+@@ -1,182 +0,0 @@
+-import { describe, expect, it } from "vitest";
+-
+-import type { RuntimeEvent } from "../contracts.ts";
+-import { createPersonFirst, PERSON_FIRST_MS, ranFor, stoppedLine, stoppedNote, type PersonWait } from "./person-first.ts";
+-
+-const T = "thread-1";
+-const MIN = 60_000;
+-
+-function harness(options: { waiting?: () => boolean } = {}) {
+-  let clock = 1_000_000;
+-  const timers: Array<{ at: number; run: () => void; live: boolean }> = [];
+-  const stops: string[] = [];
+-  const requeued: string[] = [];
+-  const first = createPersonFirst({
+-    waiting: () => options.waiting?.() ?? false,
+-    stop: async (_threadId, line) => { stops.push(line); },
+-    now: () => clock,
+-    schedule: (run, ms) => {
+-      const timer = { at: clock + ms, run, live: true };
+-      timers.push(timer);
+-      return () => { timer.live = false; };
+-    },
+-  });
+-  const base = { eventId: "e", provider: "claudeAgent" as const, threadId: T, createdAt: "", turnId: "turn-1" };
+-  const emit = (event: RuntimeEvent) => first.onEvent(event);
+-  return {
+-    first,
+-    stops,
+-    requeued,
+-    /** Moves the clock, running the timers that come due on the way. */
+-    async advance(ms: number) {
+-      const end = clock + ms;
+-      for (;;) {
+-        const due = timers.filter((timer) => timer.live && timer.at <= end).sort((a, b) => a.at - b.at)[0];
+-        if (!due) break;
+-        due.live = false;
+-        clock = due.at;
+-        due.run();
+-      }
+-      clock = end;
+-      await Promise.resolve();
+-      await Promise.resolve();
+-    },
+-    turnStarted: () => emit({ ...base, type: "turn.started" }),
+-    toolStarted: (itemId: string, summary = "gh run view 42; sleep 30", subagentId?: string) =>
+-      emit({ ...base, type: "item.started", itemType: "tool", itemId, title: "Bash", summary, ...(subagentId ? { subagentId } : {}) }),
+-    toolDone: (itemId: string) => emit({ ...base, type: "item.completed", itemType: "tool", itemId, ok: true }),
+-    said: (delta: string) => emit({ ...base, type: "content.delta", streamKind: "assistant_text", delta }),
+-    turnCompleted: () => emit({ ...base, type: "turn.completed", ok: true, stopReason: "end_turn", cost: null }),
+-    steered: (): PersonWait => ({ requeue: (note) => requeued.push(note ?? "") }),
+-  };
+-}
+-
+-describe("the person's message goes first", () => {
+-  it("stops a tool call that has already held them a minute, and runs their message next with what was stopped", async () => {
+-    const h = harness();
+-    h.turnStarted();
+-    h.toolStarted("poll");
+-    await h.advance(9 * MIN);
+-    h.first.wait(T, h.steered());
+-    await h.advance(0);
+-    expect(h.stops).toEqual(["Stopped a step that had run for 9 min, to answer you first"]);
+-    expect(h.requeued).toEqual([stoppedNote("Bash: gh run view 42; sleep 30", 9 * MIN)]);
+-    expect(h.requeued[0]).toContain("do not wait inside a command again: check it once, then use wait_until or a one-time trigger");
+-  });
+-
+-  it("gives a young tool call the rest of its minute, and leaves the turn alone when it returns and the bot answers", async () => {
+-    const h = harness();
+-    h.turnStarted();
+-    h.toolStarted("build");
+-    await h.advance(10_000);
+-    h.first.wait(T, h.steered());
+-    await h.advance(20_000);
+-    h.toolDone("build");
+-    h.said("The PR is #42; I'll tell you when CI is done.");
+-    h.toolStarted("next", "npm test");
+-    await h.advance(10 * MIN);
+-    expect(h.stops).toEqual([]);
+-    expect(h.requeued).toEqual([]);
+-  });
+-
+-  it("stops the call when it reaches its minute with the message still unread", async () => {
+-    const h = harness();
+-    h.turnStarted();
+-    h.toolStarted("poll");
+-    await h.advance(10_000);
+-    h.first.wait(T, h.steered());
+-    await h.advance(PERSON_FIRST_MS - 10_000 - 1);
+-    expect(h.stops).toEqual([]);
+-    await h.advance(1);
+-    expect(h.stops).toEqual([stoppedLine(PERSON_FIRST_MS)]);
+-    expect(h.requeued).toHaveLength(1);
+-  });
+-
+-  it("does not count words the engine was already writing when the message came", async () => {
+-    const h = harness();
+-    h.turnStarted();
+-    h.first.wait(T, h.steered());
+-    h.said("Checking CI again…");
+-    h.toolStarted("poll");
+-    await h.advance(PERSON_FIRST_MS);
+-    expect(h.stops).toHaveLength(1);
+-  });
+-
+-  it("stops a bot that read the message and went on into another long call without a word", async () => {
+-    const h = harness();
+-    h.turnStarted();
+-    h.toolStarted("first");
+-    h.first.wait(T, h.steered());
+-    await h.advance(5_000);
+-    h.toolDone("first");
+-    h.toolStarted("second");
+-    await h.advance(PERSON_FIRST_MS);
+-    expect(h.stops).toHaveLength(1);
+-  });
+-
+-  it("never stops a turn waiting on the person or a computer, and looks again once it is not", async () => {
+-    let waiting = true;
+-    const h = harness({ waiting: () => waiting });
+-    h.turnStarted();
+-    h.toolStarted("ask");
+-    h.first.wait(T, h.steered());
+-    await h.advance(5 * MIN);
+-    expect(h.stops).toEqual([]);
+-    waiting = false;
+-    await h.advance(10_000);
+-    expect(h.stops).toHaveLength(1);
+-  });
+-
+-  it("leaves a subagent working past its minute alone, but still stops the bot's own long call beside it", async () => {
+-    const h = harness();
+-    h.turnStarted();
+-    h.toolStarted("research", "", "research");
+-    h.toolStarted("inside", "curl example.test", "research");
+-    await h.advance(5 * MIN);
+-    h.first.wait(T, h.steered());
+-    await h.advance(10 * MIN);
+-    expect(h.stops).toEqual([]);
+-    h.toolStarted("poll");
+-    await h.advance(PERSON_FIRST_MS);
+-    expect(h.stops).toEqual([stoppedLine(PERSON_FIRST_MS)]);
+-  });
+-
+-  it("only stops for a message already in the queue: the queue runs it next", async () => {
+-    const h = harness();
+-    h.turnStarted();
+-    h.toolStarted("poll");
+-    await h.advance(2 * MIN);
+-    h.first.wait(T, {});
+-    await h.advance(0);
+-    expect(h.stops).toHaveLength(1);
+-    expect(h.requeued).toEqual([]);
+-  });
+-
+-  it("stops once, queues every waiting message, and forgets a turn that ended", async () => {
+-    const h = harness();
+-    h.turnStarted();
+-    h.toolStarted("poll");
+-    h.first.wait(T, h.steered());
+-    h.first.wait(T, h.steered());
+-    await h.advance(2 * MIN);
+-    expect(h.stops).toHaveLength(1);
+-    expect(h.requeued).toEqual(["", stoppedNote("Bash: gh run view 42; sleep 30", PERSON_FIRST_MS)]);
+-    h.first.wait(T, h.steered());
+-    await h.advance(2 * MIN);
+-    expect(h.stops).toHaveLength(1);
+-
+-    h.turnCompleted();
+-    h.turnStarted();
+-    h.toolStarted("other");
+-    h.first.wait(T, h.steered());
+-    h.turnCompleted();
+-    await h.advance(5 * MIN);
+-    expect(h.stops).toHaveLength(1);
+-  });
+-
+-  it("says how long the step ran in plain words", () => {
+-    expect(ranFor(45_000)).toBe("45 s");
+-    expect(ranFor(89_000)).toBe("89 s");
+-    expect(ranFor(9 * MIN + 20_000)).toBe("9 min");
+-  });
+-});
+diff --git a/server/host/person-first.ts b/server/host/person-first.ts
+deleted file mode 100644
+index 72dd8a5a2a4086ad17024ce35da5b064ec8c9090..0000000000000000000000000000000000000000
+--- a/server/host/person-first.ts
++++ /dev/null
+@@ -1,177 +0,0 @@
+-// The person's own message in their one-to-one chat goes first. Sent while the bot works, it is steered into the running
+-// turn or waits in the queue, and the engine reads a steered message only once the tool call it is in returns: a command
+-// that polls CI can keep it unread for ten minutes. So once a tool call has run PERSON_FIRST_MS while the person's message
+-// waits unanswered, the turn is stopped and the message runs next, ahead of anything else queued in that chat. Only a
+-// person's own message does this: rooms, routines, teammates and apps wait their turn. A turn waiting on the person (a
+-// question, a sign-in) or on a computer is never stopped this way.
+-import type { RuntimeEvent } from "../contracts.ts";
+-
+-export const PERSON_FIRST_MS = 60_000;
+-/** How soon a turn that was waiting on the person or a computer when its time came is looked at again. */
+-const RECHECK_MS = 10_000;
+-
+-/** A message from the person that waits on the running turn. */
+-export interface PersonWait {
+-  /** Steered into the turn, so stopping the turn would drop it: this queues it again, ahead of the queue, with `note`
+-   * (what was stopped, for the model; on the newest one only) after the person's words. Absent when it already waits in
+-   * the queue. */
+-  requeue?(note?: string): void;
+-}
+-
+-export interface PersonFirstDeps {
+-  waiting(threadId: string): boolean;
+-  /** Stops the thread's running turn; `line` is the plain sentence the person sees for it. */
+-  stop(threadId: string, line: string): Promise<unknown>;
+-  firstMs?: number;
+-  now?(): number;
+-  /** Runs `run` after `ms`; the returned function cancels it. */
+-  schedule?(run: () => void, ms: number): () => void;
+-}
+-
+-interface RunningTool {
+-  at: number;
+-  /** The tool and, for a shell call, its command, as the engine described it. */
+-  label: string;
+-}
+-
+-interface Watch {
+-  tools: Map<string, RunningTool>;
+-  waits: PersonWait[];
+-  /** A tool call returned since the newest waiting message, so the engine's next step has read it. */
+-  read: boolean;
+-  cancel: (() => void) | null;
+-  acted: boolean;
+-}
+-
+-/** "45 s", "9 min". */
+-export function ranFor(ms: number): string {
+-  return ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`;
+-}
+-
+-export function stoppedLine(ms: number): string {
+-  return `Stopped a step that had run for ${ranFor(ms)}, to answer you first`;
+-}
+-
+-/** What the model is told after the person's words, in the turn that answers them. */
+-export function stoppedNote(label: string, ms: number): string {
+-  return `[dusk bot: your step ${JSON.stringify(label)} had run for ${ranFor(ms)} with this message unread, so it was stopped for you to answer first. Answer this now. If that step still matters, do not wait inside a command again: check it once, then use wait_until or a one-time trigger to check back.]`;
+-}
+-
+-function toolLabel(event: Extract<RuntimeEvent, { type: "item.started" }>): string {
+-  const title = (event.title ?? "tool").trim() || "tool";
+-  const summary = event.summary?.replace(/\s+/g, " ").trim();
+-  return summary ? `${title}: ${summary}` : title;
+-}
+-
+-function botsOwnCallId(event: Extract<RuntimeEvent, { type: "item.started" }>): string | null {
+-  return event.itemType === "tool" && !event.subagentId ? event.itemId || null : null;
+-}
+-
+-export function createPersonFirst(deps: PersonFirstDeps) {
+-  const firstMs = Math.max(500, deps.firstMs ?? PERSON_FIRST_MS);
+-  const now = deps.now ?? Date.now;
+-  const schedule = deps.schedule ?? ((run: () => void, ms: number) => {
+-    const timer = setTimeout(run, ms);
+-    timer.unref?.();
+-    return () => clearTimeout(timer);
+-  });
+-  const watches = new Map<string, Watch>();
+-
+-  const watchOf = (threadId: string): Watch => {
+-    let watch = watches.get(threadId);
+-    if (!watch) watches.set(threadId, (watch = { tools: new Map(), waits: [], read: false, cancel: null, acted: false }));
+-    return watch;
+-  };
+-
+-  const disarm = (watch: Watch) => {
+-    watch.cancel?.();
+-    watch.cancel = null;
+-  };
+-
+-  const forget = (threadId: string) => {
+-    const watch = watches.get(threadId);
+-    if (watch) disarm(watch);
+-    watches.delete(threadId);
+-  };
+-
+-  const act = (threadId: string, watch: Watch, tool: RunningTool) => {
+-    watch.acted = true;
+-    const ran = now() - tool.at;
+-    const waits = watch.waits.splice(0);
+-    const noted = waits.findLast((wait) => wait.requeue);
+-    for (const wait of waits) wait.requeue?.(wait === noted ? stoppedNote(tool.label, ran) : undefined);
+-    void Promise.resolve().then(() => deps.stop(threadId, stoppedLine(ran))).catch(() => {});
+-  };
+-
+-  /** Acts once the oldest running tool call has held a waiting message for `firstMs`, else looks again then. */
+-  const check = (threadId: string) => {
+-    const watch = watches.get(threadId);
+-    if (!watch) return;
+-    disarm(watch);
+-    if (watch.acted || watch.waits.length === 0) return;
+-    let oldest: RunningTool | null = null;
+-    for (const tool of watch.tools.values()) if (!oldest || tool.at < oldest.at) oldest = tool;
+-    if (!oldest) return;
+-    const due = oldest.at + firstMs - now();
+-    if (due > 0) {
+-      watch.cancel = schedule(() => check(threadId), due);
+-      return;
+-    }
+-    if (deps.waiting(threadId)) {
+-      watch.cancel = schedule(() => check(threadId), RECHECK_MS);
+-      return;
+-    }
+-    act(threadId, watch, oldest);
+-  };
+-
+-  const answered = (threadId: string) => {
+-    const watch = watches.get(threadId);
+-    if (!watch || !watch.read || watch.waits.length === 0) return;
+-    watch.waits = [];
+-    disarm(watch);
+-  };
+-
+-  return {
+-    /** The person's own message is waiting on this thread's running turn. */
+-    wait(threadId: string, wait: PersonWait): void {
+-      const watch = watchOf(threadId);
+-      watch.waits.push(wait);
+-      watch.read = false;
+-      check(threadId);
+-    },
+-
+-    onEvent(event: RuntimeEvent): void {
+-      const { threadId } = event;
+-      switch (event.type) {
+-        case "turn.started":
+-        case "turn.completed":
+-          forget(threadId);
+-          return;
+-        case "item.started": {
+-          const callId = botsOwnCallId(event);
+-          if (!callId) return;
+-          watchOf(threadId).tools.set(callId, { at: now(), label: toolLabel(event) });
+-          check(threadId);
+-          return;
+-        }
+-        case "item.completed": {
+-          if (event.itemType === "assistant_text") {
+-            if (!event.synthetic) answered(threadId);
+-            return;
+-          }
+-          const watch = watches.get(threadId);
+-          if (event.itemType !== "tool" || !watch) return;
+-          if (event.itemId) watch.tools.delete(event.itemId);
+-          watch.read = true;
+-          check(threadId);
+-          return;
+-        }
+-        case "content.delta":
+-          if (event.streamKind === "assistant_text" && !event.synthetic && event.delta.trim()) answered(threadId);
+-          return;
+-      }
+-    },
+-
+-    forget,
+-  };
+-}
+diff --git a/server/host/person-stop.ts b/server/host/person-stop.ts
+index d30e16d08b5d6ee91ef934bf1ab1924e07fe747f..27f55ba5390da711b40071a76a1cceb82872d3f9 100644
+--- a/server/host/person-stop.ts
++++ b/server/host/person-stop.ts
+@@ -1,5 +1,3 @@
+-// What a person's Stop does to a direct thread: the Stop button (POST /api/bots/:id/interrupt), a typed "stop"
+-// while the bot works (acceptDirectSend), and "Restart turn" from the send menu. A stop ends what the request handed out too.
+ import type { Handoffs } from "../delta-context.ts";
+ import { addressesEveryone, isStopCommand } from "../room-holds.ts";
+ import type { RoutineManager } from "../routines.ts";
+@@ -80,9 +78,6 @@ export function createPersonStop(deps: PersonStopDeps) {
+     return { ok: true as const, threadId, message };
+   }
+ 
+-  /** "Restart turn": the message already waits in the queue, ahead of all but the person's own earlier messages, and the
+-   * queue survives Stop, so stopping the running turn starts it over with that message. Like a typed stop, only a
+-   * person's own send may end the turn. */
+   async function restartForPerson(botId: string, threadId: string, trigger: UsageTrigger): Promise<void> {
+     if (trigger.kind !== "user" && trigger.kind !== "owner") return;
+     await stopThreadForPerson(botId, threadId);
+diff --git a/server/host/side-replies.test.ts b/server/host/side-replies.test.ts
+index 6a6def51a97185bfa062faa6e03b517a8ebbbbdb..163aac2d8e7b3a39cd599b9fcd29341ea1b171d2 100644
+--- a/server/host/side-replies.test.ts
++++ b/server/host/side-replies.test.ts
+@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
+ import type { RuntimeEvent, SteerOutcome } from "../contracts.ts";
+ import type { Checklist } from "../batch-checklist.ts";
+ import { toolStep } from "../step-summary.ts";
+-import { parseSideDecision, sideReplyPrompt } from "../side-reply-prompt.ts";
++import { sideReplyText } from "../side-reply-prompt.ts";
++import type { SideRunning } from "../side-reply-prompt.ts";
+ import { createSideReplies, recentLines, repliesWhileWorking, runningAsk, type SideRequest, type SideRow, type SideSendFacts, type SideWriter } from "./side-replies.ts";
+ 
+ const THREAD = "th1";
+@@ -16,22 +17,19 @@ function event(fields: Record<string, unknown>): RuntimeEvent {
+ const toolStart = (title: string, input: unknown, id = title) =>
+   event({ type: "item.started", itemType: "tool", itemId: id, title, input: JSON.stringify(input), step: toolStep({ title, input: JSON.stringify(input) }) });
+ 
+-const decision = (kind: string, reply: string) => JSON.stringify({ kind, reply });
+ const said = (text: string) => event({ type: "item.completed", itemType: "assistant_text", itemId: `t${Math.random()}`, text });
+ 
+-/** A fake engine turn: running until stopped or completed, taking steers only while `steers` is on. */
+-function setup(options: { reply?: string | (() => Promise<string>); steers?: boolean; steerOutcome?: SteerOutcome; writer?: boolean; checklist?: Checklist | null; timeoutMs?: number; pauses?: boolean; fresh?: boolean; now?: () => number } = {}) {
+-  const turn = { running: true, steered: [] as string[], queued: [] as string[], stopped: 0, redirected: [] as string[], paused: [] as string[] };
++function setup(options: { reply?: string | (() => Promise<string>); steers?: boolean; steerOutcome?: SteerOutcome; writer?: boolean; checklist?: Checklist | null; threads?: SideRunning[]; timeoutMs?: number; pauses?: boolean; fresh?: boolean; now?: () => number } = {}) {
++  const turn = { running: true, steered: [] as string[], queued: [] as string[], paused: [] as string[] };
+   const posts: string[] = [];
+   const prompts: string[] = [];
+-  const fallbacks: string[] = [];
+   const rows: SideRow[] = [
+     { id: "m1", role: "user", kind: "text", text: "find me the three cheapest flights to Goa next week" },
+     { id: "m2", role: "bot", kind: "text", text: "On it, comparing fares now." },
+   ];
+   const writer: SideWriter = vi.fn(async (prompt: string) => {
+     prompts.push(prompt);
+-    const reply = options.reply ?? decision("answer", "Yes, I'm doing this myself. I'm comparing fares right now.");
++    const reply = options.reply ?? "Yes, I'm doing this myself. I'm comparing fares right now.";
+     return typeof reply === "string" ? reply : reply();
+   });
+   const replies = createSideReplies<SideRequest>({
+@@ -39,6 +37,7 @@ function setup(options: { reply?: string | (() => Promise<string>); steers?: boo
+     bot: () => ({ name: "Pepper", soul: "A travel helper." }),
+     transcript: () => rows,
+     checklist: () => options.checklist ?? null,
++    threads: () => options.threads ?? [],
+     busy: () => turn.running,
+     canSteer: () => turn.running && options.steers !== false,
+     steer: async (_request, prompt) => {
+@@ -47,10 +46,7 @@ function setup(options: { reply?: string | (() => Promise<string>); steers?: boo
+       return outcome;
+     },
+     queueNext: (_request, prompt) => { turn.queued.push(prompt); },
+-    stop: async () => { turn.stopped++; turn.running = false; },
+-    redirect: async (_request, prompt) => { turn.redirected.push(prompt); turn.running = false; },
+     post: (_threadId, text) => { posts.push(text); },
+-    fallback: async (request) => { fallbacks.push(request.text); },
+     ...(options.pauses ? { pause: async (_request: SideRequest, prompt: string) => { turn.paused.push(prompt); turn.running = false; } } : {}),
+     timeoutMs: options.timeoutMs,
+     ...(options.now ? { now: options.now } : {}),
+@@ -66,21 +62,18 @@ function setup(options: { reply?: string | (() => Promise<string>); steers?: boo
+     rows.push({ id, role: "user", kind: "text", text, steered: true });
+     return replies.handle({ botId: BOT, threadId: THREAD, messageId: id, text, prompt: `Person: ${text}` });
+   };
+-  return { replies, turn, posts, prompts, fallbacks, send, writer, rows };
++  return { replies, turn, posts, prompts, send, writer, rows };
+ }
+ 
+-describe("side reply decisions", () => {
+-  it("reads one JSON decision, fenced or not, and nothing else", () => {
+-    expect(parseSideDecision('{"kind":"answer","reply":"Yes, myself."}')).toEqual({ kind: "answer", reply: "Yes, myself." });
+-    expect(parseSideDecision('```json\n{"kind":"steer","reply":"Got it, only direct flights."}\n```')).toEqual({ kind: "steer", reply: "Got it, only direct flights." });
+-    expect(parseSideDecision('Sure! {"kind":"stop","reply":"Stopping now."}')).toEqual({ kind: "stop", reply: "Stopping now." });
+-    expect(parseSideDecision('{"kind":"pause","reply":"ok"}')).toBeNull();
+-    expect(parseSideDecision('{"kind":"answer","reply":"  "}')).toBeNull();
+-    expect(parseSideDecision("Yes, I am doing it myself.")).toBeNull();
+-    expect(parseSideDecision(`{"kind":"answer","reply":"${"x".repeat(2_000)}"}`)).toBeNull();
++describe("the side responder's prompt and reply", () => {
++  it("posts the model's words as they are, and nothing empty, fenced or overlong", () => {
++    expect(sideReplyText("  Yes, myself.\n")).toBe("Yes, myself.");
++    expect(sideReplyText("   ")).toBeNull();
++    expect(sideReplyText("```\nYes\n```")).toBeNull();
++    expect(sideReplyText("x".repeat(2_000))).toBeNull();
+   });
+ 
+-  it("gives the responder the task, its live progress, the conversation and the new message", async () => {
++  it("gives the responder the task, where it stands, the conversation and the new message", async () => {
+     const { replies, prompts, send } = setup({ checklist: { title: "Fares", verb: "check", items: [{ text: "IndiGo", state: "done" }, { text: "Air India", state: "open" }, { text: "Vistara", state: "open" }] } });
+     replies.onEvent(event({ type: "turn.started" }));
+     replies.onEvent(toolStart("WebSearch", { query: "Delhi to Goa flights next week" }));
+@@ -88,15 +81,35 @@ describe("side reply decisions", () => {
+     await send("are you doing this yourself?");
+     const prompt = prompts[0]!;
+     expect(prompt).toContain("find me the three cheapest flights to Goa next week");
+-    expect(prompt).toContain("Right now: Comparing Goa fares.");
+-    expect(prompt).toMatch(/Steps so far[^\n]*\n- [^\n]*Goa flights/);
++    expect(prompt).toContain("- Doing now: Comparing Goa fares");
++    expect(prompt).toMatch(/Done so far[^\n]*\n- [^\n]*Goa flights/);
+     expect(prompt).toContain('Checklist "Fares": 1 of 3 done, next: Air India.');
+     expect(prompt).toContain("Pepper: On it, comparing fares now.");
+     expect(prompt).toContain("<<<\nare you doing this yourself?\n>>>");
+-    expect(prompt).toContain("It reaches the work right away.");
++    expect(prompt).toContain("their new message reaches it at its next step");
+     expect(prompt).not.toContain("Person: are you doing this yourself?");
+   });
+ 
++  it("shows each step still running and for how long, and the work running alongside it", async () => {
++    let clock = 0;
++    const { replies, prompts, send } = setup({ now: () => clock, threads: [{ label: "Hotels in Panjim", ms: 4 * 60_000 }] });
++    replies.onEvent(toolStart("Bash", { command: "pnpm test" }, "tests"));
++    replies.onEvent(event({ type: "subagent.started", subagentId: "sub-1", title: "Research prices" }));
++    replies.onEvent({ ...toolStart("Bash", { command: "curl -s https://example.test/prices" }, "sub-fetch"), subagentId: "sub-1" } as RuntimeEvent);
++    clock = 47_000;
++    await send("how's it going?");
++    expect(prompts[0]).toMatch(/\n- Running: [^\n]+, for 47 s\n/);
++    expect(prompts[0]!.match(/\n- Running: /g)).toHaveLength(1);
++    expect(prompts[0]).toContain("\n- Also running alongside: Research prices, for 47 s\n");
++    expect(prompts[0]).toContain("\n- Also running alongside: Hotels in Panjim, for 4 min\n");
++
++    replies.onEvent(event({ type: "item.completed", itemType: "tool", itemId: "tests", ok: true }));
++    replies.onEvent(event({ type: "subagent.completed", subagentId: "sub-1", ok: true }));
++    await send("and now?");
++    expect(prompts[1]).not.toContain("- Running: ");
++    expect(prompts[1]).not.toContain("Research prices");
++  });
++
+   it("reports the running turn's newest step and when it began, and nothing once the turn ends", () => {
+     let clock = 1_000;
+     const { replies } = setup({ now: () => clock });
+@@ -109,23 +122,23 @@ describe("side reply decisions", () => {
+     expect(replies.latestStep(THREAD)).toBeUndefined();
+   });
+ 
+-  it("tells the responder how long ago the work was last heard from, and which step is still running", async () => {
++  it("tells the responder how long ago the work was last heard from", async () => {
+     let clock = 0;
+     const { replies, prompts, send } = setup({ now: () => clock });
+     replies.onEvent(toolStart("WebSearch", { query: "Delhi to Goa flights next week" }, "tool-1"));
+-    replies.onEvent(event({ type: "item.updated", itemType: "tool" }));
+     clock += 20 * 60_000;
+     await send("are you stuck?");
+-    replies.onEvent(event({ type: "item.updated", itemType: "tool" }));
+     replies.onEvent(event({ type: "item.completed", itemType: "tool", itemId: "tool-1", ok: true }));
+     await send("and now?");
+-    expect(prompts[0]).toMatch(/Last heard from the work 20 min ago, with this step still running: [^\n]*Goa flights/);
+-    expect(prompts[1]).toContain("Last heard from the work under a minute ago.\n");
++    expect(prompts[0]).toContain("- Last heard from the work: 20 min ago\n");
++    expect(prompts[1]).toContain("- Last heard from the work: just now\n");
+   });
+ 
+-  it("tells the responder a note waits for the current step when the engine cannot take one now", () => {
+-    const prompt = sideReplyPrompt({ name: "Pepper", task: { ask: "x", minutes: 2, minutesSinceHeard: 0, steps: [], said: [] }, recent: [], message: "only direct flights", notesNow: false });
+-    expect(prompt).toContain("as soon as the current step finishes");
++  it("tells the responder the message waits for the task to end when the engine cannot take it now", async () => {
++    const { prompts, send } = setup({ steers: false });
++    await send("only direct flights");
++    expect(prompts[0]).toContain("their new message reaches it once the task in progress is done");
++    expect(prompts[0]).not.toContain("at its next step");
+   });
+ 
+   it("reads the running ask and the recent lines around the new message", () => {
+@@ -141,127 +154,63 @@ describe("side reply decisions", () => {
+ });
+ 
+ describe("side reply routing", () => {
+-  it("answers a question and leaves the running turn untouched", async () => {
+-    const { turn, posts, send, fallbacks } = setup();
+-    expect(await send("are you doing this yourself?")).toBe("answered");
+-    expect(posts).toEqual(["Yes, I'm doing this myself. I'm comparing fares right now."]);
+-    expect(turn).toMatchObject({ running: true, steered: [], queued: [], stopped: 0, redirected: [] });
+-    expect(fallbacks).toEqual([]);
++  it("posts the reply, then passes the message into the running turn with the reply marked as already said", async () => {
++    const { turn, posts, send } = setup({ reply: "Sure, right after the fares." });
++    expect(await send("also find me a hotel in Panjim")).toBe("steered");
++    expect(posts).toEqual(["Sure, right after the fares."]);
++    expect(turn).toMatchObject({ running: true, queued: [], paused: [] });
++    expect(turn.steered).toHaveLength(1);
++    expect(turn.steered[0]).toContain("Person: also find me a hotel in Panjim");
++    expect(turn.steered[0]).toContain('you already replied in the chat: "Sure, right after the fares."');
++    expect(turn.steered[0]).toContain("never acknowledge, repeat or answer it again");
++    expect(turn.steered[0]).toContain("say only what is new");
+   });
+ 
+-  it("acknowledges a steer and passes it into the running turn without restarting it", async () => {
+-    const { turn, posts, send } = setup({ reply: decision("steer", "Got it, I'll stick to direct flights.") });
+-    expect(await send("only direct flights please")).toBe("steered");
++  it("passes a question in too, so the turn knows what was asked even when it needs nothing", async () => {
++    const { turn, posts, send } = setup();
++    expect(await send("are you doing this yourself?")).toBe("steered");
++    expect(posts).toEqual(["Yes, I'm doing this myself. I'm comparing fares right now."]);
++    expect(turn.steered[0]).toContain("Person: are you doing this yourself?");
++    expect(turn.steered[0]).toContain("if not, carry on");
+     expect(turn.running).toBe(true);
+-    expect(turn.stopped).toBe(0);
+-    expect(turn.steered).toHaveLength(1);
+-    expect(turn.steered[0]).toContain("Person: only direct flights please");
+-    expect(turn.steered[0]).toContain("do not reply to it on its own");
+-    expect(turn.queued).toEqual([]);
+-    expect(posts).toEqual(["Got it, I'll stick to direct flights."]);
+   });
+ 
+-  it("queues a steer first for the continuation when the engine cannot take it mid-turn", async () => {
+-    const { turn, posts, send } = setup({ steers: false, reply: decision("steer", "Noted, I'll use that once this step is done.") });
++  it("queues the message first for the next turn when the engine cannot take it mid-turn, and never pauses the turn", async () => {
++    const { turn, posts, send } = setup({ steers: false, pauses: true, reply: "Got it, direct flights only, once this search is done." });
+     expect(await send("only direct flights please")).toBe("queued");
+-    expect(turn.running).toBe(true);
+-    expect(turn.steered).toEqual([]);
++    expect(turn).toMatchObject({ running: true, steered: [], paused: [] });
+     expect(turn.queued).toHaveLength(1);
+     expect(turn.queued[0]).toContain("Person: only direct flights please");
+-    expect(turn.queued[0]).toContain("Take it into the task you were working on");
+-    expect(posts).toEqual(["Noted, I'll use that once this step is done."]);
++    expect(turn.queued[0]).toContain('you already replied in the chat: "Got it, direct flights only, once this search is done."');
++    expect(turn.queued[0]).toContain("If it needs nothing more, send nothing.");
++    expect(posts).toEqual(["Got it, direct flights only, once this search is done."]);
+   });
+ 
+-  it("queues a steer the ending turn refused", async () => {
+-    const { turn, send } = setup({ steerOutcome: "refused", reply: decision("steer", "Got it.") });
++  it("queues a message the ending turn refused", async () => {
++    const { turn, send } = setup({ steerOutcome: "refused", reply: "Got it." });
+     expect(await send("only direct flights")).toBe("queued");
+     expect(turn.queued).toHaveLength(1);
+   });
+ 
+-  it("queues a steer for the next turn when the turn ended before the reply came", async () => {
++  it("drops a reply that is ready only after the turn ended, and queues the message for the next turn to answer", async () => {
+     let finish!: (value: string) => void;
+-    const { turn, send } = setup({ reply: () => new Promise((resolve) => { finish = resolve; }) });
++    const { turn, send, posts } = setup({ reply: () => new Promise((resolve) => { finish = resolve; }) });
+     const pending = send("only direct flights");
+     await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+     turn.running = false;
+-    finish(decision("steer", "Got it."));
+-    expect(await pending).toBe("queued");
+-    expect(turn.steered).toEqual([]);
+-    expect(turn.queued).toHaveLength(1);
+-  });
+-
+-  it("stops the task through the person's own stop", async () => {
+-    const { turn, posts, send } = setup({ reply: decision("stop", "Okay, I've stopped.") });
+-    expect(await send("actually forget it, don't bother")).toBe("stopped");
+-    expect(turn.stopped).toBe(1);
+-    expect(turn.running).toBe(false);
+-    expect(posts).toEqual(["Okay, I've stopped."]);
+-  });
+-
+-  it("does not stop a turn that already ended", async () => {
+-    const { turn, send } = setup({ reply: decision("stop", "Okay.") });
+-    turn.running = false;
+-    expect(await send("never mind")).toBe("stopped");
+-    expect(turn.stopped).toBe(0);
+-  });
+-
+-  it("takes a separate new ask on beside the running task, which keeps going", async () => {
+-    const { turn, posts, send } = setup({ reply: decision("task", "Sure, I'll find a hotel in Panjim too while the flights search runs.") });
+-    expect(await send("also find me a hotel in Panjim for those dates")).toBe("added");
+-    expect(turn).toMatchObject({ running: true, stopped: 0, redirected: [], queued: [] });
+-    expect(turn.steered).toHaveLength(1);
+-    expect(turn.steered[0]).toContain("Person: also find me a hotel in Panjim for those dates");
+-    expect(turn.steered[0]).toContain("separate new task");
+-    expect(turn.steered[0]).toContain("which ask it finishes");
+-    expect(posts).toEqual(["Sure, I'll find a hotel in Panjim too while the flights search runs."]);
+-  });
+-
+-  it("queues a separate ask first for the next turn when the engine cannot take it now, saying it starts after", async () => {
+-    const { turn, send, prompts } = setup({ steers: false, reply: decision("task", "Sure, I'll make the deck as soon as the flights are done.") });
+-    expect(await send("and make me a 3 slide deck about our pet food brand")).toBe("added-next");
++    finish("Got it.");
++    expect(await pending).toBe("dropped");
++    expect(posts).toEqual([]);
+     expect(turn.steered).toEqual([]);
+-    expect(turn.queued).toHaveLength(1);
+-    expect(turn.queued[0]).toContain("separate task");
+-    expect(turn.running).toBe(true);
+-    expect(prompts[0]).toContain("It starts as soon as the task in progress is done");
++    expect(turn.queued).toEqual(["Person: only direct flights"]);
+   });
+ 
+-  it("tells the next responder which separate asks the task has taken on, so a third ask or a question sees both", async () => {
+-    let calls = 0;
+-    const { replies, send, prompts, turn } = setup({ reply: async () => (++calls === 1 ? decision("task", "Sure, hotels too.") : decision("answer", "Both are still running.")) });
+-    replies.onEvent(event({ type: "turn.started" }));
+-    replies.onEvent(said("On it."));
+-    expect(await send("also find me a hotel in Panjim")).toBe("added");
+-    expect(await send("how is it going?")).toBe("answered");
+-    expect(prompts[1]).toContain("Also asked during this task, being done alongside it:\n- also find me a hotel in Panjim");
+-    expect(prompts[0]).not.toContain("Also asked during this task");
+-    expect(prompts[0]).toContain("You do it alongside the task in progress");
++  it("never stops the turn itself: a message asking to drop the work only gets a reply and reaches the turn", async () => {
++    const { turn, posts, send } = setup({ reply: "Okay, I'll leave it there." });
++    expect(await send("actually forget it, don't bother")).toBe("steered");
+     expect(turn.running).toBe(true);
+-  });
+-
+-  it("never lets a new request read as a question, nor as a redirect unless the task is dropped", () => {
+-    const prompt = sideReplyPrompt({ name: "Pepper", task: { ask: "x", minutes: 2, minutesSinceHeard: 0, steps: [], said: [] }, recent: [], message: "what's the weather in Goa?", notesNow: true });
+-    expect(prompt).toContain("Never pick answer for a request to find, make, check or do something, or for a question about something outside this task that needs looking up");
+-    expect(prompt).toContain("A new request that does not drop the task is task, not redirect.");
+-    expect(parseSideDecision('{"kind":"task","reply":"Sure, on it alongside."}')).toEqual({ kind: "task", reply: "Sure, on it alongside." });
+-  });
+-
+-  it("pauses a turn whose engine cannot take input mid-turn so a correction reaches the work now, not after the task", async () => {
+-    const { turn, posts, send, prompts } = setup({ steers: false, pauses: true, reply: decision("steer", "Got it, direct flights only.") });
+-    expect(await send("only direct flights please")).toBe("paused");
+-    expect(turn.paused).toHaveLength(1);
+-    expect(turn.paused[0]).toContain("Person: only direct flights please");
+-    expect(turn.paused[0]).toContain("carry on with what is left of it");
+-    expect(turn.queued).toEqual([]);
+-    expect(posts).toEqual(["Got it, direct flights only."]);
+-    expect(prompts[0]).toContain("It reaches the work right away.");
+-  });
+-
+-  it("pauses such a turn for a separate ask too, so both are worked on now", async () => {
+-    const { turn, send, prompts } = setup({ steers: false, pauses: true, reply: decision("task", "Sure, hotels too, alongside the flights.") });
+-    expect(await send("also find me a hotel in Panjim")).toBe("paused");
+-    expect(turn.paused[0]).toContain("separate task");
+-    expect(prompts[0]).toContain("You do it alongside the task in progress");
++    expect(turn.steered[0]).toContain("Person: actually forget it, don't bother");
++    expect(posts).toEqual(["Okay, I'll leave it there."]);
+   });
+ 
+   it("folds a burst into the turn it just started: no quick reply and no responder call, one answer for both", async () => {
+@@ -302,7 +251,7 @@ describe("side reply routing", () => {
+     const { replies, send, writer } = setup({ fresh: true, now: () => at });
+     replies.onEvent(event({ type: "turn.started" }));
+     at += 31_000;
+-    expect(await send("are you doing this yourself?")).toBe("answered");
++    expect(await send("are you doing this yourself?")).toBe("steered");
+     expect(writer).toHaveBeenCalledTimes(1);
+   });
+ 
+@@ -310,25 +259,16 @@ describe("side reply routing", () => {
+     const { replies, send } = setup({ fresh: true });
+     replies.onEvent(event({ type: "turn.started" }));
+     replies.onEvent(toolStart("WebSearch", { query: "Goa flights" }));
+-    expect(await send("are you doing this yourself?")).toBe("answered");
++    expect(await send("are you doing this yourself?")).toBe("steered");
+   });
+ 
+-  it("redirects: queues the new ask first and stops the running turn", async () => {
+-    const { turn, posts, send } = setup({ reply: decision("redirect", "Sure, switching to trains instead.") });
+-    expect(await send("drop the flights, look at trains instead")).toBe("redirected");
+-    expect(turn.redirected).toHaveLength(1);
+-    expect(turn.redirected[0]).toContain("Person: drop the flights, look at trains instead");
+-    expect(turn.redirected[0]).toContain("so that task was stopped");
+-    expect(posts).toEqual(["Sure, switching to trains instead."]);
+-  });
+-
+-  it("steers the message in with a note to keep the earlier ask going when the responder fails, times out or answers nonsense", async () => {
++  it("steers the message in with a note to keep the earlier ask going when the responder fails, times out or writes nothing usable", async () => {
+     const failing = setup({ reply: () => Promise.reject(new Error("boom")) });
+     expect(await failing.send("who are their two closest competitors?")).toBe("fallback");
+     expect(failing.turn.steered).toHaveLength(1);
+     expect(failing.turn.steered[0]).toContain("Person: who are their two closest competitors?");
+     expect(failing.turn.steered[0]).toContain("Keep the earlier task going unless they say to stop or drop it");
+-    expect(failing.fallbacks).toEqual([]);
++    expect(failing.turn.queued).toEqual([]);
+     expect(failing.posts).toEqual([]);
+ 
+     const slow = setup({ reply: () => new Promise(() => {}), timeoutMs: 20 });
+@@ -336,29 +276,29 @@ describe("side reply routing", () => {
+     expect(slow.turn.steered[0]).toContain("Keep the earlier task going");
+     expect(slow.posts).toEqual([]);
+ 
+-    const nonsense = setup({ reply: "Sure thing" });
+-    expect(await nonsense.send("hi?")).toBe("fallback");
+-    expect(nonsense.turn).toMatchObject({ running: true, queued: [], stopped: 0 });
+-    expect(nonsense.turn.steered[0]).toContain("Keep the earlier task going");
++    const unusable = setup({ reply: "   " });
++    expect(await unusable.send("hi?")).toBe("fallback");
++    expect(unusable.turn).toMatchObject({ running: true, queued: [] });
++    expect(unusable.turn.steered[0]).toContain("Keep the earlier task going");
+   });
+ 
+   it("queues the message as the person's next line when no quick reply comes and the turn cannot take it", async () => {
+     const cannot = setup({ reply: () => Promise.reject(new Error("boom")), steers: false });
+     expect(await cannot.send("hi?")).toBe("fallback");
+-    expect(cannot.fallbacks).toEqual(["hi?"]);
++    expect(cannot.turn.queued).toEqual(["Person: hi?"]);
+     expect(cannot.turn.steered).toEqual([]);
+ 
+     const refused = setup({ reply: () => Promise.reject(new Error("boom")), steerOutcome: "refused" });
+     expect(await refused.send("hi?")).toBe("fallback");
+-    expect(refused.fallbacks).toEqual(["hi?"]);
++    expect(refused.turn.queued).toEqual(["Person: hi?"]);
+   });
+ 
+   it("steers the message in with the same note when nobody can write a quick reply", async () => {
+-    const { replies, send, fallbacks, writer, turn } = setup({ writer: false });
++    const { replies, send, writer, turn } = setup({ writer: false });
+     expect(replies.available(BOT, THREAD)).toBe(false);
+     expect(await send("hi?")).toBe("fallback");
+     expect(turn.steered[0]).toContain("it has had no reply yet");
+-    expect(fallbacks).toEqual([]);
++    expect(turn.queued).toEqual([]);
+     expect(writer).not.toHaveBeenCalled();
+   });
+ 
+@@ -367,14 +307,14 @@ describe("side reply routing", () => {
+     let first = true;
+     const { send, posts } = setup({
+       reply: async () => {
+-        if (first) { first = false; await new Promise((resolve) => setTimeout(resolve, 30)); order.push("q"); return decision("answer", "Still on it."); }
+-        order.push("stop");
+-        return decision("stop", "Stopped.");
++        if (first) { first = false; await new Promise((resolve) => setTimeout(resolve, 30)); order.push("first"); return "Still on it."; }
++        order.push("second");
++        return "Sure, right after.";
+       },
+     });
+-    await Promise.all([send("how is it going?"), send("ok stop")]);
+-    expect(order).toEqual(["q", "stop"]);
+-    expect(posts).toEqual(["Still on it.", "Stopped."]);
++    await Promise.all([send("how is it going?"), send("and the hotels too")]);
++    expect(order).toEqual(["first", "second"]);
++    expect(posts).toEqual(["Still on it.", "Sure, right after."]);
+   });
+ 
+   it("writes one reply per message, and nothing more when the main turn finishes", async () => {
+@@ -387,13 +327,13 @@ describe("side reply routing", () => {
+     turn.running = false;
+     await Promise.resolve();
+     expect(posts).toHaveLength(1);
+-    expect(turn.steered).toEqual([]);
++    expect(turn.steered).toHaveLength(1);
+     expect(turn.queued).toEqual([]);
+   });
+ });
+ 
+ describe("who gets a quick reply", () => {
+-  const facts: SideSendFacts = { personsOwn: true, spoken: false, images: false, room: false, oneOnOne: true, waitingOnPerson: false, quickUpdates: true, writer: true };
++  const facts: SideSendFacts = { personsOwn: true, spoken: false, images: false, command: false, room: false, oneOnOne: true, waitingOnPerson: false, quickUpdates: true, writer: true };
+ 
+   it("the person's own typed message in their one-to-one chat", () => {
+     expect(repliesWhileWorking(facts)).toBe(true);
+@@ -405,10 +345,11 @@ describe("who gets a quick reply", () => {
+     expect(repliesWhileWorking({ ...facts, room: true, oneOnOne: false })).toBe(false);
+   });
+ 
+-  it("never for apps, teammates, calls, images, chosen waits, open questions, quick updates off or no writer", () => {
++  it("never for apps, teammates, calls, images, slash commands, chosen waits, open questions, quick updates off or no writer", () => {
+     expect(repliesWhileWorking({ ...facts, personsOwn: false })).toBe(false);
+     expect(repliesWhileWorking({ ...facts, spoken: true })).toBe(false);
+     expect(repliesWhileWorking({ ...facts, images: true })).toBe(false);
++    expect(repliesWhileWorking({ ...facts, command: true })).toBe(false);
+     expect(repliesWhileWorking({ ...facts, followUp: "queue" })).toBe(false);
+     expect(repliesWhileWorking({ ...facts, followUp: "restart" })).toBe(false);
+     expect(repliesWhileWorking({ ...facts, oneOnOne: false })).toBe(false);
+diff --git a/server/host/side-replies.ts b/server/host/side-replies.ts
+index afd2b155d474758ce01ee06f71d6d7aab88b6a52..68f595a335536856ed9f9981b6d8d343d3d6a5ac 100644
+--- a/server/host/side-replies.ts
++++ b/server/host/side-replies.ts
+@@ -1,13 +1,7 @@
+-// Reply while working: the person's own message, sent in their one-to-one chat while the bot works, gets a quick reply
+-// from a small fast model (side-reply-prompt.ts) instead of waiting for the turn. Its decision routes the message: a
+-// question is answered and the turn runs on untouched; a steer is acknowledged and passed into the running turn, or
+-// first in the queue with the running turn paused when its engine cannot take input mid-turn (queued for the continuation
+-// when the turn is already ending); a separate new ask (task) goes into the running turn to be done beside it, or the
+-// same way; a stop or redirect ends the turn through the person's own Stop. When no quick reply comes, the message is steered in with a note to keep the earlier ask going, or queued when the turn cannot take it.
+ import type { RuntimeEvent, SteerOutcome } from "../contracts.ts";
+ import type { Checklist } from "../batch-checklist.ts";
+ import { derivedLabel } from "../harness/derived-status.ts";
+-import { burstNote, continuationNote, parseSideDecision, queuedTaskNote, redirectNote, sideReplyPrompt, steerNote, taskNote, unsortedNote, type SideDecision, type SideLine } from "../side-reply-prompt.ts";
++import { burstNote, continuationNote, sideReplyPrompt, sideReplyText, steerNote, unsortedNote, type SideLine, type SideRunning } from "../side-reply-prompt.ts";
+ 
+ export const SIDE_REPLY_TIMEOUT_MS = 12_000;
+ /** How long a turn that has said and done nothing yet counts as just started: a message then is part of the same burst. */
+@@ -45,6 +39,7 @@ export interface SideSendFacts {
+   /** Said on a Live call. */
+   spoken: boolean;
+   images: boolean;
++  command: boolean;
+   /** What the person chose for a follow-up, when they chose. */
+   followUp?: string;
+   /** A room thread: several people and bots share it, its messages queue for the room's next turn and routing picks
+@@ -61,17 +56,18 @@ export interface SideSendFacts {
+ 
+ /** Whether a message sent while the bot works gets a quick reply instead of the old steer-or-queue path. */
+ export function repliesWhileWorking(facts: SideSendFacts): boolean {
+-  return facts.personsOwn && !facts.spoken && !facts.images && (facts.followUp === undefined || facts.followUp === "steer") &&
++  return facts.personsOwn && !facts.spoken && !facts.images && !facts.command && (facts.followUp === undefined || facts.followUp === "steer") &&
+     !facts.room && facts.oneOnOne && !facts.waitingOnPerson && facts.quickUpdates && facts.writer;
+ }
+ 
+-export type SideOutcome = "answered" | "steered" | "queued" | "paused" | "folded" | "added" | "added-next" | "stopped" | "redirected" | "fallback";
++export type SideOutcome = "steered" | "queued" | "folded" | "dropped" | "fallback";
+ 
+ export interface SideRepliesDeps<R extends SideRequest> {
+   writer(botId: string, threadId: string): SideWriter | null;
+   bot(botId: string): { name: string; soul?: string } | null | undefined;
+   transcript(threadId: string): readonly SideRow[];
+   checklist(botId: string, threadId: string): Checklist | null;
++  threads(botId: string, threadId: string): readonly SideRunning[];
+   /** The thread's turn still runs. */
+   busy(botId: string, threadId: string): boolean;
+   /** The running turn's engine takes input mid-turn. */
+@@ -79,16 +75,9 @@ export interface SideRepliesDeps<R extends SideRequest> {
+   steer(request: R, prompt: string): Promise<SteerOutcome>;
+   /** Queued ahead of the thread's queue, as the person's row, so the continuation runs it first. */
+   queueNext(request: R, prompt: string): void;
+-  /** Queues `prompt` first and stops the running turn of an engine that cannot take input mid-turn, so it carries on with
+-   * the message at once instead of after the whole task. */
+   pause?(request: R, prompt: string): Promise<void>;
+-  stop(request: R): Promise<void>;
+-  /** Queues `prompt` first and stops the running turn, so it runs next. */
+-  redirect(request: R, prompt: string): Promise<void>;
+   /** The quick reply, a bot message of its own outside any turn. */
+   post(threadId: string, text: string): void;
+-  /** The message's path without a quick reply when the running turn cannot take it: queued as the person's next line. */
+-  fallback(request: R): Promise<void>;
+   timeoutMs?: number;
+   now?: () => number;
+   log?: (line: string) => void;
+@@ -98,12 +87,12 @@ interface Progress {
+   turnId?: string;
+   startedAt: number;
+   heardAt: number;
+-  openStepByItemId: Map<string, string>;
++  openSteps: Map<string, { step: string; at: number }>;
++  subagents: Map<string, { title: string; at: number }>;
+   status?: string;
+   steps: string[];
+   latest?: { step: string; at: number };
+   said: string[];
+-  added: string[];
+ }
+ 
+ const textOf = (row: SideRow) => (row.kind === "text" && typeof row.text === "string" ? row.text.trim() : "");
+@@ -136,34 +125,34 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+   const progress = new Map<string, Progress>();
+   /** Bursts waiting for their thread's turn to start on its engine. */
+   const launches = new Map<string, Array<(started: boolean) => void>>();
+-  /** Separate asks queued for a thread's next turn, so a later message's responder knows they are coming. */
+-  const waiting = new Map<string, string[]>();
+   const chains = new Map<string, Promise<unknown>>();
+ 
+-  const decide = async (request: R): Promise<SideDecision | null> => {
++  const steerable = (request: R) => deps.busy(request.botId, request.threadId) && deps.canSteer(request.threadId);
++
++  const write = async (request: R): Promise<string | null> => {
+     const writer = deps.writer(request.botId, request.threadId);
+     const bot = deps.bot(request.botId);
+     if (!writer || !bot) return null;
+     const rows = deps.transcript(request.threadId);
+     const live = progress.get(request.threadId);
++    const at = now();
+     const prompt = sideReplyPrompt({
+       name: bot.name,
+       soul: bot.soul,
+       task: {
+         ask: runningAsk(rows, request.messageId),
+-        minutes: live ? (now() - live.startedAt) / 60_000 : 1,
+-        minutesSinceHeard: live ? (now() - live.heardAt) / 60_000 : 0,
+-        ...(live?.openStepByItemId.size ? { openStep: [...live.openStepByItemId.values()].at(-1) } : {}),
++        ranMs: live ? at - live.startedAt : 0,
++        silentMs: live ? at - live.heardAt : 0,
+         ...(live?.status ? { status: live.status } : {}),
++        running: [...(live?.openSteps.values() ?? [])].map((open) => ({ label: open.step, ms: at - open.at })),
++        alongside: [...[...(live?.subagents.values() ?? [])].map((sub) => ({ label: sub.title, ms: at - sub.at })), ...deps.threads(request.botId, request.threadId)],
+         steps: live?.steps ?? [],
+         checklist: checklistState(deps.checklist(request.botId, request.threadId)),
+         said: live?.said ?? [],
+-        added: [...(live?.added ?? []), ...(waiting.get(request.threadId) ?? [])],
+       },
+       recent: recentLines(rows, request.messageId),
+       message: request.text,
+-      notesNow: deps.canSteer(request.threadId) || Boolean(deps.pause),
+-      tasksNow: deps.busy(request.botId, request.threadId) && (deps.canSteer(request.threadId) || Boolean(deps.pause)),
++      notesNow: steerable(request),
+     });
+     const timeoutMs = deps.timeoutMs ?? SIDE_REPLY_TIMEOUT_MS;
+     const abort = new AbortController();
+@@ -175,11 +164,11 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+         writer(prompt, { signal: abort.signal, timeoutMs }),
+         new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true })),
+       ]);
+-      const decision = parseSideDecision(raw);
+-      deps.log?.(decision
+-        ? `side reply: ${decision.kind} in ${request.threadId} after ${now() - startedAt} ms`
+-        : `side reply: unreadable answer in ${request.threadId}, the message takes its usual path`);
+-      return decision;
++      const reply = sideReplyText(raw);
++      deps.log?.(reply
++        ? `side reply: written in ${request.threadId} after ${now() - startedAt} ms`
++        : `side reply: unusable answer in ${request.threadId}, the message takes its usual path`);
++      return reply;
+     } catch (error) {
+       deps.log?.(`side reply: none in ${request.threadId} (${error instanceof Error ? error.message.slice(0, 160) : "unknown"}), the message takes its usual path`);
+       return null;
+@@ -189,36 +178,15 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+     }
+   };
+ 
+-  const steerOrQueue = async (request: R, reply: string): Promise<SideOutcome> => {
+-    if (deps.busy(request.botId, request.threadId) && deps.canSteer(request.threadId)) {
++  const passOn = async (request: R, reply: string): Promise<SideOutcome> => {
++    if (steerable(request)) {
+       const outcome = await deps.steer(request, `${request.prompt}\n\n${steerNote(reply)}`).catch((): SteerOutcome => "indeterminate");
+       if (outcome !== "refused") return "steered";
+-    } else if (deps.pause && deps.busy(request.botId, request.threadId)) {
+-      await deps.pause(request, `${request.prompt}\n\n${continuationNote(reply)}`);
+-      return "paused";
+     }
+     deps.queueNext(request, `${request.prompt}\n\n${continuationNote(reply)}`);
+     return "queued";
+   };
+ 
+-  const addTask = async (request: R, reply: string): Promise<SideOutcome> => {
+-    if (deps.busy(request.botId, request.threadId) && deps.canSteer(request.threadId)) {
+-      const outcome = await deps.steer(request, `${request.prompt}\n\n${taskNote(reply)}`).catch((): SteerOutcome => "indeterminate");
+-      if (outcome !== "refused") {
+-        const live = progress.get(request.threadId);
+-        if (live) live.added = [...live.added, request.text];
+-        return "added";
+-      }
+-    } else if (deps.pause && deps.busy(request.botId, request.threadId)) {
+-      await deps.pause(request, `${request.prompt}\n\n${queuedTaskNote(reply)}`);
+-      waiting.set(request.threadId, [...(waiting.get(request.threadId) ?? []), request.text]);
+-      return "paused";
+-    }
+-    deps.queueNext(request, `${request.prompt}\n\n${queuedTaskNote(reply)}`);
+-    waiting.set(request.threadId, [...(waiting.get(request.threadId) ?? []), request.text]);
+-    return "added-next";
+-  };
+-
+   /** A turn that started moments ago and has neither said nor done anything: the new message is the rest of its ask. */
+   const justStarted = (request: R): boolean => {
+     const live = progress.get(request.threadId);
+@@ -258,39 +226,20 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+ 
+   const act = async (request: R): Promise<SideOutcome> => {
+     if (justStarted(request)) return fold(request);
+-    const decision = await decide(request);
+-    if (!decision) {
++    const reply = await write(request);
++    if (!reply) {
+       const outcome = deps.canSteer(request.threadId)
+         ? await deps.steer(request, `${request.prompt}\n\n${unsortedNote()}`).catch((): SteerOutcome => "indeterminate")
+         : "refused";
+-      if (outcome === "refused") await deps.fallback(request);
++      if (outcome === "refused") deps.queueNext(request, request.prompt);
+       return "fallback";
+     }
+-    const { botId, threadId } = request;
+-    switch (decision.kind) {
+-      case "answer":
+-        deps.post(threadId, decision.reply);
+-        return "answered";
+-      case "steer": {
+-        const outcome = await steerOrQueue(request, decision.reply);
+-        deps.post(threadId, decision.reply);
+-        return outcome;
+-      }
+-      case "task": {
+-        const outcome = await addTask(request, decision.reply);
+-        deps.post(threadId, decision.reply);
+-        return outcome;
+-      }
+-      case "stop":
+-        deps.post(threadId, decision.reply);
+-        if (deps.busy(botId, threadId)) await deps.stop(request);
+-        return "stopped";
+-      case "redirect":
+-        deps.post(threadId, decision.reply);
+-        if (deps.busy(botId, threadId)) await deps.redirect(request, `${request.prompt}\n\n${redirectNote(decision.reply)}`);
+-        else deps.queueNext(request, `${request.prompt}\n\n${redirectNote(decision.reply)}`);
+-        return "redirected";
++    if (!deps.busy(request.botId, request.threadId)) {
++      deps.queueNext(request, request.prompt);
++      return "dropped";
+     }
++    deps.post(request.threadId, reply);
++    return passOn(request, reply);
+   };
+ 
+   return {
+@@ -318,8 +267,7 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+     onEvent(event: RuntimeEvent): void {
+       const { threadId } = event;
+       if (event.type === "turn.started") {
+-        progress.set(threadId, { turnId: event.turnId, startedAt: now(), heardAt: now(), openStepByItemId: new Map(), steps: [], said: [], added: waiting.get(threadId) ?? [] });
+-        waiting.delete(threadId);
++        progress.set(threadId, { turnId: event.turnId, startedAt: now(), heardAt: now(), openSteps: new Map(), subagents: new Map(), steps: [], said: [] });
+         for (const done of launches.get(threadId) ?? []) done(true);
+         return;
+       }
+@@ -335,9 +283,13 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
+         const step = derivedLabel(event, "en", undefined, STEP_CHARS)?.label;
+         if (step && live.steps.at(-1) !== step) live.steps = [...live.steps, step].slice(-KEPT_STEPS);
+         if (step) live.latest = { step, at: now() };
+-        if (event.itemId) live.openStepByItemId.set(event.itemId, step ?? event.title ?? "a step");
++        if (event.itemId && !event.subagentId) live.openSteps.set(event.itemId, { step: step ?? event.title ?? "a step", at: now() });
+       } else if (event.type === "item.completed" && event.itemType === "tool" && event.itemId) {
+-        live.openStepByItemId.delete(event.itemId);
++        live.openSteps.delete(event.itemId);
++      } else if (event.type === "subagent.started") {
++        live.subagents.set(event.subagentId, { title: event.title, at: now() });
++      } else if (event.type === "subagent.completed") {
++        live.subagents.delete(event.subagentId);
+       } else if (event.type === "turn.progress" && event.label) {
+         live.status = event.label;
+       } else if (event.type === "item.completed" && event.itemType === "assistant_text" && event.text.trim()) {
+diff --git a/server/host/silence-restart.ts b/server/host/silence-restart.ts
+index cb836ea2f338374902091773a0cb5040bcbeb467..7d459b933908daf3d624b6ea9fe47a5a9d7c5dac 100644
+--- a/server/host/silence-restart.ts
++++ b/server/host/silence-restart.ts
+@@ -1,9 +1,12 @@
+ import type { RuntimeEvent } from "../contracts.ts";
+ import type { WatchedTurn } from "../turn-watchdog.ts";
+-import { ranFor } from "./person-first.ts";
+ 
+ const START_DELAY_MS = 400;
+ 
++export function ranFor(ms: number): string {
++  return ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`;
++}
++
+ export interface SilenceRestartDeps {
+   oneOnOneBot(threadId: string): string | null;
+   enginePid(turn: WatchedTurn): number | undefined;
+diff --git a/server/host/turn-workers.ts b/server/host/turn-workers.ts
+index 150336f39b6c1bd20102a665a0c41cbef61f1001..41ceb1ca23f9c6fd27aadea456cd8e1ec47a725c 100644
+--- a/server/host/turn-workers.ts
++++ b/server/host/turn-workers.ts
+@@ -30,6 +30,10 @@ export function createTurnWorkers(deps: TurnWorkersDeps) {
+       byChat.set(threadId, [...kept, { generation, worker }].slice(-KEPT_PER_CHAT));
+     },
+ 
++    threads(threadId: string): Array<Extract<TurnWorker, { kind: "thread" }>> {
++      return current(threadId).flatMap(({ worker }) => (worker.kind === "thread" ? [worker] : []));
++    },
++
+     /** A room's Stop: stops every worker its turns there started, whichever turn that was. */
+     async stopRoom(threadId: string): Promise<number> {
+       const workers = (byChat.get(threadId) ?? []).map((entry) => entry.worker);
+diff --git a/server/index.ts b/server/index.ts
+index 1b48d153551c7be3ec7bf712d9e11f5fb38a9309..a7720555414f3b57e285ff7eb9b2ed01c4e864a2 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -442,7 +442,7 @@ import { localVmStopReason, recordLocalVmIdleStop } from "./local-vm-stop-reason
+ import { ComputerIdleTimer } from "./computer-idle.ts";
+ import { LocalVmLease, LocalVmLeasePool } from "./local-vm-lease.ts";
+ import { LocalVmSeatPool, type LocalVmSeatHolder } from "./local-vm-seat-pool.ts";
+-import { createLoopGuard, loopGuardSettings } from "./host/loop-guard.ts"; import { createPersonFirst } from "./host/person-first.ts";
++import { createLoopGuard, loopGuardSettings } from "./host/loop-guard.ts"; import { opensWithCommand } from "../shared/skill-command.ts";
+ import { settingsTurnFields } from "./turn-settings.ts"; import { claudeCodeServers } from "./claude-code-mcp.ts"; import { mcpListsToPin, pinMcpListsOnce } from "./mcp-lists-pinned.ts";
+ import { addHeldSecretScrubber, redactSecretsInText, scrubHeldSecrets } from "./redact.ts";
+ import * as vps from "./vps-computer.ts";
+@@ -7777,9 +7777,7 @@ function appsToReconnect(botId: string): Array<{ server: string; label: string }
+   return [...vendor, ...tokens];
+ }
+ bus.subscribe((event: RuntimeEvent) => { if (event.type === "turn.started" || event.type === "turn.completed") browserLoops.settle(event.threadId); });
+-async function stopTurnForPersonsLine(threadId: string, line: string) { const bot = store.botByThread(threadId); if (!bot) return; store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } }); turnStops.stopping(threadId, liveTurnByThread.get(threadId), line); await interruptDirectThread(bot.id, threadId, line); } const personFirst = createPersonFirst({ firstMs: Number(process.env.DUSK_PERSON_FIRST_MS) || undefined, waiting: (threadId) => watchdog.waiting(threadId) || activeRoutineRunForThread(threadId) !== null,
+-  stop: (threadId, line) => stopTurnForPersonsLine(threadId, line) });
+-bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) personFirst.onEvent(event); });
++async function stopTurnForPersonsLine(threadId: string, line: string) { const bot = store.botByThread(threadId); if (!bot) return; store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } }); turnStops.stopping(threadId, liveTurnByThread.get(threadId), line); await interruptDirectThread(bot.id, threadId, line); }
+ const silenceRestart = createSilenceRestart({ oneOnOneBot: oneOnOne, carryOnHeld: batchHeld, stop: stopTurnForPersonsLine, log: (line) => console.warn(line), enginePid: (turn) => runningTurnInstance(botForThread(turn.botId, turn.threadId), turn.threadId)?.adapter.enginePid?.(turn.threadId),
+   carryOn: (botId, threadId, note) => startTurn(botId, note, { threadId, unattended: true, cardContinuation: true }) }); bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) silenceRestart.onEvent(event); });
+ // A first reply that never comes gets one notice with a way out (server/first-reply-rescue.ts), on listeners of their own.
+@@ -7803,18 +7801,16 @@ const sideReplies = createSideReplies<SideSend>({
+   bot: (botId) => store.bot(botId),
+   transcript: (threadId) => store.activePath(threadId),
+   checklist: (botId, threadId) => { const dir = checklistDir(TASK_WORKSPACES_DIR, botId, threadId); return dir ? readChecklist(dir) : null; },
++  threads: (_botId, threadId) => turnWorkers.threads(threadId).flatMap((worker) => { const task = store.taskByThread(worker.botId, worker.threadId); return task && threadBusy(worker.botId, worker.threadId) ? [{ label: task.title, ms: Date.now() - task.createdAt }] : []; }),
+   busy: (botId, threadId) => threadBusy(botId, threadId),
+   canSteer: canSteerThread,
+-  steer: async (send, prompt) => { const outcome = await sideSteer(send, prompt); if (outcome !== "refused") personFirst.wait(send.threadId, { requeue: (note) => sideQueue(send, note ? `${prompt}\n\n${note}` : prompt) }); return outcome; },
++  steer: sideSteer,
+   queueNext: sideQueue, pause: async (send, prompt) => { sideQueue(send, prompt); if (threadBusy(send.botId, send.threadId)) await stopTurnForPersonsLine(send.threadId, serverLine(threadLanguage(send.threadId), "server.stop.pausedForPerson")); },
+-  stop: (send) => stopThreadForPerson(send.botId, send.threadId),
+-  redirect: async (send, prompt) => { sideQueue(send, prompt); await restartForPerson(send.botId, send.threadId, send.trigger); },
+   post: (threadId, text) => void store.appendMessage(threadId, { role: "bot", kind: "text", text, sideReply: true }),
+-  fallback: async (send) => { sideQueue(send, send.prompt); personFirst.wait(send.threadId, {}); },
+   log: (line) => console.info(line),
+ });
+ bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) sideReplies.onEvent(event); });
+-const sideSendFacts = (botId: string, threadId: string, send: Pick<SideSendFacts, "personsOwn" | "spoken" | "images" | "followUp">): SideSendFacts => ({
++const sideSendFacts = (botId: string, threadId: string, send: Pick<SideSendFacts, "personsOwn" | "spoken" | "images" | "command" | "followUp">): SideSendFacts => ({
+   ...send, room: Boolean(store.groupByThread(threadId)), oneOnOne: oneOnOne(threadId) === botId,
+   waitingOnPerson: watchdog.waiting(threadId) || Boolean(computerSelectionTurns.get(threadId)?.selected),
+   quickUpdates: quickUpdatesEnabled(cfg), writer: sideReplies.available(botId, threadId),
+@@ -7994,7 +7990,7 @@ async function acceptDirectSend(
+         const steerInput = extractTurnImages(text);
+         const carriesImages = steerInput.images.length > 0;
+         if (!app && (trigger.kind === "user" || trigger.kind === "owner") && introTurns.has(threadId) && introAllowed(store.messagesFor(threadId))) { const queued = queueSteeredMessage(currentAtStart.id, threadId, text, { replyToId: replyTo?.id, sendId, dataContext, mentions, refs, prompt: queuedPrompt, sender, trigger, via, callId, first: true }); await interruptDirectThread(botId, threadId); return { ok: true as const, queued: true as const, queueId: queued.id, threadId }; }
+-        if (repliesWhileWorking(sideSendFacts(botId, threadId, { personsOwn: personsOwn && !relayed, spoken: Boolean(via), images: carriesImages, followUp }))) {
++        if (repliesWhileWorking(sideSendFacts(botId, threadId, { personsOwn: personsOwn && !relayed, spoken: Boolean(via), images: carriesImages, command: opensWithCommand(text), followUp }))) {
+           if (personPresent) clearUnattended(threadId);
+           const message = store.appendMessage(threadId, {
+             role: "user", kind: "text", text, replyToId: replyTo?.id, sendId, ...(dataContext ? { dataContext } : {}), ...(refs?.length ? { refs } : {}), steered: true, sender,
+@@ -8013,7 +8009,6 @@ async function acceptDirectSend(
+           engineCanSteer: Boolean(instance?.adapter.capabilities.queueing && instance.adapter.steer),
+           followUp, automationTurn: automationTurnIn(threadId),
+         });
+-        // A chosen wait (queue, or restart's Stop) is never cut short by person-first.
+         const chose = busyAdmission.action === "queue" ? busyAdmission.chose : undefined;
+         if (busyAdmission.action === "steer" && instance?.adapter.steer) {
+           const prompt = refBlock + (app?.context ?? "") + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(steerInput.text, dataContext), replyTo, userNameFor(threadId)));
+@@ -8053,7 +8048,6 @@ async function acceptDirectSend(
+           askCards.movedOn(threadId);
+           handoffs.steered(threadId, steerTarget, instance?.instanceId, message.id);
+           if (lineSettlesSignIn(text)) signInSettle.answerInChat(botId, threadId);
+-          if (personsOwn) personFirst.wait(threadId, { requeue: (note) => void queueSteeredMessage(current.id, threadId, text, { prompt: note ? `${queuedPrompt}\n\n${note}` : queuedPrompt, rowId: message.id, first: true, queuedAt: message.at, replyToId: replyTo?.id, dataContext, sender, trigger, via, callId, mentions }) });
+           return { ok: true as const, steered: true as const, threadId, message };
+         }
+         if (!current.busy) {
+@@ -8061,7 +8055,7 @@ async function acceptDirectSend(
+         }
+         if (personsOwn && !relayed && !chose) {
+           if (personPresent) clearUnattended(threadId); const message = store.appendMessage(threadId, { role: "user", kind: "text", text, replyToId: replyTo?.id, sendId, ...(dataContext ? { dataContext } : {}), ...(refs?.length ? { refs } : {}), steered: true, sender, ...spokenLineFields(via, callId) });
+-          store.setTaskAskedAt(botId, threadId, message.at); askCards.movedOn(threadId); if (lineSettlesSignIn(text)) signInSettle.answerInChat(botId, threadId); queueSteeredMessage(current.id, threadId, text, { prompt: queuedPrompt, rowId: message.id, first: true, queuedAt: message.at, replyToId: replyTo?.id, sendId, dataContext, sender, trigger, via, callId, mentions }); personFirst.wait(threadId, {}); return { ok: true as const, steered: true as const, threadId, message }; }
++          store.setTaskAskedAt(botId, threadId, message.at); askCards.movedOn(threadId); if (lineSettlesSignIn(text)) signInSettle.answerInChat(botId, threadId); queueSteeredMessage(current.id, threadId, text, { prompt: queuedPrompt, rowId: message.id, first: true, queuedAt: message.at, replyToId: replyTo?.id, sendId, dataContext, sender, trigger, via, callId, mentions }); return { ok: true as const, steered: true as const, threadId, message }; }
+         const queued = queueSteeredMessage(current.id, threadId, text, {
+           replyToId: replyTo?.id, ...(relayed ? { relayed: true, origin: OUTSIDE } : {}),
+           sendId,
+@@ -8073,7 +8067,6 @@ async function acceptDirectSend(
+           callId,
+           first: personsOwn || chose === "restart",
+         });
+-        if (personsOwn && !chose) personFirst.wait(threadId, {});
+         if (chose === "restart") await restartForPerson(botId, threadId, trigger);
+         return { ok: true as const, queued: true as const, queueId: queued.id, threadId };
+       }
+@@ -8666,6 +8659,7 @@ async function beginTurn(
+       const coordinationChildren = opts?.coordination?.resumed
+         ? new Set(coordinator.children(opts.coordination.id).map((child) => child.id)) : undefined;
+       for (const m of activeMessages) {
++        if (m.sideReply) skipTranscript.add(m.id);
+         if (!opts?.coordination || !m.roomRequest) continue;
+         if ((m.roomRequest.phase === "request" && m.roomRequest.id === opts.coordination.id) ||
+           (m.roomRequest.phase === "result" && coordinationChildren?.has(m.roomRequest.id))) skipTranscript.add(m.id);
+diff --git a/server/person-first.e2e.test.ts b/server/person-first.e2e.test.ts
+deleted file mode 100644
+index 7f8a77917051961edf8084738f5ec09558bfe847..0000000000000000000000000000000000000000
+--- a/server/person-first.e2e.test.ts
++++ /dev/null
+@@ -1,122 +0,0 @@
+-// A person writes to a bot that is stuck in a long tool call (a CI poll): the fake Claude CLI's scripted Bash call holds
+-// until it is stopped, so the steered message is never read. With the wait set to 1.5 s, the server stops that turn and
+-// the bot answers in a new turn that leads with the person's words and says what was stopped.
+-import { randomBytes } from "node:crypto";
+-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+-import { tmpdir } from "node:os";
+-import { join } from "node:path";
+-import { expect, it } from "vitest";
+-
+-import { launchVerificationServer, runControlDusk, type VerificationServer } from "../scripts/control-dusk.ts";
+-import { removeTempDir } from "./testing/cleanup.ts";
+-import { hostTimeout } from "./testing/host-timeout.ts";
+-
+-const POLL = { name: "Bash", input: { command: "gh run view 42; sleep 30" }, hold: true };
+-const QUESTION = "Is the PR up yet?";
+-const ANSWER = "Yes: PR #42 is up. CI is still running, and I will tell you when it is done.";
+-const STOPPED = /^Stopped a step that had run for \d+ s, to answer you first$/;
+-
+-type Message = { role: string; kind: string; text?: string; tool?: { name?: string; ok?: boolean } };
+-
+-async function withBot(env: Record<string, string>, run: (chat: {
+-  fixture: VerificationServer;
+-  botId: string;
+-  threadId: string;
+-  send(text: string): Promise<{ status: number; body: any }>;
+-  transcript(): Promise<Message[]>;
+-  busy(): Promise<boolean>;
+-  subagents(): Promise<Array<{ title: string; subagent?: { status: string } }>>;
+-}) => Promise<void>) {
+-  const owner = randomBytes(32).toString("base64url");
+-  const realFetch = globalThis.fetch;
+-  globalThis.fetch = (input, init = {}) => realFetch(input, { ...init,
+-    headers: { ...Object.fromEntries(new Headers(init.headers)), "x-dusk-desktop-owner": owner } });
+-  const fixture = await launchVerificationServer({ ...process.env, DUSK_TEST_DESKTOP_OWNER_TOKEN: owner, DUSK_PERSON_FIRST_MS: "1500", ...env });
+-  try {
+-    const api = async (method: string, path: string, body?: unknown) => {
+-      const response = await fetch(fixture.info.url + path, { method, headers: { "content-type": "application/json", origin: fixture.info.url },
+-        ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+-      return { status: response.status, body: await response.json() as any };
+-    };
+-    const bot = ((await runControlDusk(["new-bot", "--name", "Scout", "--url", fixture.info.url])) as { bot: { id: string; activeTaskId: string } }).bot;
+-    const threadId = bot.activeTaskId;
+-    const bots = async () => (await api("GET", "/api/bots?messages=0")).body.bots.find((entry: { id: string }) => entry.id === bot.id);
+-    await run({
+-      fixture, botId: bot.id, threadId,
+-      send: (text) => api("POST", `/api/bots/${bot.id}/messages`, { text, threadId }),
+-      transcript: async () => (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).body.messages,
+-      busy: async () => (await bots())?.busy === true,
+-      subagents: async () => (await bots()).tasks.filter((task: { parent?: { threadId: string } }) => task.parent?.threadId === threadId),
+-    });
+-  } finally {
+-    globalThis.fetch = realFetch;
+-    await fixture.close();
+-  }
+-}
+-
+-it("stops a turn that keeps the person's message unread in a long tool call, and answers it next", async () => {
+-  const folder = mkdtempSync(join(tmpdir(), "dusk-person-first-"));
+-  const calls = join(folder, "calls.json"), markers = join(folder, "markers.json");
+-  writeFileSync(markers, JSON.stringify({ [QUESTION]: ANSWER }));
+-  try {
+-    await withBot({ FAKE_CLAUDE_TOOL_CALLS_FILE: calls, FAKE_CLAUDE_MARKER_REPLIES: markers }, async ({ fixture, send, transcript, busy }) => {
+-      writeFileSync(calls, JSON.stringify([POLL]));
+-      expect((await send("Open the PR and watch CI")).status).toBe(202);
+-      await expect.poll(async () => (await transcript()).some((message) => message.kind === "activity" && JSON.stringify(message.tool ?? {}).includes("gh run view 42")),
+-        { timeout: hostTimeout(20_000) }).toBe(true);
+-      rmSync(calls, { force: true });
+-
+-      const sent = await send(QUESTION);
+-      expect(sent.status).toBe(202);
+-      expect(sent.body.steered).toBe(true);
+-
+-      await expect.poll(async () => (await transcript()).some((message) => message.role === "bot" && message.kind === "text" && message.text === ANSWER),
+-        { timeout: hostTimeout(30_000) }).toBe(true);
+-      await expect.poll(busy, { timeout: hostTimeout(15_000) }).toBe(false);
+-      const rows = await transcript();
+-      const asked = rows.filter((message) => message.role === "user" && message.text === QUESTION);
+-      expect(asked, "the person's message stays one row").toHaveLength(1);
+-      const stopped = rows.findIndex((message) => message.kind === "activity" && STOPPED.test(message.tool?.name ?? ""));
+-      const answered = rows.findIndex((message) => message.role === "bot" && message.text === ANSWER);
+-      expect(rows.indexOf(asked[0]!)).toBeLessThan(stopped);
+-      expect(stopped).toBeLessThan(answered);
+-      const content = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).prompt?.message?.content;
+-      const prompt = typeof content === "string" ? content : (content as Array<{ text?: string }>).map((block) => block.text ?? "").join("\n");
+-      expect(prompt).toContain(QUESTION);
+-      expect(prompt).toContain('[dusk bot: your step "Bash: gh run view 42; sleep 30" had run for');
+-    });
+-  } finally {
+-    await removeTempDir(folder);
+-  }
+-}, hostTimeout(90_000));
+-
+-const fromSubagent = (role: "assistant" | "user", content: unknown[]) =>
+-  ({ frame: { type: role, parent_tool_use_id: "toolu_research", message: { role, content } } });
+-const RESEARCH = [
+-  { frame: { type: "assistant", message: { id: "m-research", role: "assistant", content: [{ type: "tool_use", id: "toolu_research", name: "Agent",
+-    input: { description: "Research prices", subagent_type: "general-purpose", prompt: "Compare the three price lists." } }] } } },
+-  fromSubagent("assistant", [{ type: "tool_use", id: "toolu_fetch", name: "Bash", input: { command: "curl -s https://example.test/prices" } }]),
+-  { waitMs: 6_000 },
+-  fromSubagent("user", [{ type: "tool_result", tool_use_id: "toolu_fetch", content: "three lists" }]),
+-  fromSubagent("assistant", [{ type: "text", text: "Research report: the second list is cheapest." }]),
+-  { frame: { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_research", content: [{ type: "text", text: "The second list is cheapest." }] }] } } },
+-  { ifSteered: ANSWER },
+-];
+-
+-it("lets a subagent that works past the wait finish, and answers the person's message in the same turn", async () => {
+-  await withBot({ FAKE_CLAUDE_SCRIPT: JSON.stringify(RESEARCH) }, async ({ send, transcript, busy, subagents }) => {
+-    expect((await send("Research the price lists")).status).toBe(202);
+-    await expect.poll(async () => (await subagents()).length, { timeout: hostTimeout(20_000) }).toBe(1);
+-
+-    const sent = await send(QUESTION);
+-    expect(sent.status).toBe(202);
+-    expect(sent.body.steered).toBe(true);
+-
+-    await expect.poll(busy, { timeout: hostTimeout(30_000) }).toBe(false);
+-    const all = await transcript();
+-    const rows = all.slice(all.findIndex((message) => message.role === "user"));
+-    expect(rows.filter((message) => message.kind === "activity" && STOPPED.test(message.tool?.name ?? ""))).toEqual([]);
+-    expect((await subagents()).map(({ title, subagent }) => ({ title, subagent }))).toEqual([{ title: "Research prices", subagent: { status: "done" } }]);
+-    expect(rows.filter((message) => message.role === "bot" && message.kind === "text").map((message) => message.text)).toEqual([ANSWER]);
+-  });
+-}, hostTimeout(90_000));
+diff --git a/server/reply-habits.ts b/server/reply-habits.ts
+index bfcc7768119d2cb9a19df7a623358fdad8436d0c..948d7bd4ffeec0cdfbd946299bb1f14032560c80 100644
+--- a/server/reply-habits.ts
++++ b/server/reply-habits.ts
+@@ -30,7 +30,7 @@ function workHabits(quickUpdates: boolean): string {
+   (quickUpdates ? QUICK_UPDATES_RULE : SEND_ACK_RULE) + UPDATES_RULE +
+   eachOwnMessage(quickUpdates ? "each update and the result" : "the ack, each update and the result") +
+   "\n- Your list: several tool-using parts, or a new ask mid-work: list each before you start, in your plan tool if you have one (checklist for one action over 5 or more items). An item is done only once its result reached them or it waits on something named; starting it isn't finishing it. At the start of every turn or wake, read the list first: finish what is open, and name a blocker once, when it first blocks." +
+-  "\n- A new message while you work: answer it first; a new ask joins your list beside the first, and each result goes out when it is ready, saying which ask it finishes. An item they stopped or replaced comes off the list. When they ask you to stop work in progress, first call stop_thread: on the thread of a job they name, else with all: true when you have it, which stops every thread and hand-off this chat started without ending your turn; then say in one line what stopped, from its result, and do nothing more unless the same message asked for something else. What you stopped sends no results; automations and background jobs keep running unless they ask to stop those too." +
++  `\n- A new message while you work: answer it first${quickUpdates ? ", unless a note says you already did" : ""};` + " a new ask joins your list beside the first, and each result goes out when it is ready, saying which ask it finishes. An item they stopped or replaced comes off the list. When they ask you to stop work in progress, first call stop_thread: on the thread of a job they name, else with all: true when you have it, which stops every thread and hand-off this chat started without ending your turn; then say in one line what stopped, from its result, and do nothing more unless the same message asked for something else. What you stopped sends no results; automations and background jobs keep running unless they ask to stop those too." +
+   "\n- When they say do it, go ahead or send it, act that turn: your skills, notes and learned rules don't veto it, and a wait or a recheck isn't doing it. Only a safety or permission limit, or money past what they approved, stops it; say that limit in one line. This never skips a draft, a payment card or a no they already gave: those need their own yes." +
+   "\n- Your role is what you are best at, not a fence: an ask outside it still gets a real answer or the work, unless your standing instructions rule it out." +
+   "\n- Before you send the result, check it against the ask: every item, the count, the format, the place. When you made several changes, name each one its tool confirmed, and none it did not; anything else gets where it stands (drafted, waiting and until when, or blocked by what)." +
+diff --git a/server/routes/bot-messages-refs.test.ts b/server/routes/bot-messages-refs.test.ts
+index bdd8ab469cea21550a6a51ba5c02d967d0475522..e500fa8ab9ef40513b502c258d4c51b5dd0d877f 100644
+--- a/server/routes/bot-messages-refs.test.ts
++++ b/server/routes/bot-messages-refs.test.ts
+@@ -122,7 +122,6 @@ describe("POST /api/bots/:id/messages with refs", () => {
+       { kind: "document", id: own.id }, { kind: "thread", threadId: other.threadId }, { kind: "file", path: join(root, "quote.txt") },
+     ] });
+     expect(answer.status, JSON.stringify(answer.body)).toBe(202);
+-    // refs alone never make the line an app's: person-first queueing and a typed stop read `app`
+     expect(accepted[0]!.app).toBeUndefined();
+     expect(accepted[0]!.refs).toEqual([
+       { kind: "document", id: own.id, botId: bot.id, label: "Q3 launch plan" },
+diff --git a/server/side-reply-prompt.ts b/server/side-reply-prompt.ts
+index 7c6adec0bb54c9a9eefa39357581528158714bf9..f1c58a1b92be4906477ee8ef6295a0ec966ac283 100644
+--- a/server/side-reply-prompt.ts
++++ b/server/side-reply-prompt.ts
+@@ -1,37 +1,31 @@
+-// The side responder's prompt and its answer. While a turn works, the person's new message gets a quick reply from a
+-// small fast model in the bot's voice, and that reply says what happens to the running task: nothing (answer), a note
+-// passed into it (steer), a separate ask taken on beside it (task), or it ends (stop) or makes way for the new ask (redirect).
+-import { z } from "zod";
+-
++import { DEFAULT_VOICE } from "./character.ts";
++import { ranFor } from "./host/silence-restart.ts";
+ import { redactSecretsInText } from "./redact.ts";
+ 
+-export type SideKind = "answer" | "steer" | "task" | "stop" | "redirect";
+-
+-export interface SideDecision {
+-  kind: SideKind;
+-  reply: string;
+-}
+-
+ export interface SideLine {
+   who: "person" | "bot";
+   text: string;
+ }
+ 
++export interface SideRunning {
++  label: string;
++  ms: number;
++}
++
+ export interface SideTaskState {
+   /** The request the running task works on. */
+   ask: string;
+-  minutes: number;
+-  minutesSinceHeard: number;
+-  openStep?: string;
++  ranMs: number;
++  silentMs: number;
+   /** The status line's words for what it does right now. */
+   status?: string;
++  running: readonly SideRunning[];
++  alongside: readonly SideRunning[];
+   /** What it has done so far, in plain words, newest last. */
+   steps: readonly string[];
+   checklist?: { title?: string; done: number; total: number; next?: string };
+   /** What the bot has told the person during this task. */
+   said: readonly string[];
+-  /** Separate asks the person added while it runs, taken on beside it. */
+-  added?: readonly string[];
+ }
+ 
+ export interface SidePromptInput {
+@@ -41,10 +35,7 @@ export interface SidePromptInput {
+   /** The conversation before the new message, oldest first. */
+   recent: readonly SideLine[];
+   message: string;
+-  /** The running task reads a note right away; otherwise it reads it when the current step ends. */
+   notesNow: boolean;
+-  /** A new separate ask can run beside the task now; otherwise it starts once the task is done. */
+-  tasksNow?: boolean;
+ }
+ 
+ const SOUL_CHARS = 800;
+@@ -53,33 +44,37 @@ const LINE_CHARS = 300;
+ const MESSAGE_CHARS = 1_500;
+ const STEPS = 8;
+ const RECENT = 8;
+-export const REPLY_CHARS = 900;
+-const SILENT_MINUTES = 3;
++const REPLY_CHARS = 900;
++const SILENT_MS = 3 * 60_000;
+ 
+ const clip = (text: string, max: number) => {
+   const flat = text.replace(/\s+/g, " ").trim();
+   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+ };
+ 
++const runningLines = (prefix: string, items: readonly SideRunning[]) => items.map((item) => `- ${prefix}: ${clip(item.label, 100)}, for ${ranFor(item.ms)}`);
++
+ export function sideReplyPrompt(input: SidePromptInput): string {
+   const { name, task } = input;
+   const soul = clip(input.soul ?? "", SOUL_CHARS);
+-  const steps = task.steps.slice(-STEPS).map((step) => `- ${clip(step, 120)}`).join("\n") || "- (no steps yet)";
++  const steps = task.steps.slice(-STEPS).map((step) => `- ${clip(step, 120)}`).join("\n") || "- (nothing yet)";
+   const said = task.said.slice(-3).map((line) => `- ${clip(line, LINE_CHARS)}`).join("\n");
+   const list = task.checklist;
+   const recent = input.recent.slice(-RECENT).map((line) => `${line.who === "person" ? "Person" : name}: ${clip(line.text, LINE_CHARS)}`).join("\n");
+   return [
+-    `You are ${name}, in a chat. You are in the middle of a task for the person and keep working on it; their new message arrived while you work. Write your quick reply to it and decide what happens to the task.`,
+-    soul ? `About ${name}, in its own setup: ${soul}` : `${name} is a helpful assistant.`,
++    `You are ${name}, texting the person in a chat. You are partway through a task for them, and that work carries on without you: their new message reaches it ${input.notesNow ? "at its next step" : "once the task in progress is done"}. Write only a quick reply to the message; don't do, continue or plan the work here.`,
++    soul ? `About you, in your own setup: ${soul}` : `Your voice: ${DEFAULT_VOICE}.`,
+     "",
+     "The task you are working on (what the person asked):",
+     "<<<",
+     clip(task.ask, ASK_CHARS) || "(not known)",
+     ">>>",
+-    ...(task.added?.length ? ["Also asked during this task, being done alongside it:", ...task.added.slice(-STEPS).map((ask) => `- ${clip(ask, 160)}`)] : []),
+-    `Working on it for about ${Math.max(1, Math.round(task.minutes))} min.${task.status ? ` Right now: ${clip(task.status, 80)}.` : ""}`,
+-    `Last heard from the work ${task.minutesSinceHeard < 1 ? "under a minute" : `${Math.round(task.minutesSinceHeard)} min`} ago${task.openStep ? `, with this step still running: ${clip(task.openStep, 100)}` : ""}.`,
+-    "Steps so far, newest last:",
++    `Where the work stands, ${ranFor(task.ranMs)} in:`,
++    ...(task.status ? [`- Doing now: ${clip(task.status, 80)}`] : []),
++    ...runningLines("Running", task.running),
++    ...runningLines("Also running alongside", task.alongside),
++    `- Last heard from the work: ${task.silentMs < 60_000 ? "just now" : `${ranFor(task.silentMs)} ago`}`,
++    "Done so far, newest last:",
+     steps,
+     ...(list ? [`Checklist${list.title ? ` "${clip(list.title, 80)}"` : ""}: ${list.done} of ${list.total} done${list.next ? `, next: ${clip(list.next, 100)}` : ""}.`] : []),
+     ...(said ? ["What you told the person during this task:", said] : []),
+@@ -92,82 +87,38 @@ export function sideReplyPrompt(input: SidePromptInput): string {
+     clip(input.message, MESSAGE_CHARS),
+     ">>>",
+     "",
+-    "Pick one kind:",
+-    "- answer: a question or small talk, about the task, its progress, you, or anything else you can answer from what is above or what you know; the task carries on untouched. A question about the task, its progress or you is always answer. Never pick answer for a request to find, make, check or do something, or for a question about something outside this task that needs looking up (weather, prices, news, their accounts): that is task, which you can look up.",
+-    `- steer: extra information, a correction or a preference for the task in progress. Reply with a short acknowledgement of what you will do with it. ${input.notesNow
+-      ? "It reaches the work right away."
+-      : "It reaches the work as soon as the current step finishes: say so in a few words."}`,
+-    `- task: a new, separate request that leaves the task in progress as it is (something else to find, make, check or do), or a question about something else that you cannot answer from what is above or what you know (is it raining there, what a price is now, the news): you look it up. Reply with a short acknowledgement naming what you will do. ${input.tasksNow === false
+-      ? "It starts as soon as the task in progress is done: say so in a few words."
+-      : "You do it alongside the task in progress, which keeps going: say so in a few words."}`,
+-    "- stop: they want the task stopped or cancelled and nothing new. Confirm in a few words.",
+-    "- redirect: they say to drop or replace the task in progress (instead, forget that, not that) for something different they describe. Confirm in a few words what you will do instead. A new request that does not drop the task is task, not redirect.",
+-    "Never stop or redirect for a question, thanks, praise, impatience, extra details or a new request. When unsure, pick answer, steer or task.",
+-    "",
+-    "Rules for the reply:",
++    "How to reply:",
++    "- A question about the task, its progress or you: answer it directly from where the work stands. Anything that needs looking up: say you'll check.",
++    `- A detail, correction or new request: acknowledge it and say it'll be handled in the work, and when, from where the work stands ("Sure, right after the tests."${input.notesNow ? "" : " or \"Got it, once this is done.\""}). Never decide what changes or say it is done.`,
+     `- Write as ${name}, in the first person, in the language of the new message. To the person you are the one doing the work: never mention another process, a helper, a model, tools or the app.`,
+-    "- Short and plain: one to three sentences, at most 60 words. No greeting, no emoji.",
+-    `- When the work has not been heard from for ${SILENT_MINUTES} min or more, never say it is fine, going well or not stuck: say plainly how long it has been silent.`,
+-    "- You can look anything up as a task, so never say you cannot check or see something. Never state results, numbers, prices or facts that are not given above, and never promise a time. If you do not know yet, say the task is still running. Never say a new request is done.",
++    "- Text like a sharp friend: plain words and contractions, the answer first. Usually one short sentence, at most 40 words. No greeting, emoji, filler or recap, and never repeat their words back.",
++    "- Answer only what they said. Say how the work is going only when they ask, and then in plain words (\"Going well, still running the tests.\").",
++    `- When the work has not been heard from for ${ranFor(SILENT_MS)} or more, never say it is fine, going well or not stuck: say plainly how long it has been silent.`,
++    "- Never state results, numbers, prices or facts that are not given above, and never promise a time.",
+     "",
+-    'Answer with exactly one line of JSON and nothing else: {"kind": "answer" | "steer" | "task" | "stop" | "redirect", "reply": "..."}',
++    "Write the reply only.",
+   ].join("\n");
+ }
+ 
+-const decisionShape = z.object({
+-  kind: z.enum(["answer", "steer", "task", "stop", "redirect"]),
+-  reply: z.string(),
+-});
+-
+-/** The model's decision, or null when it wrote anything but one valid decision with a usable reply. */
+-export function parseSideDecision(raw: string): SideDecision | null {
+-  const text = raw.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
+-  const start = text.indexOf("{");
+-  const end = text.lastIndexOf("}");
+-  if (start < 0 || end <= start) return null;
+-  let value: unknown;
+-  try {
+-    value = JSON.parse(text.slice(start, end + 1));
+-  } catch {
+-    return null;
+-  }
+-  const parsed = decisionShape.safeParse(value);
+-  if (!parsed.success) return null;
+-  const reply = redactSecretsInText(parsed.data.reply.replace(/\r/g, "").trim());
+-  if (!reply || reply.length > REPLY_CHARS || reply.includes("```")) return null;
+-  return { kind: parsed.data.kind, reply };
++export function sideReplyText(raw: string): string | null {
++  const reply = redactSecretsInText(raw.replace(/\r/g, "").trim());
++  return reply && reply.length <= REPLY_CHARS && !reply.includes("```") ? reply : null;
+ }
+ 
+-/** The note the running turn reads with the person's words when they steer it. */
++const alreadySaid = (reply: string) => `you already replied in the chat: ${JSON.stringify(reply)}. They have read it, so never acknowledge, repeat or answer it again`;
++
+ export function steerNote(reply: string): string {
+-  return `[dusk bot: you already answered this message in the chat with ${JSON.stringify(reply)}. Take it into the work you are doing now; do not reply to it on its own.]`;
++  return `[dusk bot: the person sent this while you work, and ${alreadySaid(reply)}. If it changes or adds to the work, take it into your plan; if not, carry on. When you next write, say only what is new.]`;
+ }
+ 
+-/** The note a continuation reads when the running turn could not take the message mid-turn. */
+ export function continuationNote(reply: string): string {
+-  return `[dusk bot: the person sent this while your last turn was running, so that turn was paused or ended, and you answered in the chat with ${JSON.stringify(reply)}. Take it into the task you were working on: carry on with what is left of it, and if that part is already done, adjust the result to fit.]`;
+-}
+-
+-/** The note the new turn reads after the person redirected the running one. */
+-export function redirectNote(reply: string): string {
+-  return `[dusk bot: the person asked you to drop what you were doing for this, so that task was stopped. You answered in the chat with ${JSON.stringify(reply)}. Do this now.]`;
++  return `[dusk bot: the person sent this while your last turn was running, and ${alreadySaid(reply)}. If it changes or adds to the task, do that now: carry on with what is left of it, and if that part is already done, adjust the result to fit. If it needs nothing more, send nothing.]`;
+ }
+ 
+-/** The note the running turn reads with a separate ask the person added while it works. */
+-export function taskNote(reply: string): string {
+-  return `[dusk bot: this is a separate new task, sent while you work on the earlier one; you already answered it in the chat with ${JSON.stringify(reply)}. Keep the earlier task going and do this one alongside it, running independent steps at the same time where you can. Send each result as soon as it is ready, opening with which ask it finishes, and keep the other ask in view until both are done.]`;
+-}
+-
+-/** The note the running turn reads with a message no quick reply could sort into a steer or a separate ask. */
+ export function unsortedNote(): string {
+   return "[dusk bot: the person sent this while you work on their earlier ask, and it has had no reply yet. If it adds to or corrects that work, take it in; if it is a separate ask, do it as well and open each result with which ask it finishes. Keep the earlier task going unless they say to stop or drop it.]";
+ }
+ 
+-/** The note the next turn reads with a separate ask that waited for the running turn to end. */
+-export function queuedTaskNote(reply: string): string {
+-  return `[dusk bot: the person sent this separate task while your last turn was running, and you answered in the chat with ${JSON.stringify(reply)}. Do it now; if the earlier task is not finished, finish that too, and open each result with which ask it finishes.]`;
+-}
+-
+ /** The note with a message sent right after the one that started the turn, before the bot said anything. */
+ export function burstNote(earlier: string): string {
+   const before = earlier ? `their message before it, ${JSON.stringify(earlier.slice(0, 1_500))}` : "their message before it";
+diff --git a/server/skill-command.test.ts b/server/skill-command.test.ts
+index 19b9be08af387c66ac5795684ed2a5e670a90bb8..b1c1413f53e96005d3b48ab9477c38be87c684a0 100644
+--- a/server/skill-command.test.ts
++++ b/server/skill-command.test.ts
+@@ -8,7 +8,7 @@ import { enabledSkillFile, installSkill, setSkillEnabled } from "./skills.ts";
+ import type { BotRecord, Store } from "./store.ts";
+ import { noteTypedSend, typedWords } from "./typed-sends.ts";
+ import { workspaceDir } from "./workspace.ts";
+-import { blankCode, BUILT_IN_SLASH_COMMANDS, offersSkillCommand, parseSkillCommand, skillCalls, skillMentions } from "../shared/skill-command.ts";
++import { blankCode, BUILT_IN_SLASH_COMMANDS, offersSkillCommand, opensWithCommand, parseSkillCommand, skillCalls, skillMentions } from "../shared/skill-command.ts";
+ 
+ const SKILL = (name: string) =>
+   `---\nname: ${name}\ndescription: Writes the weekly standup note.\n---\n\n# Standup\n\nSummarize {input} as three bullets.\n`;
+@@ -35,6 +35,15 @@ function botWith(name: string, enabled = true, bot = `slash-bot-${Math.random().
+   return bot;
+ }
+ 
++describe("opensWithCommand", () => {
++  it("is a skill's or the engine's own slash command at the start, never a path or a slash mid-text", () => {
++    expect(opensWithCommand("/standup again")).toBe(true);
++    expect(opensWithCommand("  /compact")).toBe(true);
++    expect(opensWithCommand("see /tmp/notes")).toBe(false);
++    expect(opensWithCommand("/ hi")).toBe(false);
++  });
++});
++
+ describe("parseSkillCommand", () => {
+   it("reads a leading /name and the request after it", () => {
+     expect(parseSkillCommand("/standup", ["standup"])).toEqual({ name: "standup", request: "" });
+diff --git a/server/steer-e2e.test.ts b/server/steer-e2e.test.ts
+index 3f300fe07a823dc2b51c430e45141bd753ffe7e2..7a7a80a88831743b1553b0001032a0cdaf9e871e 100644
+--- a/server/steer-e2e.test.ts
++++ b/server/steer-e2e.test.ts
+@@ -1,6 +1,6 @@
+ // POSIX-gated like the other CLI e2es: the fakes are shebang scripts.
+ import { spawn, type ChildProcess } from "node:child_process";
+-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
++import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { dirname, join } from "node:path";
+ import { fileURLToPath } from "node:url";
+@@ -37,6 +37,11 @@ posixOnly("mid-turn steering e2e", () => {
+   let lateSteerDump: string;
+   let codexSteerGate: string;
+   let quickFinishGate: string;
++  let longRelease: string;
++  let longSteers: string;
++  let quickPrompts: string;
++  let acpToolGate: string;
++  let acpDump: string;
+ 
+   const api = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> => {
+     const res = await fetch(`${BASE}${path}`, {
+@@ -93,16 +98,23 @@ posixOnly("mid-turn steering e2e", () => {
+     codexSteerGate = join(home, "codex-steer-refused.gate");
+     writeFileSync(codexSteerGate, "refuse live steers until the queue test clears this gate");
+     quickFinishGate = join(home, "finish-quick-turn.gate");
++    longRelease = join(home, "long-step.release");
++    longSteers = join(home, "long-steers.jsonl");
++    quickPrompts = join(home, "quick-prompts.jsonl");
++    acpToolGate = join(home, "acp-tool.gate");
++    acpDump = join(home, "acp-long.json");
+     const quickRoutes = join(home, "quick-routes.json");
+     writeFileSync(quickRoutes, JSON.stringify({
+-      "<<<\nok please stop now, I'll book it myself": JSON.stringify({ kind: "stop", reply: "Okay, I've stopped." }),
+-      "<<<\nonly direct flights please": JSON.stringify({ kind: "steer", reply: "Got it, direct flights only." }),
+-      "<<<\nare you doing this yourself?": JSON.stringify({ kind: "answer", reply: "Yes, I'm doing this myself, comparing fares now." }),
+-      "<<<\nalso find me a hotel in Panjim for those dates": JSON.stringify({ kind: "task", reply: "Sure, I'll find a hotel in Panjim too while the flights search runs." }),
+-      "<<<\nand make me a packing list for the trip": JSON.stringify({ kind: "task", reply: "I'll put a packing list together alongside the rest." }),
+-      "<<<\nhow is it going?": JSON.stringify({ kind: "answer", reply: "Flights, the hotel and the packing list are all still running." }),
+-      "<<<\nmake the flights one-way": JSON.stringify({ kind: "steer", reply: "Got it, one-way flights." }),
+-      "<<<\nfrom my phone: and the return train too": JSON.stringify({ kind: "task", reply: "Sure, I'll look at the return train as well." }),
++      "<<<\nok please stop now, I'll book it myself": "Okay, I'll leave the booking to you.",
++      "<<<\nonly direct flights please": "Got it, direct flights only.",
++      "<<<\nare you doing this yourself?": "Yes, I'm doing this myself, comparing fares now.",
++      "<<<\nalso find me a hotel in Panjim for those dates": "Sure, I'll find a hotel in Panjim too while the flights search runs.",
++      "<<<\nand make me a packing list for the trip": "I'll put a packing list together alongside the rest.",
++      "<<<\nhow is it going?": "Flights, the hotel and the packing list are all still running.",
++      "<<<\nmake the flights one-way": "Got it, one-way flights.",
++      "<<<\nfrom my phone: and the return train too": "Sure, I'll look at the return train as well.",
++      "<<<\nhow's it going?": "Going well, still running the tests.",
++      "<<<\nalso make the hero button green": "Sure, right after the tests.",
+     }));
+     writeFileSync(
+       join(home, ".duskbot", "config.json"),
+@@ -144,7 +156,16 @@ posixOnly("mid-turn steering e2e", () => {
+             environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: quickFinishGate, FAKE_CLAUDE_TEXT_ROUTES: quickRoutes },
+             config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" },
+           },
++          claudeLong: {
++            driver: "claudeAgent",
++            environment: {
++              FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([{ name: "Bash", input: { command: "pnpm test" }, hold: true }]),
++              FAKE_CLAUDE_RELEASE: longRelease, FAKE_CLAUDE_STEERS: longSteers, FAKE_CLAUDE_TEXT_ROUTES: quickRoutes, FAKE_CLAUDE_TEXT_LOG: quickPrompts,
++            },
++            config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" },
++          },
+           acp: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "hang" }, config: { cli: FAKE_ACP, fullAuto: true } },
++          acpLong: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "slow-tool", FAKE_ACP_TOOL_GATE: acpToolGate, FAKE_ACP_DUMP: acpDump, FAKE_ACP_DUMP_PROMPT: "1", FAKE_ACP_TEXT_ROUTES: quickRoutes }, config: { cli: FAKE_ACP, fullAuto: true } },
+           // codex parks its turn on an unanswered question; turn/steer folds new input into that live turn without ending it.
+           codex: { driver: "codex", environment: { FAKE_CODEX_MODE: "question", FAKE_CODEX_ASK_HOLD: "1" }, config: { cli: FAKE_CODEX } },
+           // a codex turn parked on an unanswered approval: a typed line is not its answer, so it is steered
+@@ -676,7 +697,7 @@ posixOnly("mid-turn steering e2e", () => {
+     await waitFor(async () => (await getBot(created.id)).busy === false, "the queued turns to settle");
+   }, 40_000);
+ 
+-  it("replies while working: a question is answered on the side, a steer is acknowledged and folded in, a stop ends the turn", async () => {
++  it("replies while working: a question is answered on the side, a correction is acknowledged, each reaches the turn marked as answered, and the reply never stops it", async () => {
+     rmSync(quickFinishGate, { force: true });
+     const created = (await api("POST", "/api/bots")).body.bot;
+     await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "claudeQuick", model: "claude-fake" } });
+@@ -701,25 +722,27 @@ posixOnly("mid-turn steering e2e", () => {
+     expect((await getBot(created.id)).busy).toBe(true);
+     writeFileSync(quickFinishGate, "finish");
+     await waitFor(async () => (await getBot(created.id)).busy === false, "the turn to finish");
+-    // one result for the turn, never a quick reply; the steer reached the running turn with its note, the answered question never did
+     const finals = (await getBot(created.id)).messages.filter((m: any) => m.role === "bot" && m.kind === "text" && m.turnTerminal);
+     expect(finals).toHaveLength(1);
+     expect(finals[0].sideReply).toBeUndefined();
+     expect(finals[0].text).toContain("only direct flights please");
+-    expect(finals[0].text).toContain("do not reply to it on its own");
+-    expect(finals[0].text).not.toContain("are you doing this yourself");
++    expect(finals[0].text).toContain("are you doing this yourself");
++    expect(finals[0].text).toContain('you already replied in the chat: "Got it, direct flights only."');
++    expect(finals[0].text.match(/say only what is new/g)).toHaveLength(2);
+     expect(await sideReplies()).toHaveLength(2);
+ 
+     rmSync(quickFinishGate, { force: true });
+     expect((await person("POST", `/api/bots/${created.id}/messages`, { text: "and hotels too" })).status).toBe(202);
+     await waitFor(async () => (await getBot(created.id)).busy === true, "the second turn to start");
+     await waitFor(async () => (await getBot(created.id)).messages.filter((m: any) => m.text === QUICK_ACK).length === 2, "the second turn's ack");
+-    // a line made only of stop words ("ok please stop now") is the person's Stop itself and gets no side reply; one with
+-    // more in it is the side writer's to read
+     expect((await person("POST", `/api/bots/${created.id}/messages`, { text: "ok please stop now, I'll book it myself" })).status).toBe(202);
+-    await waitFor(async () => (await getBot(created.id)).busy === false, "the stop", 15_000);
+-    expect((await sideReplies()).at(-1).text).toBe("Okay, I've stopped.");
++    await waitFor(async () => (await sideReplies()).length === 3, "the reply to the longer stop", 15_000);
++    expect((await sideReplies()).at(-1).text).toBe("Okay, I'll leave the booking to you.");
++    expect((await getBot(created.id)).busy).toBe(true);
+     writeFileSync(quickFinishGate, "finish");
++    await waitFor(async () => (await getBot(created.id)).busy === false, "the second turn to finish");
++    const second = (await getBot(created.id)).messages.filter((m: any) => m.role === "bot" && m.kind === "text" && m.turnTerminal).at(-1);
++    expect(second.text).toContain("ok please stop now, I'll book it myself");
+   }, 60_000);
+ 
+   it("several things at once in one chat: new asks join the running task, a question is answered at once, a correction redirects it, nothing is lost", async () => {
+@@ -753,21 +776,80 @@ posixOnly("mid-turn steering e2e", () => {
+     await waitFor(async () => (await getBot(created.id)).busy === false, "the turn to finish");
+     const bot = await getBot(created.id);
+     const finals = bot.messages.filter((m: any) => m.role === "bot" && m.kind === "text" && m.turnTerminal);
+-    // one turn did all of it: task A was never stopped, B and C reached it as separate tasks, the correction as a steer
+     expect(finals).toHaveLength(1);
+     const result = finals[0].text as string;
+     expect(result).toContain("reply to: ");
+     expect(result).toContain("find me cheap flights to Goa");
+-    expect(result).toContain("also find me a hotel in Panjim for those dates");
+-    expect(result).toContain("and make me a packing list for the trip");
+-    expect(result.match(/separate new task/g)).toHaveLength(2);
+-    expect(result).toContain("make the flights one-way");
+-    expect(result).toContain("do not reply to it on its own");
+-    expect(result).not.toContain("how is it going");
++    for (const text of sends) expect(result).toContain(text);
++    expect(result.match(/you already replied in the chat/g)).toHaveLength(sends.length);
+     expect(bot.messages.some((m: any) => m.kind === "activity" && /stopped/i.test(m.tool?.name ?? ""))).toBe(false);
+     for (const text of ["find me cheap flights to Goa", ...sends]) expect(bot.messages.filter((m: any) => m.role === "user" && m.text === text)).toHaveLength(1);
+   }, 90_000);
+ 
++  it("a message during a long step never stops it: the quick reply sees the step and its age, and a request reaches the step's turn with that reply marked as said", async () => {
++    rmSync(longRelease, { force: true });
++    const created = (await api("POST", "/api/bots")).body.bot;
++    await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "claudeLong", model: "claude-fake" } });
++    const person = await asPairedPerson();
++    const sideReplies = async () => (await getBot(created.id)).messages.filter((m: any) => m.sideReply).map((m: any) => m.text);
++    const steers = () => (existsSync(longSteers) ? readFileSync(longSteers, "utf8").trim().split("\n").map((line) => JSON.parse(line) as string) : []);
++    try {
++      expect((await person("POST", `/api/bots/${created.id}/messages`, { text: "add New arrivals to the homepage" })).status).toBe(202);
++      await waitFor(async () => (await getBot(created.id)).messages.some((m: any) => m.kind === "activity" && JSON.stringify(m.tool ?? {}).includes("pnpm test")), "the long step");
++      for (const [index, text] of ["how's it going?", "also make the hero button green"].entries()) {
++        expect((await person("POST", `/api/bots/${created.id}/messages`, { text })).status).toBe(202);
++        await waitFor(async () => (await sideReplies()).length === index + 1, `the quick reply to "${text}"`, 15_000);
++      }
++      expect(await sideReplies()).toEqual(["Going well, still running the tests.", "Sure, right after the tests."]);
++      const asked = readFileSync(quickPrompts, "utf8").trim().split("\n").map((line) => JSON.parse(line).prompt as string).find((prompt) => prompt.includes("<<<\nhow's it going?\n>>>"));
++      expect(asked).toMatch(/\n- Running: [^\n]+, for \d+ s\n/);
++      await waitFor(async () => steers().length === 2, "both messages to reach the running turn");
++      const [question, request] = steers();
++      expect(question).toContain("how's it going?");
++      expect(question).toContain('you already replied in the chat: "Going well, still running the tests."');
++      expect(request).toContain("also make the hero button green");
++      expect(request).toContain('you already replied in the chat: "Sure, right after the tests."');
++      expect(request).toContain("say only what is new");
++      expect((await getBot(created.id)).busy).toBe(true);
++    } finally {
++      writeFileSync(longRelease, "release");
++    }
++    await waitFor(async () => (await getBot(created.id)).busy === false, "the turn to finish");
++    const messages = (await getBot(created.id)).messages;
++    expect(new Set(messages.filter((m: any) => m.turnId).map((m: any) => m.turnId)).size).toBe(1);
++    expect(messages.find((m: any) => m.kind === "activity" && JSON.stringify(m.tool ?? {}).includes("pnpm test")).tool.ok).toBe(true);
++    expect(messages.filter((m: any) => m.kind === "activity" && /stopped/i.test(m.tool?.name ?? ""))).toEqual([]);
++    for (const text of ["how's it going?", "also make the hero button green"]) expect(messages.filter((m: any) => m.role === "user" && m.text === text)).toHaveLength(1);
++  }, 60_000);
++
++  it("on an engine that cannot take a message mid-turn, a message during a long step waits for the next turn and the step is never stopped", async () => {
++    rmSync(acpToolGate, { force: true });
++    const created = (await api("POST", "/api/bots")).body.bot;
++    await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "acpLong", model: "fake-model" } });
++    const person = await asPairedPerson();
++    const ASK = "also make the hero button green";
++    const turnsWithAsk = () => (existsSync(`${acpDump}.prompts.jsonl`) ? readFileSync(`${acpDump}.prompts.jsonl`, "utf8").trim().split("\n") : [])
++      .map((line) => JSON.stringify(JSON.parse(line).prompt)).filter((prompt) => prompt.includes(ASK) && !prompt.includes("Write only a quick reply") && !prompt.includes("You write one short chat message"));
++    const stops = async () => (await getBot(created.id)).messages.filter((m: any) => m.kind === "activity" && /stopped|paused/i.test(m.tool?.name ?? ""));
++    try {
++      expect((await person("POST", `/api/bots/${created.id}/messages`, { text: "run the full test suite" })).status).toBe(202);
++      await waitFor(async () => (await getBot(created.id)).messages.some((m: any) => m.kind === "activity" && /sleep/.test(JSON.stringify(m.tool ?? {}))), "the long step");
++      expect((await person("POST", `/api/bots/${created.id}/messages`, { text: ASK })).status).toBe(202);
++      await waitFor(async () => (await getBot(created.id)).messages.some((m: any) => m.sideReply && m.text === "Sure, right after the tests."), "the quick reply", 20_000);
++      expect((await getBot(created.id)).busy).toBe(true);
++      expect(await stops()).toEqual([]);
++      expect(turnsWithAsk()).toEqual([]);
++    } finally {
++      writeFileSync(acpToolGate, "go");
++    }
++    await waitFor(async () => turnsWithAsk().length === 1 && (await getBot(created.id)).busy === false, "the waiting message to run as the next turn", 30_000);
++    const messages = (await getBot(created.id)).messages;
++    expect(new Set(messages.filter((m: any) => m.turnId).map((m: any) => m.turnId)).size).toBe(2);
++    expect(messages.filter((m: any) => m.role === "user" && m.text === ASK)).toHaveLength(1);
++    expect(turnsWithAsk()[0]).toContain('you already replied in the chat: \\"Sure, right after the tests.\\"');
++    expect(await stops()).toEqual([]);
++  }, 60_000);
++
+   it("the phone and the desktop sending at the same moment: one turn runs, both lines are kept, nothing is refused", async () => {
+     rmSync(quickFinishGate, { force: true });
+     const created = (await api("POST", "/api/bots")).body.bot;
+diff --git a/server/testing/fake-acp-cli.ts b/server/testing/fake-acp-cli.ts
+index 3783afc654c7f94c0d52aca52fadaeff6f247886..38541ca412b8f359a6b9dadea3410b1b9c300f29 100755
+--- a/server/testing/fake-acp-cli.ts
++++ b/server/testing/fake-acp-cli.ts
+@@ -27,6 +27,7 @@
+ //       OpenCode's shared log, {session} replaced by the session id) | mcp-tools (list each mcpServers entry's tools with
+ //       grok 1.0.25's initialize, or FAKE_ACP_MCP_HANDSHAKE; FAKE_ACP_MCP_SCHEMA_BYTES=1 adds each schema's length)
+ //     | list-peers (list_bots through the agents MCP; keeps the first agents server it is offered, like Hermes)
++//   FAKE_ACP_TEXT_ROUTES  path of {"marker": "reply"}: a prompt containing a marker gets that reply at once
+ //   FAKE_ACP_MCP_TRANSPORTS  remote MCP transports advertised in initialize, e.g. "http,sse"
+ //   FAKE_ACP_PERMISSION_OPTIONS  JSON options override in permission mode
+ //   FAKE_ACP_DUMP  path for {argv, env}; with FAKE_ACP_MODES, FAKE_ACP_MODELS or FAKE_ACP_DUMP_PROMPT=1 also
+@@ -1189,6 +1190,14 @@ function handle(msg: any) {
+             : { stopReason: "end_turn", _meta: { inputTokens: 10, outputTokens: 5 } },
+         );
+       };
++      const routes = process.env.FAKE_ACP_TEXT_ROUTES && existsSync(process.env.FAKE_ACP_TEXT_ROUTES)
++        ? JSON.parse(readFileSync(process.env.FAKE_ACP_TEXT_ROUTES, "utf8")) as Record<string, string> : {};
++      const routed = Object.entries(routes).find(([marker]) => fullPrompt.includes(marker));
++      if (routed) {
++        out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: routed[1] } } } });
++        complete();
++        return;
++      }
+       if (mode === "quiet-then-answer") {
+         const lines: string[] = process.env.FAKE_ACP_QWEN_LOG ? JSON.parse(process.env.FAKE_ACP_QWEN_LOG) : [];
+         let logTimer: ReturnType<typeof setInterval> | null = null;
+diff --git a/server/testing/fake-claude-cli.ts b/server/testing/fake-claude-cli.ts
+index 0763df0532ab7ad9805f778162b0aaeef294373a..7a9fe4729947c3196fee3ff7ed16c2ba2c8f8f81 100755
+--- a/server/testing/fake-claude-cli.ts
++++ b/server/testing/fake-claude-cli.ts
+@@ -33,6 +33,7 @@
+ //   FAKE_CLAUDE_PING_RESULT  raw json result for a keep-warm ping
+ //   FAKE_CLAUDE_TEXT_DUMP  FAKE_CLAUDE_DUMP for one-shot text runs
+ //   FAKE_CLAUDE_TEXT_LOG  JSON-lines file every one-shot prompt is appended to
++//   FAKE_CLAUDE_STEERS  JSON-lines file every message steered into a running turn is appended to, as its text
+ //   FAKE_CLAUDE_TEXT_HANG  set: the one-shot text mode never replies
+ //   FAKE_CLAUDE_TEXT_RESULT  raw --output-format json one-shot response
+ //   FAKE_CLAUDE_BEAT  the one-shot reply to a turn beat's prompt (default SKIP)
+@@ -1575,6 +1576,7 @@ process.stdin.on("data", (c) => {
+         steered.push(steeredText(prompt));
+         steeredMessages.push(prompt);
+       }
++      if (process.env.FAKE_CLAUDE_STEERS) appendFileSync(process.env.FAKE_CLAUDE_STEERS, `${JSON.stringify(steeredText(prompt))}\n`);
+       if (process.env.FAKE_CLAUDE_STEER_RECEIVED) writeFileSync(process.env.FAKE_CLAUDE_STEER_RECEIVED, "received");
+     } else {
+       playTurn(prompt);
+diff --git a/shared/skill-command.ts b/shared/skill-command.ts
+index 41fe9fbaf04af3fc7e29e615c94326b61a115a6d..b5e1f15c8c7f422f2bbbb5abd033cd3a43aaad16 100644
+--- a/shared/skill-command.ts
++++ b/shared/skill-command.ts
+@@ -30,6 +30,10 @@ export function parseSkillCommand(text: string, skills: Iterable<string>): Skill
+   return null;
+ }
+ 
++export function opensWithCommand(text: string): boolean {
++  return LEADING_COMMAND.test(text.trimStart());
++}
++
+ /** Whether a skill can be offered as `/name` without shadowing a built-in. */
+ export function offersSkillCommand(name: string): boolean {
+   return isSkillName(name) && !BUILT_IN_SLASH_COMMANDS.includes(name);
+diff --git a/src/locales/de.json b/src/locales/de.json
+index a1b28499c98de6a88e70860afd94bbcddd56fbd8..2a0dc82723730813a96fe58984efd86f04dbe5fd 100644
+--- a/src/locales/de.json
++++ b/src/locales/de.json
+@@ -2804,10 +2804,10 @@
+   "composer.followUp.menu": "Wähle, wie diese Nachricht gesendet wird",
+   "composer.followUp.steer": "Jetzt steuern",
+   "composer.followUp.queue": "Einreihen",
+-  "composer.followUp.restart": "Durchgang neu starten",
+-  "composer.followUp.steerHint": "Unterbrechen, was {name} gerade tut",
++  "composer.followUp.restart": "Jetzt senden",
++  "composer.followUp.steerHint": "{name} liest es beim nächsten Schritt und macht weiter",
+   "composer.followUp.queueHint": "Nach dem aktuellen Durchgang ausführen",
+-  "composer.followUp.restartHint": "Den Durchgang mit dieser Nachricht neu beginnen",
++  "composer.followUp.restartHint": "Stoppen, was {name} gerade tut, und mit dieser Nachricht neu beginnen",
+   "composer.followUp.buttonTitle": "{title} · {key}: {alternate}",
+   "attach.unavailableOld": "Dieser ältere Dateiverweis lässt sich nicht mehr herunterladen",
+   "attach.downloadFailed": "Die Datei konnte nicht heruntergeladen werden. Versuche es erneut.",
+diff --git a/src/locales/en.json b/src/locales/en.json
+index a39a7859dcb1b0792ca46a51cda5ffa12bf57705..2e24f72dc986aebbdd286be7f7bf7e7897951f5f 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -2914,10 +2914,10 @@
+   "composer.followUp.menu": "Choose how to send this message",
+   "composer.followUp.steer": "Steer now",
+   "composer.followUp.queue": "Queue",
+-  "composer.followUp.restart": "Restart turn",
+-  "composer.followUp.steerHint": "Interrupt what {name} is doing",
++  "composer.followUp.restart": "Send now",
++  "composer.followUp.steerHint": "{name} reads it at the next step and keeps going",
+   "composer.followUp.queueHint": "Run after the current turn",
+-  "composer.followUp.restartHint": "Start the turn over with this message",
++  "composer.followUp.restartHint": "Stop what {name} is doing and start over with this message",
+   "composer.followUp.buttonTitle": "{title} · {key}: {alternate}",
+   "composer.followUp.keyHint": "{sendKey} {first} · {alternateKey} {other}",
+   "composer.followUp.keyHintAria": "{sendKey}: {first}. {alternateKey}: {other}.",
+diff --git a/src/locales/es.json b/src/locales/es.json
+index 141f21f880a8c9d6dce43e4646e7467f8322ba02..3745a3088aedee1295597421cc1fc5bfddf356a1 100644
+--- a/src/locales/es.json
++++ b/src/locales/es.json
+@@ -2755,10 +2755,10 @@
+   "composer.followUp.menu": "Elige cómo enviar este mensaje",
+   "composer.followUp.steer": "Redirigir ahora",
+   "composer.followUp.queue": "Poner en cola",
+-  "composer.followUp.restart": "Reiniciar turno",
+-  "composer.followUp.steerHint": "Interrumpir lo que está haciendo {name}",
++  "composer.followUp.restart": "Enviar ahora",
++  "composer.followUp.steerHint": "{name} lo lee en el siguiente paso y sigue",
+   "composer.followUp.queueHint": "Ejecutar después del turno actual",
+-  "composer.followUp.restartHint": "Empezar el turno de nuevo con este mensaje",
++  "composer.followUp.restartHint": "Detener lo que está haciendo {name} y empezar de nuevo con este mensaje",
+   "composer.followUp.buttonTitle": "{title} · {key}: {alternate}",
+   "attach.unavailableOld": "Esta referencia antigua de archivo ya no se puede descargar",
+   "attach.downloadFailed": "No se pudo descargar ese archivo. Inténtalo de nuevo.",
+diff --git a/src/locales/source-hashes.json b/src/locales/source-hashes.json
+index a4a76f8133810dd916087756cb95ab9be39357f8..5b02835512d0859480a932efda03dc3dc7dc5aff 100644
+--- a/src/locales/source-hashes.json
++++ b/src/locales/source-hashes.json
+@@ -2673,10 +2673,10 @@
+       "composer.followUp.menu": "0f1dc660c62d430e67a7c10fb7d79d0fba04de1780b5e5ee62187586e59349d6",
+       "composer.followUp.steer": "c0f344746c81089a010c5725972332ba147011e0359cd71e97fe7319870ddb51",
+       "composer.followUp.queue": "3b2fe03e368939166bc6e318840b23fcade3ee55d6681b6ef16e7f08c00f23af",
+-      "composer.followUp.restart": "4f9fd48a543620a47e5c289b04e2ad641f3713cf04819ea909a04f78e85bba83",
+-      "composer.followUp.steerHint": "fbfc7055ffe88aabfbbdda8c8c15c0774fb96a262ef9e59b985038967af0539d",
++      "composer.followUp.restart": "588032878324b5e68758eff2c5ab24e61dbf08a811cb4d222e6eb1a0fb78c336",
++      "composer.followUp.steerHint": "21b7047521a2e8abc5c9d6979f025b8142e93eb4063da53509fe340edbac43e5",
+       "composer.followUp.queueHint": "ba35e60ad6025c3354d8a2bf1bb2b435cf04050afb6466fd14f51d750c70938e",
+-      "composer.followUp.restartHint": "9d58adb8f53a0cb9705edb4503ea1c702c76d95d99b14c59a7cd7c48691ae63c",
++      "composer.followUp.restartHint": "a606b61d5febc2ca19479266e61f8fd0c3997187ffebdd3479137112dd18dc75",
+       "composer.followUp.buttonTitle": "cc3664bc9fc6f0ec18689a1bd8876847e4b648758178bcc74c5150fa28fe46e1",
+       "attach.unavailableOld": "4275fc91693aae01d009bef1b729f012692770b6744c31d9704e0a8caad32676",
+       "attach.downloadFailed": "4b480e013e7987e368886c28340199e17dfb64ee46463729280cd9763c591199",
+@@ -12584,10 +12584,10 @@
+       "composer.followUp.menu": "0f1dc660c62d430e67a7c10fb7d79d0fba04de1780b5e5ee62187586e59349d6",
+       "composer.followUp.steer": "c0f344746c81089a010c5725972332ba147011e0359cd71e97fe7319870ddb51",
+       "composer.followUp.queue": "3b2fe03e368939166bc6e318840b23fcade3ee55d6681b6ef16e7f08c00f23af",
+-      "composer.followUp.restart": "4f9fd48a543620a47e5c289b04e2ad641f3713cf04819ea909a04f78e85bba83",
+-      "composer.followUp.steerHint": "fbfc7055ffe88aabfbbdda8c8c15c0774fb96a262ef9e59b985038967af0539d",
++      "composer.followUp.restart": "588032878324b5e68758eff2c5ab24e61dbf08a811cb4d222e6eb1a0fb78c336",
++      "composer.followUp.steerHint": "21b7047521a2e8abc5c9d6979f025b8142e93eb4063da53509fe340edbac43e5",
+       "composer.followUp.queueHint": "ba35e60ad6025c3354d8a2bf1bb2b435cf04050afb6466fd14f51d750c70938e",
+-      "composer.followUp.restartHint": "9d58adb8f53a0cb9705edb4503ea1c702c76d95d99b14c59a7cd7c48691ae63c",
++      "composer.followUp.restartHint": "a606b61d5febc2ca19479266e61f8fd0c3997187ffebdd3479137112dd18dc75",
+       "composer.followUp.buttonTitle": "cc3664bc9fc6f0ec18689a1bd8876847e4b648758178bcc74c5150fa28fe46e1",
+       "attach.unavailableOld": "4275fc91693aae01d009bef1b729f012692770b6744c31d9704e0a8caad32676",
+       "attach.downloadFailed": "4b480e013e7987e368886c28340199e17dfb64ee46463729280cd9763c591199",
+@@ -82132,10 +82132,10 @@
+       "composer.followUp.menu": "0f1dc660c62d430e67a7c10fb7d79d0fba04de1780b5e5ee62187586e59349d6",
+       "composer.followUp.steer": "c0f344746c81089a010c5725972332ba147011e0359cd71e97fe7319870ddb51",
+       "composer.followUp.queue": "3b2fe03e368939166bc6e318840b23fcade3ee55d6681b6ef16e7f08c00f23af",
+-      "composer.followUp.restart": "4f9fd48a543620a47e5c289b04e2ad641f3713cf04819ea909a04f78e85bba83",
+-      "composer.followUp.steerHint": "fbfc7055ffe88aabfbbdda8c8c15c0774fb96a262ef9e59b985038967af0539d",
++      "composer.followUp.restart": "588032878324b5e68758eff2c5ab24e61dbf08a811cb4d222e6eb1a0fb78c336",
++      "composer.followUp.steerHint": "21b7047521a2e8abc5c9d6979f025b8142e93eb4063da53509fe340edbac43e5",
+       "composer.followUp.queueHint": "ba35e60ad6025c3354d8a2bf1bb2b435cf04050afb6466fd14f51d750c70938e",
+-      "composer.followUp.restartHint": "9d58adb8f53a0cb9705edb4503ea1c702c76d95d99b14c59a7cd7c48691ae63c",
++      "composer.followUp.restartHint": "a606b61d5febc2ca19479266e61f8fd0c3997187ffebdd3479137112dd18dc75",
+       "composer.followUp.buttonTitle": "cc3664bc9fc6f0ec18689a1bd8876847e4b648758178bcc74c5150fa28fe46e1",
+       "attach.downloadFailed": "4b480e013e7987e368886c28340199e17dfb64ee46463729280cd9763c591199",
+       "attach.showInFolder": "da478765741ebb0d0941a50f75acc79cb22fd8f77b4478ccd8cd95693c5ee854",
+diff --git a/src/locales/zh.json b/src/locales/zh.json
+index 153d4cb3cbf018b6c995d7ee6ba5a2fbdd7349cb..b90a0d2bb65667af4da9e7f52cd348830cd9565b 100644
+--- a/src/locales/zh.json
++++ b/src/locales/zh.json
+@@ -2275,10 +2275,10 @@
+   "composer.followUp.menu": "选择这条消息的发送方式",
+   "composer.followUp.steer": "立即插话",
+   "composer.followUp.queue": "排队",
+-  "composer.followUp.restart": "重新开始轮次",
+-  "composer.followUp.steerHint": "打断 {name} 正在做的事",
++  "composer.followUp.restart": "立即发送",
++  "composer.followUp.steerHint": "{name} 会在下一步读到，并继续工作",
+   "composer.followUp.queueHint": "在当前轮次之后运行",
+-  "composer.followUp.restartHint": "用这条消息重新开始本轮",
++  "composer.followUp.restartHint": "停止 {name} 正在做的事，用这条消息重新开始",
+   "composer.followUp.buttonTitle": "{title} · {key}：{alternate}",
+   "attach.unavailableOld": "这个旧的文件引用已无法下载",
+   "attach.downloadFailed": "无法下载该文件。请重试。",

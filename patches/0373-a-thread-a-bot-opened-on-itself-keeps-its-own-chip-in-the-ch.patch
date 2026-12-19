@@ -1,0 +1,55 @@
+From 8b6917b38e6646366bd604937bf1204dca2b8205 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 22:47:20 +0000
+Subject: [PATCH] A thread a bot opened on itself keeps its own chip in the
+ chat, as its subagents do, in place of folding into a count of messages with
+ itself
+
+---
+ src/lib/peer-exchange.test.ts | 6 ++++++
+ src/lib/peer-exchange.ts      | 5 +++--
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/src/lib/peer-exchange.test.ts b/src/lib/peer-exchange.test.ts
+index 21125d3e6497ba9925b2f30fb212fa04c355ddaa..892e36929de3c18f4491bd009dc530d226853b5a 100644
+--- a/src/lib/peer-exchange.test.ts
++++ b/src/lib/peer-exchange.test.ts
+@@ -80,6 +80,12 @@ describe("exchangeEntries", () => {
+     expect(exchangeEntries(rows, "me").size).toBe(0);
+   });
+ 
++  it("keeps each thread the bot opened on itself as its own chip, while a thread opened on a teammate still folds", () => {
++    const opened = (id: string, botId: string) => msg(id, { kind: "activity", tool: { name: `Opened thread #${id}`, ok: true }, threadRef: { botId, threadId: id, title: id } });
++    const entries = exchangeEntries([opened("own-a", "me"), opened("own-b", "me"), opened("theirs", "ghosty")], "me");
++    expect([...entries.keys()]).toEqual(["theirs"]);
++  });
++
+   it("leaves a subagent's view unfolded: the ask came from the bot itself, not a teammate", () => {
+     const rows = [
+       msg("ask", { role: "user", text: "Run the API tests and report.", peerAsk: { botId: "me", name: "Me" } }),
+diff --git a/src/lib/peer-exchange.ts b/src/lib/peer-exchange.ts
+index 20f3d10da7ff586fb2051fcc049cf047b3948543..c24b2988b56204184590d556811fa433a51d5439 100644
+--- a/src/lib/peer-exchange.ts
++++ b/src/lib/peer-exchange.ts
+@@ -24,10 +24,11 @@ export type ExchangeSummary =
+ const peerKey = (peer: PeerRef) => peer.id ?? `name:${peer.name}`;
+ 
+ /** A row another bot sent here, or one this chat's bot sent to another bot. Rows that need the person stay out. */
+-function activityEntry(m: Message): PeerEntry | null {
++function activityEntry(m: Message, threadBotId?: string): PeerEntry | null {
+   const tool = m.tool;
+   if (m.kind !== "activity" || !tool || m.relay || m.threadRef?.device || m.threadRef?.subagent || (!m.threadRef && !m.comm)) return null;
+   const target = m.threadRef?.botId ?? m.comm?.withBotId;
++  if (m.threadRef && threadBotId && target === threadBotId) return null;
+   if (m.roomRequest?.phase === "result") {
+     const id = m.from?.botId ?? target;
+     return { direction: "inbound", as: "answer", peer: { id, name: m.from?.name ?? m.comm?.withName ?? "", color: m.from?.color ?? m.comm?.withColor } };
+@@ -84,7 +85,7 @@ export function exchangeEntries(messages: readonly Message[], threadBotId?: stri
+         continue;
+       }
+     }
+-    const activity = activityEntry(m);
++    const activity = activityEntry(m, threadBotId);
+     if (activity) {
+       entries.set(m.id, activity);
+       lastResult = activity.direction === "inbound" ? activity.peer : null;

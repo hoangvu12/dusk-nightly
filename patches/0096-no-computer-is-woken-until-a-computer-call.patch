@@ -1,4 +1,4 @@
-From 8970a230fc48c777508d584bbd4d92b89c030267 Mon Sep 17 00:00:00 2001
+From f2db74690a6bff171aba892d8b7a60aa4f21fb5d Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hggaming91@gmail.com>
 Date: Wed, 16 Dec 2026 20:55:23 +0000
 Subject: [PATCH] No computer is woken until a computer call
@@ -242,7 +242,7 @@ index aa058c66f9c82168fc53bb51f3977afc199f41cb..d01ac1f59e8c54f9a1766a32bef863ca
      const bot = await botOnE2b("Switches off");
      const existing = new Set(fake.sandboxes.keys());
 diff --git a/server/index.ts b/server/index.ts
-index f5527b142788ca0b3c730bd90ca7ae762ccad885..9228702f13e5230b861c559a9b3bed2b6b5224d9 100644
+index 96f8b2266e575d05256f0497870418c4753bd741..d19a292094e3e5ca436edad81d9ca0477f6683ac 100644
 --- a/server/index.ts
 +++ b/server/index.ts
 @@ -674,7 +674,7 @@ import { createThreadRoutes } from "./routes/threads.ts";
@@ -314,7 +314,7 @@ index f5527b142788ca0b3c730bd90ca7ae762ccad885..9228702f13e5230b861c559a9b3bed2b
    let ownDesktopAwaitsUpdate = false;
    return withoutHostWhileUpdating(await Promise.all(surfaces.map(async surface => {
      let ready = false;
-@@ -9251,7 +9255,6 @@ async function beginTurn(
+@@ -9253,7 +9257,6 @@ async function beginTurn(
            return false;
          }
        };
@@ -322,7 +322,7 @@ index f5527b142788ca0b3c730bd90ca7ae762ccad885..9228702f13e5230b861c559a9b3bed2b
        try {
          if (wants === "vm") {
            if (await attachLocalVm(true)) computerKind = "vm";
-@@ -9268,8 +9271,9 @@ async function beginTurn(
+@@ -9270,8 +9273,9 @@ async function beginTurn(
              canWorkOnCloud(cloudEngine(instance))) {
            vpsThreadStarted(bot.id, threadId);
            const vpsStart = vpsTurnStartPlan({ wants, autoStart: vpsDefaults().autoStart, autoStartVps: bot.autoStartVps ?? true, automationSource: opts?.automationSource, canSelect: canSelectComputer, chosen: placeSource !== undefined && placeSource !== "auto-pin", computerSelectionContinuation: opts?.computerSelectionContinuation });
@@ -334,7 +334,7 @@ index f5527b142788ca0b3c730bd90ca7ae762ccad885..9228702f13e5230b861c559a9b3bed2b
              onClaimed: (vpsCapture) => {
                pinAutoSurface("cloud");
                adoptClaimedCapture(vpsCapture);
-@@ -9305,7 +9309,7 @@ async function beginTurn(
+@@ -9307,7 +9311,7 @@ async function beginTurn(
          const failedPlace = namedPlace ?? (teamComputer ? "cloud" as const : undefined), from = placeSource ?? (plan.pinned ? pinSource(plan.pinned, dispatchTask, bot.computer) : "works-on");
          const failure = !failedPlace ? error : await asPlaceFailure(error, failedPlace, from, bot);
          if (failure instanceof PlaceUnavailableError) clearFailedAutoPin(bot.id, threadId, failure.place);
@@ -343,7 +343,7 @@ index f5527b142788ca0b3c730bd90ca7ae762ccad885..9228702f13e5230b861c559a9b3bed2b
        }
  
        // a bot whose Local VM awaits its update goes through attachLocalVm, which waits for it or bars this computer
-@@ -12957,7 +12961,7 @@ function configStatus() {
+@@ -12959,7 +12963,7 @@ function configStatus() {
      live: liveSettingsFor(cfg),
      profile: CLOUD_TEAM ? NOBODY_PROFILE : { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "", aboutMe: cfg.profile?.aboutMe ?? "", ...(cfg.profile?.avatarUrl ? { avatarUrl: cfg.profile.avatarUrl } : {}),
        ...(cfg.profile?.accountName ? { accountName: cfg.profile.accountName } : {}), ...(cfg.profile?.accountFace ? { accountFace: cfg.profile.accountFace } : {}) },
@@ -351,7 +351,7 @@ index f5527b142788ca0b3c730bd90ca7ae762ccad885..9228702f13e5230b861c559a9b3bed2b
 +    managedPolicy: managedPolicy.summary(), offersThisComputer: thisComputerHere(),
      ...(winuseRunsThisComputer({ cloudHome: Boolean(CLOUD_HOME), driverGranted: desktopComputer.driverWorkingOrStarting() }) ? { thisComputerWinuse: { installed: Boolean(winuseExe()) } } : {}),
      ...(CLOUD_HOME ? { cloudHome: true } : {}), ...(CLOUD_TEAM ? { team: { id: CLOUD_TEAM.id, name: CLOUD_TEAM.name, ...(CLOUD_HOME ? { cloudPage: `${CLOUD_HOME.adminOrigin}/cloud` } : {}) } } : {}),
-     language: appLanguage() ?? "", computerName: cfg.computerName ?? "", talkingStyle: talkingStyleOf(cfg.talkingStyle),
+     language: appLanguage() ?? "", computerName: cfg.computerName ?? "", talkingStyle: talkingStyleOf(cfg.talkingStyle), spokenProgress: spokenProgressOf(cfg.spokenProgress), voiceInput: cfg.voiceInput ?? null,
 diff --git a/server/surface-pins.e2e.test.ts b/server/surface-pins.e2e.test.ts
 index 55e75a3896bfabdf51c4bb398a125d6b85b3ea88..a5665b04a29c0811e90e48c130cdb8eb7a632bd1 100644
 --- a/server/surface-pins.e2e.test.ts
@@ -497,10 +497,10 @@ index 1ad231f664967332f76cf99fa4cb9da250377b4f..b5b4dedffe0a956bb10202f0eead1b98
    return process.platform === "win32" && !input.cloudHome && !input.driverGranted;
  }
 diff --git a/src/components/BotSettingsDialog.simple.test.ts b/src/components/BotSettingsDialog.simple.test.ts
-index c04d131e1fc66d5af712f7fa2d46375abd07b8e7..09060dc13732218bab8ba56b513e6845971da80b 100644
+index 73b913d72182ba69ce0fc318849940722be91830..1dd11779d2be96d55946277653af460d02993273 100644
 --- a/src/components/BotSettingsDialog.simple.test.ts
 +++ b/src/components/BotSettingsDialog.simple.test.ts
-@@ -958,11 +958,11 @@ describe("the Where it works page", () => {
+@@ -969,11 +969,11 @@ describe("the Where it works page", () => {
      .map((node) => [node.props["data-panel-choice"], node.props.title, Boolean(node.props.disabled), node.props.checked]);
    const choose = (rendered: Rendered, value: string) => click(find(rendered, "data-panel-choice", value));
  
@@ -514,7 +514,7 @@ index c04d131e1fc66d5af712f7fa2d46375abd07b8e7..09060dc13732218bab8ba56b513e6845
      ]);
      expect(where(makeBot()).html).toContain('role="radiogroup"');
    });
-@@ -977,6 +977,8 @@ describe("the Where it works page", () => {
+@@ -988,6 +988,8 @@ describe("the Where it works page", () => {
      expect(patch).toHaveBeenLastCalledWith({ computer: "browser", browser: true });
      choose(rendered, "vm");
      expect(patch).toHaveBeenLastCalledWith({ computer: "vm" });
@@ -523,7 +523,7 @@ index c04d131e1fc66d5af712f7fa2d46375abd07b8e7..09060dc13732218bab8ba56b513e6845
      choose(where(makeBot({ computer: "cloud" })), "auto");
      expect(patch).toHaveBeenLastCalledWith({ computer: null });
      patch.mockReset();
-@@ -984,9 +986,9 @@ describe("the Where it works page", () => {
+@@ -995,9 +997,9 @@ describe("the Where it works page", () => {
      expect(patch).not.toHaveBeenCalled();
    });
  
@@ -535,7 +535,7 @@ index c04d131e1fc66d5af712f7fa2d46375abd07b8e7..09060dc13732218bab8ba56b513e6845
      choose(rendered, "off");
      expect(patch).not.toHaveBeenCalled();
      choose(rendered, "auto");
-@@ -997,12 +999,12 @@ describe("the Where it works page", () => {
+@@ -1008,12 +1010,12 @@ describe("the Where it works page", () => {
      fixture.places.cloud = [true, false, "not ready"];
      expect(find(where(makeBot()), "data-panel-choice", "cloud").props).toMatchObject({ disabled: true, hint: "not ready." });
      fixture.places.cloud = [false, false, "Not offered"];
@@ -551,7 +551,7 @@ index c04d131e1fc66d5af712f7fa2d46375abd07b8e7..09060dc13732218bab8ba56b513e6845
    });
  
    it("holds the Private desktop with the reason when the bot's model cannot use it, and keeps a bot already on it checked when it is not offered", () => {
-@@ -1010,7 +1012,7 @@ describe("the Where it works page", () => {
+@@ -1021,7 +1023,7 @@ describe("the Where it works page", () => {
      expect(find(where(makeBot()), "data-panel-choice", "vm").props).toMatchObject({ disabled: true, hint: "Not with this model." });
      fixture.places.vm = [false, false, "Not offered"];
      expect(choices(where(makeBot())).map(([value]) => value)).not.toContain("vm");
@@ -560,7 +560,7 @@ index c04d131e1fc66d5af712f7fa2d46375abd07b8e7..09060dc13732218bab8ba56b513e6845
    });
  
    it("names the browser My Chrome when the bot's profile is the person's own Chrome", () => {
-@@ -1056,9 +1058,9 @@ describe("the Where it works sheet", () => {
+@@ -1067,9 +1069,9 @@ describe("the Where it works sheet", () => {
    const rows = (rendered: Rendered) => rendered.nodes.filter((node) => node.props["data-panel-choice"] !== undefined)
      .map((node) => [node.props["data-panel-choice"], node.props.title, node.props.checked]);
  
@@ -573,7 +573,7 @@ index c04d131e1fc66d5af712f7fa2d46375abd07b8e7..09060dc13732218bab8ba56b513e6845
      expect(find(sheet(makeBot()), "data-panel-choice", "vm").props.hint).toBe("Isolated local desktop");
      click(find(sheet(makeBot()), "data-panel-choice", "vm"));
 diff --git a/src/components/bot-panel/ComputerTab.tsx b/src/components/bot-panel/ComputerTab.tsx
-index 326691ee6e3aadd53843e8313a0199d8d5d9a87d..74a7dbde014cb900ee60b94ad54ad820ab07af4f 100644
+index 184a62aaaf42a0e002e411fb2f2842d4599c7643..a0beb199604d5dca5fb1d48668233dfde85a11f2 100644
 --- a/src/components/bot-panel/ComputerTab.tsx
 +++ b/src/components/bot-panel/ComputerTab.tsx
 @@ -65,7 +65,8 @@ export function usePlaceChoices(bot: Bot) {
@@ -745,10 +745,10 @@ index e1a2597ab0abbf83dc91bf44a61508b7abab7ddc..266e82cf04ecd6cbaf53fc71b2647b8e
          <div role="radiogroup" aria-label={title} className="contents">
            {rows.map((option) => (
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 444550eb2f06b277c30b819dbbea1b13de09af89..17e674eb6e57f5e8cda6e76a015b5747075b8c31 100644
+index 5d17de019b5868ae9694145b01bf818a5e0c78be..97edcf56960ac0332be58c40272db71a6fa76db6 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -9889,6 +9889,7 @@
+@@ -9919,6 +9919,7 @@
    "botPanel.ui.sheetRowsFindMore": "Find more",
    "botPanel.ui.sheetRowsConnectApps": "Connect apps",
    "botPanel.ui.computerSimpleUsingNow": "Right now: {place}",

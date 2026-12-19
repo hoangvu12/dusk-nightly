@@ -1,0 +1,411 @@
+From 41f8a3eee19ae57ff7ce91ea28cfa5918860ef6b Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Thu, 17 Dec 2026 20:57:11 +0000
+Subject: [PATCH] coordinate_bots takes mode "wait" (t3's wording, at most 45
+ s) when this turn needs the result: if every teammate finishes in time, the
+ tool result carries each one's result, they count as delivered and no wake
+ follows; a teammate's question ends the wait; a timeout leaves them running
+ with waitTimedOut true and their results resume the asker as before. Refused
+ with nothing sent for another device and for teammates in the asker's own
+ room
+
+---
+ server/coordinate-wait.test.ts             | 35 +++++++++++++++++++
+ server/coordinate-wait.ts                  | 25 ++++++++++++++
+ server/coordinator.ts                      |  2 ++
+ server/drivers/agents-call.ts              |  1 +
+ server/drivers/agents-catalog-wire.test.ts |  2 +-
+ server/drivers/agents-catalog.ts           |  5 +--
+ server/drivers/agents-coordinate-call.ts   |  5 +--
+ server/drivers/agents-remote-threads.ts    |  2 ++
+ server/index.ts                            | 32 +++++++++++------
+ server/runtime-coordinator.ts              |  5 +++
+ server/runtime-paths.e2e.test.ts           | 40 ++++++++++++++++++++++
+ server/runtime/runtime.test.ts             | 24 +++++++++++++
+ server/runtime/runtime.ts                  |  6 ++--
+ server/runtime/tree.ts                     |  1 +
+ 14 files changed, 166 insertions(+), 19 deletions(-)
+ create mode 100644 server/coordinate-wait.test.ts
+ create mode 100644 server/coordinate-wait.ts
+
+diff --git a/server/coordinate-wait.test.ts b/server/coordinate-wait.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8378e58d8b30a94d5a03b737f3015614c86446ad
+--- /dev/null
++++ b/server/coordinate-wait.test.ts
+@@ -0,0 +1,35 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++
++import { waitForHelpers } from "./coordinate-wait.ts";
++import type { Assignment } from "./runtime/types.ts";
++
++const row = (id: string, patch: Partial<Assignment>): Assignment => ({ id, status: "running", ...patch }) as Assignment;
++
++describe("waitForHelpers", () => {
++  beforeEach(() => { vi.useFakeTimers(); });
++  afterEach(() => { vi.useRealTimers(); });
++
++  it("returns every result once all helpers have settled", async () => {
++    const rows = new Map([["a", row("a", {})], ["b", row("b", { status: "completed", reportedAt: 1, result: "B done" })]]);
++    const waited = waitForHelpers(["a", "b"], id => rows.get(id));
++    await vi.advanceTimersByTimeAsync(1_000);
++    rows.set("a", row("a", { status: "failed", reportedAt: 2, result: "A failed" }));
++    await vi.advanceTimersByTimeAsync(1_000);
++    await expect(waited).resolves.toMatchObject({ finished: true, timedOut: false, rows: [{ result: "A failed" }, { result: "B done" }] });
++  });
++
++  it("ends at a question without counting the helpers as finished", async () => {
++    const rows = new Map([["a", row("a", { status: "needs_input", question: "Which file?" })], ["b", row("b", {})]]);
++    await expect(waitForHelpers(["a", "b"], id => rows.get(id))).resolves.toMatchObject({ finished: false, timedOut: false });
++  });
++
++  it("times out at 45 s and leaves the helpers as they are", async () => {
++    const waited = waitForHelpers(["a"], () => row("a", {}));
++    let done = false;
++    void waited.then(() => { done = true; });
++    await vi.advanceTimersByTimeAsync(44_000);
++    expect(done).toBe(false);
++    await vi.advanceTimersByTimeAsync(1_500);
++    await expect(waited).resolves.toMatchObject({ finished: false, timedOut: true, rows: [{ status: "running" }] });
++  });
++});
+diff --git a/server/coordinate-wait.ts b/server/coordinate-wait.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4f528e59f7a6eddd0b1f56b3098daf70073dd85
+--- /dev/null
++++ b/server/coordinate-wait.ts
+@@ -0,0 +1,25 @@
++import { isTerminal } from "./runtime/tree.ts";
++import type { Assignment } from "./runtime/types.ts";
++
++export const WAIT_MS = 45_000;
++const POLL_MS = 500;
++
++export const ALL_DELIVERED = "Every teammate finished: each result is in results, and nothing more comes back for them.";
++export const WAIT_IN_ROOM = "Nothing was sent: mode \"wait\" cannot work here, because teammates in this room take their turn after yours ends. Send it again without mode.";
++
++export interface HelpersWait {
++  finished: boolean;
++  timedOut: boolean;
++  rows: Assignment[];
++}
++
++export async function waitForHelpers(ids: readonly string[], read: (id: string) => Assignment | undefined): Promise<HelpersWait> {
++  const deadline = Date.now() + WAIT_MS;
++  for (;;) {
++    const rows = ids.flatMap(id => read(id) ?? []);
++    const finished = rows.every(isTerminal);
++    if (finished || rows.some(row => row.status === "needs_input")) return { finished, timedOut: false, rows };
++    if (Date.now() >= deadline) return { finished: false, timedOut: true, rows };
++    await new Promise(wake => setTimeout(wake, POLL_MS));
++  }
++}
+diff --git a/server/coordinator.ts b/server/coordinator.ts
+index f6fca0b005f0d2fc4a2166eccfbb99e916f8b9d3..967859c9c320efebeb52756e78dc262e06cc1164 100644
+--- a/server/coordinator.ts
++++ b/server/coordinator.ts
+@@ -180,6 +180,8 @@ export interface Coordinator {
+   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };
+   /** Undelivered inbox items for a polling requester, marked delivered. */
+   poll(owner: Owner): { items: StatusView["inbox"]; assignments: HandoffView[] };
++  /** The requester's running turn got these settled results in a tool result: they resume nothing. */
++  delivered(ids: readonly string[]): void;
+   /** Non-terminal work the conversation in this thread is waiting on, rooms included. */
+   outstandingFor(threadId: string): HandoffView[];
+   beginTurn(req: BeginTurnRequest): HandoffView;
+diff --git a/server/drivers/agents-call.ts b/server/drivers/agents-call.ts
+index e29a39c100df1f2b1f76dfdf91ff78ec670c1ca8..1691114cfc47e67e7590060dc6024672693bab4f 100644
+--- a/server/drivers/agents-call.ts
++++ b/server/drivers/agents-call.ts
+@@ -295,6 +295,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
+       title: typeof canonical.title === "string" && canonical.title.trim() ? canonical.title.trim() : undefined, consult: canonical.consult, inMyFolder: canonical.in_my_folder,
+       done_when: typeof canonical.done_when === "string" && canonical.done_when.trim() ? canonical.done_when.trim() : undefined,
+       answers: typeof canonical.answers === "string" && canonical.answers.trim() ? canonical.answers.trim() : undefined,
++      mode: canonical.mode,
+     }) });
+     return { text: JSON.stringify(r), ...(r.error ? { isError: true } : {}) };
+   }
+diff --git a/server/drivers/agents-catalog-wire.test.ts b/server/drivers/agents-catalog-wire.test.ts
+index abdcf7e6be79a7c4481d4d56a6a3107a145fe562..869e5bd0bfd41574bf37713d90ef9c68e2829f1f 100644
+--- a/server/drivers/agents-catalog-wire.test.ts
++++ b/server/drivers/agents-catalog-wire.test.ts
+@@ -218,7 +218,7 @@ describe("agents proxy tools/list golden", () => {
+       for (const alias of ["delegate_bot", "ask_bot", "send_to_bot", "check_delegation", "wait_delegation"]) expect(tools.has(alias), `${name}: ${alias}`).toBe(false);
+       expect(JSON.stringify([...tools.values()])).not.toMatch(/Deprecated alias|works for this release/);
+       const coordinate = tools.get("coordinate_bots")!.inputSchema.properties;
+-      expect(Object.keys(coordinate)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "in_my_folder", "reply", "consult", "done_when", "expecting", "context", "answers"]);
++      expect(Object.keys(coordinate)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "in_my_folder", "reply", "consult", "done_when", "expecting", "context", "answers", "mode"]);
+       expect(coordinate.thread).toMatchObject({ type: "string", description: expect.stringContaining("threadId") });
+       expect(coordinate.thread!.enum).toBeUndefined();
+       expect(coordinate.reply!.enum).toEqual(["resume", "none"]);
+diff --git a/server/drivers/agents-catalog.ts b/server/drivers/agents-catalog.ts
+index 26f5366ddefc9b88d0da29c6333fddcf2b4a95c1..ba3035b66aac656032dc38d87e573648d5edd35a 100644
+--- a/server/drivers/agents-catalog.ts
++++ b/server/drivers/agents-catalog.ts
+@@ -256,8 +256,8 @@ const TOOL_DEFINITIONS = [
+     description: "The one way to hand work on: ask existing dusk bot teammates a question or assign them concrete work. In a room it defaults to this room; use group_id from list_room_targets for a specific room. Outside a room, what you send a teammate from this conversation goes to one standing work thread with them; thread \"new\" opens a fresh one, a thread id picks one you opened. Where work you gave is still open, it goes into that work: it answers the question that work waits on, or reaches the turn running it. Give 1-4 bot_ids, teammate ids as list_bots or your roster prints them; a unique teammate name also resolves: they see only what you send them (give context) and use their own model, tools and permissions. Each one's end wakes you; read it with assignment_status, and until then never say what they found. Don't wait on it or poll it (assignment_status, sleep, watchers). consult true asks a question the teammate answers from what it knows, acting on nothing; reply \"none\" is a one-way notice nothing comes back from. Include exact file paths, constraints and what must be verified (done_when). Once read, resolve tradeoffs, verify the requested outcome and request concrete corrections with rework true if necessary before giving one final answer. Never give work that needs running to a teammate list_bots shows cannot run code. Every new review or re-check is a new request, never a message to the finished one. Never repeat a refused call unchanged.",
+     inputSchema: { type: "object", additionalProperties: false, properties: {
+       group_id: { type: "string", description: "Optional destination room; omit for this room or, outside a room, your thread with each teammate." },
+-      bot_ids: { type: "array", items: { type: "string", description: "A teammate's id exactly as list_bots or your roster prints it ([id: …]). A teammate's unique display name also resolves; a name shared by two reachable teammates is refused." }, minItems: 1, maxItems: 4, uniqueItems: true },
+-      message: { type: "string", minLength: 1, maxLength: PEER_MESSAGE_MAX, description: "Question or task for these teammates, standing alone: the goal, what is already done or found, and what you need back. message, expecting and context together may run to 120,000 characters; nothing is cut. Later requests in the same conversation can build on earlier ones. Send separate requests when responsibilities differ." },
++      bot_ids: { type: "array", items: { type: "string", description: "A teammate's id exactly as list_bots or your roster prints it ([id: …])." }, minItems: 1, maxItems: 4, uniqueItems: true },
++      message: { type: "string", minLength: 1, maxLength: PEER_MESSAGE_MAX, description: "Question or task for these teammates, standing alone: the goal, what is already done or found, and what you need back. message, expecting and context together may run to 120,000 characters; nothing is cut. Send separate requests when responsibilities differ." },
+       reason: { type: "string", maxLength: 200, description: "Optional one line for the person about why this goes to them (shown as a chip)." },
+       rework: { type: "boolean", description: "True only to send concrete work again to someone whose request already finished or failed: a correction, a re-check or a retry." },
+       thread: { type: "string", description: "standing (default): this conversation's one work thread with each teammate. new: a new thread on the teammate, its own history and run. Or a threadId from your receipts or list_threads. Results return here." },
+@@ -268,6 +268,7 @@ const TOOL_DEFINITIONS = [
+       expecting: { type: "string", maxLength: 300, description: "Optional: what you need back." },
+       context: { type: "string", maxLength: PEER_MESSAGE_MAX, description: "Optional: facts from this chat they need (names, dates, decisions), in your words." },
+       answers: { type: "string", description: "Only to answer a teammate's question instead of sending work: the assignment id its question note names. message is the answer." },
++      mode: { type: "string", enum: ["async", "wait"], description: "Default 'async'. 'wait' (at most 45 s) only if this turn needs the result. A question or approval ends the wait. A timeout does not cancel the teammates." },
+     }, required: ["bot_ids", "message"] },
+   },
+   {
+diff --git a/server/drivers/agents-coordinate-call.ts b/server/drivers/agents-coordinate-call.ts
+index 8484b1024e0de50f6a2b222c4bcbfd74bfacbbc4..0bd47807a2900fdd0814f373bc599b09273cb05e 100644
+--- a/server/drivers/agents-coordinate-call.ts
++++ b/server/drivers/agents-coordinate-call.ts
+@@ -23,10 +23,11 @@ export function coordinateCall(args: Json): CoordinateCall | ToolCallResult {
+     && (canonical.thread === undefined || (typeof canonical.thread === "string" && /^[\w-]{1,128}$/.test(canonical.thread)))
+     && (canonical.reply === undefined || canonical.reply === "resume" || canonical.reply === "none")
+     && optional("consult", "boolean") && optional("in_my_folder", "boolean")
+-    && optional("done_when", "string") && optional("expecting", "string") && optional("context", "string") && optional("reason", "string") && optional("title", "string") && optional("answers", "string");
++    && optional("done_when", "string") && optional("expecting", "string") && optional("context", "string") && optional("reason", "string") && optional("title", "string") && optional("answers", "string")
++    && (canonical.mode === undefined || canonical.mode === "async" || canonical.mode === "wait");
+   if (!usable) {
+     return {
+-      text: `coordinate_bots takes snake_case arguments: bot_ids (an array of 1-4 teammate ids) and message are required; group_id, reason, rework, title, thread ("standing", "new" or the id of a thread you opened on that teammate), reply ("resume" or "none"), consult (true or false), in_my_folder (true or false), expecting, context, done_when and answers are optional. Received: ${Object.keys(args).join(", ") || "none"}.`,
++      text: `coordinate_bots takes snake_case arguments: bot_ids (an array of 1-4 teammate ids) and message are required; group_id, reason, rework, title, thread ("standing", "new" or the id of a thread you opened on that teammate), reply ("resume" or "none"), consult (true or false), in_my_folder (true or false), mode ("async" or "wait"), expecting, context, done_when and answers are optional. Received: ${Object.keys(args).join(", ") || "none"}.`,
+       isError: true,
+     };
+   }
+diff --git a/server/drivers/agents-remote-threads.ts b/server/drivers/agents-remote-threads.ts
+index 588508f3072cf429b3abfdbc76c6be80f0afe827..bcc4d24c2021bccf0a6e6d153d4f4c161414565b 100644
+--- a/server/drivers/agents-remote-threads.ts
++++ b/server/drivers/agents-remote-threads.ts
+@@ -2,6 +2,7 @@ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
+ import type { CatalogProfile } from "./agents-catalog-profile.ts";
+ 
+ const PATH = "/api/internal/remote-threads";
++const WAIT_ON_DEVICE = "Nothing was sent: mode \"wait\" does not reach another device. Send it again without mode; its result resumes you here.";
+ 
+ const ON_A_DEVICE = "of your devices, by name, to run this as a new thread there on that device's helper bot, acting as you: your instructions, skills and a copy of your memory go with it, and its memory notes are saved to your memory here. Its result resumes you here. A refusal lists your devices.";
+ const DEVICE_PROPERTY = { type: "string", description: `Optional: another ${ON_A_DEVICE} This device's own name runs it here, as without device.` };
+@@ -28,6 +29,7 @@ export function withDeviceOption<T extends CatalogTool>(profile: Pick<CatalogPro
+ 
+ export async function coordinateRemoteBots(device: string, ids: string[], args: Record<string, unknown>, brief: string, context: ToolCallContext): Promise<ToolCallResult> {
+   if (ids.length > 4 || new Set(ids).size !== ids.length) return { text: "Choose 1-4 distinct teammates.", isError: true };
++  if (args.mode === "wait") return { text: WAIT_ON_DEVICE, isError: true };
+   const message = String(args.message);
+   const title = typeof args.title === "string" && args.title.trim() ? args.title.trim() : message.trim().split("\n")[0]!.slice(0, 80);
+   const results = (await Promise.all(ids.map((teammate) => callRemoteThread({ device, teammate, title, message: brief, plain: args.plain === true }, context))))
+diff --git a/server/index.ts b/server/index.ts
+index a056d6669fae8986f969d0e78ccf3dedb9d7cad0..78a7c933bcb52ec2c385a4677ff08f3506fa74d7 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -84,7 +84,7 @@ import { RoomTurnDeadline, RoomTurnStallRegistry, effectiveRoomTurnTimeoutMinute
+ import { roomTurnEnd, type RoomClaimEnd } from "./room-turn-end.ts";
+ import { applyHoldDirective, classifyHoldDirective, heldMemberLine, rememberHeldMessage, stopWordPlacement } from "./room-holds.ts";
+ import { createPersonStop } from "./host/person-stop.ts"; import { createTurnOrder } from "./host/turn-order.ts"; import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts"; import { settleParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts"; import type { DirectSendInput, DirectSendReceipt } from "./direct-send.ts";
+-import { AWAITED_SENT_NEXT, PEER_MESSAGE_MAX } from "./peer-brief.ts"; import { crossReadTarget, roomSharedWith } from "./cross-bot-read.ts"; import { finishedWithoutSummaryLine, isPassText, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts"; import { answerOwedReply, createStreamedReply, runsNotice } from "./host/streamed-reply.ts"; import { answeredAboveNote, cleanBotVoice, mentionCueNote, roomTalkRules, roomTurnVoiceNote } from "./group-voice.ts"; import { asksFor, MentionChain } from "./room-mention-chain.ts"; import { teammatesNote, workInProgressNote, type InHand } from "./room-team-context.ts"; import { createRoomEarlier, ROOM_EARLIER_LABEL } from "./host/room-earlier.ts"; import { replyBubbles } from "./reply-bubbles.ts";
++import { AWAITED_SENT_NEXT, PEER_MESSAGE_MAX } from "./peer-brief.ts"; import { ALL_DELIVERED, WAIT_IN_ROOM, waitForHelpers } from "./coordinate-wait.ts"; import { crossReadTarget, roomSharedWith } from "./cross-bot-read.ts"; import { finishedWithoutSummaryLine, isPassText, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts"; import { answerOwedReply, createStreamedReply, runsNotice } from "./host/streamed-reply.ts"; import { answeredAboveNote, cleanBotVoice, mentionCueNote, roomTalkRules, roomTurnVoiceNote } from "./group-voice.ts"; import { asksFor, MentionChain } from "./room-mention-chain.ts"; import { teammatesNote, workInProgressNote, type InHand } from "./room-team-context.ts"; import { createRoomEarlier, ROOM_EARLIER_LABEL } from "./host/room-earlier.ts"; import { replyBubbles } from "./reply-bubbles.ts";
+ import { pickComputer } from "./computer-selection.ts";
+ import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
+ import { chartRenderer, compileChart, dataEngine, validateVegaLite } from "./data/deps.ts";
+@@ -15166,18 +15166,18 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+         return { status: sent ? 200 : 409, body: { receipts, ...(sent ? { message: lead ? `${lead} ${message}` : message, ...next } : { error: refused.join("; ") }),
+           ...(EXTERNAL && sent ? { rootId: generation } : {}) } };
+       };
++      type Row = NonNullable<ReturnType<Coordinator["status"]>>["assignment"];
++      const queuedWaiting = (id: string) => { const node = coordinator.node(id); return node?.status === "queued" ? { waiting: queuedStatus(node) } : {}; };
++      const shape = (a: Row) => ({
++        id: a.id, botId: a.assignee.botId, botName: store.bot(a.assignee.botId)?.name ?? a.assignee.botId, status: a.status,
++        ...(a.outcome !== undefined ? { outcome: a.outcome } : {}), ...(a.outcomeDetail !== undefined ? { outcomeDetail: a.outcomeDetail } : {}),
++        result: a.result, ...(a.question !== undefined ? { question: a.question } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
++        createdAt: a.createdAt, ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}), ...(a.finishedAt !== undefined ? { finishedAt: a.finishedAt } : {}),
++      });
+       if (method === "GET" && path === "/api/internal/assignment-status") {
+         const id = url.searchParams.get("id")?.trim() ?? "";
+         const fromThreadId = internalCapability.threadId;
+         if (!connectorThread(internalSender.id, fromThreadId)) return json(res, 403, { error: "source conversation does not belong to sender" });
+-        type Row = NonNullable<ReturnType<Coordinator["status"]>>["assignment"];
+-        const queuedWaiting = (id: string) => { const node = coordinator.node(id); return node?.status === "queued" ? { waiting: queuedStatus(node) } : {}; };
+-        const shape = (a: Row) => ({
+-          id: a.id, botId: a.assignee.botId, botName: store.bot(a.assignee.botId)?.name ?? a.assignee.botId, status: a.status,
+-          ...(a.outcome !== undefined ? { outcome: a.outcome } : {}), ...(a.outcomeDetail !== undefined ? { outcomeDetail: a.outcomeDetail } : {}),
+-          result: a.result, ...(a.question !== undefined ? { question: a.question } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
+-          createdAt: a.createdAt, ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}), ...(a.finishedAt !== undefined ? { finishedAt: a.finishedAt } : {}),
+-        });
+           // Only this conversation's own tree; a row of another conversation is refused.
+         const owned = (a: Row) => coordinator.node(a.rootId)?.threadId === fromThreadId;
+         const reachable = (a: Row) => { const target = store.bot(a.assignee.botId); return !target || target.id === internalSender.id || canReach(internalSender, target); };
+@@ -15226,12 +15226,22 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) =>
+           consult: z.boolean().default(false),
+           inMyFolder: z.boolean().optional(),
+           done_when: z.string().trim().max(1000).optional(), answers: z.string().trim().min(1).max(128).optional(),
++          mode: z.enum(["async", "wait"]).default("async"),
+         }).safeParse(await readInternalBody());
+-        if (!parsed.success) return json(res, 400, { error: `Provide 1-4 distinct botIds and a message of 1-${PEER_MESSAGE_MAX} characters; thread is standing, new or the id of a thread you opened on that teammate, title one line of at most 80 characters, reply is resume or none, consult is a boolean, done_when at most 1000 characters.` });
+-        const { groupId, botIds, message, reason, rework, thread, title, reply, consult, inMyFolder, done_when: doneWhen, answers } = parsed.data;
++        if (!parsed.success) return json(res, 400, { error: `Provide 1-4 distinct botIds and a message of 1-${PEER_MESSAGE_MAX} characters; thread is standing, new or the id of a thread you opened on that teammate, title one line of at most 80 characters, reply is resume or none, consult is a boolean, done_when at most 1000 characters, mode is async or wait.` });
++        const { groupId, botIds, message, reason, rework, thread, title, reply, consult, inMyFolder, done_when: doneWhen, answers, mode } = parsed.data;
++        if (mode === "wait" && reply === "none") return json(res, 400, { error: "mode wait waits for a result, and reply none sends nothing back: leave one of them out" });
++        const speakingIn = store.groupByThread(internalCapability.threadId);
++        if (mode === "wait" && speakingIn && (groupId ?? speakingIn.id) === speakingIn.id) return json(res, 400, { error: WAIT_IN_ROOM });
+         const result = await coordinateBots({ groupId, botIds, message, reason: reason || undefined, rework, thread, title: title || undefined, reply, consult, inMyFolder, doneWhen: doneWhen || undefined, ...(answers ? { answers } : {}) }); refusedHandoffs.settled(internalCapability.threadId, internalSender, botIds, result.status);
+         const runsNothing = result.status < 300 && !consult && !answers ? botIds.map(id => store.bot(id)).filter(b => b && !runsCommands(b, registry.get(b.modelSelection.instanceId)?.driverKind)).map(b => b!.name) : [];
+         if (runsNothing.length) result.body.note = `${runsNothing.join(", ")} cannot run code, tests or commands (no computer): if this work needs running, do that part yourself or with a teammate that can, and never say it was run or tested.`;
++        const waitIds = mode === "wait" && result.status < 300 ? (result.body.receipts as PeerDeliveryReceipt[]).flatMap(r => r.outcome !== "failed" && r.requestId ? [r.requestId] : []) : [];
++        if (waitIds.length) {
++          const waited = await waitForHelpers(waitIds, (id) => { requireActiveInternalCapability(); return coordinator.status(id)?.assignment; });
++          if (waited.finished) { coordinator.delivered(waitIds); result.body.message = ALL_DELIVERED; }
++          Object.assign(result.body, { results: waited.rows.map(shape), waitTimedOut: waited.timedOut });
++        }
+         return json(res, result.status, result.body);
+       }
+       if (method === "GET" && path === "/api/internal/room-targets") {
+diff --git a/server/runtime-coordinator.ts b/server/runtime-coordinator.ts
+index 07d25632991072b8722978879cec08a13ee62e53..3a276ce55f1a680b30bd1ed4a1874df6bac395fe 100644
+--- a/server/runtime-coordinator.ts
++++ b/server/runtime-coordinator.ts
+@@ -278,6 +278,11 @@ export class RuntimeCoordinator implements Coordinator {
+     return { items: polled.items, assignments: polled.assignments.map(a => this.project(a)) };
+   }
+ 
++  delivered(ids: readonly string[]): void {
++    this.ready();
++    this.runtime.delivered(ids);
++  }
++
+   outstandingFor(threadId: string): HandoffView[] {
+     this.ready();
+     const live = this.live();
+diff --git a/server/runtime-paths.e2e.test.ts b/server/runtime-paths.e2e.test.ts
+index 7dc1e1b92346b3e0c85556d42bd11dc8149d1f45..665399d8c17f5ac07efdfd65abae021e76b2b1bf 100644
+--- a/server/runtime-paths.e2e.test.ts
++++ b/server/runtime-paths.e2e.test.ts
+@@ -209,6 +209,46 @@ it("R3 a consultation reaches a teammate without waiting, and the asker is woken
+   expect(f.children()[0]).toMatchObject({ status: "completed", result: "R3-ANSWER: port 4242." });
+ }), hostTimeout(120_000));
+ 
++it("R3w a short wait returns the answer in the tool result, and the asker is not woken for it", () => scenario(async (f) => {
++  f.script(f.owner.id, { key: "O0", match: ["R3W-ASK"], gateFile: f.gate("r3w-owner"), readyFile: f.ready("r3w-owner"), reply: "R3W-FINAL: it listens on 4242." });
++  f.script(f.peer.id, { key: "P1", match: ["R3W-QUESTION"], reply: "R3W-ANSWER: port 4242." });
++  const job = f.owner.activeTaskId;
++  await f.say(f.owner.id, job, "R3W-ASK: ask Peer which port the fixture listens on.");
++  await f.awaitReady("r3w-owner");
++  const token = await f.tokenOf(job);
++
++  const asked = await f.api("POST", "/api/internal/coordinate-bots", { botIds: [f.peer.id], message: "R3W-QUESTION: which port?", consult: true, mode: "wait" }, token);
++  expect(asked.status, JSON.stringify(asked.body)).toBe(200);
++  expect(asked.body).toMatchObject({ waitTimedOut: false, message: "Every teammate finished: each result is in results, and nothing more comes back for them.",
++    results: [{ botId: f.peer.id, status: "completed", result: "R3W-ANSWER: port 4242." }] });
++
++  f.open("r3w-owner");
++  await expect.poll(() => f.roots()[0]?.status, { timeout: 30_000 }).toBe("completed");
++  await f.settle(2_000);
++  expect(f.turns(f.owner.id).map((record: any) => record.planKey)).toEqual(["O0"]);
++}), hostTimeout(120_000));
++
++it("R3t a wait that times out leaves the teammate running, and its result still resumes the asker", () => scenario(async (f) => {
++  f.script(f.owner.id,
++    { key: "O0", match: ["R3T-ASK"], gateFile: f.gate("r3t-owner"), readyFile: f.ready("r3t-owner"), reply: "O0: asked Peer." },
++    { key: "O1", match: [SETTLED, REPORT_FROM_PEER], reply: "R3T-FINAL: 4242." });
++  f.script(f.peer.id, { key: "P1", match: ["R3T-QUESTION"], gateFile: f.gate("r3t-peer"), readyFile: f.ready("r3t-peer"), reply: "R3T-ANSWER: port 4242." });
++  const job = f.owner.activeTaskId;
++  await f.say(f.owner.id, job, "R3T-ASK: ask Peer which port the fixture listens on.");
++  await f.awaitReady("r3t-owner");
++  const token = await f.tokenOf(job);
++
++  const asked = await f.api("POST", "/api/internal/coordinate-bots", { botIds: [f.peer.id], message: "R3T-QUESTION: which port?", consult: true, mode: "wait" }, token);
++  expect(asked.status, JSON.stringify(asked.body)).toBe(200);
++  expect(asked.body).toMatchObject({ waitTimedOut: true, results: [{ botId: f.peer.id, status: expect.stringMatching(/^(queued|running)$/) }] });
++  expect(asked.body.message).not.toContain("Every teammate finished");
++
++  f.open("r3t-owner");
++  f.open("r3t-peer");
++  await expect.poll(() => f.turns(f.owner.id).map((record: any) => [record.planKey, record.resumed]), { timeout: 45_000 }).toEqual([["O0", false], ["O1", true]]);
++  expect(f.told(f.turn("O1"))).toContain("R3T-ANSWER: port 4242");
++}), hostTimeout(120_000));
++
+ it("R4 a one-way notice opens a notify child in the peer's own chat and never resumes the sender", () => scenario(async (f) => {
+   const notice = "R4-NOTICE: own the release QA from here.";
+   f.script(f.owner.id, { key: "O0", match: ["R4-SEND"], gateFile: f.gate("r4-owner"), readyFile: f.ready("r4-owner"), reply: "O0: Peer has the notice." });
+diff --git a/server/runtime/runtime.test.ts b/server/runtime/runtime.test.ts
+index 65204276cd6301f302bea1eada670b1f6e5e9c8a..5e401b6b1883b125fc153ec5e46bb828afa8a6a9 100644
+--- a/server/runtime/runtime.test.ts
++++ b/server/runtime/runtime.test.ts
+@@ -410,6 +410,30 @@ describe("Runtime: one tree, one lane", () => {
+     invariants(w);
+   });
+ 
++  it("takes no turn for results its running turn already got, and still resumes for one it did not", async () => {
++    const w = world();
++    const root = w.runtime.begin(beginReq());
++    const got = ok(w.runtime.enqueue(toBot("builder", root.id)));
++    w.runtime.tick(); await flush();
++    w.runtime.delivered([got.id]);
++    expect(w.store.inbox({ threadId: "chief-chat" }, true)).toEqual([]);
++    w.runtime.end(root.id, { ok: true, text: "The builder says it is done." });
++    w.runtime.tick(); await flush(); w.runtime.tick();
++    expect(w.runner.runs.map(r => r.a.id)).toEqual([got.id]);
++    expect(w.store.get(root.id)).toMatchObject({ status: "completed", executions: 1 });
++
++    const next = w.runtime.begin(beginReq({ id: "second" }));
++    const read = ok(w.runtime.enqueue(toBot("builder", next.id, "Check A")));
++    const owed = ok(w.runtime.enqueue(toBot("tester", next.id, "Check B", { assignee: { botId: "tester", destination: { kind: "work_thread", threadId: "tester-work" } } })));
++    w.runtime.tick(); await flush();
++    w.runtime.delivered([read.id]);
++    w.runtime.end(next.id, { ok: true, text: "Waiting on the tester." });
++    w.runtime.tick(); await flush();
++    expect(w.runner.runs.filter(r => r.a.id === next.id)).toHaveLength(1);
++    expect(w.store.get(owed.id)?.status).toBe("completed");
++    invariants(w);
++  });
++
+   it("wakes the requester for a reply nobody marked, or a failure even if marked", async () => {
+     for (const result of [{ kind: "completed", text: "The host is imap.example.com." }, { kind: "failed", outcome: "provider_error", text: "It broke." }] as RunResult[]) {
+       const w = world(a => a.assignee.botId === "builder" ? result : undefined);
+diff --git a/server/runtime/runtime.ts b/server/runtime/runtime.ts
+index 0c0c1d163e4824588c63360950967c38f6c20d24..3e1d69c8c273d8b8762da9ac76ca479e63b37a79 100644
+--- a/server/runtime/runtime.ts
++++ b/server/runtime/runtime.ts
+@@ -5,7 +5,7 @@ import { plainComputerFailure } from "../../shared/computer-unreachable.ts";
+ import { composeEnvelope } from "./envelope.ts";
+ import { askerCap, assignmentLevel } from "./level.ts";
+ import type { RuntimeStore } from "./store.ts";
+-import { asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, isTerminal, outwardDetail, ownsConversation, path, restartNote, wakeOwner } from "./tree.ts";
++import { asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, isTerminal, outwardDetail, owed, ownsConversation, path, restartNote, wakeOwner } from "./tree.ts";
+ import { DEFAULT_LIMITS, type Answerer, type Assignment, type Assignee, type Clock, type EndResult, type EnqueueRequest, type EnqueueResult, type EnvelopeNames,
+   type EventKind, type InboxItem, type InboxKind, type Level, type Limits, type LiveEdge, type Origin, type Outcome, type Owner,
+   type Reply, type Requester, type RunInput, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
+@@ -444,7 +444,7 @@ export class Runtime {
+     if (result.kind === "completed" && result.statusOnly) n.statusOnly = true;
+     const children = this.store.children(n.id);
+     const unread = new Set(this.unread(n, children).map(i => i.assignmentId));
+-    if (awaited(children).some(c => !isTerminal(c) || c.reportedAt === undefined || unread.has(c.id))) {
++    if (owed(children).some(c => !isTerminal(c) || c.reportedAt === undefined || unread.has(c.id))) {
+       n.status = "waiting"; n.lastActivityAt = now;
+       if (root) root.lastActivityAt = now;
+       this.store.transaction(() => {
+@@ -672,7 +672,7 @@ export class Runtime {
+   }
+ 
+   private resumeReason(n: Assignment): "settled" | "asked" | "done" | undefined {
+-    const kids = awaited(this.store.children(n.id));
++    const kids = owed(this.store.children(n.id));
+     if (kids.length === 0) return undefined;
+     const allIn = kids.every(c => isTerminal(c) && c.reportedAt !== undefined);
+     if (!n.parentId && n.reply === "poll") return allIn ? "done" : undefined;
+diff --git a/server/runtime/tree.ts b/server/runtime/tree.ts
+index 774d1fac129c361ff82d62b02ba489b2e044d945..e91708ff5c2d39ea3d79fb7ea78a3ffe98d75367 100644
+--- a/server/runtime/tree.ts
++++ b/server/runtime/tree.ts
+@@ -40,6 +40,7 @@ export const clip = (text: string, max: number): string => text.length > max ? t
+ export const isTerminal = (a: Assignment): boolean => terminal(a.status);
+ 
+ export const awaited = (children: readonly Assignment[]): Assignment[] => children.filter(c => c.reply !== "none");
++export const owed = (children: readonly Assignment[]): Assignment[] => awaited(children).filter(c => c.deliveredAt === undefined);
+ 
+ /** Parked on something its requester hears of at once: a question answered in words, or, at Full access, a card too, so
+  * the rest of the work moves on while the person acts on it. Another card park waits on its card. */

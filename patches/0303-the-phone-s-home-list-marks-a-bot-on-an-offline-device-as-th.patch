@@ -1,0 +1,229 @@
+From 0dffb00646eca9a9fc5d128c3ecb4011d6d218ce Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Fri, 18 Dec 2026 09:41:21 +0000
+Subject: [PATCH] The phone's home list marks a bot on an offline device as the
+ sidebar does and says once at the top when Home can't be reached; an offline
+ device's chat says so in place of the composer
+
+---
+ .../ChatView.device-offline.test.ts           | 35 +++++++++++++
+ src/components/ChatView.tsx                   |  4 +-
+ src/components/NewConversationInstead.tsx     | 11 +++-
+ src/locales/en.json                           |  1 +
+ src/mobile/HomeScreen.tsx                     | 10 ++--
+ src/mobile/home-offline.dom.test.ts           | 52 +++++++++++++++++++
+ 6 files changed, 107 insertions(+), 6 deletions(-)
+ create mode 100644 src/components/ChatView.device-offline.test.ts
+ create mode 100644 src/mobile/home-offline.dom.test.ts
+
+diff --git a/src/components/ChatView.device-offline.test.ts b/src/components/ChatView.device-offline.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..316ff81c2e6113b5f1a7b4272f743bd1077939a5
+--- /dev/null
++++ b/src/components/ChatView.device-offline.test.ts
+@@ -0,0 +1,35 @@
++// @vitest-environment happy-dom
++import { act, createElement } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, expect, it, vi } from "vitest";
++import { setLocale } from "@/lib/i18n";
++import { BotEditorStore, initialState, type AppState, type Bot, type Message } from "../state/store";
++import { ChatView } from "./ChatView";
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++let root: Root | undefined;
++afterEach(() => { if (root) act(() => root!.unmount()); root = undefined; vi.unstubAllGlobals(); document.body.innerHTML = ""; });
++
++it("in a bot's chat whose device is offline, says so where the composer was and sends nothing; the composer comes back with the device", async () => {
++  setLocale("en");
++  vi.stubGlobal("fetch", () => new Promise(() => {}));
++  const hello: Message = { id: "hello", kind: "text", role: "bot", text: "Hi there", at: 1 };
++  const bot: Bot = { id: "bot", threadId: "thread", name: "Juniper", title: "", description: "", color: "green", deviceOffline: true,
++    modelSelection: { instanceId: "fake", model: "fake" }, notifications: true, unread: false, messages: [hello], activeLeafId: hello.id };
++  let state: AppState = { ...initialState, connected: true, selectedId: bot.id, bots: [bot] };
++  const host = document.body.appendChild(document.createElement("div"));
++  root = createRoot(host);
++  const draw = () => root!.render(createElement(BotEditorStore, { value: { state, dispatch: vi.fn(),
++    flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
++    children: createElement(ChatView, { bot: state.bots[0]! }) }));
++  await act(async () => draw());
++
++  expect(host.querySelector('[data-mid="hello"]'), "the chat still shows").not.toBeNull();
++  expect(host.querySelector("[role=status][data-device-offline-composer]")?.textContent).toBe("Juniper lives on a device that's offline. You can write again once it's back.");
++  expect(host.querySelector("[data-tour=composer] textarea"), "nothing to send from").toBeNull();
++
++  state = { ...state, bots: [{ ...bot, deviceOffline: false }] };
++  await act(async () => draw());
++  expect(host.querySelector("[data-device-offline-composer]")).toBeNull();
++  expect(host.querySelector("[data-tour=composer] textarea")).not.toBeNull();
++});
+diff --git a/src/components/ChatView.tsx b/src/components/ChatView.tsx
+index da97096c03b74efbb4119e763059addf4ed9ad65..71631ac7cb9ce71737bdadc43305c43fd6248ea3 100644
+--- a/src/components/ChatView.tsx
++++ b/src/components/ChatView.tsx
+@@ -88,7 +88,7 @@ import { LiveToolsContext, useLiveToolIds } from "@/hooks/use-live-tool-ids";
+ import { VoiceNoteBubble, type VoiceNoteAttachment } from "./VoiceNoteBubble";
+ import { ThreadChip } from "./ThreadChip";
+ import { HandoffChip } from "./HandoffReply"; import { TeammateChip } from "./TeammateChip"; import { useTeammates } from "@/state/team-people"; import type { MentionPeer } from "@/lib/mentions";
+-import { NewConversationInstead } from "./NewConversationInstead";
++import { DeviceOfflineInstead, NewConversationInstead } from "./NewConversationInstead";
+ import { useColorUserBubbles } from "@/lib/user-bubble-preference";
+ import { grokAccentText, userBubbleStyle } from "@/lib/user-bubble-tone";
+ import { ToolActivity } from "./ToolActivity";
+@@ -1501,7 +1501,7 @@ export function ChatView({ bot: profile }: { bot: Bot }) {
+         <div className="pointer-events-auto">{!trailing?.failures.length && <ScreenAccessNotice bot={bot} />}</div>
+       </ComposerNoticeSlot>
+       {liveCallEnabled() && <LiveCallBar bot={bot} />}
+-      {subagent ? <SubagentReadOnly subagent={subagent} /> : canWrite === false ? (
++      {subagent ? <SubagentReadOnly subagent={subagent} /> : bot.deviceOffline ? <DeviceOfflineInstead name={bot.name} /> : canWrite === false ? (
+         <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
+       ) : (
+       <Composer
+diff --git a/src/components/NewConversationInstead.tsx b/src/components/NewConversationInstead.tsx
+index ebf842dd8047b8e628fa517827cf9c93544bf99f..0a4976c0c4f3d32ba441ce672bc42a13de6b9c6d 100644
+--- a/src/components/NewConversationInstead.tsx
++++ b/src/components/NewConversationInstead.tsx
+@@ -1,4 +1,4 @@
+-import { Eye } from "../icons";
++import { CloudOff, Eye } from "../icons";
+ 
+ import { t } from "@/lib/i18n";
+ import type { Bot } from "@/state/store";
+@@ -25,3 +25,12 @@ export function NewConversationInstead({ bot, room = false, onNew }: { bot?: Pic
+     </div>
+   );
+ }
++
++export function DeviceOfflineInstead({ name }: { name: string }) {
++  return (
++    <div role="status" data-device-offline-composer="" className="pointer-events-auto relative mx-5 mb-4 flex items-center justify-center gap-2 py-2">
++      <CloudOff size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
++      <p className="min-w-0 text-[13px] text-ink-secondary">{t("chat.deviceOffline", { name })}</p>
++    </div>
++  );
++}
+diff --git a/src/locales/en.json b/src/locales/en.json
+index 167b7d1ff3a3775298fd621f8af19e0ca4a8a22e..6b95fdd92863c0646a9d322da43a55f181671d74 100644
+--- a/src/locales/en.json
++++ b/src/locales/en.json
+@@ -4457,6 +4457,7 @@
+   "botPanel.close": "Close",
+   "ownerRecord.reading": "Loading…",
+   "ownerRecord.unreachable": "{name} lives on another device that can't be reached right now.",
++  "chat.deviceOffline": "{name} lives on a device that's offline. You can write again once it's back.",
+   "botPanel.closePanel": "Close panel",
+   "botPanel.backTo": "Back to {place}",
+   "botPanel.page.backups": "Backup AIs",
+diff --git a/src/mobile/HomeScreen.tsx b/src/mobile/HomeScreen.tsx
+index 3136dde247ad85a12027c80623ed4d14cdf30c2c..3dec500ba19063d198e0f16a1ff0325988f22561 100644
+--- a/src/mobile/HomeScreen.tsx
++++ b/src/mobile/HomeScreen.tsx
+@@ -14,6 +14,7 @@ import { UserFace } from "@/components/UserAvatar";
+ import { useMobileAccount } from "./account/AccountGate";
+ import { botPreview, groupPreview, lastPreviewable, sidebarPreviewMessages } from "@/components/sidebar-preview";
+ import { SidebarWorkingWord } from "@/components/SidebarWorkingStep";
++import { OfflineAvatarMark } from "@/components/SidebarRowMarkers";
+ import { BOTS_SECTION_ID, partitionSidebarBots, userSectionId, withPrimaryTile } from "@/lib/sidebar-layout";
+ import { botRowDropClass, useSidebarBotDrag } from "@/components/SidebarBotDrag";
+ import { departmentNames, moveBotsToSection, useMayMoveBots } from "@/components/bot-sections";
+@@ -254,6 +255,7 @@ export function HomeScreen({ onOpenChat, onOpenSheet, activeId = null }: { onOpe
+           <div ref={listRef} style={{ paddingTop: listTop }} className="pb-[calc(var(--m-safe-bottom)+24px)]">
+             {state.hydrated && <ConnectionProblemCard notice={live.notice} place={live.place} trying={live.trying} onRetry={live.retry} />}
+             {state.hydrated && <PhoneUpdateLine connection={connection} compat={compat} />}
++            {state.sharedList && <p role="status" data-home-shared-list={state.sharedList} className="px-6 pb-3 pt-1 text-center text-[13px] leading-[18px] text-balance text-ink-secondary">{t(`sidebar.sharedList.${state.sharedList}`)}</p>}
+             {reordering && (
+               <div data-home-reorder="" className="flex items-center gap-3 px-5 pb-2 pt-1">
+                 <p className="min-w-0 flex-1 text-[15px] leading-5 text-ink-secondary">{t("mobile.home.reorderHint")}</p>
+@@ -424,8 +426,9 @@ function PinnedTileFace({ bot }: { bot: Bot }) {
+   const unread = botShowsUnread(bot);
+   return (
+     <span className="flex w-[84px] flex-col items-center gap-1.5 py-1">
+-      <span className="relative">
++      <span className="relative [--row:var(--color-app)]">
+         <BotAvatar bot={bot} size={76} state={bot.busy ? "working" : "idle"} animated={bot.busy} label="" />
++        {bot.deviceOffline && <OfflineAvatarMark />}
+         {bot.chiefOfStaff && (
+           <span aria-hidden className="absolute -bottom-0.5 -right-0.5 flex size-6 items-center justify-center rounded-full bg-[var(--identity-orange)] text-white ring-[3px] ring-app">
+             <Star size={12} fill="currentColor" strokeWidth={0} />
+@@ -473,12 +476,13 @@ const HomeRow = memo(function HomeRow({ entry, onOpen, onMenu, native, reorderin
+ function RowFace({ entry }: { entry: Entry }) {
+   const name = entry.kind === "bot" ? entry.bot.name : entry.group.name;
+   const working = entry.kind === "bot" ? Boolean(entry.bot.busy) : Boolean(entry.group.working);
++  const offline = entry.kind === "bot" ? entry.bot.deviceOffline : entry.group.deviceOffline;
+   const avatar: ReactNode = entry.kind === "bot"
+     ? <BotAvatar bot={entry.bot} size={48} state={working ? "working" : stateForBot(entry.bot) === "failed" ? "failed" : "idle"} animated={working} label="" />
+     : <GroupAvatar members={entry.members} size={48} />;
+   return (
+     <span className="flex min-h-[80px] items-center gap-3.5 px-3 py-3">
+-      <span className="shrink-0">{avatar}</span>
++      <span className="relative shrink-0 [--row:var(--color-app)]">{avatar}{offline && <OfflineAvatarMark />}</span>
+       <span className="min-w-0 flex-1">
+         <span className="flex items-baseline gap-2">
+           <span className={cn("min-w-0 flex-1 truncate text-[17px] leading-[22px] text-ink", entry.unread ? "font-semibold" : "font-normal")}>{name}</span>
+@@ -487,7 +491,7 @@ function RowFace({ entry }: { entry: Entry }) {
+         </span>
+         <span className="mt-0.5 flex items-center gap-2">
+           <span className={cn("min-w-0 flex-1 truncate text-[15px] leading-5", entry.unread ? "text-ink" : "text-ink-secondary")}>
+-            {entry.kind === "bot" && working && !entry.bot.waitingForTeammates && entry.bot.activity !== "waiting-on-you"
++            {offline ? t("sidebar.bot.offline") : entry.kind === "bot" && working && !entry.bot.waitingForTeammates && entry.bot.activity !== "waiting-on-you"
+               ? <SidebarWorkingWord bot={entry.bot} last={lastPreviewable(sidebarPreviewMessages(entry.bot))} />
+               : entry.preview || " "}
+           </span>
+diff --git a/src/mobile/home-offline.dom.test.ts b/src/mobile/home-offline.dom.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..7da077195065b843704476dfaaff8b4e793d0930
+--- /dev/null
++++ b/src/mobile/home-offline.dom.test.ts
+@@ -0,0 +1,52 @@
++// @vitest-environment happy-dom
++import { act, createElement } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, expect, it, vi } from "vitest";
++import { setLocale } from "@/lib/i18n";
++import { BotEditorStore, initialState, reducer, type Action, type AppState, type Bot } from "@/state/store";
++import { HomeScreen } from "./HomeScreen";
++import { PlatformContext, webPlatform } from "./platform";
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
++
++let root: Root | null = null;
++afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); });
++
++const bot = (id: string, name: string, more: Partial<Bot> = {}): Bot => ({ id, threadId: `thread-${id}`, name, title: "", description: "", color: "green",
++  modelSelection: { instanceId: "fake", model: "fake" }, notifications: true, unread: false, messages: [], ...more });
++
++function mountHome(bots: Bot[]) {
++  vi.stubGlobal("fetch", () => new Promise(() => {}));
++  setLocale("en");
++  let state: AppState = reducer({ ...initialState, connected: true }, { type: "hydrate", bots, groups: [], computerControl: {} });
++  const host = document.body.appendChild(document.createElement("div"));
++  root = createRoot(host);
++  const draw = () => root!.render(createElement(PlatformContext.Provider, { value: webPlatform() },
++    createElement(BotEditorStore, { value: { state, dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
++      children: createElement(HomeScreen, { onOpenChat: vi.fn(), onOpenSheet: vi.fn() }) })));
++  act(() => draw());
++  return {
++    host,
++    receive(action: Action) { state = reducer(state, action); act(() => draw()); },
++    row: (name: string) => [...host.querySelectorAll("li")].find((item) => item.textContent?.includes(name)),
++  };
++}
++
++it("marks a bot whose device is offline the way the sidebar does, and says Offline in place of its newest line", () => {
++  const home = mountHome([bot("here", "Atlas"), bot("away", "Juniper", { deviceOffline: true, fromIndex: true })]);
++  expect(home.row("Juniper")?.querySelector("[data-testid=offline-mark]")).not.toBeNull();
++  expect(home.row("Juniper")?.textContent).toContain("Offline");
++  expect(home.row("Atlas")?.querySelector("[data-testid=offline-mark]")).toBeNull();
++});
++
++it("says once at the top that Home can't be reached while the shared list has a gap, and stops when it closes", () => {
++  const home = mountHome([bot("here", "Atlas")]);
++  const notice = () => home.host.querySelector("[role=status][data-home-shared-list]");
++  expect(notice()).toBeNull();
++  home.receive({ type: "sharedList", gap: "home-unreachable" });
++  expect(home.host.querySelectorAll("[data-home-shared-list]")).toHaveLength(1);
++  expect(notice()?.textContent).toBe("Home can't be reached, so only this device's bots are listed.");
++  home.receive({ type: "sharedList", gap: null });
++  expect(notice()).toBeNull();
++});

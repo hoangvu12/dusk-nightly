@@ -1,4 +1,4 @@
-From fe9a27f8ca395d300b2e32ef9483f41da7e52d00 Mon Sep 17 00:00:00 2001
+From 826aeef0dee066b9e1fb4fcb84e876dcf6b56804 Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 05:21:06 +0000
 Subject: [PATCH] Device link: use one lookup and offline response for threads
@@ -50,28 +50,28 @@ index 57ef979b24273c8306b31e5162cba0f94fc1ed6b..78073fbf39d6f22538898d78ebcd9353
      call,
      handle(route, handler) {
 diff --git a/server/device-picker.e2e.test.ts b/server/device-picker.e2e.test.ts
-index 738f161ca887f49595d9adc76e1efa76235b4e26..85304c2344270e6ad7d1dd4ab73259a9460351d4 100644
+index 9429c34ea863fc24e0d01def718a701bce7f4e0e..2dc8d70b7ce65bebdcf40537b2dd27cf3dffa6ce 100644
 --- a/server/device-picker.e2e.test.ts
 +++ b/server/device-picker.e2e.test.ts
 @@ -85,7 +85,7 @@ describe("choosing the Device for a new bot or thread", () => {
-     expect(refused).toMatchObject({ status: 502, error: "linux-sg did not answer." });
-     expect(await named(laptop, "Nowhere")).toBeUndefined();
-     expect(await api(laptop, "POST", `/api/bots/${stays.id}/device-threads`, { device: sg.id, threadId: stays.threadId, message: "Go" }))
--      .toMatchObject({ status: 503, error: "linux-sg is offline, so the thread was not started there." });
-+      .toMatchObject({ status: 503, error: "linux-sg is offline." });
+     expect(refused).toMatchObject({ status: 502, error: "server-a did not answer." });
+     expect(await named(laptopC, "Nowhere")).toBeUndefined();
+     expect(await api(laptopC, "POST", `/api/bots/${stays.id}/device-threads`, { device: serverA.id, threadId: stays.threadId, message: "Go" }))
+-      .toMatchObject({ status: 503, error: "server-a is offline, so the thread was not started there." });
++      .toMatchObject({ status: 503, error: "server-a is offline." });
  
-     await sg.start();
-     await expect.poll(async () => (await named(sg, "Nowhere")), { timeout: 5_000 }).toBeUndefined();
+     await serverA.start();
+     await expect.poll(async () => (await named(serverA, "Nowhere")), { timeout: 5_000 }).toBeUndefined();
 diff --git a/server/remote-threads.e2e.test.ts b/server/remote-threads.e2e.test.ts
-index 26a570aae7ed81bd324c7477adb670532ef508c8..493afb7072e3879954b187c37cf1aa812da3a549 100644
+index ec8d2a2b499b1e2b89a6296f36cfc603b721b239..d9e4a881caaf6d6caa75ad76ab5abc71b0c2a443 100644
 --- a/server/remote-threads.e2e.test.ts
 +++ b/server/remote-threads.e2e.test.ts
 @@ -154,6 +154,6 @@ describe("threads on another device", () => {
-     await sg.stop();
-     await expect.poll(async () => ((await (await fetch(`${pc.url}/api/devices`)).json()) as DevicesView).devices.find((device) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
-     const [refused] = await pcTurn([startOnSg("While away")]);
--    expect(refused).toBe("Couldn't start that thread: linux-sg is offline, so the thread was not started there.");
-+    expect(refused).toBe("Couldn't start that thread: linux-sg is offline.");
+     await serverA.stop();
+     await expect.poll(async () => ((await (await fetch(`${desktopD.url}/api/devices`)).json()) as DevicesView).devices.find((device) => !device.self)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
+     const [refused] = await desktopDTurn([startOnServerA("While away")]);
+-    expect(refused).toBe("Couldn't start that thread: server-a is offline, so the thread was not started there.");
++    expect(refused).toBe("Couldn't start that thread: server-a is offline.");
    }, 120_000);
  });
 diff --git a/server/remote-threads/remote-threads.ts b/server/remote-threads/remote-threads.ts
@@ -193,14 +193,14 @@ index cecd324e23f91a94bedcf6580cf5c678e785142a..a1e9d04f53ce9e170cab685d24b07fc2
        const ended = new AbortController();
        res.once("close", () => ended.abort());
 diff --git a/server/run-command.e2e.test.ts b/server/run-command.e2e.test.ts
-index c59776a290057b278c5c7eef3d6418ecba2107ec..d8ebf395fe94959eaa4b96f6522732bb6a71596c 100644
+index 6f5c9f5bd72019da2aff82866746a84fc40cfcdf..1b64f66b2451695bee6d16079cf8a008c4cb5ab3 100644
 --- a/server/run-command.e2e.test.ts
 +++ b/server/run-command.e2e.test.ts
 @@ -128,6 +128,6 @@ describe("run_command on another Device", () => {
-     await sg.stop();
-     await expect.poll(async () => (await api<DevicesView>(pc, "GET", "/api/devices")).devices.find((device) => device.id === sg.id)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
-     expect(await runCommand(bot, { device: "linux-sg", command: "hostname" }))
--      .toEqual({ ok: false, text: "linux-sg is offline, so the command did not run there." });
-+      .toEqual({ ok: false, text: "linux-sg is offline." });
+     await serverA.stop();
+     await expect.poll(async () => (await api<DevicesView>(desktopD, "GET", "/api/devices")).devices.find((device) => device.id === serverA.id)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
+     expect(await runCommand(bot, { device: "server-a", command: "hostname" }))
+-      .toEqual({ ok: false, text: "server-a is offline, so the command did not run there." });
++      .toEqual({ ok: false, text: "server-a is offline." });
    }, 120_000);
  });

@@ -1,4 +1,4 @@
-From 4dd4280174296a7e08ae01d5e12005f584cb6366 Mon Sep 17 00:00:00 2001
+From 83f3e3fa61ad817a1faf6e17199226f933f04a1c Mon Sep 17 00:00:00 2001
 From: hoangvu12 <hoangvu12@users.noreply.github.com>
 Date: Wed, 16 Dec 2026 05:48:07 +0700
 Subject: [PATCH] Settings: pick which Device is Home
@@ -90,10 +90,10 @@ index a691db0404d817de0f6c98e05bff1fc5124acb61..e93c39b8bbf4f75453b5c03b624bea10
        <AdvancedFold open={more} onToggle={() => setMore(!more)}>
          {has("computer") && (
 diff --git a/src/locales/en.json b/src/locales/en.json
-index 7a513fecd8a10015ccd84544e1b7da2937f89c67..aa00dcf232ba9f33ab15c765f38e8d64d74bf311 100644
+index 7e57e24fcf4d2f704df851c2b6a5e887ec89b065..030c1dcfe66828920ded453d36697c4c7ab722ee 100644
 --- a/src/locales/en.json
 +++ b/src/locales/en.json
-@@ -6190,6 +6190,13 @@
+@@ -6196,6 +6196,13 @@
    "settings.devices.alwaysOnHint": "This device never sleeps.",
    "settings.devices.noTailscale": "Tailscale isn't running here, so other devices can't be found.",
    "settings.devices.saveError": "Couldn't save: {error}",
