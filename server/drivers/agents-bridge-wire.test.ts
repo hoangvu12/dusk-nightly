@@ -63,6 +63,7 @@ function profiles(): Record<string, Record<string, string>> {
   for (const name of ["default", "skills+voice"]) all[`${name}+dusk`] = { ...all[name]!, DUSK_DEFAULT_BOT: "1" };
   all["default+no-computer-pick"] = { ...all.default!, DUSK_COMPUTER_SELECTION: "0" };
   for (const name of ["default", "non-chief"]) all[`${name}+room`] = { ...all[name]!, DUSK_COMPUTER_SELECTION: "0", DUSK_ROOM: "1" };
+  all["default+opened"] = { ...all.default!, DUSK_OPENED_THREAD: "1" };
   return all;
 }
 
@@ -95,6 +96,7 @@ const BUDGET_BASELINE: Record<string, number> = {
   "default+no-computer-pick": 11396,
   "default+room": 11218,
   "non-chief+room": 11132,
+  "default+opened": 11413,
 };
 
 type RpcAnswer = { id: number; result?: { tools?: unknown[]; content?: Array<{ text: string }>; isError?: boolean }; error?: { code: number; message: string } };

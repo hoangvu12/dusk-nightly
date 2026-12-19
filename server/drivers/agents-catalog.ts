@@ -27,6 +27,7 @@ import { SLACK_TOOL_DEFINITIONS, SLACK_TOOL_NAMES } from "./agents-slack-tools.t
 import { STATUS_TOOL_DEFINITION } from "./agents-status-tool.ts";
 import { SEND_MESSAGE_TOOL_DEFINITION } from "./agents-send-message-tool.ts";
 import type { CatalogProfile } from "./agents-catalog-profile.ts";
+import { TRACKED_TASK_TOOL_DEFINITIONS, TRACKED_TASK_TOOL_NAMES } from "./agents-tracked-tasks.ts";
 import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts"; import { withOfferedPlaces } from "./agents-offered-places.ts"; import { withWorkerThreadTools } from "./agents-thread-messages.ts"; import { ENGINE_IDS, THREAD_TOOL_DEFINITIONS } from "./agents-thread-tools.ts";
 import { OTHER_CHATS, withoutOtherChats } from "./other-chats-catalog.ts"; import { CHAIN_FIELDS_SCHEMA, SCRIPT_SAVE_SCHEMA } from "./trigger-chain-schema.ts";
 export { catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog-profile.ts";
@@ -321,6 +322,7 @@ const TOOL_DEFINITIONS = [
     },
   },
   ...THREAD_TOOL_DEFINITIONS,
+  ...TRACKED_TASK_TOOL_DEFINITIONS,
   {
     name: "vm_exec",
     description:
@@ -981,6 +983,7 @@ function catalogTools(profile: CatalogProfile) {
     (profile.screenAccess === true || tool.name !== "request_screen_access") &&
     (profile.slack === true || !SLACK_TOOL_NAMES.has(tool.name)) &&
     (profile.room !== true || !hiddenInRooms(tool.name)) &&
+    ((profile.room !== true && profile.workerThread !== true) || !TRACKED_TASK_TOOL_NAMES.has(tool.name)) &&
     (profile.pageReader === true || tool.name !== READ_PAGES_TOOL) &&
     (profile.artifacts === true || !ARTIFACT_TOOL_NAMES.has(tool.name)) &&
     (profile.nativeWeb !== true || tool.name !== "web_search_many"));

@@ -7,13 +7,14 @@ export const THREAD_TOOL_DEFINITIONS = [
   {
     name: "start_thread",
     description:
-      "Open a thread of your own under this conversation and hand it work: its own history and run, on this engine or another (model_selection). Use it for separate or parallel jobs, one thread each. Its result comes back here and resumes you: after starting threads, end your turn. Give it a short, specific title and complete instructions: the thread will not see this conversation. Threads can open threads, 3 levels deep. For a teammate, use coordinate_bots.",
+      "Open a thread of your own under this conversation and hand it one tracked task: its own history and run, on this engine or another (model_selection). One thread per task; more on the same task goes to its thread with message_thread. Its result comes back here and resumes you: after starting threads, end your turn. Give it a short, specific title and a complete brief (goal, exact inputs, what matters to the person, how to check it, limits, what to return): the thread will not see this conversation. Threads can open threads, 3 levels deep. For a teammate, use coordinate_bots.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         title: { type: "string", description: "One short line, at most 80 characters, specific enough to tell it apart (e.g. \"QA: PR #412 login fix\")." },
         message: { type: "string", description: "Its complete first message: everything the run needs." },
+        task_id: { type: "string", description: "The key of the tracked task this thread works on, from create_tracked_tasks. Left out, a task is made from the title." },
         folder: { type: "string", description: "One of your existing folders to file it under, only when the person named one." },
         skills: { type: "array", maxItems: 20, items: { type: "string" }, description: "Skills from read_skill it starts with." },
         mcp_servers: { type: "array", maxItems: 20, items: { type: "string" }, description: "MCP servers it starts with." },
