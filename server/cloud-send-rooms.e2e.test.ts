@@ -21,9 +21,12 @@ type Room = { id: string; threadId: string };
 const newBot = async (name: string) => (await fx.local("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as { id: string; threadId: string };
 const newRoom = async (name: string, memberIds: string[]) =>
   (await fx.local("POST", "/api/groups", { name, memberIds, setup: { bulletin: `${name} notes.` } })).body.group as Room;
-const note = async (room: Room, text: string) => expect((await fx.local("POST", `/api/groups/${room.id}/messages`, { text, threadId: room.threadId })).status).toBeLessThan(300);
-const rooms = async (side: Side) => ((await side("GET", "/api/bots?messages=0")).body.groups as Array<{ id: string; name: string; memberIds: string[]; bulletin: string; dm?: boolean }>)
+const rooms = async (side: Side) => ((await side("GET", "/api/bots?messages=0")).body.groups as Array<{ id: string; name: string; memberIds: string[]; bulletin: string; dm?: boolean; working?: boolean }>)
   .filter((room) => !room.dm);
+const note = async (room: Room, text: string) => {
+  expect((await fx.local("POST", `/api/groups/${room.id}/messages`, { text, threadId: room.threadId })).status).toBeLessThan(300);
+  await expect.poll(async () => (await rooms(fx.local)).find((one) => one.id === room.id)?.working, { timeout: 20_000 }).toBeFalsy();
+};
 const roomIds = async (side: Side) => (await rooms(side)).map((room) => room.id);
 
 it("a move carries every room that can go, one nobody wrote in yet too, and its check leaves out the rooms that cannot", async () => {
@@ -46,11 +49,13 @@ it("a move carries every room that can go, one nobody wrote in yet too, and its 
   const quiet = await newRoom("Quiet", [ada.id, bo.id]);
   const dot = await newBot("Dot");
   const team = await newRoom("Team", [dot.id]);
-  // Its only bot was deleted here: the room stays, with its history, and no bot of it goes.
+  // Its bot and the Team Bot seated for it were deleted here: the room stays, with its history, and no bot of it goes.
   const cleo = await newBot("Cleo");
   const orphan = await newRoom("Orphan", [cleo.id]);
   await note(orphan, "Cleo's notes.");
-  expect((await local("DELETE", `/api/bots/${cleo.id}`)).status).toBeLessThan(300);
+  const seated = (await local("GET", "/api/bots?messages=0")).body.bots as Array<{ id: string; teamCopyOf?: string }>;
+  const cleoSeat = seated.find((bot) => bot.teamCopyOf === cleo.id)!;
+  for (const id of [cleo.id, cleoSeat.id]) expect((await local("DELETE", `/api/bots/${id}`)).status).toBeLessThan(300);
 
   await fx.move();
   await fx.move({ final: true });
@@ -65,7 +70,8 @@ it("a move carries every room that can go, one nobody wrote in yet too, and its 
   expect(there).not.toContain(orphan.id);
   const made = (await rooms(onCloud)).find((room) => room.id === quiet.id)!;
   expect(made).toMatchObject({ name: "Quiet", bulletin: "Quiet notes." });
-  expect(made.memberIds.sort()).toEqual([ada.id, bo.id].sort());
+  const seatOf = (id: string) => seated.find((bot) => bot.teamCopyOf === id)!.id;
+  expect(made.memberIds.sort()).toEqual([seatOf(ada.id), seatOf(bo.id)].sort());
 
   // A move run again finds nothing more to do for them, and the check still passes.
   await fx.move({ final: true });
