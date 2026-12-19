@@ -96,7 +96,7 @@ const BUDGET_BASELINE: Record<string, number> = {
   "default+no-computer-pick": 11396,
   "default+room": 11218,
   "non-chief+room": 11132,
-  "default+opened": 11413,
+  "default+opened": 11310,
 };
 
 type RpcAnswer = { id: number; result?: { tools?: unknown[]; content?: Array<{ text: string }>; isError?: boolean }; error?: { code: number; message: string } };

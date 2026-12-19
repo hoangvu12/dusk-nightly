@@ -353,8 +353,8 @@
     ]
   },
   "default+opened": {
-    "bytes": 11413,
-    "sha256": "0cee8e7fcfc04b4eaa10262690b9e1c216affbd0474543f694ee04b2350e0052",
+    "bytes": 11310,
+    "sha256": "9e4ce079b77d7f47f962ea6b01ad8cf6cc5a242e38730cf190738cf77e9d9cfe",
     "tools": [
       "set_status",
       "send_message",

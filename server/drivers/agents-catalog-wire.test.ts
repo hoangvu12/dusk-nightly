@@ -1,6 +1,7 @@
 // Pins the agents proxy's tools/list wire byte for byte, from source and from the bundle, and budgets its
 // size: every engine converts this JSON for its provider, and it rides every turn. To change a tool on
 // purpose, run with UPDATE_AGENTS_CATALOG_GOLDENS=1, review the golden diff, and move BUDGET_BASELINE by hand.
+import { OPENER_ONLY_AGENT_TOOL_NAMES } from "../agent-tool-policy.ts";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -97,7 +98,7 @@ const BUDGET_BASELINE: Record<string, number> = {
   "default+no-computer-pick": 90835,
   "default+room": 70581,
   "non-chief+room": 62856,
-  "default+opened": 87445,
+  "default+opened": 67958,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';
@@ -158,6 +159,7 @@ const manifestOf = (wires: Record<string, string>) =>
   ]));
 
 let wires: Record<string, string> = {};
+const withTriggers = () => Object.fromEntries(Object.entries(wires).filter(([name]) => PROFILES[name]!.env.DUSK_OPENED_THREAD !== "1"));
 
 beforeAll(async () => {
   wires = await wireForEveryProfile(PROXY_SOURCE);
@@ -180,7 +182,7 @@ describe("agents proxy tools/list golden", () => {
   });
 
   it("offers the three wait tools right after the trigger tools in every chat, with or without a wait, and none in a room", () => {
-    for (const [name, wire] of Object.entries(wires)) {
+    for (const [name, wire] of Object.entries(withTriggers())) {
       const names = toolsOf(wire).map((tool) => tool.name);
       const at = names.indexOf("delete_trigger");
       expect(at, name).toBeGreaterThan(-1);
@@ -312,7 +314,7 @@ describe("agents proxy tools/list golden", () => {
       expect(names(`${name}+room`), name).toEqual(names(name).filter((tool) => !["select_computer", "connect_ai_key", "manage_dusk", "get_bot", "dusk_action", "manage_bot_skills", "show_widget", "show_html", "show_products", "show_ui", "react", "wait_until", "list_waits", "cancel_wait", "background_job", ...TRACKED_TASK_TOOLS].includes(tool)));
       expect(names(`${name}+room`), name).toContain("start_thread");
     }
-    expect(names("default+opened")).toEqual(names("default").filter((tool) => !TRACKED_TASK_TOOLS.includes(tool)));
+    expect(names("default+opened")).toEqual(names("default").filter((tool) => !OPENER_ONLY_AGENT_TOOL_NAMES.has(tool)));
     for (const [name, profile] of Object.entries(PROFILES)) {
       expect(names(name).includes("select_computer"), name).toBe(profile.env.DUSK_COMPUTER_SELECTION === "1");
       expect(names(name).includes("show_widget"), name).toBe(profile.env.DUSK_ROOM !== "1");
@@ -349,7 +351,7 @@ describe("agents proxy tools/list golden", () => {
     const trigger = toolsOf(wires[FULL]!).find((tool) => tool.name === "trigger") as TriggerTool;
     expect(Object.keys(trigger.inputSchema.properties)).toEqual(expect.arrayContaining(["action", "trigger_id", "when", "name", "instructions", "schedule", "filter", "event_config", "run_on", "timeout_minutes", "clear_timeout", "continuity", "overlap", "run_on_startup", "for_bot_id"]));
     expect(trigger.inputSchema.properties).not.toHaveProperty("changes");
-    for (const wire of Object.values(wires)) expect(wire.match(/"every_minutes":/g)).toHaveLength(1);
+    for (const wire of Object.values(withTriggers())) expect(wire.match(/"every_minutes":/g)).toHaveLength(1);
   });
 
   it("uses no JSON-Schema keyword a provider conversion is known to drop or mangle", () => {

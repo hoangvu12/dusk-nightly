@@ -3,7 +3,6 @@ import type { BotRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export const TRACKED_TASKS_PATH = "/api/internal/tracked-tasks";
-export const TASKS_STAY_WITH_OPENER = "Tasks belong to the bot the person talks to: put what this task needs in your result, and the bot that opened this thread records it.";
 
 export interface TrackedTaskRouteDeps {
   from: BotRecord;

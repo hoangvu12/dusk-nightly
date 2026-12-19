@@ -1456,8 +1456,8 @@
     ]
   },
   "default+opened": {
-    "bytes": 87732,
-    "sha256": "a2da9c2f3e14026b2543ec9805e93cb7e996377f8763b6f60659602613da33dc",
+    "bytes": 67958,
+    "sha256": "f65d4d85492291a3ebdb036f602beef3e3242a8de2925f9aa708e9176fe12b1f",
     "tools": [
       "set_status",
       "send_message",
@@ -1512,24 +1512,17 @@
       "app_settings",
       "manage_dusk",
       "dusk_action",
-      "manage_bot_skills",
       "connect_ai_key",
       "chat_app_bots",
       "list_devices",
       "run_command",
-      "memory_update",
       "retry_thread",
-      "memory_log",
       "session_search",
       "trigger_info",
-      "trigger",
-      "delete_trigger",
       "wait_until",
       "list_waits",
       "cancel_wait",
       "background_job",
-      "propose_profile",
-      "propose_model",
       "read_skill",
       "mcp_server"
     ]
