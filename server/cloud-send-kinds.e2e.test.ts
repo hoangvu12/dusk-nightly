@@ -3,8 +3,9 @@
 // Composio behind it. Automations, bot files, memory, the bot and conversation fields, a row over 1 MB, skill extras and
 // a model on the home network; then the check, and a move run again. Disposable homes; no network.
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { itemKey } from "../electron/cloud-send-parts.mjs";
 import type { CloudSendOutcome } from "../electron/cloud-send.mjs";
@@ -16,12 +17,10 @@ const TOKEN = `ops_fake-kinds-${randomBytes(8).toString("hex")}`;
 const HOME_MODEL_KEY = `sk-fake-home-${randomBytes(8).toString("hex")}`;
 let broker: BrokerFake;
 let fx: CloudSendFixture;
-let replyFile = "";
 
 beforeAll(async () => {
   broker = await startBrokerFake();
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker, desktopEngine: `process.env.FAKE_CLAUDE_REPLY_FILE = process.env.HOME + "/long-reply.txt";` });
-  replyFile = join(fx.root, "desktop", "long-reply.txt");
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker });
 }, hostTimeout(90_000));
 afterAll(async () => {
   await fx?.close();
@@ -50,6 +49,16 @@ async function turn(side: Side, bot: { id: string }, threadId: string, text: str
 const botOn = async (side: Side, id: string) => ((await side("GET", "/api/bots")).body.bots as Array<Record<string, any>>).find((bot) => bot.id === id)!;
 const memoryText = async (side: Side, botId: string, path: string) => (await side("GET", `/api/bots/${botId}/memory/file?path=${encodeURIComponent(path)}`)).body.text as string;
 const entries = (text: string) => text.split("\n").filter((line) => line.startsWith("- "));
+async function saveReplyFromBeforeSendCap(threadId: string, text: string) {
+  const leaf = (await rows(fx.local, threadId)).at(-1)!;
+  const saved = { id: randomUUID(), parentId: leaf.id, role: "bot", kind: "text", text, at: Date.now() };
+  const db = new DatabaseSync(join(dataDir("desktop"), "messages.db"));
+  try {
+    db.prepare("INSERT INTO messages (thread_id, id, at, role, kind, text, json) VALUES (?, ?, ?, ?, ?, ?, ?)").run(threadId, saved.id, saved.at, saved.role, saved.kind, text, JSON.stringify(saved));
+    db.prepare("INSERT INTO thread_state (thread_id, active_leaf_id) VALUES (?, ?) ON CONFLICT(thread_id) DO UPDATE SET active_leaf_id = excluded.active_leaf_id").run(threadId, saved.id);
+  } finally { db.close(); }
+  await fx.relaunch({ kill: false });
+}
 
 let nova: { id: string; threadId: string };
 let old: { id: string; threadId: string };
@@ -99,11 +108,8 @@ it("a move carries the automations, files, memory, fields and skills, and its ch
   expect((await local("POST", `/api/groups/${room.id}/messages`, { text: "Notes for the standup.", threadId: room.threadId })).status).toBeLessThan(300);
   expect((await local("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { turnTimeoutMinutes: 45 })).status).toBe(200);
 
-  // A reply over 1 MB.
   longRow = `${"Report line. ".repeat(100_000)}End.`;
-  writeFileSync(replyFile, longRow);
-  await turn(local, nova, nova.threadId, "Write the long report.");
-  rmSync(replyFile);
+  await saveReplyFromBeforeSendCap(nova.threadId, longRow);
 
   // Skill extras: one imported, one of the person's Claude Code skills used in place, and a library skill Nova is given.
   const skillMd = (name: string, body: string) => `---\nname: ${name}\ndescription: ${body}\n---\n\n${body}\n`;
