@@ -1,4 +1,5 @@
 import { codexToolSurfaceArgs } from "./codex-tool-surface.ts";
+import { codexCompactionArgs } from "./codex-compaction-args.ts";
 import { codexShellDisabled, GUEST_CONFINED_CODEX_ARGS } from "./codex-guest.ts";
 import { TEAM_TOOLS_FAILED, teamToolsFailed } from "./team-tools.ts";
 import { enabledMcpMounts, mcpStartupTracker, supportsMcpStartup } from "./codex-mcp-startup.ts";
@@ -83,11 +84,6 @@ function codexSubagentTitle(agentPath: unknown): string {
   const name = typeof agentPath === "string" ? agentPath.split("/").filter(Boolean).at(-1) : undefined;
   return name?.replace(/[_-]+/g, " ").trim() || "Subagent";
 }
-
-// Codex has no switch for its own foreground auto-compaction (it fires by 90% of the window at the latest,
-// codex-rs/protocol/src/openai_models.rs at 8aedba0c); background and after-reply compaction can be turned off.
-// https://github.com/openai/codex/pull/53595, https://developers.openai.com/codex/config-reference/
-const CODEX_FOREGROUND_COMPACTION_ONLY = ["-c", "features.async_compaction=false", "-c", "model_post_turn_compact_threshold_percent=0"];
 
 /** A warm app-server holds the turn's thread under other settings than this turn asks for. */
 class StaleWarmThread extends Error {}
@@ -589,7 +585,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const launchedLogin = chatgptTurn ? storedCodexLogin(env) : null;
         if (planToken) env.DUSK_CHATGPT_TOKEN = planToken;
         const appServerArgs = ["app-server", ...(plan ? chatgptPlanCodexArgs() : config.managed ? managedCodexArgs(config.managed) : codexLocalProviderArgs(env, turn.model)), ...codexToolSurfaceArgs(),
-          ...CODEX_FOREGROUND_COMPACTION_ONLY,
+          ...codexCompactionArgs(cliVersionSeen),
           // Native shell snapshots can restore variables the shell policy removed.
           ...(turn.toolScope === undefined ? [] : ["-c", "features.shell_snapshot=false"]),
           // A guest-driven turn: no shell, no file reads (-c wins over config files).
