@@ -86,7 +86,7 @@ function helperWriter(write: NonNullable<SideJobInstance["generateText"]>, helpe
   const engines: Record<string, SideJobInstance> = {
     codex: {
       instanceId: "codex", driverKind: "codex", enabled: true, models: { default: "", options: [] }, adapter: { capabilities: { agentsMcp: true } },
-      generateMemoryText: async () => { throw new Error("Codex's background call must never write the summary"); },
+      generateMemoryText: async () => "Codex's own one-off call wrote this",
     },
     helper: { instanceId: "helper", driverKind: "claudeAgent", enabled: true, models: { default: "", options: [] }, adapter: { capabilities: { agentsMcp: true } }, generateText: write },
   };
@@ -115,10 +115,12 @@ it("is written by the helper model for a bot whose engine has no text call, and 
   expect(booked).toEqual([expect.objectContaining({ botId: "b1", instanceId: "helper", driverKind: "claudeAgent", model: "claude-haiku-4-5", trigger: { kind: "helper", botId: "b1", job: "compaction" } })]);
 });
 
-it("has no writer for that bot while no helper is set", () => {
+it("is written by the bot's own engine's one-off call while no helper is set, booked as its upkeep", async () => {
   const write = vi.fn(async () => "never asked");
-  expect(helperWriter(write, null).generateText).toBeUndefined();
+  const own = helperWriter(write, null);
+  expect(await own.generateText!("summarize")).toBe("Codex's own one-off call wrote this");
   expect(write).not.toHaveBeenCalled();
+  expect(own.booked).toEqual([expect.objectContaining({ instanceId: "codex", trigger: { kind: "upkeep", botId: "b1", job: "compaction" } })]);
 });
 
 it("writes nothing, and books nothing, when the helper throws", async () => {
