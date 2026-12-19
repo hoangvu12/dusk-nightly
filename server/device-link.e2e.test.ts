@@ -4,12 +4,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { DevicesView, WireDevice } from "../shared/device-link.ts";
 import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
-import { launchLinkedServers, OFF_TAILNET_ADDRESS, STRANGER_ADDRESS, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { launchLinkedServers, OFF_TAILNET_ADDRESS, recentlyOfflineError, STRANGER_ADDRESS, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
 let linked: LinkedServers;
 let desktopD: LinkedServer;
 let serverA: LinkedServer;
 const { platform } = process;
+const lastSeenAt = expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
 
 function linkCall(to: string, from: string, path: string, method = "POST"): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
@@ -52,9 +53,9 @@ describe("device link", () => {
   it("each server lists the other, named after its Tailscale host and Always on as a headless server", async () => {
     expect(await view(desktopD)).toEqual({ tailnet: true, devices: [
       { id: desktopD.id, name: "desktop-d", platform, online: true, alwaysOn: true, self: true },
-      { id: serverA.id, name: "server-a", platform, online: true, alwaysOn: true, self: false },
+      { id: serverA.id, name: "server-a", platform, online: true, alwaysOn: true, lastSeenAt, self: false },
     ] });
-    expect(await other(serverA)).toEqual({ id: desktopD.id, name: "desktop-d", platform, online: true, alwaysOn: true, self: false });
+    expect(await other(serverA)).toEqual({ id: desktopD.id, name: "desktop-d", platform, online: true, alwaysOn: true, lastSeenAt, self: false });
   });
 
   it("answers a link call only from the owner's own tailnet identity, and serves no app API on the tailnet", async () => {
@@ -68,7 +69,7 @@ describe("device link", () => {
   it("shows a rename and an Always on change, made on either Device, on both", async () => {
     const serverAId = serverA.id, desktopDId = desktopD.id;
     const changed = await patch(desktopD, serverAId, { name: "Server A", alwaysOn: false });
-    expect(changed).toEqual({ status: 200, body: { id: serverAId, name: "Server A", platform, online: true, alwaysOn: false, self: false } });
+    expect(changed).toEqual({ status: 200, body: { id: serverAId, name: "Server A", platform, online: true, alwaysOn: false, lastSeenAt, self: false } });
     expect(await self(serverA)).toMatchObject({ name: "Server A", alwaysOn: false });
 
     expect((await patch(desktopD, desktopDId, { name: "Desktop D" })).body).toMatchObject({ name: "Desktop D", self: true });
@@ -97,7 +98,7 @@ describe("device link", () => {
     expect(gone).not.toHaveProperty("unreachablePort");
     const refused = await patch(desktopD, gone!.id, { name: "Asleep" });
     expect(refused.status).toBe(502);
-    expect(refused.body.error).toBe("Server A did not answer.");
+    expect(refused.body.error).toMatch(recentlyOfflineError("Server A", "."));
 
     await serverA.start();
     expect(await within(OFFLINE_WITHIN_MS, () => other(desktopD), (device) => device?.online === true)).toMatchObject({ id: gone!.id, name: "Server A", online: true });

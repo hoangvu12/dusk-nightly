@@ -7,7 +7,7 @@ import type { DevicesView } from "../shared/device-link.ts";
 import { runControlDusk } from "../scripts/control-dusk.ts";
 import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
 import { THREAD_DEPTH_REFUSAL } from "./host/self-threads.ts";
-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
 const TESTING = join(dirname(fileURLToPath(import.meta.url)), "testing");
 const PI_MODELS = "iroha/gpt-6.3-astra,iroha/gpt-6.3-mini,openai/gpt-4o";
@@ -135,7 +135,7 @@ describe("start_thread from a bot's own chat", () => {
       expect(refused.error).toBe(true);
       expect(refused.text).toContain(THREAD_DEPTH_REFUSAL);
     }
-    await expect.poll(async () => (await lines(bot.threadId)).some((line) => line.role === "user" && line.text === `#Hop 1 finished [thread id: ${hop1.threadId}]:\n\nHop 1 done.`), { timeout: 60_000 }).toBe(true);
+    await expect.poll(async () => (await lines(bot.threadId)).some((line) => line.role === "user" && line.text === `#Hop 1 finished [thread id: ${hop1.threadId}]:\n\nRead a thread's result.`), { timeout: 60_000 }).toBe(true);
     await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", desktopD.url]);
   }, 180_000);
 
@@ -153,6 +153,6 @@ describe("start_thread from a bot's own chat", () => {
       { key: "away", match: ["AWAY"], steps: [open("While away", { device: "server-a" }, true)], reply: "It is offline." },
     ]);
     await expect.poll(() => toolText("away", "While away").text, { timeout: 30_000 }).not.toBe("");
-    expect(toolText("away", "While away").text).toBe("Couldn't start that thread: server-a is offline. Online now: desktop-d (this device).");
+    expect(toolText("away", "While away").text).toMatch(recentlyOfflineError("Couldn't start that thread: server-a", ". Online now: desktop-d (this device)."));
   }, 120_000);
 });
