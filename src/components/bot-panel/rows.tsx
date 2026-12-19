@@ -164,7 +164,8 @@ export function Segmented<V extends string>({ options, value, onChange, label, a
   );
 }
 
-export function TrashButton({ label, onClick, disabled, ...rest }: {
+export function RowIconButton({ icon: Icon, label, onClick, disabled, ...rest }: {
+  icon: GlyphIcon;
   label: string;
   onClick: () => void;
   disabled?: boolean;
@@ -180,9 +181,13 @@ export function TrashButton({ label, onClick, disabled, ...rest }: {
       onClick={onClick}
       className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink/[0.56] hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50"
     >
-      <Trash2 size={14} aria-hidden="true" />
+      <Icon size={14} aria-hidden="true" />
     </button>
   );
+}
+
+export function TrashButton(props: Omit<Parameters<typeof RowIconButton>[0], "icon">) {
+  return <RowIconButton icon={Trash2} {...props} />;
 }
 
 export function RadioRow({ title, hint, leading, checked, onClick, disabled, ...rest }: {

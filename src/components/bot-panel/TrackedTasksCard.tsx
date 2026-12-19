@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Search } from "../../icons";
+import { Archive, Search } from "../../icons";
 
 import type { TrackedTaskView } from "../../../shared/tracked-task-view";
 import { CONVERSATION_SEARCH_FROM } from "@/lib/bot-conversations";
@@ -9,7 +9,7 @@ import { usePhoneLayout } from "@/lib/use-media-query";
 import { useStore, type Bot } from "@/state/store";
 import { openBotThread } from "@/state/thread-navigation";
 import { Toast } from "../ui/Toast";
-import { buttonCls, Card, LabelAction } from "./rows";
+import { buttonCls, Card, LabelAction, RowIconButton } from "./rows";
 import { threadUpdatedLabel, useRelativeNow } from "../SidebarThreadRow";
 
 const OPEN_GROUPS: readonly TrackedTaskGroup[] = ["review", "started", "queued"];
@@ -30,15 +30,15 @@ function TaskRow({ task, now, onOpen, onArchive }: { task: TrackedTaskView; now:
   };
   const closed = groupOf(task) === "closed";
   return (
-    <div role="listitem" data-tracked-task={task.key} className="flex min-h-[38px] items-center gap-2 rounded-lg px-2 py-1.5">
+    <div role="listitem" data-tracked-task={task.key} className="flex min-h-[38px] items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-ink/[0.035]">
       <button type="button" onClick={() => onOpen(task.workerThreadId ?? task.originThreadId)} title={task.title}
-        className="min-w-0 flex-1 cursor-pointer rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+        className="min-w-0 flex-1 cursor-pointer rounded-md text-left outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
         <span dir="auto" className="block truncate text-[13px] leading-[18px] text-ink">{task.title}</span>
         <span dir="auto" className="block truncate text-[12px] leading-[16px] text-ink-tertiary">{task.firstLine || threadUpdatedLabel(task.updatedAt, now)}</span>
       </button>
       <span className="shrink-0 whitespace-nowrap text-[12px] leading-[16px] text-ink-secondary">{t(STATUS_KEY[task.status])}</span>
       {task.status === "review" && <button type="button" disabled={busy} onClick={() => act("finish")} className={buttonCls}>{t("botPanel.tasks.finish")}</button>}
-      {closed && <button type="button" disabled={busy} onClick={() => act("archive")} className={buttonCls}>{t("botPanel.tasks.archive")}</button>}
+      {closed && <RowIconButton icon={Archive} label={t("botPanel.tasks.archive")} disabled={busy} onClick={() => act("archive")} />}
     </div>
   );
 }
