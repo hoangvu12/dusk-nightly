@@ -21,9 +21,6 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 /** Longer than the relay's own 30 s with treg (dusk-cloud X_TIMEOUT_MS): the relay's answer, counted or given
  * back, arrives before this side gives up and falls back to a second, also counted, call. */
 export const X_CLIENT_TIMEOUT_MS = 35_000;
-/** Characters an answer may take: under the 24,000 bytes a tool result shows
- * whole, so it never goes to a file. Long posts can push 50 of them past that,
- * so trailing ones are dropped and `more` says so. */
 const RESULT_BUDGET = 22_000;
 
 /** treg catalog ids: the cheapest scraper for each job, then treg's routed

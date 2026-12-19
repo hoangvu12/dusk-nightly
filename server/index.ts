@@ -5535,7 +5535,7 @@ function ingestEngineHook(capability: InternalCapability, body: unknown): { ok: 
   if (!turnId || !row?.tool) return { ok: true, ignored: "tool not observed in this turn" };
   const key = `${threadId}:${turnId}:${toolUseId}`;
   if (!commandReceipt("hook.ingest", key)) {
-    const { saved } = saveToolOutput(capability, text, { force: true, redact: redactSecretsInText });
+    const { saved } = saveToolOutput(capability, text, { pathOnly: true, redact: redactSecretsInText });
     store.patchMessage(threadId, row.id, { tool: { ...row.tool, fullResult: saved ? !saved.truncated : false, ...(saved ? { outputFile: basename(saved.path) } : {}) } }, { kind: "hook.ingest", key });
   }
   return { ok: true };
@@ -14103,7 +14103,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         if (typeof body?.text !== "string" || (body.force !== undefined && typeof body.force !== "boolean")) {
           return json(res, 400, { error: "Expected text and an optional force boolean." });
         }
-        return json(res, 200, saveToolOutput(internalCapability, body.text, { force: body.force === true }));
+        return json(res, 200, saveToolOutput(internalCapability, body.text, { pathOnly: body.force === true }));
       }
       if (method === "GET" && path === "/api/internal/read-file") {
         if (url.searchParams.get("whole") === "1") return json(res, 200, savedOutputText(internalCapability, url.searchParams.get("path") ?? ""));

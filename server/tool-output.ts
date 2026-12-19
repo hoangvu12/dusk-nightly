@@ -13,13 +13,10 @@ export function agentToolsDir(owner: Owner): string {
   return join(ensureTaskWorkspace(owner.botId, owner.threadId), AGENT_TOOLS_DIR);
 }
 
-/** The one place a dusk tool result becomes what the model sees: the text itself when it is small, else a redacted file in
- * the chat's own folder and a notice with its path, size and opening bytes. */
 export function saveToolOutput(owner: Owner, text: string, options: SaveOptions = {}): ToolOutput {
   return saveOutputIn(() => agentToolsDir(owner), text, options);
 }
 
-/** The managed file a path names, resolved inside the caller's own chat folder: a path string never chooses the folder. */
 export function managedOutputPath(owner: Owner, path: string): string | null {
   const name = MANAGED_PATH.exec(path.trim())?.[1] ?? (FILE_NAME.test(path.trim()) ? path.trim() : null);
   if (!name || ![owner.botId, owner.threadId].every((id) => /^[A-Za-z0-9_-]{1,128}$/.test(id))) return null;
@@ -30,7 +27,6 @@ const READ_DEFAULT_LINES = 2_000;
 
 export interface ReadRange { offset?: number; limit?: number; column?: number }
 
-/** A saved output file's whole text, or why the caller cannot have it. */
 export function savedOutputText(owner: Owner, path: string): { text: string; isError?: true } {
   const file = managedOutputPath(owner, path);
   if (!file) return { isError: true, text: `${READ_FILE_TOOL} reads the output files saved in this chat (paths ending in ${AGENT_TOOLS_DIR}/<id>.txt). Use your file or shell tools for other files.` };
@@ -77,7 +73,6 @@ export function readToolOutput(owner: Owner, path: string, range: ReadRange = {}
   return { text: `${parts.join("\n")}\n${footer}` };
 }
 
-/** Removes the managed output files every bot saved in a deleted chat; nothing else in the chat's folders is touched. */
 export function deleteThreadToolOutputs(threadId: string): void {
   let bots: string[];
   try { bots = readdirSync(TASK_WORKSPACES_DIR); } catch { return; }

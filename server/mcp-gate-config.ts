@@ -22,8 +22,6 @@ export function appMountFor(name: string, turn: Pick<SendTurnInput, "integration
   return { server: name, harnessUrl: agents.DUSK_HARNESS_URL, token: agents.DUSK_COMMS_TOKEN, extension: app.extension };
 }
 
-/** `DUSK_MCP_RESULT_BUDGET=0` mounts bot servers directly, for a bot that needs whole payloads; a lower one only shortens
- * what a result shows inline. */
 export function resultBudget(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.DUSK_MCP_RESULT_BUDGET;
   if (raw === undefined || raw === "") return SPILL_BYTES;
@@ -31,7 +29,6 @@ export function resultBudget(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : SPILL_BYTES;
 }
 
-/** A bot-owned server's own `resultBudget` (0 = never save), else the app-wide one. */
 export function serverResultBudget(
   name: string,
   perServer: Readonly<Record<string, number>> | undefined,
@@ -47,7 +44,6 @@ export function hasOwnResultBudget(name: string, perServer: Readonly<Record<stri
   return typeof own === "number" && Number.isFinite(own) && own >= 1;
 }
 
-/** a URL server uses the metadata proxy; a result limit of its own adds a gate that saves big results. */
 export function customServerGate(
   name: string,
   owned: boolean,
@@ -146,7 +142,6 @@ export function mcpStdioServer(server: unknown, options: StdioServerOptions = {}
 export function gateServer(input: {
   name: string;
   server: unknown;
-  /** whose chat folder keeps the big results; without a bot they are shown cut */
   botId?: string;
   threadId: string;
   budget: number;

@@ -97,7 +97,6 @@ function upstreamSpec(): Upstream {
 
 const isTextBlock = (block: unknown): block is Json & { text: string } => isRecord(block) && block.type === "text" && typeof block.text === "string";
 
-/** A big result becomes one notice with the saved file's path and opening part; images and other blocks pass on. */
 function saveCallResult(result: Json, tool: string): boolean {
   if (BUDGET === 0) return false;
   const content = Array.isArray(result.content) ? result.content : [];
@@ -107,7 +106,7 @@ function saveCallResult(result: Json, tool: string): boolean {
   const saved = saveOutputIn(() => {
     if (!OUTPUT_DIR) throw new Error(`no output folder for ${tool}`);
     return OUTPUT_DIR;
-  }, text, { inline: BUDGET });
+  }, text, { maxInlineBytes: BUDGET });
   result.content = [{ type: "text", text: saved.text }, ...content.filter((block) => !isTextBlock(block))];
   // structurally only, so it stays valid against the tool's output schema
   if (isRecord(result.structuredContent)) {

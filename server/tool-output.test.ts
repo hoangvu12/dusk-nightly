@@ -32,7 +32,7 @@ it("masks secrets before the preview and the file, and never splits a character 
 });
 
 it("writes even a tiny result to a file when asked, showing only where it went", () => {
-  const { text, saved } = saveToolOutput(owner, '{"rows":[1,2]}', { force: true });
+  const { text, saved } = saveToolOutput(owner, '{"rows":[1,2]}', { pathOnly: true });
   expect(text).not.toContain("rows");
   expect(text).toContain(`"$file:${saved!.path}"`);
   expect(JSON.parse(readFileSync(saved!.path, "utf8"))).toEqual({ rows: [1, 2] });
@@ -76,7 +76,9 @@ it("walks through a line too long for one page", () => {
   const { saved } = saveToolOutput(owner, `${"x".repeat(30_000)}END\nnext`);
   const page = readToolOutput(owner, saved!.path).text;
   const column = Number(/column (\d+)/.exec(page)![1]);
-  expect(readToolOutput(owner, saved!.path, { offset: 1, column }).text).toContain("END\n");
+  const rest = readToolOutput(owner, saved!.path, { offset: 1, column }).text;
+  const row = (text: string) => /^ +1\t(.*)$/m.exec(text)![1];
+  expect(row(page) + row(rest)).toBe(`${"x".repeat(30_000)}END`);
 });
 
 it("reads only this bot's files in this chat, whatever the path says", () => {

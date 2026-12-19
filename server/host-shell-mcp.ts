@@ -79,8 +79,6 @@ export function hostShellTools(platform: NodeJS.Platform = process.platform) {
   ] as const;
 }
 
-/** `output` is stdout and stderr together in the order they came, up to the saved file's limit; `stdout` and `stderr` keep
- * only their opening part. */
 export interface ExecResult { code: number | null; stdout: string; stderr: string; output: string; timedOut: boolean; signal?: NodeJS.Signals | null }
 
 function clip(text: string, limit = OUTPUT_LIMIT): string {

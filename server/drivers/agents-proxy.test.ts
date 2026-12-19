@@ -206,7 +206,7 @@ beforeAll(async () => {
       req.on("end", () => {
         const body = JSON.parse(raw);
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify(saveToolOutput(savedOwner, body.text, { force: body.force === true })));
+        res.end(JSON.stringify(saveToolOutput(savedOwner, body.text, { pathOnly: body.force === true })));
       });
       return;
     }
@@ -2755,7 +2755,6 @@ describe("tool bridge", () => {
       expect(result.result.isError).toBeFalsy();
       expect(preview.length).toBeLessThan(17_000);
       const path = /saved to (\S+\.txt)/.exec(preview)![1];
-      // the notice names read_file, which stays in the list
       const page = await chief("tools/call", { name: "read_file", arguments: { path, offset: 30, limit: 1 } });
       expect(page.result.isError).toBeFalsy();
       expect(page.result.content[0].text).toContain("Fixture-");

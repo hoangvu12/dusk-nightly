@@ -13,10 +13,8 @@ export interface ArchivedCall {
   name: string;
   ok?: boolean;
   input?: string;
-  /** The result as the chat holds it, which may be cut. */
   result?: string;
-  /** The file holding the whole result, when the harness saved one. */
-  saved?: string;
+  savedFile?: string;
 }
 
 export const ARCHIVE_DIR = "context-archive";
@@ -45,7 +43,7 @@ export function renderToolArchive(calls: readonly ArchivedCall[]): string {
     const block = [
       `## ${index + 1}. ${redactSecretsInText(call.name).replace(/\s+/g, " ").slice(0, 200)} (${status})`,
       ...(call.input?.trim() ? ["Input:", fenced(clipped(redactSecretsInText(call.input), 4_000))] : []),
-      ...(call.saved ? [`Whole result: ${call.saved}`] : []),
+      ...(call.savedFile ? [`Whole result: ${call.savedFile}`] : []),
       call.result?.trim() ? `Result:\n${fenced(clipped(redactSecretsInText(call.result), CALL_MAX_CHARS))}` : "Result: none recorded",
     ].join("\n");
     if (size + block.length > FILE_MAX_CHARS) { omitted = calls.length - index; break; }
@@ -88,7 +86,7 @@ export function archiveFoldedTools(input: {
     const calls: ArchivedCall[] = messages.slice(start, end + 1).flatMap((m) => {
       const tool = m.kind === "activity" ? m.tool : undefined;
       if (!tool?.itemId) return [];
-      return [{ name: tool.name, ok: tool.ok, input: tool.input, result: tool.output, ...(tool.outputFile ? { saved: join(taskDir, AGENT_TOOLS_DIR, tool.outputFile) } : {}) }];
+      return [{ name: tool.name, ok: tool.ok, input: tool.input, result: tool.output, ...(tool.outputFile ? { savedFile: join(taskDir, AGENT_TOOLS_DIR, tool.outputFile) } : {}) }];
     });
     if (input.boxed && input.cwd && !under(resolve(input.cwd), resolve(taskDir))) return undefined;
     const written = writeToolArchive(taskDir, `through-${input.throughId.replace(/[^\w.-]/g, "_").slice(0, 80)}`, calls);

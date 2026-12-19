@@ -26,7 +26,6 @@ export function lineCount(text: string): number {
   return text.length && !text.endsWith("\n") ? lines + 1 : lines;
 }
 
-/** What the model gets when its output could not be saved: the opening bytes and that nothing ran twice. */
 export function unsavedOutput(text: string, notes = ""): string {
   const preview = utf8Prefix(text, PREVIEW_BYTES);
   return `[The output could not be saved, so only its first ${formatted(Buffer.byteLength(preview))} bytes are below. The tool was not run again.${notes ? ` ${notes}` : ""}]\n${preview}`;
@@ -64,24 +63,19 @@ function publish(folder: string, text: string): string {
 }
 
 export interface SaveOptions {
-  /** write_to_file: save even a small result, and show only where it went */
-  force?: boolean;
-  /** what an upstream step already left out before dusk saw the output */
+  pathOnly?: boolean;
   sourceCut?: string;
   redact?: (text: string) => string;
-  /** a server's own lower result limit: the most shown inline, whether whole or as a preview */
-  inline?: number;
+  maxInlineBytes?: number;
 }
 
 export interface SavedOutput { path: string; bytes: number; lines: number; truncated: boolean }
 export interface ToolOutput { text: string; saved?: SavedOutput }
 
-/** A tool's output as the model sees it: the text itself when small, else a redacted file in `folder` and a notice with
- * its path, size and opening bytes. */
 export function saveOutputIn(folder: () => string, text: string, options: SaveOptions = {}): ToolOutput {
   const redact = options.redact ?? redactSecretsInText;
-  const [spill, preview] = [Math.min(SPILL_BYTES, options.inline ?? SPILL_BYTES), Math.min(PREVIEW_BYTES, options.inline ?? PREVIEW_BYTES)];
-  if (!options.force && Buffer.byteLength(text) <= spill) {
+  const [spill, preview] = [Math.min(SPILL_BYTES, options.maxInlineBytes ?? SPILL_BYTES), Math.min(PREVIEW_BYTES, options.maxInlineBytes ?? PREVIEW_BYTES)];
+  if (!options.pathOnly && Buffer.byteLength(text) <= spill) {
     return { text: options.sourceCut ? `${text}\n[Before dusk saw it, ${options.sourceCut}]` : text };
   }
   const whole = readable(redact(text));
@@ -96,7 +90,7 @@ export function saveOutputIn(folder: () => string, text: string, options: SaveOp
     const path = publish(folder(), body);
     const saved = { path, bytes: Buffer.byteLength(body), lines: lineCount(body), truncated: cut || Boolean(options.sourceCut) };
     const where = `${path} (${formatted(saved.bytes)} bytes, ${formatted(saved.lines)} lines)`;
-    if (options.force) {
+    if (options.pathOnly) {
       return { saved, text: `[Output written to ${where}. Read parts of it with ${READ_FILE_TOOL}, or pass the whole file to another tool as the argument value "$file:${path}".${notes ? ` ${notes}` : ""}]` };
     }
     const head = shown === body ? "Below is all of it" : `Below are its first ${formatted(Buffer.byteLength(shown))} bytes`;
