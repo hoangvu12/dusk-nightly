@@ -6259,5 +6259,18 @@
   "chat.setupCard.close": "Zamknij pytanie",
   "giveFeedback.history": "Wysłane opinie",
   "giveFeedback.historyOneImage": "1 obraz",
-  "giveFeedback.historyImages": "Obrazy: {n}"
+  "giveFeedback.historyImages": "Obrazy: {n}",
+  "botPanel.tasks.title": "Zadania",
+  "botPanel.tasks.review": "Do przejrzenia",
+  "botPanel.tasks.started": "W toku",
+  "botPanel.tasks.queued": "W kolejce",
+  "botPanel.tasks.done": "Gotowe",
+  "botPanel.tasks.canceled": "Anulowane",
+  "botPanel.tasks.finish": "Zakończ",
+  "botPanel.tasks.archive": "Archiwizuj",
+  "botPanel.tasks.archived": "Zarchiwizowano „{title}”",
+  "botPanel.tasks.undo": "Cofnij",
+  "botPanel.tasks.showClosed": "Pokaż zamknięte ({count})",
+  "botPanel.tasks.hideClosed": "Ukryj zamknięte",
+  "botPanel.tasks.search": "Szukaj zadań"
 }

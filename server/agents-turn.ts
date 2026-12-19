@@ -11,6 +11,7 @@ export interface AgentsConversation {
   bot: NonNullable<Parameters<typeof roleToolEnv>[0]> & { id: string; computer?: string; memoryEnabled?: boolean; xResearch?: boolean; readsOtherChats?: boolean };
   /** A room's thread: rooms refuse widgets, pages and a computer pick. */
   room: boolean;
+  opened?: boolean;
   /** The bot works on its team's cloud computer, so it has no computer of its own to pick. */
   teamComputer: boolean;
   /** `x`: a research credential is held (a treg key or a plan's); `research`: research works for it too. */
@@ -50,7 +51,7 @@ export function agentsServerEnv(conversation: AgentsConversation, turn: AgentsTu
     DUSK_SKILL_AUTHORING_ENABLED: flag(host.skillAuthoring),
     DUSK_MEMORY_ENABLED: flag(bot.memoryEnabled !== false),
     DUSK_READS_OTHER_CHATS: flag(bot.readsOtherChats !== false && !host.team && !conversation.room),
-    DUSK_CLOUD_HOME: flag(host.cloudHome), DUSK_TEAM_PEOPLE: flag(host.team), DUSK_ROOM: flag(conversation.room),
+    DUSK_CLOUD_HOME: flag(host.cloudHome), DUSK_TEAM_PEOPLE: flag(host.team), DUSK_ROOM: flag(conversation.room), ...(conversation.opened ? { DUSK_OPENED_THREAD: "1" } : {}),
     DUSK_VOICE_NOTES: flag(host.voiceNotes),
     DUSK_SLACK: flag(host.slack === true),
     DUSK_ARTIFACTS: flag(host.artifacts === true), ...(host.devices ? { DUSK_DEVICES: "1" } : {}), ...(host.browser ? { DUSK_BUILT_IN_BROWSER: "1" } : {}),

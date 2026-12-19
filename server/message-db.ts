@@ -9,6 +9,8 @@ import type { ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
 import type { Message } from "./store.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
 import { ensureFactStore, ensureMemoryIndex } from "./message-db-memory-index.ts";
+import { ensureTrackedTasks } from "./tracked-tasks-schema.ts";
+import { ensureThreadResultLog } from "./thread-result-log.ts";
 import { MessageSearchWorker } from "./message-search-worker.ts";
 import { readableJson, rowToMessage, threadPreviewRows, threadRowsBefore, type ThreadRows, type ThreadTailRows } from "./message-db-rows.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
@@ -104,6 +106,8 @@ function schemaOn(db: DatabaseSync): DatabaseSync {
   ensureMessageSearchIndex(db);
   ensureMemoryIndex(db);
   ensureFactStore(db);
+  ensureTrackedTasks(db);
+  ensureThreadResultLog(db);
   return db;
 }
 
@@ -152,7 +156,7 @@ function prepared(sql: string): StatementSync {
 }
 
 let transactionDepth = 0;
-function transaction<T>(fn: (database: DatabaseSync) => T): T {
+export function transaction<T>(fn: (database: DatabaseSync) => T): T {
   const database = db();
   if (transactionDepth > 0) {
     const savepoint = `command_${transactionDepth}`;

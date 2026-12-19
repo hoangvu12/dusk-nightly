@@ -53,6 +53,7 @@ import { STATUS_TOOL } from "../../shared/turn-progress.ts";
 import { callStatusTool } from "./agents-status-tool.ts";
 import { callSendMessageTool, SEND_MESSAGE_TOOL } from "./agents-send-message-tool.ts";
 import { recallLink } from "./recall-link.ts"; import { callEngineList } from "./agents-thread-tools.ts";
+import { callTrackedTaskTool, TRACKED_TASK_TOOL_NAMES } from "./agents-tracked-tasks.ts";
 import { awayThreadLines, callRemoteThread, coordinateRemoteBots, remoteThreadLines, threadState } from "./agents-remote-threads.ts"; import { callMessageThread, callWorkerThread, MESSAGE_THREAD_TOOL, READ_THREAD_TOOL, STOP_THREAD_TOOL } from "./agents-thread-messages.ts";
 
 /** What a turn with no computer still does: most "use your computer" asks are reads a page fetch answers. */
@@ -314,6 +315,7 @@ export async function callTool(called: string, typed: Json, context: ToolCallCon
   if (name === STATUS_TOOL) return callStatusTool();
   if (name === SEND_MESSAGE_TOOL) return callSendMessageTool(args, context.client);
   if (name === MESSAGE_THREAD_TOOL) return callMessageThread(args, context);
+  if (TRACKED_TASK_TOOL_NAMES.has(name)) return callTrackedTaskTool(name, args, context);
   if (name === READ_THREAD_TOOL || name === STOP_THREAD_TOOL) return callWorkerThread(name === READ_THREAD_TOOL ? "read" : "stop", args, context);
   if (name === READ_FILE_TOOL) {
     if (typeof args.path !== "string" || (["offset", "limit", "column"] as const).some((key) => args[key] !== undefined && !Number.isSafeInteger(args[key]))) {
@@ -463,6 +465,7 @@ export async function callTool(called: string, typed: Json, context: ToolCallCon
     const body: Json & { modelSelection?: { instanceId: string; model: string } } = { fromBotId: BOT_ID, fromThreadId: THREAD_ID, title, message, depth: DEPTH };
     if (toBotId) body.toBotId = toBotId;
     if (folder) body.folder = folder;
+    if (typeof args.task_id === "string" && args.task_id.trim()) body.taskId = args.task_id.trim();
     const skills = Array.isArray(args.skills) ? args.skills.flatMap((skill) => (typeof skill === "string" && skill.trim() ? [skill.trim()] : [])) : [];
     if (skills.length) body.skills = skills;
     if (Array.isArray(args.mcp_servers) && args.mcp_servers.length) body.mcpServers = args.mcp_servers;
@@ -484,8 +487,10 @@ export async function callTool(called: string, typed: Json, context: ToolCallCon
     const where = r.self === true ? `on yourself${remote ? ` here on ${remote.here}, this device` : ""}` : `on @${String(r.botName ?? receipt?.botName ?? "that bot")}`;
     const opened = `Opened thread #${threadTitle} ${where} [thread id: ${threadId}].`;
     if (r.self === true) {
+      const tracked = typeof r.taskId === "string" ? ` Task ${r.taskId}.` : "";
+      if (r.existing === true) return { text: `Task ${String(r.taskId)} already has thread #${threadTitle} [thread id: ${threadId}] (${String(r.state)}), so nothing new started. Send more to it with message_thread.` };
       const servers = Array.isArray(r.mcp) ? ` Its MCP servers: ${r.mcp.join(" ")}` : "";
-      const back = `Its result comes back here and resumes you: end your turn, and do not wait for it or check on it in this turn. Mention it to the person as #${threadTitle}.${servers}`;
+      const back = `Its result comes back here and resumes you: end your turn, and do not wait for it or check on it in this turn.${tracked}${servers}`;
       if (r.state === "running") return { text: `${opened} It is running now. ${back}` };
       if (r.state === "queued") {
         const position = Number(r.position) || 1;

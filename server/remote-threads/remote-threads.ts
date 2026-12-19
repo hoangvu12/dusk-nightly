@@ -27,7 +27,7 @@ import { remoteParent, remoteScope, remoteThreadState, remoteThreadStates, repor
 import { createPersonas, hostedBot, type HostedBot, type PersonasDeps } from "./persona.ts";
 import { createThreadMessages } from "./thread-messages.ts";
 import { createWorkerThreads, notYoursToMessage, type WorkerThreadsDeps } from "./worker-threads.ts";
-import type { ResultWakes } from "../host/result-wakes.ts";
+import { type ResultWakes, THREAD_RESULT_NOTE } from "../host/result-wakes.ts";
 
 const REDELIVER_MS = 10_000;
 const STATES_TIMEOUT_MS = 3_000;
@@ -101,7 +101,7 @@ export interface RemoteThreadsDeps {
   awaitingAnswer(threadId: string): boolean;
   drainQueue(): void;
   roomReply(groupId: string, threadId: string, botId: string, text: string): boolean;
-  workers: Pick<WorkerThreadsDeps, "state" | "answerableQuestion" | "answer" | "steer" | "queue" | "stop" | "openedOn">;
+  workers: Pick<WorkerThreadsDeps, "state" | "answerableQuestion" | "answer" | "steer" | "queue" | "stop" | "openedOn" | "messaged" | "stopped" | "stopJobs">;
   results: Pick<ResultWakes, "deliver">;
 }
 
@@ -118,10 +118,13 @@ export function lastOutcome(path: readonly Message[], deliveredThrough?: string)
   const after = sent < 0 ? [] : path.slice(Math.max(sent, delivered) + 1);
   const last = after.at(-1);
   if (!last || after.some((message) => message.kind === "activity" && message.tool?.name === PERSON_STOPPED_TURN_NAME)) return null;
-  const report = after.findLast((message) => message.role === "bot" && message.kind === "text" && !message.sideReply && !message.autoSummary && message.text?.trim());
-  if (report) return { messageId: last.id, ok: true, result: report.text!.trim() };
+  const said = (message: Message) => message.role === "bot" && message.kind === "text" && !message.sideReply && !message.autoSummary && Boolean(message.text?.trim());
+  const report = after.findLast((message) => said(message) && message.turnTerminal) ?? after.findLast(said);
+  const reportAt = report ? after.lastIndexOf(report) : -1;
+  const failure = after.findLast((message, index) => index > reportAt && message.kind === "activity" && message.tool?.ok === false)?.tool?.name;
+  if (report && !failure && report.turnSucceeded !== false) return { messageId: last.id, ok: true, result: report.text!.trim() };
+  if (report) return { messageId: last.id, ok: false, result: `${failure ?? "The turn failed"} after this reply:\n\n${report.text!.trim()}` };
   if (delivered > sent) return null;
-  const failure = after.findLast((message) => message.kind === "activity" && message.tool?.ok === false)?.tool?.name;
   return { messageId: last.id, ok: false, result: failure ?? "The thread ended without a reply." };
 }
 
@@ -181,7 +184,8 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     bot: (id) => asBots.get(id),
     botByThread: (threadId) => {
       const bot = hostedFor(threadId);
-      return bot && taskOf(bot.botId, threadId) ? asBots.get(bot.botId) : undefined;
+      if (bot) return taskOf(bot.botId, threadId) ? asBots.get(bot.botId) : undefined;
+      return [...asBots.values()].find((one) => one.tasks?.some((task) => task.threadId === threadId && task.openedBy !== undefined));
     },
     computerAllowed: (threadId) => hosted.get(threadId)?.computerAllowed,
     save,
@@ -318,8 +322,8 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
       return { delivered: true };
     }
     deps.results.deliver(parent.id, record.parent.threadId, {
-      text, peerAsk: { botId: parent.id, name: parent.name }, origin: record.origin,
-      prompt: `${text}\n\n(This is the reply of the thread you started on another device, not the person's words.)`,
+      text, peerAsk: { botId: parent.id, name: parent.name }, origin: record.origin, accepted: () => {},
+      prompt: `${text}\n\n${THREAD_RESULT_NOTE}`,
     });
     return { delivered: true };
   });

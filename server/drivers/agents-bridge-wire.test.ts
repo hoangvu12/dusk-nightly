@@ -63,6 +63,7 @@ function profiles(): Record<string, Record<string, string>> {
   for (const name of ["default", "skills+voice"]) all[`${name}+dusk`] = { ...all[name]!, DUSK_DEFAULT_BOT: "1" };
   all["default+no-computer-pick"] = { ...all.default!, DUSK_COMPUTER_SELECTION: "0" };
   for (const name of ["default", "non-chief"]) all[`${name}+room`] = { ...all[name]!, DUSK_COMPUTER_SELECTION: "0", DUSK_ROOM: "1" };
+  all["default+opened"] = { ...all.default!, DUSK_OPENED_THREAD: "1" };
   return all;
 }
 
@@ -77,24 +78,25 @@ const FULL = "skills+voice+x+team";
  * either: lock a saving in by lowering the number. A Chief's list is longer
  * than another bot's only by the Chief-only names in find_tool's description. */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 11662,
-  "voice": 12458,
-  "skills": 11689,
-  "skills+voice": 12485,
-  "non-chief": 11576,
-  "voice+non-chief": 12372,
-  "skills+non-chief": 11603,
-  "skills+voice+non-chief": 12399,
-  "skills+voice+cloud-home": 12476,
-  "skills+voice+non-chief+cloud-home": 12390,
-  "skills+voice+x": 13118,
-  "skills+voice+x+team": 13118,
-  "default+legacy-switches": 11662,
-  "default+dusk": 11714,
-  "skills+voice+dusk": 12537,
-  "default+no-computer-pick": 11645,
-  "default+room": 11467,
-  "non-chief+room": 11381,
+  "default": 11413,
+  "voice": 12209,
+  "skills": 11440,
+  "skills+voice": 12236,
+  "non-chief": 11327,
+  "voice+non-chief": 12123,
+  "skills+non-chief": 11354,
+  "skills+voice+non-chief": 12150,
+  "skills+voice+cloud-home": 12227,
+  "skills+voice+non-chief+cloud-home": 12141,
+  "skills+voice+x": 12869,
+  "skills+voice+x+team": 12869,
+  "default+legacy-switches": 11413,
+  "default+dusk": 11465,
+  "skills+voice+dusk": 12288,
+  "default+no-computer-pick": 11396,
+  "default+room": 11218,
+  "non-chief+room": 11132,
+  "default+opened": 11310,
 };
 
 type RpcAnswer = { id: number; result?: { tools?: unknown[]; content?: Array<{ text: string }>; isError?: boolean }; error?: { code: number; message: string } };
@@ -289,8 +291,7 @@ describe("agents proxy tools/list golden with the tool bridge on", () => {
     expect(own.get(USE_TOOL)).toEqual({
       type: "object",
       additionalProperties: false,
-      properties: { name: { type: "string", description: expect.any(String) }, arguments: { type: "object", additionalProperties: true, description: expect.any(String) },
-        write_to_file: { type: "boolean", description: expect.any(String) } },
+      properties: { name: { type: "string", description: expect.any(String) }, arguments: { type: "object", additionalProperties: true, description: expect.any(String) } },
       required: ["name"],
     });
   });

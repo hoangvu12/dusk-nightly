@@ -8,6 +8,7 @@ import { personOnly } from "../runtime/questions.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 
 const PAGE_CHARS = 16_000;
+const STOP_SETTLE_MS = 5_000;
 
 type Parent = { botId: string; threadId: string };
 type Asker = { botId: string; deviceId?: string };
@@ -28,15 +29,18 @@ export const workerThread = linkRoute("worker-thread",
     since: z.string().min(1).optional(),
     offset: z.number().int().min(0).optional(),
     origin: workOriginSchema.optional(),
+    tree: z.boolean().optional(),
   }),
-  z.object({ text: z.string(), label: z.string(), device: z.string(), stopped: z.boolean().optional() }));
+  z.object({ text: z.string(), label: z.string(), device: z.string(), stopped: z.boolean().optional(),
+    nested: z.object({ stopped: z.array(z.string()), failed: z.array(z.string()) }).optional() }));
 
 type Request = z.output<typeof workerThread.input>;
 type Done = z.output<typeof workerThread.output>;
+type Sweep = { stopped: string[]; finished: string[]; failed: string[]; told: string[] };
 
 export interface WorkerThreadsDeps {
   link: DeviceLink;
-  store: Pick<Store, "botByThread" | "taskByThread" | "activePath" | "appendMessage" | "tasks">;
+  store: Pick<Store, "botByThread" | "taskByThread" | "activePath" | "appendMessage">;
   families: WorkerFamilies;
   state(botId: string, threadId: string): "running" | "queued" | "waiting-on-you" | "idle";
   answerableQuestion(threadId: string): { requestId: string; question: string } | undefined;
@@ -45,6 +49,9 @@ export interface WorkerThreadsDeps {
   queue(botId: string, threadId: string, text: string, options: { peerAsk: { botId: string; name: string }; origin?: WorkOrigin; prompt: string }): void;
   stop(botId: string, threadId: string): Promise<void>;
   openedOn(botId: string, threadId: string): string | undefined;
+  messaged(threadId: string): void;
+  stopped(threadId: string): void;
+  stopJobs(botId: string, threadIds: readonly string[]): { stopped: string[]; failed: string[] };
 }
 
 const notYours = (threadId: string) =>
@@ -139,11 +146,20 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     const done = (text: string): Done => ({ text, label, device: link.name });
     if (input.action === "read") return done(read(bot, input.threadId, where, input.since, input.offset));
     if (input.action === "stop") {
-      if (deps.state(bot.id, input.threadId) === "idle") return { ...done(`${where} is not running: there is nothing to stop.`), stopped: false };
-      await deps.stop(bot.id, input.threadId);
-      return { ...done(`Stopped the running turn of ${where}. The thread stays: message_thread starts it again.`), stopped: true };
+      const swept = input.tree ? await stopUnder(bot, input.threadId, { ownJobs: true }) : undefined;
+      const nested = swept && { nested: { stopped: swept.stopped, failed: swept.failed } };
+      if (deps.state(bot.id, input.threadId) === "idle") return { ...done(`${where} is not running: there is nothing to stop.`), stopped: false, ...nested };
+      for (let attempt = 0; attempt < 2 && deps.state(bot.id, input.threadId) !== "idle"; attempt += 1) {
+        await deps.stop(bot.id, input.threadId);
+        for (let waited = 0; waited < STOP_SETTLE_MS && deps.state(bot.id, input.threadId) !== "idle"; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      deps.stopped(input.threadId);
+      if (deps.state(bot.id, input.threadId) !== "idle") throw new DeviceLinkError(502, `${where} was told to stop twice and still shows ${STATE_WORDS[deps.state(bot.id, input.threadId)]}.`);
+      return { ...done(`Stopped the running turn of ${where}. The thread stays: message_thread starts it again.`), stopped: true, ...nested };
     }
-    return done(await message(bot, input, where));
+    const sent = await message(bot, input, where);
+    deps.messaged(input.threadId);
+    return done(sent);
   }
 
   function read(bot: BotRecord, threadId: string, where: string, since?: string, offset = 0): string {
@@ -222,31 +238,46 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     }
   }
 
-  async function stopAll(from: BotRecord, fromThreadId: string, stopHandOffs: () => string[]): Promise<string> {
-    const teammates = stopHandOffs().map((name) => `the hand-off to ${name}`);
-    const isChild = (threadId: string) => {
-      const up = parentOf(threadId);
-      return up !== undefined && up.deviceId === undefined && up.botId === from.id && up.threadId === fromThreadId;
+  async function stopUnder(from: BotRecord, fromThreadId: string, { ownJobs = false } = {}): Promise<Sweep> {
+    const under = (threadId: string): boolean => {
+      const seen = new Set<string>();
+      for (let up = parentOf(threadId); up && up.deviceId === undefined && up.botId === from.id && !seen.has(up.threadId); up = parentOf(up.threadId)) {
+        if (up.threadId === fromThreadId) return true;
+        seen.add(up.threadId);
+      }
+      return false;
     };
+    const local = (from.tasks ?? []).filter((task) => under(task.threadId));
     const threads = [
-      ...store.tasks(from.id).filter((task) => isChild(task.threadId)),
-      ...families.started.filter((record) => record.parent.botId === from.id && record.parent.threadId === fromThreadId),
+      ...local,
+      ...families.started.filter((record) => record.parent.botId === from.id && (record.parent.threadId === fromThreadId || local.some((task) => task.threadId === record.parent.threadId))),
     ];
-    const stopped = [...teammates], finished: string[] = [], failed: string[] = [], told: string[] = [];
+    const jobs = deps.stopJobs(from.id, [...(ownJobs ? [fromThreadId] : []), ...local.map((task) => task.threadId)]);
+    const sweep: Sweep = { stopped: jobs.stopped.map((label) => `background job ${label}`), finished: [], failed: jobs.failed.map((label) => `background job ${label}`), told: [] };
     await Promise.all(threads.map(async ({ threadId, title }) => {
       try {
-        const done = await route({ botId: from.id, threadId, action: "stop", from: { botId: from.id, name: from.name, threadId: fromThreadId, label: "", device: link.name } }, { botId: from.id });
-        if (done.stopped === undefined) told.push(done.text);
-        else (done.stopped ? stopped : finished).push(`${done.label} on ${done.device}`);
+        const done = await route({ botId: from.id, threadId, action: "stop", from: { botId: from.id, name: from.name, threadId: fromThreadId, label: "", device: link.name },
+          ...(owned(threadId) ? {} : { tree: true }) }, { botId: from.id });
+        if (done.stopped === undefined) sweep.told.push(done.text);
+        else (done.stopped ? sweep.stopped : sweep.finished).push(`${done.label} on ${done.device}`);
+        sweep.stopped.push(...done.nested?.stopped ?? []);
+        sweep.failed.push(...done.nested?.failed ?? []);
       } catch (error) {
         if (!(error instanceof DeviceLinkError)) throw error;
-        failed.push(`#${title}: ${error.message}`);
+        sweep.failed.push(`#${title}: ${error.message}`);
       }
     }));
+    return sweep;
+  }
+
+  async function stopAll(from: BotRecord, fromThreadId: string, stopHandOffs: () => string[]): Promise<string> {
+    const teammates = stopHandOffs().map((name) => `the hand-off to ${name}`);
+    const { stopped: threads, finished, failed, told } = await stopUnder(from, fromThreadId);
+    const stopped = [...teammates, ...threads];
     const lines = [
       ...(stopped.length ? [`Stopped: ${stopped.join("; ")}.`] : []),
       ...(finished.length ? [`Already finished: ${finished.join("; ")}.`] : []),
-      ...(failed.length ? [`Couldn't stop: ${failed.join("; ")}`] : []),
+      ...(failed.length ? [`Couldn't confirm stopped: ${failed.join("; ")}. Tell the person these may still be running.`] : []),
       ...told,
     ];
     return lines.length ? lines.join("\n") : "Nothing this chat started was running: no threads or teammate hand-offs.";

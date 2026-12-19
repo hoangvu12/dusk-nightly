@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { REPLY_HABITS_PROMPT, replyHabitsPrompt, TOOL_HABITS_PROMPT } from "./reply-habits.ts";
+import { HEAVY_WORK_PROMPT, REPLY_HABITS_PROMPT, replyHabitsPrompt, TOOL_HABITS_PROMPT, workHabitsPrompt } from "./reply-habits.ts";
 
 const both = [replyHabitsPrompt(false), replyHabitsPrompt(true)];
 
@@ -67,7 +67,8 @@ it("stops what it started before saying it stopped", () => {
   for (const habits of both) {
     expect(habits).toContain("first call stop_thread: on the thread of a job they name, else with all: true when you have it");
     expect(habits).toContain("do nothing more unless the same message asked for something else");
-    expect(habits).toContain("automations and background jobs keep running unless they ask to stop those too");
+    expect(habits).toContain("and anything it couldn't confirm");
+    expect(habits).toContain("its threads' jobs stop too; automations and other jobs keep running unless they name them");
   }
 });
 
@@ -95,12 +96,19 @@ it("names each change a tool confirmed in the result, and none it did not", () =
   for (const habits of both) expect(habits).toContain("When you made several changes, name each one its tool confirmed");
 });
 
-it("hands threads the work worth handing off and keeps a first ask going when a second one arrives", () => {
+it("hands work past two dependent rounds to one tracked thread per outcome and keeps a first ask going when a second one arrives", () => {
   for (const habits of both) {
-    expect(habits).toContain("Use few: a correction or more on a job goes to its thread (message_thread), not a new one.");
-    expect(habits).toContain("Start all, carry on, end your turn; each result wakes you, so never wait or poll. A result you already have or no longer need: send nothing.");
+    expect(habits).toContain("within 2 dependent rounds of tool calls");
+    expect(habits).toContain("then start_thread with its task_id and a full brief");
+    expect(habits).toContain("more on it goes by message_thread");
+    expect(habits).toContain("End your turn, never poll");
     expect(habits).toContain("a new ask joins your list beside the first");
   }
+});
+
+it("leaves the routing rule out of a thread's own prompt", () => {
+  expect(workHabitsPrompt(false, true)).not.toContain(HEAVY_WORK_PROMPT);
+  expect(workHabitsPrompt(false, false)).toContain(HEAVY_WORK_PROMPT);
 });
 
 it("keeps every ask on its own list until its result reached them, and acts on a go-ahead without skipping a draft, a card or a no", () => {

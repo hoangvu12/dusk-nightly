@@ -10,6 +10,7 @@ import { SelectPill } from "../ui/SelectPill";
 import type { SimplePageId } from "./page-registry";
 import { BotRoutines } from "../routines/BotRoutines";
 import { ConversationsCard } from "./ConversationsCard";
+import { TrackedTasksCard } from "./TrackedTasksCard";
 import { Card, PanelSections, rowCls, RowText } from "./rows";
 import { ModelSelectRow } from "../native/ModelSelectRow";
 import { ModelRowSlot } from "./model-row-slot";
@@ -164,6 +165,7 @@ export function DetailsTab({ bot }: {
     <PanelSections data-panel-tabpanel="details">
       <BotRoutines bot={bot} />
       <ConversationsCard bot={bot} />
+      <TrackedTasksCard bot={bot} />
 
       <ModelCard bot={bot} />
       <PackageProvenance bot={bot} />

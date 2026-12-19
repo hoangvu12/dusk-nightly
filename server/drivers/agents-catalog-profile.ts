@@ -44,6 +44,7 @@ export interface CatalogProfile {
   /** This server knows other devices of the owner's: start_thread and coordinate_bots take a device. Absent means off. */
   devices?: boolean;
   builtInBrowser?: boolean;
+  workerThread?: boolean;
 }
 
 /** Everything is off unless the harness says "1". */
@@ -67,6 +68,6 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     nativeWeb: env.DUSK_NATIVE_WEB === "1",
     pageReader: env.DUSK_PAGE_READER === "1",
     artifacts: env.DUSK_ARTIFACTS === "1",
-    ...(env.DUSK_DEVICES === "1" ? { devices: true } : {}), ...(env.DUSK_BUILT_IN_BROWSER === "1" ? { builtInBrowser: true } : {}),
+    ...(env.DUSK_DEVICES === "1" ? { devices: true } : {}), ...(env.DUSK_BUILT_IN_BROWSER === "1" ? { builtInBrowser: true } : {}), ...(env.DUSK_OPENED_THREAD === "1" ? { workerThread: true } : {}),
   };
 }

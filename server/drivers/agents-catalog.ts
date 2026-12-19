@@ -6,7 +6,7 @@ import { OPTIONS_CARD_LIMITS, WATCHER_OPTIONS_CARD_BOT_ID } from "../../shared/o
 import { REPLY_STYLES } from "../../shared/reply-style.ts";
 import { MAX_CATCH_UP_MINUTES } from "../../shared/routines.ts";
 import { MAUS_COLOR_NAMES } from "../../shared/wire.ts";
-import { agentToolAnnotations } from "../agent-tool-policy.ts";
+import { agentToolAnnotations, OPENER_ONLY_AGENT_TOOL_NAMES } from "../agent-tool-policy.ts";
 import { CHAT_CARD_TOOL_DEFINITIONS } from "./agents-chat-card-tools.ts";
 import { APP_SETTINGS_TOOL_DEFINITIONS } from "./agents-app-settings-tool.ts"; import { AI_KEY_TOOL_DEFINITIONS } from "./agents-ai-key-tool.ts"; import { BOT_SETUP_TOOL_DEFINITIONS, BOT_SETUP_TOOL_NAMES } from "./agents-skill-tools.ts"; import { MANAGE_TOOL_DEFINITIONS } from "./agents-manage-tool.ts"; import { BOT_TOOL_DEFINITIONS } from "./agents-bot-tools.ts";
 import { MESSENGER_TOOL_DEFINITION } from "./agents-messenger-tool.ts";
@@ -27,6 +27,7 @@ import { SLACK_TOOL_DEFINITIONS, SLACK_TOOL_NAMES } from "./agents-slack-tools.t
 import { STATUS_TOOL_DEFINITION } from "./agents-status-tool.ts";
 import { SEND_MESSAGE_TOOL_DEFINITION } from "./agents-send-message-tool.ts";
 import type { CatalogProfile } from "./agents-catalog-profile.ts";
+import { TRACKED_TASK_TOOL_DEFINITIONS, TRACKED_TASK_TOOL_NAMES } from "./agents-tracked-tasks.ts";
 import { advertisedSchema } from "./agents-schema.ts"; import { withDeviceOption } from "./agents-remote-threads.ts"; import { withOfferedPlaces } from "./agents-offered-places.ts"; import { withWorkerThreadTools } from "./agents-thread-messages.ts"; import { ENGINE_IDS, THREAD_TOOL_DEFINITIONS } from "./agents-thread-tools.ts";
 import { OTHER_CHATS, withoutOtherChats } from "./other-chats-catalog.ts"; import { CHAIN_FIELDS_SCHEMA, SCRIPT_SAVE_SCHEMA } from "./trigger-chain-schema.ts";
 export { catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog-profile.ts";
@@ -323,6 +324,7 @@ const TOOL_DEFINITIONS = [
     },
   },
   ...THREAD_TOOL_DEFINITIONS,
+  ...TRACKED_TASK_TOOL_DEFINITIONS,
   {
     name: "vm_exec",
     description:
@@ -983,6 +985,8 @@ function catalogTools(profile: CatalogProfile) {
     (profile.screenAccess === true || tool.name !== "request_screen_access") &&
     (profile.slack === true || !SLACK_TOOL_NAMES.has(tool.name)) &&
     (profile.room !== true || !hiddenInRooms(tool.name)) &&
+    (profile.room !== true || !TRACKED_TASK_TOOL_NAMES.has(tool.name)) &&
+    (profile.workerThread !== true || !OPENER_ONLY_AGENT_TOOL_NAMES.has(tool.name)) &&
     (profile.pageReader === true || tool.name !== READ_PAGES_TOOL) &&
     (profile.artifacts === true || !ARTIFACT_TOOL_NAMES.has(tool.name)) &&
     (profile.nativeWeb !== true || tool.name !== "web_search_many"));

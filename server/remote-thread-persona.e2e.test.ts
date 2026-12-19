@@ -18,10 +18,8 @@ const INSTRUCTION = "Sign every reply with the word Quillfeather.";
 const REMEMBERED = "The person's sister Odalys lives in Lisbon.";
 const SKILL = "When asked for a haiku, count syllables on your fingers first.";
 const WRITTEN = "The person keeps the shed key under the blue pot.";
-const WHILE_AWAY = "The person moved the bike to the garage.";
 const CHANGED = "Sign every reply with the word Marigold.";
 const RUN_CALLS = "Run the scripted calls.";
-const writerNotes = (writer: string) => Array.from({ length: 5 }, (_, index) => `Writer ${writer} recorded garden fact number ${index + 1}.`);
 
 let linked: LinkedServers;
 let desktopD: LinkedServer;
@@ -127,9 +125,6 @@ beforeAll(async () => {
       quiet: onServerA([]),
       chosen: onServerA([], { DUSK_TEST_ENGINE: "chosen" }),
       writer: onServerA([remember(WRITTEN)]),
-      writerA: onServerA(writerNotes("A").map(remember)),
-      writerB: onServerA(writerNotes("B").map(remember)),
-      away: onServerA([{ name: "Bash", input: { command: "true" }, hold: true, output: "ok" }, remember(WHILE_AWAY)], { FAKE_CLAUDE_RELEASE: release }),
     }],
   ];
   for (const [server, instances] of configs) {
@@ -192,25 +187,11 @@ describe("a bot's thread on another device", () => {
     expect((await ownRecords(serverA)).map((bot) => bot.modelSelection)).not.toContainEqual({ instanceId: "chosen", model: "claude-haiku-5-5" });
   }, 180_000);
 
-  it("saves the thread's memory note in the bot's memory on its own device, and nowhere else", async () => {
+  it("keeps the thread from writing the bot's memory on either device", async () => {
     await desktopDTurn([startOnServerA("Find the key", "writer")]);
-    await serverAResult(WRITTEN);
-    await expect.poll(() => memoryText(desktopD, nova), { timeout: 30_000 }).toContain(WRITTEN);
+    expect(await serverAResult(WRITTEN)).toContain('"ok":false');
+    expect(await memoryText(desktopD, nova)).not.toContain(WRITTEN);
     expect(await memoryText(serverA, serverADusk)).not.toContain(WRITTEN);
-  }, 180_000);
-
-  it("keeps every note of two threads writing memory at once, each thread's in its order", async () => {
-    await desktopDTurn([startOnServerA("Garden A", "writerA"), startOnServerA("Garden B", "writerB")]);
-    const all = [...writerNotes("A"), ...writerNotes("B")];
-    await expect.poll(async () => {
-      const text = await memoryText(desktopD, nova);
-      return all.filter((note) => text.includes(note)).length;
-    }, { timeout: 60_000 }).toBe(all.length);
-    const text = await memoryText(desktopD, nova);
-    for (const writer of ["A", "B"]) {
-      const at = writerNotes(writer).map((note) => text.indexOf(note));
-      expect(at).toEqual([...at].sort((a, b) => a - b));
-    }
   }, 180_000);
 
   it("with plain, the thread gets only its task: none of the bot's instructions, skills or memory", async () => {
@@ -279,7 +260,7 @@ describe("a bot's thread on another device", () => {
   }, 120_000);
 
   it("keeps a tool the bot is denied unavailable on the other device", async () => {
-    await startAs("Limited", { toolScope: { deny: ["mcp:agents:memory_update"] } }, [{ server: "agents", name: "memory_update", input: { action: "append", text: "Forbidden note" } }]);
+    await startAs("Limited", { toolScope: { deny: ["mcp:agents:message_person"] } }, [{ server: "agents", name: "message_person", input: { text: "Forbidden note" } }]);
     expect(await serverAResult("Forbidden note")).toContain('"ok":false');
   }, 90_000);
 
@@ -311,30 +292,6 @@ describe("a bot's thread on another device", () => {
       await Promise.all([almanac.close(), serverAOwn.close()]);
     }
   }, 120_000);
-
-  it("shows a refusal for late memory and results when the bot moved", async () => {
-    const { bot, threadId } = await startAs("Travelling", {}, [{ name: "Bash", input: { command: "true" }, hold: true }, { server: "agents", name: "memory_update", input: { action: "append", text: "Late garden note" } }]);
-    const route = `${desktopD.url}/api/device-moves/${bot.id}`;
-    expect((await fetch(route, { method: "POST", ...json({ deviceId: serverA.id }) })).status).toBe(202);
-    await expect.poll(async () => ((await (await fetch(route)).json()) as { move: { state: string } }).move.state, { timeout: 60_000 }).toBe("moved");
-    writeFileSync(files().release, "");
-    expect(await serverAResult("Late garden note")).toContain("Not saved: desktop-d refused it: Travelling lives on server-a now. Put this in your result instead.");
-    await expect.poll(async () => (await rows(threadId)).map((line) => line.tool), { timeout: 15_000 }).toContainEqual({ name: expect.stringContaining("Travelling lives on server-a now"), ok: false });
-    rmSync(files().release, { force: true });
-  }, 120_000);
-
-  it("with the bot's device gone offline mid-turn, reports its memory note as not saved", async () => {
-    await desktopDTurn([startOnServerA("Tidy the shed", "away")]);
-    expect(await dumpOf("Tidy the shed")).toContain(INSTRUCTION);
-    await desktopD.stop();
-    await otherOffline(serverA);
-    writeFileSync(files().release, "");
-    expect(await serverAResult(WHILE_AWAY)).toMatch(recentlyOfflineError("Not saved: your memory lives on desktop-d, and desktop-d", ". Put this in your result instead."));
-    await desktopD.start();
-    const main = (await bots(desktopD)).find((bot) => bot.id === nova)!.threadId;
-    await expect.poll(async () => (await messages(desktopD, nova, main)).some((message) => message.role === "user" && message.text?.includes("#Tidy the shed on server-a finished")), { timeout: 60_000 }).toBe(true);
-    expect(await memoryText(desktopD, nova)).not.toContain(WHILE_AWAY);
-  }, 240_000);
 
   it("with the bot's device offline, refuses the bot's thread a turn and says why, while a plain thread still runs", async () => {
     const [persona, plain] = (await desktopDTurn([startOnServerA("Water the ferns", "quiet"), startOnServerA("Sweep the porch", "quiet", { plain: true })])).map(threadIdOf);

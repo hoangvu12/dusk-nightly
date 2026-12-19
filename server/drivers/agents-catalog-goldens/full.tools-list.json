@@ -707,7 +707,7 @@
     },
     {
       "name": "start_thread",
-      "description": "Open a thread of your own under this conversation and hand it work: its own history and run, on this engine or another (model_selection). Use it for separate or parallel jobs, one thread each. Its result comes back here and resumes you: after starting threads, end your turn. Give it a short, specific title and complete instructions: the thread will not see this conversation. Threads can open threads, 3 levels deep. For a teammate, use coordinate_bots.",
+      "description": "Open a thread of your own under this conversation and hand it one tracked task: its own history and run, on this engine or another (model_selection). One thread per task; more on the same task goes to its thread with message_thread. Its result comes back here and resumes you: after starting threads, end your turn. Give it a short, specific title and a complete brief (goal, exact inputs, what matters to the person, how to check it, limits, what to return): the thread will not see this conversation. Threads can open threads, 3 levels deep. For a teammate, use coordinate_bots.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -719,6 +719,10 @@
           "message": {
             "type": "string",
             "description": "Its complete first message: everything the run needs."
+          },
+          "task_id": {
+            "type": "string",
+            "description": "The key of the tracked task this thread works on, from create_tracked_tasks. Left out, a task is made from the title."
           },
           "folder": {
             "type": "string",
@@ -869,6 +873,239 @@
         "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false
+      }
+    },
+    {
+      "name": "create_tracked_tasks",
+      "description": "Record outcomes you will deliver, one task each, before doing the work: a result someone could finish, discuss or drop on its own (coupled changes to one thing are one task). The same outcome again is its existing task: check list_tracked_tasks. Body: a short first line the app may show (news, not the status), then private notes to resume from: goal, plan, findings, decisions, open questions, next step, what you wait on. One bad entry and nothing is created. Returns each key, version, status and title in order.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "maxLength": 120,
+                  "description": "Outcome and subject, short and searchable (\"Venue shortlist for the March offsite\")."
+                },
+                "body": {
+                  "type": "string"
+                },
+                "owner": {
+                  "type": "string",
+                  "description": "\"me\" (the default), \"unowned\", or a member id from list_tracked_tasks."
+                },
+                "messages": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Ids of their messages this task answers and of your replies for it. Default on create: their latest message."
+                },
+                "links": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "pr_url": {
+                        "type": "string",
+                        "description": "A pull request's address."
+                      },
+                      "url": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "url": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "url"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "required": [
+                "title"
+              ]
+            }
+          }
+        },
+        "required": [
+          "tasks"
+        ]
+      }
+    },
+    {
+      "name": "list_tracked_tasks",
+      "description": "Your tracked tasks: open ones with key, version, status, title, owner and first line, then the newest 100 closed, and the members a task can belong to. Read up to 5 whole bodies with include_body and keys. Read before you create, continue or report on work.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "A task key such as NOV-4, from create_tracked_tasks or list_tracked_tasks."
+            }
+          },
+          "status_categories": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "unstarted",
+                "started",
+                "review",
+                "completed",
+                "canceled"
+              ]
+            }
+          },
+          "owner": {
+            "type": "string",
+            "description": "\"me\" (the default), \"unowned\", or a member id from list_tracked_tasks."
+          },
+          "include_body": {
+            "type": "boolean"
+          },
+          "cursor": {
+            "type": "integer",
+            "description": "From an earlier list, for more closed tasks."
+          }
+        }
+      }
+    },
+    {
+      "name": "update_tracked_tasks",
+      "description": "Change tasks at the version you last read; only given fields change. Status: done once the result reached them and nothing is left for you or anyone you wait on; for-review only while your work waits on them; queued while it waits on something outside (name it in the body), which also reopens a closed task; canceled when dropped or taken over (say by whom). In progress is set for you while its thread works. Body: whole, or body_edits in order, each old_string occurring exactly once. Save findings and decisions before your turn ends; a note never replaces sending the result. Add later asks and replies with add_messages. A bad entry, or a field someone else changed since your version, saves nothing and returns the current records.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "updates": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "description": "A task key such as NOV-4, from create_tracked_tasks or list_tracked_tasks."
+                },
+                "version": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string",
+                  "maxLength": 120,
+                  "description": "Only when the goal changed."
+                },
+                "owner": {
+                  "type": "string",
+                  "description": "\"me\" (the default), \"unowned\", or a member id from list_tracked_tasks."
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "done",
+                    "for-review",
+                    "queued",
+                    "canceled"
+                  ]
+                },
+                "body": {
+                  "type": "string"
+                },
+                "body_edits": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "old_string": {
+                        "type": "string"
+                      },
+                      "new_string": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "old_string",
+                      "new_string"
+                    ]
+                  }
+                },
+                "add_links": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "pr_url": {
+                        "type": "string",
+                        "description": "A pull request's address."
+                      },
+                      "url": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "url": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "url"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "remove_links": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "add_messages": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Ids of their messages this task answers and of your replies for it. Default on create: their latest message."
+                }
+              },
+              "required": [
+                "key",
+                "version"
+              ]
+            }
+          }
+        },
+        "required": [
+          "updates"
+        ]
       }
     },
     {

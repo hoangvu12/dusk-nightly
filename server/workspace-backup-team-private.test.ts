@@ -11,6 +11,8 @@ import { createWorkspaceBackupSnapshot, stagedWorkspaceData, stageWorkspaceBacku
 import { ensureMemoryIndex } from "./message-db-memory-index.ts";
 import { searchMessagesInDatabase } from "./message-search-query.ts";
 import { ensureMessageSearchIndex } from "./message-text-index.ts";
+import { ensureThreadResultLog } from "./thread-result-log.ts";
+import { ensureTrackedTasks } from "./tracked-tasks-schema.ts";
 import { omittedAsTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 
 const BOB = "p_bobbobbobbobbobbobbob1";
@@ -65,6 +67,19 @@ function teamData(root: string): void {
     db.prepare("INSERT INTO thread_state VALUES (?, ?)").run(thread, `${thread}-m1`);
     db.prepare("INSERT INTO chat_followups VALUES (?, 'bot', 'bot', ?, 's', 'pending', ?)").run(`${thread}-f`, thread, JSON.stringify({ text }));
     db.prepare("INSERT INTO notification_log VALUES (?, 1, 'mention', 'bot', 'Scout', ?, NULL, ?, ?, NULL, ?, 0)").run(`${thread}-n`, thread, text, text, BOB);
+  }
+  ensureTrackedTasks(db);
+  ensureThreadResultLog(db);
+  for (const [bot, key, origin, worker, body] of [["bot", "SCO-1", "main", null, "team plan"], ["bot", "SCO-2", "main", "bob-chat", "Bob's worked secret"],
+    ["bot", "SCO-3", "bob-chat", null, "Bob's tasked secret"], ["bobs-own", "BOB-1", "bobs-own-main", null, "Bob's own tasked secret"]] as const) {
+    db.prepare(`INSERT INTO tracked_tasks (bot_id, key, seq, title, body, owner, status, version, editor, origin_thread, created_at, updated_at, worker_thread)
+      VALUES (?, ?, 1, 'Task', ?, ?, 'started', 1, 'dusk', ?, 1, 1, ?)`).run(bot, key, body, bot, origin, worker);
+    db.prepare("INSERT INTO tracked_task_revisions VALUES (?, ?, 1, 'title', 'dusk', 1)").run(bot, key);
+  }
+  db.prepare("INSERT INTO tracked_task_messages VALUES ('bot', 'SCO-1', 'bob-chat', 'm')").run();
+  db.prepare("INSERT INTO tracked_task_counters VALUES ('bobs-own', 'BOB', 2)").run();
+  for (const [thread, parent, result] of [["worker", "main", "team result"], ["bob-worker", "bob-chat", "Bob's result secret"], ["bob-chat", "main", "Bob's returned secret"]]) {
+    db.prepare("INSERT INTO thread_results (thread_id, message_id, bot_id, parent_thread, ok, result, at) VALUES (?, 'r', 'bot', ?, 1, ?, 1)").run(thread!, parent!, result!);
   }
   db.close();
   const runtime = openRuntimeStore(join(root, "runtime.db"));
@@ -122,6 +137,9 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(table(runtime, "SELECT id FROM assignments").map((row) => row.id)).toEqual(["as-team"]);
     expect(table(runtime, "SELECT assignment_id AS id FROM assignment_events").map((row) => row.id)).toEqual(["as-team"]);
     expect(table(messages, "SELECT bot_id AS id FROM memory_files").map((row) => row.id)).toEqual(["bot"]);
+    for (const tasks of ["tracked_tasks", "tracked_task_revisions", "tracked_task_messages"]) expect(table(messages, `SELECT key AS id FROM ${tasks}`).map((row) => row.id), tasks).toEqual(tasks === "tracked_task_messages" ? [] : ["SCO-1"]);
+    expect(table(messages, "SELECT bot_id AS id FROM tracked_task_counters")).toEqual([]);
+    expect(table(messages, "SELECT thread_id AS id FROM thread_results").map((row) => row.id)).toEqual(["worker"]);
     expect(textOf(messages).toLowerCase()).not.toContain("secret");
     expect(textOf(messages)).toContain("team question");
     expect(table(messages, "SELECT name AS id FROM sqlite_master WHERE name LIKE 'messages_search%'")).toEqual([]);

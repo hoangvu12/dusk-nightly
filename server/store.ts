@@ -11,6 +11,7 @@ import { botOwner, chiefConflict, chiefScope, ownerEmail } from "../shared/bot-o
 import { FILE_SECTIONS, type SectionList } from "./section-context.ts";
 import type { TeamComputers } from "./team-computers.ts";
 import { removeBotFolder, soulFile, soulHash, writeSoulMirror } from "./bot-folder.ts";
+import { deleteBotTrackedTasks } from "./tracked-tasks.ts";
 import type { BotProfilePatch } from "./bot-profile.ts";
 import { peerAllowKey, type PeerAction } from "./peer-approval-key.ts";
 import { rebaseStoredFolders } from "./own-folders.ts";
@@ -1519,6 +1520,7 @@ export class Store {
       rmSync(rotatedJournalFile(id), { force: true });
     } catch {}
     mdb.deleteBotMemoryFiles(id);
+    deleteBotTrackedTasks(id);
     forgetBotMemoryJournal(id);
     try {
       rmSync(join(DATA_DIR, "skill-state", id), { recursive: true, force: true });

@@ -27,6 +27,7 @@ import type { Routine, RoutineManager, RoutineRun } from "./routines.ts";
 import type { RouteContext } from "./routes/table.ts";
 import { installLibrarySkill, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillReviewState, updateLibrarySkill, type SkillLibraryEntry } from "./skill-library.ts";
 import type { BotRecord, Store } from "./store.ts";
+import { exportBotLedger, mergeBotLedger } from "./tracked-task-move.ts";
 import type { WebhookManager } from "./webhooks.ts";
 import { restorePaths, validRelative } from "./workspace-backup-paths.ts";
 
@@ -157,6 +158,10 @@ export function moveItems(deps: MoveKindsDeps, bots: ReadonlySet<string>, only?:
     for (const { entry } of librarySkills()) if (uses.has(entry.name)) add("library-skill", entry.name, entry.name, { text: entry.sha256.slice(0, 24) || EMPTY, state: entry.reviewState });
     return items;
   }
+  for (const botId of bots) {
+    const ledger = exportBotLedger(botId);
+    if (ledger) add("tracked-tasks", botId, deps.store.bot(botId)?.name ?? botId, { ledger: hashOf(ledger) });
+  }
   for (const webhook of deps.webhooks()?.list() ?? []) {
     if (bots.has(webhook.botId)) add("webhook", webhook.id, webhook.name, { def: definitionHash(webhook, WEBHOOK_FIELDS, deps.dataDir) }, webhook.botId);
   }
@@ -194,7 +199,7 @@ export function routineRunIds(deps: MoveKindsDeps, bot?: string): Array<{ id: st
 
 type Kind = MoveKind | "bot";
 function parseKey(key: string | null): { kind: Kind; id: string } | null {
-  const match = /^(bot|routine|call|webhook|app-event|imported-skill|library-skill):([\w-]{1,128})$/u.exec(key ?? "");
+  const match = /^(bot|routine|call|webhook|app-event|imported-skill|library-skill|tracked-tasks):([\w-]{1,128})$/u.exec(key ?? "");
   if (!match) return null;
   const kind = match[1] as Kind;
   return (kind === "imported-skill" || kind === "library-skill") && !isSkillName(match[2]!) ? null : { kind, id: match[2]! };
@@ -214,6 +219,7 @@ export function kindRecord(deps: MoveKindsDeps, kind: Kind, id: string): { recor
   if (kind === "call") return null;
   if (kind === "webhook") { const webhook = deps.webhooks()?.list().find((candidate) => candidate.id === id); return webhook ? { record: webhook } : null; }
   if (kind === "app-event") { const trigger = deps.appEvents()?.list().find((candidate) => candidate.id === id); return trigger ? { record: trigger } : null; }
+  if (kind === "tracked-tasks") { const ledger = exportBotLedger(id); return ledger ? { record: ledger } : null; }
   if (kind === "imported-skill") { const skill = importedSkills(deps).find((candidate) => candidate.name === id); return skill ? { record: skill } : null; }
   const skill = librarySkills().find((candidate) => candidate.entry.name === id);
   return skill ? { record: skill } : null;
@@ -322,6 +328,11 @@ async function adopt(deps: MoveKindsDeps, kind: Kind, id: string, raw: unknown, 
   const same = (value: unknown) => record(value) && (value.id === undefined || value.id === id);
   if (kind === "bot") return applyBotFields(deps, id, raw);
   if (kind === "routine") return adoptRoutine(deps, raw, runs, from, owner);
+  if (kind === "tracked-tasks") {
+    if (!deps.store.bot(id)) refuse(409, "This bot is not on My Cloud yet.");
+    if (!mergeBotLedger(id, raw)) refuse(400, "send the bot's tasks as this computer holds them");
+    return;
+  }
   if (!same(raw) && kind !== "imported-skill" && kind !== "library-skill") refuse(400, "the record names another item");
   // a scheduled call from a computer that still has them: nothing here runs it, so it arrives as nothing
   if (kind === "call") return;

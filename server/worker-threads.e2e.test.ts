@@ -296,4 +296,20 @@ describe("a bot orchestrates its workers", () => {
     expect((await lines(desktopD, other.id, targets[0]!)).filter((line) => line.text?.endsWith("Hi."))).toEqual([]);
     expect((await lines(serverA, other.id, targets[1]!)).filter((line) => line.text?.endsWith("Hi."))).toEqual([]);
   }, 240_000);
+
+  it("stops the threads a worker on another device started there when the chat stops all its work", async () => {
+    const { bot: made } = (await runControlDusk(["new-bot", "--name", "Fleet", "--url", desktopD.url])) as { bot: { id: string; activeTaskId: string } };
+    const fleet = { id: made.id, threadId: made.activeTaskId };
+    script(desktopD, fleet.id, [{ key: "fleet-back", match: ["finished [thread id:"], repeat: true, reply: "Noted." }]);
+    script(serverA, fleet.id, [
+      { key: "far-top", match: ["Run the far job."], steps: [start("Far part", "Do the far part.")], reply: "Started the far part." },
+      { key: "far-part", match: ["Do the far part."], readyFile: gate("far-part-ready"), gateFile: gate("never"), reply: "Far part done." },
+    ]);
+    await say("FAR JOB", [start("Far job", "Run the far job.", "server-a")], fleet);
+    await expect.poll(() => existsSync(gate("far-part-ready")), { timeout: 60_000 }).toBe(true);
+
+    const [stopped] = await say("FAR STOP", [{ tool: "stop_thread", arguments: { all: true } }], fleet);
+    expect(stopped!.text).toMatch(/^Stopped: [^\n]*#Far part on server-a/);
+    expect(stopped!.text).not.toContain("Couldn't confirm");
+  }, 240_000);
 });
