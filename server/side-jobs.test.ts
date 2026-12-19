@@ -380,7 +380,7 @@ describe("what a helper call is booked as", () => {
     expect(openrouter.calls.at(-1)?.options?.model).toBeUndefined();
   });
 
-  it("books the bot's own background calls as its upkeep, with the job named, and leaves its own summary unbooked", async () => {
+  it("books the bot's own background calls, its summary included, as its upkeep with the job named", async () => {
     const { jobs, state } = setup();
     await jobs.text("memory", "claude")!.generateText("p");
     await jobs.text("skill-review", "claude")!.generateText("p");
@@ -389,6 +389,7 @@ describe("what a helper call is booked as", () => {
     expect(state.booked.map((entry) => entry.row)).toEqual([
       expect.objectContaining({ botId: "claude", instanceId: "claude", driverKind: "claudeAgent", threadId: expect.stringMatching(/^memory-/), trigger: { kind: "upkeep", botId: "claude", job: "memory" } }),
       expect.objectContaining({ botId: "claude", instanceId: "claude", threadId: expect.stringMatching(/^skill-review-/), trigger: { kind: "upkeep", botId: "claude", job: "skill-review" } }),
+      expect.objectContaining({ botId: "claude", instanceId: "claude", threadId: expect.stringMatching(/^compaction-/), trigger: { kind: "upkeep", botId: "claude", job: "compaction" } }),
       expect.objectContaining({ botId: "codex", instanceId: "codex", driverKind: "codex", model: "codex-own", threadId: expect.stringMatching(/^memory-/), trigger: { kind: "upkeep", botId: "codex", job: "memory" } }),
     ]);
   });

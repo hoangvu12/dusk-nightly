@@ -3,12 +3,10 @@ import { parseVersionTriple, versionAtLeast } from "./acp/version-probe.ts";
 export type ClaudeCliVersion = readonly [number, number, number];
 
 /** The first Claude CLI to accept each flag; an unknown flag is a hard argument error. Checked
- * against the published binaries (the changelog never records --autocompact): --strict-mcp-config
- * 1.0.60, --setting-sources 1.0.122, --autocompact 2.1.122. */
+ * against the published binaries: --strict-mcp-config 1.0.60, --setting-sources 1.0.122. */
 export const CLAUDE_FLAG_FLOORS = {
   "--strict-mcp-config": [1, 0, 60],
   "--setting-sources": [1, 0, 122],
-  "--autocompact": [2, 1, 122],
   "--system-prompt-snapshot": [2, 1, 267],
   // 2.1.248 takes --restricted; 2.1.257 honours blockReadsOutsideWorkingDirectories.
   "--restricted": [2, 1, 257],

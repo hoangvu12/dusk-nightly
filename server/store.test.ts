@@ -332,7 +332,7 @@ describe("Store", () => {
     const record = store.appendMessage(bot.threadId, { role: "bot", kind: "compaction", compaction: {
       summary: `Historical data -5 != 5; ${key}`, firstKeptId: "", foldedThroughId: user.id, tokensBefore: 100, by: "person",
     } });
-    const patch = { appliedCompactionId: record.id, contextFloor: 500, lastContextModel: "claude:fixture" };
+    const patch = { appliedCompactionId: record.id };
     store.patchTask(bot.id, bot.threadId, patch);
     const reloaded = new Store(selection);
     expect(reloaded.taskByThread(bot.id, bot.threadId)).toMatchObject(patch);
@@ -437,13 +437,13 @@ describe("Store", () => {
     const store = new Store(selection);
     const bot = store.createBot({}, { seedMessages: false });
     store.setResumeCursor(bot.id, "claude", { sessionId: "s-1" }, bot.threadId);
-    store.patchTask(bot.id, bot.threadId, { lastContextModel: "claude-sonnet-5" });
+    store.patchTask(bot.id, bot.threadId, { lastInstanceId: "claude" });
     const saved = statSync(file).ino;
     const events: unknown[] = [];
     store.onChange((change) => events.push(change));
 
     store.setResumeCursor(bot.id, "claude", { sessionId: "s-1" }, bot.threadId);
-    store.patchTask(bot.id, bot.threadId, { lastContextModel: "claude-sonnet-5" });
+    store.patchTask(bot.id, bot.threadId, { lastInstanceId: "claude" });
     expect(statSync(file).ino).toBe(saved);
     expect(events).toEqual([{ type: "bot", botId: bot.id }]);
 

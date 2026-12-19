@@ -41,9 +41,8 @@ async function fixture(options: { dataDir?: string; fake?: FakeTelegram; hookBas
   const answers: Array<{ threadId: string; requestId: string; reply: { behavior: string; message?: string } }> = [];
   let threadCount = 0;
   let failThread = options.failThreadOnce ?? false;
-  const compacted: Array<{ botId: string; threadId: string; focus: string }> = [];
-  const left: string[] = [];
-  const state: { compactOutcome: "started" | "busy" | "failed" } = { compactOutcome: "started" };
+  const cleared: Array<{ botId: string; threadId: string }> = [];
+  const state: { clearOutcome: "cleared" | "busy" } = { clearOutcome: "cleared" };
   const change = (threadId: string) => { for (const listener of listeners) listener({ type: "message", threadId }); };
   let moved = options.moved ?? false;
   const move = () => { moved = true; for (const listener of listeners) listener({ type: "bot", botId: "bot-nova" }); };
@@ -79,8 +78,7 @@ async function fixture(options: { dataDir?: string; fake?: FakeTelegram; hookBas
       return { ok: true };
     },
     hookBase: () => options.hookBase ?? null,
-    compact: async (botId, threadId, focus) => { compacted.push({ botId, threadId, focus }); return state.compactOutcome; },
-    leftConversation: (_botId, threadId) => { left.push(threadId); },
+    clear: (botId, threadId) => { cleared.push({ botId, threadId }); return state.clearOutcome; },
     settleMs: 10,
     log: () => {},
   });
@@ -97,7 +95,7 @@ async function fixture(options: { dataDir?: string; fake?: FakeTelegram; hookBas
     change(threadId);
     return message;
   };
-  return { fake, host, sent, threads, titles, reply, dataDir, answers, card, change, compacted, left, state, move, asked, releasePolls };
+  return { fake, host, sent, threads, titles, reply, dataDir, answers, card, change, cleared, state, move, asked, releasePolls };
 }
 
 async function claimed() {
@@ -191,22 +189,17 @@ describe("Telegram chat channel", () => {
     f.fake.message({ from: OWNER, text: "and now?" });
     const second = await until(() => f.sent[1]);
     expect(second.threadId).toBe(turn.threadId);
-    f.fake.message({ from: OWNER, text: "/compact keep the cat photo details" });
-    await until(() => f.fake.sent().find((call) => String(call.params.text).startsWith("Compacting this conversation")));
-    expect(f.compacted).toEqual([{ botId: "bot-nova", threadId: turn.threadId, focus: "keep the cat photo details" }]);
+    f.fake.message({ from: OWNER, text: "/reset" });
+    await until(() => f.fake.sent().find((call) => String(call.params.text).startsWith("Reset this conversation?")));
+    expect(f.cleared).toEqual([]);
     f.fake.message({ from: OWNER, text: "/new" });
-    await until(() => f.fake.sent().find((call) => String(call.params.text).startsWith("Started a new conversation. Memory carries over")));
-    // the chat it left captures its memory now and stays saved
-    expect(f.left).toEqual([turn.threadId]);
+    await until(() => f.fake.sent().find((call) => call.params.text === "Done: this conversation starts over."));
+    expect(f.cleared).toEqual([{ botId: "bot-nova", threadId: turn.threadId }]);
     f.fake.message({ from: OWNER, text: "fresh" });
-    expect((await until(() => f.sent[2])).threadId).not.toBe(turn.threadId);
-    // /compact and /new reached no turn as words
-    expect(f.sent.map((one) => one.text)).not.toContain("/new");
-    expect(f.sent.some((one) => one.text.startsWith("/compact"))).toBe(false);
-    // Telegram's / menu offers both
+    expect((await until(() => f.sent[2])).threadId).toBe(turn.threadId);
+    expect(f.sent.some((one) => one.text.startsWith("/"))).toBe(false);
     expect((await until(() => f.fake.sent("setMyCommands")[0])).params.commands).toEqual([
-      { command: "new", description: expect.stringMatching(/fresh conversation/) },
-      { command: "compact", description: expect.stringMatching(/Summarize/) },
+      { command: "reset", description: expect.any(String) },
     ]);
   });
 
@@ -227,15 +220,21 @@ describe("Telegram chat channel", () => {
     expect(texts()).toEqual(["Checking now", "It's 4.2 GB.", "3.9 GB."]);
   });
 
-  it("says when /compact has nothing to compact or the bot is mid-reply", async () => {
+  it("says when there is nothing to reset, and keeps the confirmation while the bot is mid-reply", async () => {
     const f = await claimed();
-    f.fake.message({ from: OWNER, text: "/compact" });
-    await until(() => f.fake.sent().find((call) => call.params.text === "There's nothing to compact yet."));
+    f.fake.message({ from: OWNER, text: "/reset" });
+    await until(() => f.fake.sent().find((call) => call.params.text === "There's nothing to reset yet."));
     f.fake.message({ from: OWNER, text: "hi" });
     await until(() => f.sent[0]);
-    f.state.compactOutcome = "busy";
-    f.fake.message({ from: OWNER, text: "/compact" });
+    f.state.clearOutcome = "busy";
+    f.fake.message({ from: OWNER, text: "/reset" });
+    await until(() => f.fake.sent().find((call) => String(call.params.text).startsWith("Reset this conversation?")));
+    f.fake.message({ from: OWNER, text: "/reset" });
     await until(() => f.fake.sent().find((call) => String(call.params.text).startsWith("I'm in the middle of a reply")));
+    f.state.clearOutcome = "cleared";
+    f.fake.message({ from: OWNER, text: "/reset" });
+    await until(() => f.fake.sent().find((call) => call.params.text === "Done: this conversation starts over."));
+    expect(f.cleared).toHaveLength(2);
     expect(f.sent).toHaveLength(1);
   });
 

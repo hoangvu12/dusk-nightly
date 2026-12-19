@@ -72,6 +72,14 @@ describe("context replay", () => {
     expect(result.transcript).toHaveLength(1);
   });
 
+  it("replays nothing from before a reset, and no frame for it", () => {
+    const result = selectReplay(entries(["old secret plan", "old reply", "", "new question", "new answer"]), {
+      compaction: { id: "2", firstKeptId: "", foldedThroughId: "1", summary: "", by: "person", tokensBefore: 0, cleared: true },
+    });
+    expect(result.transcript.map(entry => entry.text)).toEqual(["new question", "new answer"]);
+    expect(JSON.stringify(result.inline)).not.toContain("old secret plan");
+  });
+
   it("a full manual fold retains later messages without a future boundary id", () => {
     const result = selectReplay(entries(["old", "reply", "", "new question", "new answer"]), {
       compaction: { id: "2", firstKeptId: "", foldedThroughId: "1", summary: "old summary", by: "person", tokensBefore: 1 },

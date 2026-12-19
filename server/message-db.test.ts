@@ -175,6 +175,17 @@ describe("message-db", () => {
     expect(counts.map((row) => ({ ...row }))).toEqual([{ thread_id: "r1", n: 1 }, { thread_id: "r2", n: 1 }]);
   });
 
+  it("leaves what came before a thread's latest reset out of every search, and keeps it stored", () => {
+    insertMessage("reset-a", msg("r1", "the old budget was 4000 dollars", { at: 1 }));
+    insertMessage("reset-b", msg("r2", "the other chat's budget was 9000 dollars", { at: 1 }));
+    insertMessage("reset-a", { ...msg("c1", "", { at: 2, role: "bot" }), kind: "compaction", compaction: { summary: "", firstKeptId: "", foldedThroughId: "r1", tokensBefore: 0, by: "person", cleared: true } });
+    insertMessage("reset-a", msg("r3", "the new budget is 5000 dollars", { at: 3 }));
+    expect(recallMessages("budget dollars", ["reset-a", "reset-b"]).map((hit) => hit.messageId).sort()).toEqual(["r2", "r3"]);
+    expect(recentMessages(["reset-a"], {}).map((hit) => hit.messageId)).toEqual(["r3"]);
+    expect(searchMessages("budget").map((hit) => hit.messageId).sort()).toEqual(["r2", "r3"]);
+    expect(readThread("reset-a", legacy("reset-a")).messages.map((m) => m.id)).toContain("r1");
+  });
+
   it("finds a pasted link when the search words are not all in it", () => {
     insertMessage("own-a", msg("n1", "https://nitter.example.com/llms.txt?key=abc", { role: "user" }));
     insertMessage("own-a", msg("n2", "lunch at noon", { role: "user" }));

@@ -110,7 +110,6 @@ export function replayToolCalls(
   return calls;
 }
 
-/** Only calls strictly inside the window: one after the last message would read as run before the request it answers. */
 function withToolLines(
   history: readonly ReplayEntry[],
   kept: ReplayEntry[],
@@ -143,10 +142,9 @@ export interface CompactionRecord {
   summary: string;
   tokensBefore: number;
   by: "person" | "harness";
-  /** Written after the person had been away this many hours (server/idle-compaction.ts). */
   awayHours?: number;
-  /** A fresh session (server/fresh-session.ts): nothing folded is summarized. */
   fresh?: "day" | "idle";
+  cleared?: true;
 }
 
 /** Models handed a summary without this tend to narrate it or redo its requests instead of acting on the latest message. */
@@ -174,7 +172,6 @@ export function boundedContextText(text: string, limit: number): string {
   return head + notice + bytes.subarray(start).toString("utf8");
 }
 
-/** Everything after the latest checkpoint, whole and in order: only a checkpoint shortens what a rebuilt session sees. */
 export function selectReplay(
   history: readonly ReplayEntry[],
   options: {
@@ -184,7 +181,6 @@ export function selectReplay(
   } = {},
 ): {
   transcript: ReplayEntry[];
-  /** `transcript` plus the most recent tool lines. */
   inline: ReplayEntry[];
   representedIds: string[]; compacted: number;
 } {
@@ -199,7 +195,7 @@ export function selectReplay(
     entry.text && entry.id !== record?.id && !options.excludedIds?.has(entry.id));
   const transcript: ReplayEntry[] = [];
   if (applies && record) {
-    transcript.push({ id: record.id, role: "assistant", text: record.fresh ? FRESH_SESSION_FRAME : `${COMPACTION_FRAME}\n${JSON.stringify(record.summary)}` });
+    if (!record.cleared) transcript.push({ id: record.id, role: "assistant", text: record.fresh ? FRESH_SESSION_FRAME : `${COMPACTION_FRAME}\n${JSON.stringify(record.summary)}` });
     representedIds.push(record.id);
   }
   const lead = transcript.length;

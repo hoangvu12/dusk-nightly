@@ -390,12 +390,7 @@ const appConfigSchema = z.object({
   language: optionalText, computerName: z.string().trim().max(63).optional(), talkingStyle: z.enum(TALKING_STYLES).optional(), spokenProgress: z.enum(SPOKEN_PROGRESS).optional(), voiceInput: syncedVoiceInputSchema.optional(),
   rooms: roomConfigSchema.optional(),
   mcp: mcpConfigSchema.optional(),
-  context: z.object({
-    compactAt: z.number().positive().max(10_000_000).optional(),
-    autoCompact: z.boolean().optional(),
-    /** Hours with no message from the person before a long chat is summarized in the background; 0 turns it off. */
-    idleCompactHours: z.number().min(0).max(24 * 30).optional(),
-  }).extend(roomContextSettings).extend(replaySettings).optional(),
+  context: z.object(roomContextSettings).extend(replaySettings).optional(),
   memory: z.object({
     /** Local hour (0-23) after which the nightly tidy-up runs. */
     tidyHour: z.number().int().min(0).max(23).optional(),
@@ -482,7 +477,7 @@ export interface AppConfig extends HelperConfig {
   rooms?: { turnTimeoutMinutes?: number; postsPerTurn?: number };
   mcp?: { callTimeoutMinutes?: number };
   threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number };
-  context?: { compactAt?: number; autoCompact?: boolean; idleCompactHours?: number; roomCompactAt?: number; roomSessions?: boolean; replayToolHistory?: boolean };
+  context?: { roomSessions?: boolean; replayToolHistory?: boolean };
   memory?: { tidyHour?: number };
   localVm?: { mode?: "shared" | "per-bot" | "pool"; maxInstances?: number; idleTimeoutMinutes?: number; preserveInstalledApps?: boolean };
   features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; advancedMode?: boolean; advancedSteps?: boolean; advancedContext?: boolean; advancedCompactions?: boolean; replySources?: boolean; advancedStopStep?: boolean; advancedStopInComposer?: boolean; advancedTrace?: boolean; advancedModelName?: boolean; advancedTurnUsage?: boolean; advancedTurnTiming?: boolean; browser?: boolean; llmThreadTitles?: boolean; quickUpdates?: boolean; smartSetupChoices?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; parallelRoomJobs?: boolean; acpPlanLines?: boolean; agentsToolBridge?: boolean; suggestions?: boolean; suggestionsPerDay?: number; routineWakeAgain?: number };

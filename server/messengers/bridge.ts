@@ -59,12 +59,7 @@ export interface MessengerBridgeDeps {
   bot(botId: string): { id: string; name: string } | null;
   createThread(botId: string, title: string): string | null;
   threadExists(botId: string, threadId: string): boolean;
-  /** `/compact [focus]`: summarizes the conversation now; "busy" while a reply is under way. */
-  compact?(botId: string, threadId: string, focus: string): Promise<"started" | "busy" | "failed">;
-  /** `/new` left this conversation: what it taught is captured now, and it stays saved and searchable. */
-  leftConversation?(botId: string, threadId: string): void;
-  /** The bot's own first line for the conversation /new starts, written for the person; null keeps the plain one. */
-  newChatLine?(botId: string, fromThreadId?: string): Promise<string | null>;
+  clear?(botId: string, threadId: string): "cleared" | "busy" | "room" | "missing";
   /** Resolves once the message is accepted (started, steered or queued). `outside`: anyone but the owner in a direct
    * chat, so the turn runs as outside work. */
   send(input: { botId: string; threadId: string; text: string; sendId: string; person: MessengerPerson; outside: boolean; platform: MessengerPlatform }): Promise<void>;
@@ -118,8 +113,11 @@ export function personLetIn(link: Pick<MessengerLink, "owner" | "allowed">, pers
   return link.owner?.id === personId || link.allowed.some((one) => one.kind === "person" && one.id === personId);
 }
 
+const RESET_CONFIRM_MS = 2 * 60_000;
+
 export function createMessengerBridge(deps: MessengerBridgeDeps) {
   const now = deps.now ?? Date.now;
+  const resetAsked = new Map<string, number>();
   const setTimer = deps.setTimer ?? ((fn, ms) => { const timer = setTimeout(fn, ms); timer.unref(); return { cancel: () => clearTimeout(timer) }; });
   const log = deps.log ?? (() => {});
   const seen = new Set<string>();
@@ -430,24 +428,22 @@ export function createMessengerBridge(deps: MessengerBridgeDeps) {
 
     const command = /^\/(\w+)(?:@\w+)?\s*$/.exec(text)?.[1]?.toLowerCase();
     const chatCommand = message.files.length ? null : parseChatCommand(text);
-    if (chatCommand?.kind === "new") {
-      const old = deps.state.conversation(key);
-      deps.state.dropConversation(key);
-      if (old && deps.threadExists(botId, old.threadId)) deps.leftConversation?.(botId, old.threadId);
-      const line = await deps.newChatLine?.(botId, old && deps.threadExists(botId, old.threadId) ? old.threadId : undefined).catch(() => null);
-      await say(platform, botId, chatId, line || "Started a new conversation. Memory carries over, and I can still look up our earlier chats.");
-      return;
-    }
-    if (chatCommand?.kind === "compact") {
+    if (chatCommand) {
       const mapping = deps.state.conversation(key);
-      if (!mapping || !deps.threadExists(botId, mapping.threadId) || !deps.compact) {
-        await say(platform, botId, chatId, "There's nothing to compact yet.");
+      if (!mapping || !deps.threadExists(botId, mapping.threadId) || !deps.clear) {
+        await say(platform, botId, chatId, "There's nothing to reset yet.");
         return;
       }
-      const outcome = await deps.compact(botId, mapping.threadId, chatCommand.focus).catch(() => "failed" as const);
-      await say(platform, botId, chatId, outcome === "started"
-        ? "Compacting this conversation: older messages get summarized, and nothing is deleted."
-        : outcome === "busy" ? "I'm in the middle of a reply. Send /compact again once it's done." : "I couldn't compact this conversation. Check dusk bot for details.");
+      const asked = resetAsked.get(key);
+      if (asked === undefined || now() - asked > RESET_CONFIRM_MS) {
+        resetAsked.set(key, now());
+        await say(platform, botId, chatId, `Reset this conversation? ${botName} stops seeing the earlier messages here. Its memory, files, routines and settings stay. Send ${text.trim()} again to reset.`);
+        return;
+      }
+      const outcome = deps.clear(botId, mapping.threadId);
+      if (outcome !== "busy") resetAsked.delete(key);
+      await say(platform, botId, chatId, outcome === "cleared" ? "Done: this conversation starts over."
+        : outcome === "busy" ? "I'm in the middle of a reply. Send it again once it's done." : "I couldn't reset this conversation. Check dusk bot for details.");
       return;
     }
     if ((command === "listen" || command === "unlisten") && message.chatKind === "group") {
@@ -460,7 +456,7 @@ export function createMessengerBridge(deps: MessengerBridgeDeps) {
     }
     if (THANKS.test(text) && !message.files.length && await thanked(message, key)) return;
     if (command === "start" && !message.files.length) {
-      await say(platform, botId, chatId, `Hi, this is ${botName}. Message me here any time. Send /new to start a fresh conversation, or /compact to summarize a long one.`);
+      await say(platform, botId, chatId, `Hi, this is ${botName}. Message me here any time. Send /reset to start this conversation over.`);
       return;
     }
 

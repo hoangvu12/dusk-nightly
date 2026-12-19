@@ -32,10 +32,10 @@ describe("bots.json saves", () => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Pepper" });
     expect(bots()).not.toContain("\n");
-    store.patchTask(bot.id, bot.threadId, { lastContextModel: "claude:claude-sonnet-5" });
+    store.patchTask(bot.id, bot.threadId, { lastInstanceId: "claude" });
     const writes = writesOf("bots.json");
     const before = reads("bots.json");
-    store.patchTask(bot.id, bot.threadId, { lastContextModel: "claude:claude-sonnet-5" });
+    store.patchTask(bot.id, bot.threadId, { lastInstanceId: "claude" });
     store.setResumeCursor(bot.id, "claude", "session-1", bot.threadId);
     store.setResumeCursor(bot.id, "claude", "session-1", bot.threadId);
     expect(writesOf("bots.json")).toBe(writes + 1);

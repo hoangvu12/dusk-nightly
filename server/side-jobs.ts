@@ -206,7 +206,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       if (job === "skill-review" && own.adapter.capabilities.agentsMcp !== true) return null;
       const call = ownCall(job, own);
       if (call) {
-        if (job === "compaction") return { via: "engine", generateText: call };
+        if (job === "compaction") return { via: "engine", generateText: booked(job, bot, own, call, { kind: "upkeep", botId: bot.id, job }, () => ({})) };
         if (job === "skill-review") {
           const model = bot.modelSelection.instanceId === own.instanceId ? bot.modelSelection.model : undefined;
           const same = model && (!deps.modelAllowed || deps.modelAllowed({ instanceId: own.instanceId, model })) ? { model } : {};

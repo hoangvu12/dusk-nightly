@@ -19,7 +19,6 @@ export const CHATS: readonly Action[] = [
   action("room.interrupt", "POST /api/groups/:id/interrupt", "Stop a room", { threadId: z.string().optional() }, { risk: "everyday" }),
   action("request.status", "GET /api/bots/:id/requests/:requestId", "Check a guarded continuation request", { threadId: z.string().optional() }, { risk: "everyday" }),
   action("request.interrupt", "POST /api/bots/:id/requests/:requestId/interrupt", "Stop a guarded continuation request", { threadId: z.string(), messageId: z.string(), expectedActiveLeafId: z.string().optional(), expectedTurnId: z.string().optional(), expectedExecutionId: z.string().optional() }, { risk: "everyday" }),
-  action("room.member-compact", "POST /api/groups/:id/members/:botId/compact", "Compact one member's context in a room", {}, { risk: "everyday" }),
   action("attachment.upload", "POST /api/attachments", "Upload a picture to attach", { uploadId: z.string().optional(), base64: z.string() }, { risk: "everyday", query: ["uploadId"], body: "base64-field" }),
   action("file.upload", "POST /api/files", "Upload a file to attach", { name: z.string(), uploadId: z.string().optional(), base64: z.string() }, { risk: "everyday", query: ["name", "uploadId"], body: "base64-field" }),
   action("attachment.remove", "DELETE /api/attachments/:name", "Remove an uploaded attachment before sending", {}, { risk: "everyday" }),

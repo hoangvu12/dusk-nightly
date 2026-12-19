@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { OpenAICompatDriver, advertisedContextWindow } from "./openai-compat.ts";
 import { recordEvents } from "../testing/events.ts";
-import { compactBudget, contextWindowFor } from "../context-budget.ts";
+import { contextWindowFor } from "../context-budget.ts";
 
 const KEY = "fixture-key";
 const MODEL = "local-qwen";
@@ -34,7 +34,6 @@ it("carries discovered capacity into compaction and reported turn usage", async 
   try {
     const window = contextWindowFor(MODEL, inst.models);
     expect(window).toBe(262144);
-    expect(compactBudget(window)).toBe(Math.min(Math.floor(window * 0.8), 200_000));
     await inst.adapter.sendTurn({ threadId: "window", text: "hello", model: MODEL });
     await recorder.until(event => event.type === "turn.completed");
     expect(recorder.events.find(event => event.type === "thread.token-usage.updated")).toMatchObject({ contextWindow: window, contextTokens: 102 });
@@ -47,7 +46,6 @@ it("detects LiteLLM's max_input_tokens from /models for compaction budgeting", a
   try {
     const window = contextWindowFor(MODEL, inst.models);
     expect(window).toBe(131072);
-    expect(compactBudget(window)).toBe(Math.min(Math.floor(131072 * 0.8), 200_000));
   } finally { await inst.dispose(); }
 });
 
