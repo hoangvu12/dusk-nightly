@@ -88,10 +88,19 @@
 //     prompt answers only that text
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 
 const SEND_ONLY_MARK = "Only send_message reaches the person";
+const toldSendOnly = (sessionId: unknown, prompt: unknown): boolean => {
+  const marker = join(homedir(), ".fake-acp", "send-only", createHash("sha256").update(`${process.cwd()}\n${String(sessionId)}`).digest("hex"));
+  if (!JSON.stringify(prompt ?? "").includes(SEND_ONLY_MARK)) return existsSync(marker);
+  mkdirSync(dirname(marker), { recursive: true });
+  writeFileSync(marker, "");
+  return true;
+};
 
 const mode = process.env.FAKE_ACP_MODE ?? "happy";
 
@@ -521,6 +530,7 @@ let hangKeepAlive: ReturnType<typeof setInterval> | null = null;
 
 type McpEntry = { command: string; args?: string[]; env?: Array<{ name: string; value: string }> };
 let agentsMcp: McpEntry | null = null;
+const sessionAgents = new Map<unknown, McpEntry | null>();
 type AnyMcpEntry = { name: string; command?: string; args?: string[]; env?: Array<{ name: string; value: string }>; url?: string; headers?: Array<{ name: string; value: string }> };
 let sessionMcp: AnyMcpEntry[] = [];
 const additionalMcp = argv.indexOf("--additional-mcp-config");
@@ -743,7 +753,7 @@ process.stdin.on("data", (c) => {
       continue;
     }
     const sessionId = msg.params?.sessionId;
-    speaksBySend ||= msg.method === "session/prompt" && JSON.stringify(msg.params?.prompt ?? "").includes(SEND_ONLY_MARK);
+    speaksBySend ||= msg.method === "session/prompt" && toldSendOnly(sessionId, msg.params?.prompt);
     if (typeof sessionId === "string") answering.run(sessionId, () => handle(msg));
     else handle(msg);
   }
@@ -898,6 +908,7 @@ function handle(msg: any) {
       const mdls = sessionModels();
       sessionsOpened += 1;
       liveSession = sessionsOpened === 1 ? "fake-acp-session" : `fake-acp-session-${sessionsOpened}`;
+      sessionAgents.set(liveSession, offered);
       if (process.env.FAKE_ACP_AVAILABLE_COMMANDS) {
         const availableCommands = process.env.FAKE_ACP_AVAILABLE_COMMANDS.split(",").map((name) => name.trim()).filter(Boolean)
           .map((name) => ({ name, description: `Fake ${name}` }));
@@ -933,6 +944,7 @@ function handle(msg: any) {
         break;
       }
       const cachedLiveLoad = process.env.FAKE_ACP_CACHED_LIVE_LOAD === "1" && liveSession === msg.params?.sessionId;
+      sessionAgents.set(msg.params?.sessionId, offeredAgents(msg.params?.mcpServers ?? []));
       if ((mode === "safe-agent-reads" || mode === "chief-delegate" || mode === "create-peer") && !cachedLiveLoad) {
         agentsMcp = offeredAgents(msg.params?.mcpServers ?? []);
       }
@@ -1489,7 +1501,24 @@ function handle(msg: any) {
       if (mode === "echo-gated") {
         const finish = () => {
           const echoed = process.env.FAKE_ACP_ECHO_QUOTED === "1" ? promptText.split("\n").map((line) => `> ${line}`).join("\n") : promptText;
-          out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: `echo: ${echoed}` } } } });
+          const text = `echo: ${echoed}`;
+          const agents = sessionAgents.get(msg.params?.sessionId);
+          if (speaksBySend && agents && process.env.FAKE_ACP_PLAIN_TEXT !== "1") {
+            const env = new Map((agents.env ?? []).map(({ name, value }) => [name, value]));
+            const failed = (error: unknown) => out({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: String(error) } });
+            const toolCallId = `send-${++sendCount}`;
+            out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "tool_call", toolCallId, title: "send_message", status: "in_progress", rawInput: { text, end_turn: true } } } });
+            void fetch(`${env.get("DUSK_HARNESS_URL")}/api/internal/send-message`, {
+              method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${env.get("DUSK_COMMS_TOKEN")}` },
+              body: JSON.stringify({ text, end_turn: true }),
+            }).then((response) => {
+              if (!response.ok) return failed(`send-message answered ${response.status}`);
+              out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed" } } });
+              complete();
+            }, failed);
+            return;
+          }
+          out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text } } } });
           complete();
         };
         const gate = process.env.FAKE_ACP_GATE_FILE;
