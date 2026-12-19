@@ -204,6 +204,23 @@ const streamCompactionRecoveryUpstreamTurn = () => {
   }, 30);
 };
 
+const streamCompactionOverflowTurn = (compactionSucceeds: boolean) => {
+  const tooLong = { stopReason: "error", errorMessage: "prompt is too long: 210000 tokens > 200000 maximum", usage: { input: 0, output: 0 } };
+  send({ type: "agent_start" });
+  send({ type: "turn_start" });
+  send({ type: "turn_end", message: tooLong, usage: { input: 0, output: 0 } });
+  send({ type: "agent_end", willRetry: true });
+  send({ type: "compaction_start", reason: "overflow" });
+  send({ type: "compaction_end", reason: "overflow", aborted: false, willRetry: compactionSucceeds, ...(compactionSucceeds ? {} : { errorMessage: "Context overflow recovery failed: summarizer refused" }) });
+  if (compactionSucceeds) {
+    send({ type: "agent_start" });
+    send({ type: "turn_start" });
+    send({ type: "turn_end", message: tooLong, usage: { input: 0, output: 0 } });
+  }
+  send({ type: "agent_end", willRetry: false });
+  send({ type: "agent_settled" });
+};
+
 const streamCommandTurn = () => {
   const command = readFileSync(process.env.FAKE_PI_COMMAND_FILE ?? "", "utf8").trim();
   send({ type: "agent_start" });
@@ -422,6 +439,7 @@ function handle(cmd: any) {
       else if (mode === "compaction") streamCompactionTurn();
       else if (mode === "compaction-recovery") streamCompactionRecoveryTurn();
       else if (mode === "compaction-recovery-upstream") streamCompactionRecoveryUpstreamTurn();
+      else if (mode === "compaction-overflow" || mode === "compaction-failed-overflow") streamCompactionOverflowTurn(mode === "compaction-overflow");
       else if (mode === "omp-chunk") streamChunkedTurn();
       else streamTurn();
       return;

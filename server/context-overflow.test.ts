@@ -145,6 +145,24 @@ describe("ContextOverflow", () => {
     expect(delivered.filter((event) => event.type === "runtime.error")).toEqual([expect.objectContaining({ turnId: "turn-1", message: OVERFLOW_DEAD_END })]);
   });
 
+  it("writes no second summary when the engine already compacted its own context this turn: it ends as too long", async () => {
+    const { instance, sent } = engine([(emit) => {
+      emit("turn.started");
+      emit("runtime.error", { message: TOO_LONG, nativeCompacted: true });
+      emit("turn.completed", { ok: false, stopReason: TOO_LONG, cost: null });
+    }]);
+    bus.attach([instance]);
+    const fold = vi.fn(async () => true);
+
+    await send(instance, fold);
+    await settled();
+
+    expect(fold).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(1);
+    expect(delivered.map((event) => event.type)).toEqual(["turn.started", "runtime.error", "turn.completed"]);
+    expect(delivered.find((event) => event.type === "runtime.error")).toMatchObject({ message: OVERFLOW_DEAD_END });
+  });
+
   it("passes the refusal through untouched when the person stopped the turn", async () => {
     const { instance, sent } = engine([refused]);
     bus.attach([instance]);

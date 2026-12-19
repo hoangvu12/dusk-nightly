@@ -51,7 +51,7 @@ import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS }
 import { appendNative } from "./native.ts";
 import { answersAlone, permissionLaunchCwd, shellRequest } from "./permission-command.ts";
 import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
-import { codexDeveloperInstructions, syncCodexInstructions } from "./codex-instructions.ts";
+import { codexDeveloperInstructions, forgetCodexVolatile, syncCodexInstructions } from "./codex-instructions.ts";
 import { volatileContextNote, withContextNote } from "./prompt-split.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { cliExitCode } from "../../shared/usage-signals.ts";
@@ -83,6 +83,11 @@ function codexSubagentTitle(agentPath: unknown): string {
   const name = typeof agentPath === "string" ? agentPath.split("/").filter(Boolean).at(-1) : undefined;
   return name?.replace(/[_-]+/g, " ").trim() || "Subagent";
 }
+
+// Codex has no switch for its own foreground auto-compaction (it fires by 90% of the window at the latest,
+// codex-rs/protocol/src/openai_models.rs at 8aedba0c); background and after-reply compaction can be turned off.
+// https://github.com/openai/codex/pull/53595, https://developers.openai.com/codex/config-reference/
+const CODEX_FOREGROUND_COMPACTION_ONLY = ["-c", "features.async_compaction=false", "-c", "model_post_turn_compact_threshold_percent=0"];
 
 /** A warm app-server holds the turn's thread under other settings than this turn asks for. */
 class StaleWarmThread extends Error {}
@@ -584,6 +589,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const launchedLogin = chatgptTurn ? storedCodexLogin(env) : null;
         if (planToken) env.DUSK_CHATGPT_TOKEN = planToken;
         const appServerArgs = ["app-server", ...(plan ? chatgptPlanCodexArgs() : config.managed ? managedCodexArgs(config.managed) : codexLocalProviderArgs(env, turn.model)), ...codexToolSurfaceArgs(),
+          ...CODEX_FOREGROUND_COMPACTION_ONLY,
           // Native shell snapshots can restore variables the shell policy removed.
           ...(turn.toolScope === undefined ? [] : ["-c", "features.shell_snapshot=false"]),
           // A guest-driven turn: no shell, no file reads (-c wins over config files).
@@ -718,6 +724,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       let codexThreadId: string | null = null;
       let codexTurnId: string | null = null;
       let startingNativeTurn = false;
+      let nativeCompacted = false;
       const earlyNotifications: any[] = [];
       // Startup states are this turn's own: a warm process reports them again for every thread it starts or resumes.
       const processExit = new EventEmitter();
@@ -1103,7 +1110,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         state.lastErrorSetup ||= setup;
         hideRefusedModel(raw);
         const errorCode = codexUsageCode(raw, message, codexErrorCode(error.codexErrorInfo));
-        emit({ ...base(threadId, turnId), type: "runtime.error", message, ...(setup ? { setup: true } : {}), ...(errorCode ? { errorCode } : {}), ...codexLimitFacts(raw, route, error.codexErrorInfo) });
+        emit({ ...base(threadId, turnId), type: "runtime.error", message, ...(setup ? { setup: true } : {}), ...(errorCode ? { errorCode } : {}), ...codexLimitFacts(raw, route, error.codexErrorInfo),
+          ...(nativeCompacted ? { nativeCompacted: true as const } : {}) });
+      };
+      const threadCompacted = () => {
+        nativeCompacted = true;
+        if (codexThreadId) forgetCodexVolatile(threadId, codexThreadId);
       };
       const toolStarted = (item: any, subagentId?: string) => {
         const runs = item.type === "mcpToolCall" && item.tool === CALL_TOOL && typeof item.server === "string" && directoryMounts.has(item.server)
@@ -1273,9 +1285,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               toolCompleted(item);
             } else if (item.type === "reasoning") {
               emit({ ...base(threadId, turnId), type: "item.updated", itemType: "reasoning", tokens: null });
+            } else if (item.type === "contextCompaction") {
+              threadCompacted();
             }
             break;
           }
+          case "thread/compacted":
+            threadCompacted();
+            break;
           case "thread/tokenUsage/updated": {
             // `total` covers this app-server process, `last` the latest model call; codex's inputTokens
             // already includes cachedInputTokens.

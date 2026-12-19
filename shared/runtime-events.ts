@@ -217,7 +217,9 @@ export type RuntimeEvent = RuntimeEventBase &
         errorCode?: string;
         /** Google holds the account until its owner verifies it; `url` is Google's page for it when the engine named one
          * (https accounts.google.com, without its query) */
-        accountCheck?: { url?: string } }
+        accountCheck?: { url?: string };
+        /** the engine already compacted its own context during this turn, so an input overflow now is a dead end */
+        nativeCompacted?: true }
     /** Something the person should know that did not fail the turn, for
      * example, a saved model the engine no longer offers was replaced. */
     | { type: "runtime.notice"; message: string }

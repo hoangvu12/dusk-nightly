@@ -349,6 +349,8 @@ interface PiEvent {
   usage?: PiUsage;
   isTerminal?: boolean;
   willRetry?: boolean;
+  aborted?: boolean;
+  errorMessage?: string;
   id?: string;
   method?: string;
   options?: unknown[];
@@ -507,6 +509,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       })();
       let assistantText = "";
       let compactionObserved = false;
+      let nativeCompacted = false;
       const responseWaiters = new Map<string, { resolve: (data: unknown) => void; reject: (err: Error) => void; timer?: NodeJS.Timeout }>();
       // Steers correlate by a unique id, so concurrent steers never share or overwrite a waiter.
       let steerSeq = 0;
@@ -588,6 +591,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             ...base(threadId, turnId),
             type: "runtime.error",
             message: String(endErrorMessage ?? "pi turn failed").slice(0, 2_000),
+            ...(nativeCompacted ? { nativeCompacted: true as const } : {}),
           });
           settle(false, "failed", runUsage.usage);
           return;
@@ -743,6 +747,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
               compactionObserved = true;
               deletePromptSplitReceipt("pi", JSON.stringify([threadId, sessionFile]));
             }
+            if (evt.type.endsWith("_end") && !evt.aborted && !evt.errorMessage) nativeCompacted = true;
             return;
           }
           case "message_end":
