@@ -62,7 +62,7 @@ const NAMES: Record<string, CallKind> = {
   todowrite: "plan", update_plan: "plan",
   task: "agent", agent: "agent", invoke_subagent: "agent", manage_subagents: "agent", browser_subagent: "agent",
   think: "think",
-  memory_update: "memory", memory_log: "memory", memory_search: "memory", memory_recall: "memory", remember: "memory", recall: "memory",
+  memory_update: "memory", recall_memory: "memory", memory_search: "memory", memory_recall: "memory", remember: "memory", recall: "memory",
 };
 
 export function bareToolName(name: string): string {
@@ -150,6 +150,8 @@ const VERBS: Record<Exclude<CallKind, "browser" | "screen" | "tool">, [LocaleKey
   think: ["advanced.verb.think.running", "advanced.verb.think.done"],
   memory: ["advanced.verb.memory.running", "advanced.verb.memory.done"],
 };
+
+const RECALL_VERBS: [LocaleKey, LocaleKey] = ["advanced.verb.recall.running", "advanced.verb.recall.done"];
 
 const BROWSER_VERBS: Record<BrowserAction, [LocaleKey, LocaleKey]> = {
   navigate: ["advanced.verb.navigate.running", "advanced.verb.navigate.done"],
@@ -245,8 +247,9 @@ export function callView(tool: Tool, live = false): CallView {
     case "agent":
     case "think":
     case "memory": {
-      const what = field(fields, "description", "title", "task", "thought", "query", "fact", "note");
-      return { ...base, verb: tense(VERBS[kind], state), target: what ? clip(what, 70) : undefined };
+      const what = field(fields, "description", "title", "task", "thought", "query", "path", "fact", "note");
+      const verbs = kind === "memory" && /recall|search/.test(bare) ? RECALL_VERBS : VERBS[kind];
+      return { ...base, verb: tense(verbs, state), target: what ? clip(what, 70) : undefined };
     }
     default: {
       const label = toolStepLabel(tool);

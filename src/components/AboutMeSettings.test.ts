@@ -22,7 +22,7 @@ let root: Root;
 beforeEach(() => {
   fixture.dispatch = vi.fn();
   fixture.api.mockReset();
-  fixture.api.mockImplementation(async (path: string) => path === "/api/profile/learned" ? { learned: [] } : { aboutMe: "Likes durian" });
+  fixture.api.mockImplementation(async () => ({ aboutMe: "Likes durian" }));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -53,7 +53,7 @@ it("saves a Team Cloud person's About me to their own profile, also when Setting
 
 it("saves the server's one profile with /api/config off a team", async () => {
   fixture.config = { profile: { name: "Ada", email: "", aboutMe: "" } };
-  fixture.api.mockImplementation(async (path: string) => path === "/api/profile/learned" ? { learned: [] } : { profile: { aboutMe: "Likes durian" } });
+  fixture.api.mockImplementation(async () => ({ profile: { aboutMe: "Likes durian" } }));
   await act(async () => root.render(createElement(AboutMeSettings)));
   await type("Likes durian");
   const puts = fixture.api.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT").map(([path]) => path);

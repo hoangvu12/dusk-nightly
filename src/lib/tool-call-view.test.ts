@@ -56,6 +56,12 @@ describe("callView", () => {
     expect(callView({ name: "GITHUB_GET_A_COMMIT", ok: true })).toMatchObject({ kind: "tool", verb: "Get a commit", name: "GITHUB_GET_A_COMMIT" });
     expect(callView({ name: "Read" }).state).toBe("unknown");
   });
+
+  it("says a memory recall read memory and a memory update changed it", () => {
+    expect(callView({ name: "mcp__agents__recall_memory", ok: true, input: json({ query: "Asha birthday" }) })).toMatchObject({ kind: "memory", verb: "Recalled memory", target: "Asha birthday" });
+    expect(callView({ name: "agents_recall_memory", input: json({ path: "/bot/person/asha" }) }, true)).toMatchObject({ verb: "Recalling memory", target: "/bot/person/asha" });
+    expect(callView({ name: "mcp__agents__memory_update", ok: true, input: json({ fact: "Asha moved to Lisbon" }) })).toMatchObject({ verb: "Updated memory", target: "Asha moved to Lisbon" });
+  });
 });
 
 describe("lineDiff and foldDiff", () => {

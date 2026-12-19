@@ -11,10 +11,9 @@ import { api, BotEditorStore, useStore, type Bot, type Group, type ModelSelectio
 import { useManagedSkills } from "./bot-settings/SkillsSection";
 import { useBotSettingsDerived } from "./bot-settings/useBotSettingsDerived";
 import { usePlaceChoices } from "./bot-panel/ComputerTab";
-import { panelMemoryNotes } from "./bot-panel/memory-notes";
 import { PanelModal } from "./bot-panel/modals/PanelModals";
 import { sheetLabel, type SheetPage } from "./bot-panel/modals/panel-modal";
-import { useMemoryDoc } from "./bot-panel/use-memory-doc";
+import { useMemoryCount } from "./bot-panel/use-memory-library";
 import { PRESET_TURN_LIMITS, useConversationTurnLimit } from "./ConversationTurnLimit";
 import { DefaultBotSidebarRow } from "./DefaultBotControls";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
@@ -165,8 +164,7 @@ function NewBotModelRow() {
 }
 
 function useMemoryLine(bot: Bot): string {
-  const memory = useMemoryDoc(bot);
-  const notes = memory.docs ? panelMemoryNotes(memory.docs).length : 0;
+  const notes = useMemoryCount(bot) ?? 0;
   return notes === 0 ? t("settings.bots.panel.botPanelMemoryNothingYet") : notes === 1 ? t("settings.bots.panel.botPanelMemoryNote") : t("settings.bots.panel.botPanelMemoryNotes", { count: notes });
 }
 

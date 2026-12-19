@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { FolderOpen, Plus } from "../../icons";
 
@@ -21,13 +21,11 @@ import { LibraryPage } from "./LibraryTab";
 import { FilesPage } from "../documents/FilesSection";
 import { DocumentPage } from "../documents/DocumentPage";
 import type { SimplePageId } from "./page-registry";
-import { BotSwitch, buttonCls, Card, fieldCls, LinkRow, MemoryReadError, NoteRow, RadioRow, rowCls, SwitchRow, TextRow, TrashButton } from "./rows";
-import { MemoryCapacityWarning, memoryCapacityNote, MemoryJournalCard } from "./MemoryJournal";
-import { ForgetUndoToast, MemoryTopicLabel } from "./modals/MemoryModal";
-import { forgetLabel, useMemoryEditor } from "./modals/use-memory-editor";
+import { BotSwitch, buttonCls, Card, fieldCls, LinkRow, NoteRow, RadioRow, rowCls, SwitchRow, TextRow, TrashButton } from "./rows";
+import { MemoryLibrary } from "./MemoryLibrary";
 import { useSkillActions } from "./modals/use-skill-actions";
 import { skillRowHint } from "./skill-row-hint";
-import { useMemoryJournal } from "./use-memory-journal";
+import { useMemoryLibrary } from "./use-memory-library";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
 
@@ -96,52 +94,9 @@ export function RoutinesPage({ bot }: PageContext) {
 }
 
 export function MemoryPage({ bot }: PageContext) {
-  const editor = useMemoryEditor(bot);
-  const { memoryOn, readError, readAgain, notes, index, capacity, mine, draft, setDraft, saving, error, forget, add, revision } = editor;
-  const journal = useMemoryJournal(bot, { revision, enabled: !mine });
-
-  return (
-    <>
-      <Card footnote={memoryOn && notes?.length ? memoryCapacityNote(capacity) : null}>
-        {!memoryOn ? (
-          <NoteRow>{t("botPanel.library.memoryOff", { name: bot.name })}</NoteRow>
-        ) : readError && notes === null ? (
-          <MemoryReadError readAgain={readAgain} />
-        ) : notes === null ? (
-          <NoteRow>{t("botPanel.ui.commonChecking")}</NoteRow>
-        ) : notes.length === 0 ? (
-          <ArtState data-art-state="memory" art="notebook" title={t("empty.memory.title")} className="py-6">{t("empty.memory.hint", { name: bot.name })}</ArtState>
-        ) : notes.map((note, index) => (
-          <Fragment key={`${note.path}:${note.line}:${note.text}`}>
-            <MemoryTopicLabel notes={notes} index={index} />
-            <div data-memory-note={note.line ?? note.path} className={rowCls}>
-              <div className="min-w-0 flex-1 text-[13px] leading-[1.45] text-ink">{note.text}</div>
-              <TrashButton label={forgetLabel(note.text)} disabled={saving} onClick={() => forget(note)} />
-            </div>
-          </Fragment>
-        ))}
-        {memoryOn && <MemoryCapacityWarning capacity={capacity} />}
-        {memoryOn && readError && notes !== null && <MemoryReadError readAgain={readAgain} />}
-        {error && <NoteRow tone="warn">{error}</NoteRow>}
-      </Card>
-      {memoryOn && (
-        <Card>
-          <TextRow
-            data-panel-form="memory-add"
-            value={draft}
-            placeholder={t("botPanel.memory.addPlaceholder", { name: bot.name })}
-            label={t("botPanel.memory.addPlaceholder", { name: bot.name })}
-            action={t("botPanel.ui.commonAdd")}
-            disabled={saving || index === null}
-            onChange={setDraft}
-            onSubmit={() => void add()}
-          />
-        </Card>
-      )}
-      {memoryOn && <MemoryJournalCard botName={bot.name} journal={journal} editable={bot.yourAccess !== "view"} onReverted={() => void readAgain()} />}
-      <ForgetUndoToast editor={editor} />
-    </>
-  );
+  const library = useMemoryLibrary(bot);
+  if (!library.memoryOn) return <Card><NoteRow>{t("botPanel.library.memoryOff", { name: bot.name })}</NoteRow></Card>;
+  return <MemoryLibrary bot={bot} library={library} />;
 }
 
 export function SkillsPage({ bot }: PageContext) {

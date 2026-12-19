@@ -50,6 +50,7 @@ import { DevicesGroup } from "./DevicesSettings";
 import { HomeGroup } from "./HomeSettings";
 import { ComputersGroup } from "./ComputersSettings";
 import { LoginsSettings } from "./LoginsSettings";
+import { VaultContacts } from "./VaultContacts";
 import { McpServersPanel } from "./McpServersPanel";
 import { NotificationRows } from "./NotificationSettingsRows";
 import { OpenAtLoginRow } from "./OpenAtLoginRow";
@@ -360,7 +361,10 @@ export function PermissionsPane({ has }: { has: Has }) {
 
 /** Grok's Vault: the logins bots sign in with, and 1Password. */
 export function VaultPane() {
-  return <LoginsSettings />;
+  return <>
+    <LoginsSettings />
+    <VaultContacts />
+  </>;
 }
 
 const versionTitle = () => `${productName()} ${appVersion()}`;

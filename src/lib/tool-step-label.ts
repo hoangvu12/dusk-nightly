@@ -3,7 +3,7 @@ import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import type { Message } from "@/state/store";
 
-type StepTool = Pick<NonNullable<Message["tool"]>, "name" | "summary" | "whose" | "label">;
+type StepTool = Pick<NonNullable<Message["tool"]>, "name" | "summary" | "whose" | "label" | "input">;
 
 const STEP_KEYS: Record<string, LocaleKey> = {
   bash: "toolStep.runCommand",
@@ -73,7 +73,9 @@ const STEP_KEYS: Record<string, LocaleKey> = {
   post_to_room: "toolStep.postToRoom",
   session_search: "toolStep.searchPastChats",
   memory_update: "toolStep.updateMemory",
-  memory_log: "toolStep.updateMemory",
+  recall_memory: "toolStep.recallMemory",
+  tell_me_about: "toolStep.tellMeAbout",
+  commitment: "toolStep.commitment",
   attach_file: "toolStep.attachFile",
   tool_result_read: "toolStep.readResult",
   select_computer: "toolStep.pickComputer",
@@ -83,6 +85,14 @@ const STEP_KEYS: Record<string, LocaleKey> = {
   other: "toolStep.useTool",
   mcp: "toolStep.useTool",
 };
+
+function contactAction(input: string | undefined): unknown {
+  try {
+    return (JSON.parse(input ?? "") as { action?: unknown })?.action;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Everything in the chat window is sentence case, a name made from a tool's own id too. */
 function sentence(words: string): string {
@@ -109,6 +119,7 @@ function stepWords(tool: StepTool): string {
   const id = ran && (ran.includes("_") || STEP_KEYS[ran]) ? ran : name;
   // Claude names a call mcp__agents__tool; the chat runtime names it agents_tool.
   const bare = id.replace(/^mcp__.+?__(?=.)/, "").replace(/^agents_(?=.)/, "");
+  if (bare.toLowerCase() === "vault_contact") return t(contactAction(tool.input) === "save" ? "toolStep.saveContact" : "toolStep.lookUpContact");
   const key = STEP_KEYS[bare.toLowerCase()];
   if (key) return t(key);
   if (/\s/.test(id)) return id;

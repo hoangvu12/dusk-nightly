@@ -15,18 +15,16 @@ import { BackupAis } from "./BackupAis";
 import { sessionsValue } from "./modals/SessionsModal";
 import { radioArrows, RadioRow } from "./rows";
 import { BotConversations } from "./Conversations";
-import { panelMemoryNotes } from "./memory-notes";
 import type { SheetPage } from "./modals/panel-modal";
 import { Card, NavRow } from "../ListRows";
-import { useMemoryDoc } from "./use-memory-doc";
+import { useMemoryCount } from "./use-memory-library";
 import { useSlackAvailable, useSlackBotState } from "../slack/use-slack";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
 
 function useMemoryLine(bot: Bot): string {
-  const memory = useMemoryDoc(bot);
+  const notes = useMemoryCount(bot) ?? 0;
   if (bot.memoryEnabled === false) return t("botPanel.memory.off");
-  const notes = memory.docs ? panelMemoryNotes(memory.docs).length : 0;
   return notes === 0 ? t("botPanel.memory.nothingYet") : notes === 1 ? t("botPanel.memory.note") : t("botPanel.memory.notes", { count: notes });
 }
 

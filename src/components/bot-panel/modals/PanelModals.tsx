@@ -20,7 +20,7 @@ export function PanelModal({ page, bot, derived, onClose }: {
     case "instructions":
       return <InstructionsModal bot={bot} derived={derived} onClose={onClose} />;
     case "memory":
-      return <MemoryModal bot={bot} derived={derived} onClose={onClose} />;
+      return <MemoryModal bot={bot} derived={derived} />;
     case "skills":
       return <SkillsModal bot={bot} onClose={onClose} />;
     case "identity":
