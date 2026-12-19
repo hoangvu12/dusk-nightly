@@ -317,7 +317,6 @@ import {
   sectionKey,
   Store,
   type BotRecord,
-  type GroupDefaultResponder,
   type GroupRecord,
   type Message,
   type TaskRecord,
@@ -3706,31 +3705,21 @@ function createChannel(value: unknown): GroupRecord {
       throw Object.assign(new Error("context must be at most 60 characters"), { status: 400 });
     }
   }
-  let setup:
-    | { bulletin: string; defaultResponder: GroupDefaultResponder; completed: true }
-    | undefined;
+  let setup: { bulletin: string; completed: true } | undefined;
   if (body.setup !== undefined) {
     if (!body.setup || typeof body.setup !== "object" || Array.isArray(body.setup)) {
       throw Object.assign(new Error("setup must be an object"), { status: 400 });
     }
-    const requested = body.setup as { bulletin?: unknown; defaultResponder?: unknown };
+    const requested = body.setup as { bulletin?: unknown };
     if (typeof requested.bulletin !== "string") {
       throw Object.assign(new Error("setup.bulletin must be a string"), { status: 400 });
     }
     if (requested.bulletin.length > 12_000) {
       throw Object.assign(new Error("setup.bulletin must be at most 12000 characters"), { status: 400 });
     }
-    const responder = checkedGroupResponder(requested.defaultResponder, memberIds);
-    if (!responder) throw Object.assign(new Error("invalid setup.defaultResponder"), { status: 400 });
-    setup = { bulletin: requested.bulletin, defaultResponder: responder, completed: true };
+    setup = { bulletin: requested.bulletin, completed: true };
   }
-  // the app's New group asks for its first member as leader; setup stays to finish
-  let chosen: GroupDefaultResponder | undefined;
-  if (!setup && body.defaultResponder !== undefined) {
-    chosen = checkedGroupResponder(body.defaultResponder, memberIds) ?? undefined;
-    if (!chosen) throw Object.assign(new Error("invalid defaultResponder"), { status: 400 });
-  }
-  return store.createGroup(name, memberIds, false, section, setup ?? (chosen ? { defaultResponder: chosen } : undefined));
+  return store.createGroup(name, memberIds, false, section, setup);
 }
 
 function updateChannel(groupId: string, value: unknown, caller?: { botId: string; threadId: string }): GroupRecord {

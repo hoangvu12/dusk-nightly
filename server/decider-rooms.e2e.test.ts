@@ -37,7 +37,6 @@ const openrouterRequests: JevRequest[] = [];
 let script: RouteScript = {};
 let openrouterScript: RouteScript = {};
 
-const routeRequests = () => jevRequests.filter((request) => request.body?.questions?.answer?.type === "choice");
 const keyChecks = () => jevRequests.filter((request) => request.body?.questions?.answer?.type === "noul");
 
 const api = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: any; text: string }> => {

@@ -9,7 +9,7 @@ import { DATA_DIR } from "../config.ts";
 import { selectGroupGoalCoordinator } from "../group-goal-run.ts";
 import { RoutineManager } from "../routines.ts";
 import { Store, roomDefaultResponder, roomResponders, type GroupRecord } from "../store.ts";
-import { createTeamBackup, importTeamBackup } from "../team-backup.ts";
+import { createTeamBackup } from "../team-backup.ts";
 import { parseTeamManifest } from "../team-manifest.ts";
 
 const FIXTURES = join(import.meta.dirname, "..", "..", "shared", "package-fixtures");

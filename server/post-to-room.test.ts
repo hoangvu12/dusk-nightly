@@ -10,6 +10,8 @@ import { readHandoffs } from "./testing/handoff-rows.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import "./server-line-packs.ts";
 import { serverLine } from "./server-lines.ts";
+import { ROOM_WALL_REFUSAL } from "./room-wall.ts";
+import { USE_SECRET_PATH } from "./routes/vault-placeholders.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const FAKE_CLAUDE_CLI = join(SERVER_DIR, "testing", "fake-claude-cli.ts");
@@ -288,6 +290,20 @@ describe("room messages through the local API", () => {
     const typed = (await messagesOf(room.threadId)).find((m) => m.role === "user" && m.text === "typed in the room");
     expect(typed).toBeTruthy();
     expect((typed as { via?: string }).via).toBeUndefined();
+  }, 40_000);
+});
+
+describe("the wall between a room and personal accounts", () => {
+  it("refuses a room turn the vault, sign-ins, connected apps and the screen, which the bot's own chat still reaches", async () => {
+    const bot = await makeBot("Walled", "Room wall");
+    const other = await makeBot("Walled Peer", "Room wall");
+    const room = await makeRoom("Wall room", [bot, other], "Room wall");
+    for (const path of [USE_SECRET_PATH, "/api/internal/request-credential", "/api/internal/request-sign-in", "/api/internal/fill-login", "/api/internal/request-screen-access", "/api/internal/connectors/gmail/tools"]) {
+      const inRoom = await internal("POST", path, { fromBotId: bot.id, fromThreadId: room.threadId });
+      expect(inRoom, path).toEqual({ status: 403, body: { error: ROOM_WALL_REFUSAL } });
+      const ownChat = await internal("POST", path, { fromBotId: bot.id, fromThreadId: bot.threadId });
+      expect(ownChat.body.error, path).not.toBe(ROOM_WALL_REFUSAL);
+    }
   }, 40_000);
 });
 
