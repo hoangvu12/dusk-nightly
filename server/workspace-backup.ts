@@ -842,6 +842,9 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
           pause.run(JSON.stringify(payload), row.id);
         }
       }
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_results'").get()) {
+        db.prepare("UPDATE thread_results SET delivered_at = ? WHERE delivered_at IS NULL").run(Date.now());
+      }
       db.exec("COMMIT");
     } finally { db.close(); }
   }

@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { createTrackedTaskLifecycle } from "./host/tracked-task-lifecycle.ts";
-import { createTrackedTasks, type LedgerContext, listTrackedTasks, parseListFilter, trackedTask, updateTrackedTasks } from "./tracked-tasks.ts";
+import { exportBotLedger, mergeBotLedger } from "./tracked-task-move.ts";
+import { botTasks, createTrackedTasks, type LedgerContext, listTrackedTasks, parseListFilter, trackedTask, updateTrackedTasks } from "./tracked-tasks.ts";
 
 function ledger(overrides: Partial<LedgerContext> = {}): LedgerContext {
   return { botId: `bot-${randomUUID()}`, prefixFrom: "Nova", editor: "thread:chat", threadId: "chat", latestRequest: "m-ask", mayOwn: (id) => id === "quill", ...overrides };
@@ -58,6 +59,31 @@ describe("tracked tasks", () => {
     expect(listed.closed.map((task) => task.key)).toEqual([closed!.key]);
     expect(parseListFilter({ include_body: true }, context)).toEqual({ error: expect.stringContaining("include_body needs keys") });
     expect(parseListFilter({ status_categories: ["completed"] }, context)).toEqual({ categories: ["completed"] });
+  });
+});
+
+describe("tracked tasks moving with their bot", () => {
+  it("arrive whole on the other device, which then reports the same ledger and numbers new tasks after them", () => {
+    const here = ledger();
+    const [report] = created(here, [{ title: "Report", body: "draft", links: [{ pr_url: "https://github.com/acme/app/pull/7" }] }, { title: "Slides" }]);
+    updateTrackedTasks(here, [{ key: report!.key, version: 1, status: "done" }]);
+    const sent = exportBotLedger(here.botId);
+    const there = ledger();
+    expect(mergeBotLedger(there.botId, sent)).toBe(true);
+    expect(exportBotLedger(there.botId)).toEqual(sent);
+    expect(botTasks(there.botId)).toEqual(botTasks(here.botId));
+    expect(created(there, [{ title: "Next" }])[0]!.key).toBe("NOV-3");
+  });
+
+  it("keep a task the other device changed since, and refuse a ledger that is not one", () => {
+    const here = ledger();
+    const [task] = created(here, [{ title: "Report" }]);
+    const there = ledger();
+    mergeBotLedger(there.botId, exportBotLedger(here.botId));
+    updateTrackedTasks(there, [{ key: task!.key, version: 1, title: "Report, their version" }]);
+    expect(mergeBotLedger(there.botId, exportBotLedger(here.botId))).toBe(true);
+    expect(trackedTask(there.botId, task!.key)!.title).toBe("Report, their version");
+    expect(mergeBotLedger(there.botId, { tasks: [{ key: "NOV-9" }] })).toBe(false);
   });
 });
 

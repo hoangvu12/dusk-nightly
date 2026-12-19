@@ -100,6 +100,17 @@ function selectWhereIn(db: DatabaseSync, table: string, select: string, column: 
   return found;
 }
 
+function stripPrivateTasks(db: DatabaseSync, threads: readonly string[], bots: readonly string[]): void {
+  const task = "bot_id || ' ' || key";
+  const tasks = [...new Set([
+    ...selectWhereIn(db, "tracked_tasks", task, "origin_thread", threads),
+    ...selectWhereIn(db, "tracked_tasks", task, "worker_thread", threads),
+    ...selectWhereIn(db, "tracked_tasks", task, "bot_id", bots),
+  ])];
+  for (const table of ["tracked_tasks", "tracked_task_revisions", "tracked_task_links", "tracked_task_messages"]) deleteWhereIn(db, table, task, tasks);
+  deleteWhereIn(db, "tracked_task_counters", "bot_id", bots);
+}
+
 /** A snapshot database with the private conversations' rows gone, then rebuilt so neither a search index nor a freed page
  * still holds their words. Only ever a snapshot copy, never the live database. */
 function strip(file: string, remove: (db: DatabaseSync) => void): void {
@@ -150,7 +161,9 @@ export function teamPrivateAttachments(root: string, messages: string, privacy: 
 export function stripTeamPrivate(snapshot: { messages: string; runtime: string }, privacy: TeamPrivacy): void {
   const threads = [...privacy.threads];
   strip(snapshot.messages, (db) => {
-    for (const table of ["messages", "thread_state", "chat_followups", "notification_log"]) deleteWhereIn(db, table, "thread_id", threads);
+    for (const table of ["messages", "thread_state", "chat_followups", "notification_log", "thread_results", "tracked_task_messages"]) deleteWhereIn(db, table, "thread_id", threads);
+    deleteWhereIn(db, "thread_results", "parent_thread", threads);
+    stripPrivateTasks(db, threads, [...privacy.bots]);
     // A tool's saved answer, kept only so a retried call repeats it: nothing says whose chat it came from.
     if (hasTable(db, "command_receipts")) db.exec("DELETE FROM command_receipts");
     if (!hasTable(db, "memory_files")) return;
