@@ -9775,7 +9775,7 @@
   "settings.docs.followUp.hint": "What happens to a message you send while a bot is busy.",
   "settings.docs.openAtLogin.hint": "Opens quietly when you sign in to this computer.",
   "settings.docs.shortcuts.hint": "Everything you can do without reaching for the mouse.",
-  "settings.docs.vault.empty": "Nothing saved yet",
+  "settings.docs.vault.empty": "No logins or secrets yet",
   "settings.docs.vault.emptyBody": "Add a login, or save a secret when a bot asks for one. Bots never see what's inside.",
   "settings.docs.ws.title": "Where your bots live",
   "settings.docs.ws.hint": "This computer, your clouds and your servers. Click one to switch to it.",
