@@ -1,0 +1,432 @@
+name: nightly
+
+# The fork's main: upstream dusk bot with our changes as commits, upstream
+# merged in as it releases. Tested with upstream's own suite, built as a
+# Windows installer, the Linux server package and the Android app, and
+# published as a prerelease. A red job stops the run before `publish`, so the
+# last good release stays.
+
+on:
+  schedule:
+    - cron: "0 20 * * *" # 03:00 in Vietnam
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if the code is unchanged since the last release
+        type: boolean
+        default: false
+      publish:
+        description: Publish the release; off tests a check/* branch without releasing
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'nightly' || github.ref }}
+  cancel-in-progress: false
+
+env:
+  TAG_MATCH: '-nightly[.]'
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.changed.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          fetch-depth: 0
+          filter: blob:none
+      - name: version
+        id: version
+        working-directory: src
+        run: |
+          echo "upstream=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+          echo "version=$(python3 .github/nightly/version.py --next "$(date -u +%Y%m%d%H%M)")" >> "$GITHUB_OUTPUT"
+          echo "fingerprint=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: skip when nothing changed
+        id: changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FINGERPRINT: ${{ steps.version.outputs.fingerprint }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,createdAt \
+            --jq "[.[] | select(.tagName | test(\"$TAG_MATCH\"))] | sort_by(.createdAt) | last | .tagName // empty")
+          last=""
+          if [ -n "$tag" ]; then
+            last=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq .body \
+              | sed -n 's/.*<!-- fingerprint: \([0-9a-f]*\) -->.*/\1/p')
+            echo "previous=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$FORCE" = "true" ] || [ "$last" != "$FINGERPRINT" ]; then
+            echo build=true >> "$GITHUB_OUTPUT"
+          else
+            echo "The code is unchanged since $tag; skipping."
+            echo build=false >> "$GITHUB_OUTPUT"
+          fi
+      - name: release notes
+        if: steps.changed.outputs.build == 'true'
+        working-directory: src
+        env:
+          UPSTREAM: ${{ steps.version.outputs.upstream }}
+          PREVIOUS: ${{ steps.changed.outputs.previous }}
+          FINGERPRINT: ${{ steps.version.outputs.fingerprint }}
+        run: |
+          {
+            echo "On upstream [dusk bot](https://github.com/DuskBotAI/duskbot) $UPSTREAM."
+            echo
+            echo "Personal, noncommercial build under the PolyForm Noncommercial License 1.0.0 (see LICENSE)."
+            echo
+            if [ -n "$PREVIOUS" ] && git merge-base --is-ancestor "$PREVIOUS" HEAD 2>/dev/null; then
+              echo "### Changes since the last nightly"
+              git log --first-parent --reverse --format='- %s' "$PREVIOUS..HEAD" | head -300
+            else
+              echo "The first nightly built from the fork's own main. Earlier nightlies were assembled from a patch queue, kept on the \`patches\` branch."
+            fi
+            echo
+            echo "<!-- fingerprint: $FINGERPRINT -->"
+          } > ../report.md
+          cat ../report.md
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: steps.changed.outputs.build == 'true'
+        with:
+          name: notes
+          path: report.md
+          if-no-files-found: error
+
+  static:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+      - uses: ./src/.github/actions/nightly-tree
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+      - working-directory: src
+        run: |
+          pnpm i18n:check
+          pnpm lint
+          pnpm typecheck
+          pnpm check:electron
+          pnpm --filter @duskbot/mobile typecheck
+          pnpm mobile:build
+
+  vitest:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    name: vitest (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+      - uses: ./src/.github/actions/nightly-tree
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+      - working-directory: src
+        run: node --input-type=commonjs -e "require('electron')"
+      - working-directory: src
+        env:
+          CI: "true"
+          DUSK_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
+          DUSK_VITEST_E2E: all
+          DUSK_VITEST_WORKERS: "4"
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=github-actions
+      - if: ${{ !cancelled() }}
+        working-directory: src
+        env:
+          DUSK_VITEST_RETRY_LOG: ${{ runner.temp }}/vitest-retries.jsonl
+        run: node scripts/testing/ci-retry-summary.mjs
+
+  node-tests:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+      - uses: ./src/.github/actions/nightly-tree
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+      - working-directory: src
+        run: pnpm test:packaged-server
+      - working-directory: src
+        timeout-minutes: 8
+        run: pnpm broker:test && pnpm test:electron
+
+  windows:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+      - uses: ./src/.github/actions/nightly-tree
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+      - name: package (unsigned)
+        working-directory: src
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+          const checkedByStatic = 'node scripts/typecheck.mjs && ';
+          if (!pkg.scripts.build.startsWith(checkedByStatic)) throw new Error('Review the Windows build command');
+          pkg.scripts.build = pkg.scripts.build.slice(checkedByStatic.length);
+          writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          NODE
+          pnpm package:win
+      - name: start the packaged server
+        working-directory: src
+        run: |
+          res=release/win-unpacked/resources
+          HOME="$RUNNER_TEMP/dusk-smoke" USERPROFILE="$RUNNER_TEMP/dusk-smoke" \
+            DUSK_PORT=21987 node "$res/server/index.js" > "$RUNNER_TEMP/server.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 1 90); do
+            if curl -fsS --max-time 2 http://127.0.0.1:21987/api/health >/dev/null 2>&1; then
+              echo "packaged server answered /api/health"
+              kill $pid 2>/dev/null || true
+              exit 0
+            fi
+            kill -0 $pid 2>/dev/null || break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/server.log" || true
+          kill $pid 2>/dev/null || true
+          exit 1
+      - name: the license is in the installer, the zip and the unpacked app
+        run: |
+          v="${{ needs.prepare.outputs.version }}"
+          mkdir -p "$RUNNER_TEMP/setup"
+          7z x -y -o"$RUNNER_TEMP/setup" "src/release/DuskBot-$v-setup.exe" > /dev/null
+          app=$(find "$RUNNER_TEMP/setup" -name 'app-64.7z' | head -1)
+          7z x -y -o"$RUNNER_TEMP/setup/app" "$app" > /dev/null
+          python src/.github/nightly/check-license.py --license src/LICENSE \
+            "$RUNNER_TEMP/setup/app" "src/release/DuskBot-$v-win-x64.zip" src/release/win-unpacked
+          du -sh src/release/win-unpacked src/release/*.exe src/release/*.zip
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows
+          path: |
+            src/release/DuskBot-*-setup.exe
+            src/release/DuskBot-*-win-x64.zip
+          if-no-files-found: error
+
+  # The server and CLI as upstream's npm package (release.yml's "Server and
+  # CLI package"): `npm i -g duskbot-<version>.tgz`, then `duskbot serve`.
+  linux-server:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+      - uses: ./src/.github/actions/nightly-tree
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+      - name: build and pack
+        working-directory: src
+        run: |
+          pnpm exec vite build
+          pnpm build:server
+          node --input-type=module -e "import { packCli } from './scripts/release-assets.ts'; console.log(packCli('release', process.argv[1]))" "${{ needs.prepare.outputs.version }}"
+      - name: install the package and start its server
+        run: |
+          v="${{ needs.prepare.outputs.version }}"
+          python3 src/.github/nightly/check-license.py --license src/LICENSE "src/release/duskbot-$v.tgz"
+          prefix="$RUNNER_TEMP/prefix"
+          npm install --global --prefix "$prefix" "src/release/duskbot-$v.tgz"
+          HOME="$RUNNER_TEMP/home" DUSK_PORT=21988 "$prefix/bin/duskbot" serve > "$RUNNER_TEMP/server.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 1 90); do
+            if curl -fsS --max-time 2 http://127.0.0.1:21988/api/health >/dev/null 2>&1; then
+              echo "installed server answered /api/health"
+              kill $pid; exit 0
+            fi
+            kill -0 $pid 2>/dev/null || break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/server.log"; kill $pid 2>/dev/null || true; exit 1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: linux-server
+          path: src/release/duskbot-${{ needs.prepare.outputs.version }}.tgz
+          if-no-files-found: error
+
+  # Upstream's release.yml "Android APK builds", signed with our key when the run
+  # publishes and with a throwaway key otherwise. Both use upstream's stand-in
+  # Firebase file: the nightly app has no push while it is closed.
+  # versionCode is the nightly stamp in minutes since 2026-01-01T00:00Z (UTC):
+  # it goes up with every nightly and stays under Android's 2,100,000,000.
+  android:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      code: ${{ steps.build.outputs.code }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.publish) }}
+      APP_ID: bot.dusk.mobile.nightly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+      - uses: ./src/.github/actions/nightly-tree
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            src/apps/mobile/android/**/*.gradle*
+            src/apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
+      - name: fetch Maven Central through Google's mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/central-mirror.gradle <<'GRADLE'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def useMirror = { RepositoryHandler repos ->
+            repos.all { repo ->
+              if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith('https://repo.maven.apache.org/maven2')) {
+                repo.url = mirror
+              }
+            }
+          }
+          settingsEvaluated { settings ->
+            useMirror(settings.pluginManagement.repositories)
+            useMirror(settings.dependencyResolutionManagement.repositories)
+          }
+          allprojects { project -> useMirror(project.repositories); useMirror(project.buildscript.repositories) }
+          GRADLE
+      - name: build and sign the APK
+        id: build
+        working-directory: src
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          stamp=${VERSION##*.}
+          code=$(( ($(date -u -d "${stamp:0:4}-${stamp:4:2}-${stamp:6:2}T${stamp:8:2}:${stamp:10:2}:00Z" +%s) - $(date -u -d 2026-01-01T00:00:00Z +%s)) / 60 ))
+          export DUSK_ANDROID_VERSION_NAME="$VERSION" DUSK_ANDROID_VERSION_CODE="$code"
+          export DUSK_ANDROID_KEYSTORE="$RUNNER_TEMP/android.keystore" DUSK_ANDROID_GOOGLE_SERVICES="$RUNNER_TEMP/google-services.json"
+          export DUSK_ANDROID_APK_OUT="$RUNNER_TEMP/apk"
+          if [ "$RELEASE" = true ]; then
+            for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+              [ -n "${!name}" ] || { echo "::error::the $name secret is not set; a published APK must be signed with our key"; exit 1; }
+            done
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$DUSK_ANDROID_KEYSTORE"
+            export DUSK_ANDROID_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" DUSK_ANDROID_KEY_ALIAS="$ANDROID_KEY_ALIAS" DUSK_ANDROID_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
+          else
+            export DUSK_ANDROID_KEYSTORE_PASSWORD="check-$GITHUB_RUN_ID" DUSK_ANDROID_KEY_PASSWORD="check-$GITHUB_RUN_ID" DUSK_ANDROID_KEY_ALIAS=check
+            keytool -genkeypair -keystore "$DUSK_ANDROID_KEYSTORE" -alias check -keyalg RSA -keysize 2048 -validity 2 \
+              -storepass "$DUSK_ANDROID_KEYSTORE_PASSWORD" -keypass "$DUSK_ANDROID_KEY_PASSWORD" -dname "CN=dusk nightly check" > /dev/null
+          fi
+          cat > "$DUSK_ANDROID_GOOGLE_SERVICES" <<JSON
+          {"project_info":{"project_number":"000000000000","project_id":"dusk-nightly-no-push","storage_bucket":"dusk-nightly-no-push.appspot.com"},
+           "client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000","android_client_info":{"package_name": "$APP_ID"}},
+           "oauth_client":[],"api_key":[{"current_key":"no-push"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],
+           "configuration_version":"1"}
+          JSON
+          apps/mobile/scripts/build-android-apk.sh || {
+            echo "::warning::the APK build failed once (Maven Central answers runners with 429 now and then); retrying in 60 s"
+            sleep 60
+            apps/mobile/scripts/build-android-apk.sh; }
+          rm -f "$DUSK_ANDROID_KEYSTORE"
+          apk="$DUSK_ANDROID_APK_OUT/DuskBot-Nightly-$VERSION.apk"
+          mv "$DUSK_ANDROID_APK_OUT/dusk-bot-$VERSION.apk" "$apk"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "${tools}aapt2" dump badging "$apk" | grep -q "package: name='$APP_ID' versionCode='$code' versionName='$VERSION'" || {
+            echo "::error::the APK is not $APP_ID $VERSION (code $code)"; exit 1; }
+          for abi in arm64-v8a armeabi-v7a; do
+            unzip -l "$apk" | grep -q "lib/$abi/" || { echo "::error::the APK has no $abi libraries"; exit 1; }
+          done
+          (cd "$DUSK_ANDROID_APK_OUT" && sha256sum "${apk##*/}" > "${apk##*/}.sha256")
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android
+          path: ${{ runner.temp }}/apk/DuskBot-Nightly-*
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, static, vitest, node-tests, windows, linux-server, android]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.publish)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+      - uses: ./src/.github/actions/nightly-tree
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+          install: "false"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: dist
+          merge-multiple: true
+      - name: release
+        env:
+          DUSK_RELEASE_SIGNING_KEY: ${{ secrets.DUSK_RELEASE_SIGNING_KEY }}
+          ANDROID_CODE: ${{ needs.android.outputs.code }}
+        run: |
+          cp src/LICENSE dist/LICENSE
+          (cd dist && sha256sum $(ls DuskBot-* duskbot-* | grep -v '[.]sha256$') > SHA256SUMS)
+          node --input-type=module -e '
+            import { readFileSync, writeFileSync } from "node:fs";
+            import { releaseManifest } from "./src/scripts/release-manifest.ts";
+            const { VERSION, ANDROID_CODE, GITHUB_REPOSITORY } = process.env;
+            const android = { version: VERSION, code: Number(ANDROID_CODE), url: `https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/DuskBot-Nightly-${VERSION}.apk` };
+            const manifest = releaseManifest(readFileSync("dist/SHA256SUMS", "utf8"), VERSION, process.env.DUSK_RELEASE_SIGNING_KEY, Date.now(), { android });
+            writeFileSync("dist/latest.json", `${JSON.stringify(manifest, null, 2)}\n`);'
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "dusk nightly $VERSION" --notes-file dist/report.md --prerelease --latest=false \
+            dist/DuskBot-* dist/duskbot-* dist/LICENSE dist/SHA256SUMS dist/latest.json
+      - name: point the update feed at this release
+        run: |
+          gh release view feed --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create feed --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "update feed" --notes "The signed latest.json installed dusk nightly apps and servers update from."
+          gh release upload feed dist/latest.json --repo "$GITHUB_REPOSITORY" --clobber
+      - name: keep the last 14 nightlies
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,createdAt \
+            --jq "[.[] | select(.tagName | test(\"$TAG_MATCH\"))] | sort_by(.createdAt) | reverse | .[14:] | .[].tagName" |
+          while read -r tag; do
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          done

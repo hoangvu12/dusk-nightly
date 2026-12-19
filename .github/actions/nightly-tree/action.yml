@@ -1,0 +1,36 @@
+name: nightly tree
+description: In the checkout at src/, stamp the nightly version and install its dependencies with Node 24 and pnpm.
+
+inputs:
+  version:
+    description: The nightly version stamped into package.json
+    required: true
+  install:
+    description: Run pnpm install
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: stamp the nightly version
+      shell: bash
+      working-directory: src
+      env:
+        VERSION: ${{ inputs.version }}
+      run: python3 .github/nightly/version.py --set "$VERSION"
+    - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
+      with:
+        package_json_file: src/package.json
+    - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      with:
+        node-version: 24
+        cache: pnpm
+        cache-dependency-path: src/pnpm-lock.yaml
+    - name: CPU
+      shell: bash
+      run: |
+        echo "CPU: $(node -p 'const os = require("os"); `${os.cpus()[0].model.trim()}, ${os.availableParallelism()} cores`')" | tee -a "$GITHUB_STEP_SUMMARY"
+    - if: inputs.install == 'true'
+      shell: bash
+      working-directory: src
+      run: pnpm install --frozen-lockfile
