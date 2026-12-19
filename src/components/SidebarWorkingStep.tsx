@@ -42,7 +42,7 @@ export function sidebarWorkingWord(status: LiveStatus | null, label: string | un
   return word && word.length <= SIDEBAR_WORD_MAX ? word : plainWord("working");
 }
 
-type WorkingRowBot = Pick<Bot, "id" | "threadId" | "tasks" | "color" | "mascotBody" | "mascotFaceColor">;
+type WorkingRowBot = Pick<Bot, "id" | "threadId" | "tasks" | "color" | "look" | "mascotFaceColor">;
 
 /** A working row's preview: one short word, after the bot's tiny mascot at work when `mascot` gives its size. */
 export function SidebarWorkingWord({ bot, last, mascot, className }: { bot: WorkingRowBot; last?: Message; mascot?: number; className?: string }) {
@@ -51,7 +51,7 @@ export function SidebarWorkingWord({ bot, last, mascot, className }: { bot: Work
   const word = sidebarWorkingWord(live.status, live.label, threadId === bot.threadId ? last : undefined);
   return (
     <span data-sidebar-working-word="" className={cn("flex min-w-0 items-center gap-1.5", className)}>
-      {mascot !== undefined && <WorkingMascot bot={bot} size={mascot} seed={threadId} />}
+      {mascot !== undefined && <WorkingMascot bot={bot} size={mascot} />}
       <span dir="auto" className="truncate">{word}</span>
     </span>
   );

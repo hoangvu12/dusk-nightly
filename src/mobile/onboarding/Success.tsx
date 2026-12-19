@@ -66,7 +66,7 @@ export function Success({ name, onDone }: { name: string; onDone: () => void }) 
                 animate={{ x: seat.x, y: seat.y, rotate: seat.r, scale: 1, opacity: 1 }}
                 transition={{ ...spring.lively, stiffness: 260, damping: 22, delay: reduced ? 0 : 0.06 * i, opacity: { duration: dur.fast } }}>
                 <span className="dusk-float relative block" style={{ animationDuration: `${5 + (i % 3)}s` }}>
-                  {bot ? <BotAvatar bot={bot} size={72} state="happy" label="" /> : <MausAvatar color="blue" bodyId="kit" size={72} state="happy" label="" />}
+                  {bot ? <BotAvatar bot={bot} size={72} state="happy" label="" /> : <MausAvatar color="blue" size={72} state="happy" label="" />}
                 </span>
               </motion.div>
             );

@@ -14,7 +14,7 @@ const SETTLE_MS = 1500;
 
 /** What the picture depends on, so it is drawn again only when the bot's look changes. */
 export function avatarLook(bot: AvatarBot): string {
-  return [bot.id, bot.avatarUrl ?? "", bot.avatarCrop ?? "", bot.avatarZoom ?? "", bot.avatarFocusX ?? "", bot.avatarFocusY ?? "", bot.color, bot.mascotBody ?? "", bot.mascotFaceColor ?? ""].join("|");
+  return [bot.id, bot.avatarUrl ?? "", bot.avatarCrop ?? "", bot.avatarZoom ?? "", bot.avatarFocusX ?? "", bot.avatarFocusY ?? "", bot.color, bot.look ?? "", bot.mascotFaceColor ?? ""].join("|");
 }
 
 /** The bot's still mark as an SVG document, on a soft disc of its own colour (the mark is pixel art with flat paint). */

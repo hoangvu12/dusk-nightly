@@ -11,8 +11,8 @@ import {
   type MausState,
 } from "@/lib/mascot";
 import { BOT_AVATAR_CROPS } from "../../shared/bot-avatar";
-import { DUSK_BODY_IDS, DUSK_BODY_NAMES } from "../../shared/body-migration";
-import { DEFAULT_BOT_BODY, wearsBody, type BotBodyId } from "../../shared/bot-body";
+import { takoLookId } from "../../shared/tako-looks";
+import { LookGrid } from "./LookGrid";
 import { BotAvatar, MausAvatar } from "./Avatar";
 import { AvatarImageGenerator } from "./AvatarImageGenerator";
 import { AvatarFraming, OrganizationAvatarIcons, RESET_MASCOT_PATCH, useAvatarImage, type AvatarPatch } from "./avatar-editing";
@@ -142,7 +142,7 @@ export function BotProfileAvatarCard({
                   title={expression}
                   aria-label={`Use ${expression} expression`}
                 >
-                  <MausAvatar color={bot.color} faceColor={bot.mascotFaceColor} bodyId={bot.mascotBody ?? undefined} state={expression} size={32} animated={false} />
+                  <MausAvatar color={bot.color} faceColor={bot.mascotFaceColor} look={bot.look} state={expression} size={32} animated={false} />
                 </button>
               ))}
             </div>
@@ -171,13 +171,9 @@ export function BotProfileAvatarCard({
             </div>
 
             <div className={LABEL}>
-              {t("botIdentity.body")}
+              {t("botPanel.avatar.looks")}
             </div>
-            <div className="grid grid-cols-5 gap-1">
-              {DUSK_BODY_IDS.map((id) => (
-                <BodyButton key={id} id={id} name={DUSK_BODY_NAMES[id]} bot={bot} busy={busy} onPatch={onPatch} />
-              ))}
-            </div>
+            <LookGrid color={bot.color} faceColor={bot.mascotFaceColor} selected={takoLookId(bot.look)} disabled={busy} onPick={(look) => onPatch({ look })} />
           </>
         )}
 
@@ -193,31 +189,5 @@ export function BotProfileAvatarCard({
         {error && <div role="alert" className="mt-3 text-[12px] leading-4 text-danger">{error}</div>}
       </div>
     </div>
-  );
-}
-
-function BodyButton({ id, name, bot, busy, onPatch }: {
-  id: BotBodyId;
-  name: string;
-  bot: Bot;
-  busy: boolean;
-  onPatch: (patch: AvatarPatch) => void;
-}) {
-  const selected = wearsBody(bot.mascotBody ?? DEFAULT_BOT_BODY, id);
-  return (
-    <button
-      type="button"
-      disabled={busy}
-      aria-pressed={selected}
-      aria-label={`Use the ${name} body`}
-      onClick={() => onPatch({ mascotBody: id })}
-      className={cn(
-        "flex h-12 cursor-pointer items-center justify-center rounded-[10px] transition-colors duration-[120ms] ease-[ease] disabled:opacity-50",
-        FOCUS,
-        selected ? "bg-ink/8 text-ink" : "text-ink/68 hover:bg-ink/5",
-      )}
-    >
-      <MausAvatar color={bot.color} faceColor={bot.mascotFaceColor} bodyId={id} size={32} animated={false} trackPointer={false} />
-    </button>
   );
 }

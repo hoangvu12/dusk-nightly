@@ -26,7 +26,7 @@ export function UpdateArt({ updated, className, children }: { updated: boolean; 
       <img src={updateScene} alt="" aria-hidden="true" draggable={false}
         className="pointer-events-none absolute inset-0 size-full select-none object-cover object-[50%_38%] [image-rendering:pixelated]" />
       <span aria-hidden="true" className="absolute left-1/2 top-[26px] flex -translate-x-1/2">
-        <MausAvatar color="purple" bodyId="kit" size={36} state="waking" animated={false} trackPointer={false} />
+        <MausAvatar color="purple" size={36} state="waking" animated={false} trackPointer={false} />
       </span>
       {updated && (
         <span className="absolute left-3 top-3 rounded-full bg-[#fdfdfd]/88 px-2 py-0.5 text-[11px] font-semibold leading-4 text-[#1c1c1c]">

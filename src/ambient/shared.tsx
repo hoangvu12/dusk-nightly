@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { animate, motion, useMotionValue, useReducedMotion, type MotionValue } from "motion/react";
 import { MausAvatar, type MausAvatarHandle } from "@/components/Avatar";
 import type { MarkReaction, MarkState } from "@/components/mascot-engine";
-import type { BotBodyId } from "../../shared/bot-body";
 import { isBusy } from "./mood";
 import type { AmbientBot, AmbientBridge, AmbientSnapshot, AmbientStatus, AmbientStep, DockLayout, IslandLayout } from "./types";
 
@@ -223,7 +222,7 @@ export function BotMark({ bot, size, state, animated, awake = false, shown, inde
       <MausAvatar
         ref={mark}
         color={bot.color}
-        bodyId={(bot.body ?? undefined) as BotBodyId | undefined}
+        look={bot.look}
         faceColor={bot.face}
         size={size}
         state={state ?? markState(bot.status, bot.step)}

@@ -483,7 +483,7 @@ describe("the Connect Apps window", () => {
         const state = { signedIn: false, enabled: false as boolean | undefined };
         viaApi(state, (method) => method === "POST" ? { status: "started", url: "https://connect.composio.dev/link/ln_attio" } : { status: connected ? "connected" : "waiting" });
         expect(shownLabel(), "the first time, the one button signs in to Composio").toBe("Sign in to Composio");
-        expect(keyCard()?.querySelector("svg[shape-rendering=crispEdges], [data-pixel-state]"), "no art on the one-time step").toBeNull();
+        expect(keyCard()?.querySelector("[data-dusk-mark]"), "no art on the one-time step").toBeNull();
         await act(async () => { primary()!.click(); });
         await flush();
         expect(fixture.api).toHaveBeenCalledWith("/api/mcp/servers", { method: "POST", body: JSON.stringify({ name: "composio-connect", type: "http", url: "https://connect.composio.dev/mcp", enabled: false }) });

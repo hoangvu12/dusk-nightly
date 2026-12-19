@@ -2,9 +2,10 @@ import { Component, type ReactNode } from "react";
 
 import { t } from "@/lib/i18n";
 import { isStaleChunkError, reloadForStaleChunks } from "@/lib/stale-chunks";
-import { stillSvgPaths } from "@/pixel/core";
+import { TAKO_VIEWBOX } from "@/tako/draw";
+import { stillTakoMarkup } from "@/tako/engine";
 
-const goo = stillSvgPaths("goo", { scale: 1 });
+const brokenTako = stillTakoMarkup("sad", { ink: "#f75e51" });
 
 // React unmounts everything below a root that has no error boundary when a render or an effect throws (react.dev,
 // "Catching rendering errors with an error boundary"), which left a page showing only the body's background.
@@ -26,10 +27,7 @@ export class PageBoundary extends Component<{ children: ReactNode }, { error: Er
     return (
       <div role="alert" className="flex min-h-[100dvh] items-center justify-center p-6 text-center">
         <div className="flex max-w-md flex-col items-center">
-          <svg viewBox={`0 0 ${goo.G} ${goo.G}`} width={96} height={96} aria-hidden="true" shapeRendering="crispEdges">
-            <path d={goo.body} fill="#f75e51" />
-            <path d={goo.eyes} fill="#ffffff" />
-          </svg>
+          <svg viewBox={TAKO_VIEWBOX} width={96} height={96} aria-hidden="true" overflow="visible" dangerouslySetInnerHTML={{ __html: brokenTako }} />
           <h1 className="mt-5 text-lg font-semibold tracking-[-0.01em] text-ink">{t("page.broken.title")}</h1>
           {/* the error itself stays in the console: a person reads what to do, never a stack or a file name */}
           <p className="mt-1.5 text-sm font-medium text-ink-secondary">{isStaleChunkError(this.state.error) ? t("error.plain.updated") : t("page.broken.body")}</p>

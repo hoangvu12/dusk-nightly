@@ -1327,7 +1327,7 @@ export function ComputerPanel({
           <ComputerFullscreenNote
             busy={busy}
             text={waking ? t("computer.wakingUp") : screenLine}
-            mark={<MausAvatar color={bot.color} bodyId={bot.mascotBody ?? undefined} gradient={[FULLSCREEN_MARK, FULLSCREEN_MARK, FULLSCREEN_MARK]} size={56} state={busy ? "thinking" : "idle"} label={bot.name} />}
+            mark={<MausAvatar color={bot.color} look={bot.look} gradient={[FULLSCREEN_MARK, FULLSCREEN_MARK, FULLSCREEN_MARK]} size={56} state={busy ? "thinking" : "idle"} label={bot.name} />}
           >
             {!busy && placeActionButton(nextStep, fullscreenActionCls)}
             {phase === "local" && !isLinux && localMisses >= 3 && (

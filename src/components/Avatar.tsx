@@ -13,8 +13,6 @@ import { MASCOT_INK, type MausColor, type MausMotion, type MausState } from "@/l
 import { DuskMark, type DuskMarkHandle } from "./mascot-view";
 import { hoverGaze, type MarkReaction } from "./mascot-engine";
 import { avatarCropRadius, botAvatarProfile, clampAvatarFocus, clampAvatarZoom, mascotFaceInk, type BotAvatarCrop, type MascotFaceColor } from "../../shared/bot-avatar";
-import { bodyShapeFor, type StoredBodyId } from "../../shared/bot-body";
-import { useHalloweenDressed, wornBody } from "@/lib/halloween-dress";
 
 export const EYE_SCALE = 1.12;
 export const MOUTH_WEIGHT = 11;
@@ -78,7 +76,7 @@ export type MausAvatarProps = {
   lookAround?: number;
   trackPointer?: boolean;
   animated?: boolean;
-  bodyId?: StoredBodyId;
+  look?: string | null;
   gradient?: [string, string, string];
   faceColor?: MascotFaceColor | null;
   /** The bot whose app moments this mark answers (see mascot-events). */
@@ -101,7 +99,7 @@ function MausAvatarComponent(
     gaze,
     trackPointer = true,
     animated = true,
-    bodyId,
+    look: lookId,
     gradient,
     faceColor,
     cueKey,
@@ -151,7 +149,7 @@ function MausAvatarComponent(
     >
       <DuskMark
         ref={inner}
-        body={bodyShapeFor(bodyId)}
+        look={lookId}
         colour={inkFor(color, gradient)}
         eyes={eyeInk ?? faceInk ?? undefined}
         state={motionState ?? state}
@@ -181,7 +179,7 @@ export type BotAvatarProps = Omit<MausAvatarProps, "color" | "gradient"> & {
     avatarZoom?: number;
     avatarFocusX?: number;
     avatarFocusY?: number;
-    mascotBody?: StoredBodyId | null;
+    look?: string | null;
     mascotFaceColor?: MascotFaceColor | null;
   };
 };
@@ -203,7 +201,6 @@ export function resolveBotAvatarOutcome(params: {
 
 export function BotAvatar({ bot, size = 44, label, readable = false, ...mascotProps }: BotAvatarProps) {
   const profile = botAvatarProfile(bot);
-  const dressed = useHalloweenDressed();
   const [imageFailed, setImageFailed] = useState(false);
 
   useEffect(() => setImageFailed(false), [profile.avatarUrl]);
@@ -217,7 +214,7 @@ export function BotAvatar({ bot, size = 44, label, readable = false, ...mascotPr
   if (outcome !== "flatImage") {
     return (
       <MausAvatar
-        bodyId={wornBody(bot.mascotBody, bot.color, dressed)}
+        look={bot.look}
         {...mascotProps}
         color={bot.color}
         faceColor={bot.mascotFaceColor}

@@ -19,7 +19,7 @@ export type BotPatch = Partial<
     | "vpsAlias"
     | "color"
     | "mascotExpression"
-    | "mascotBody"
+    | "look"
     | "mascotFaceColor"
     | "avatarUrl"
     | "avatarCrop"

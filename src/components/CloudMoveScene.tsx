@@ -104,7 +104,7 @@ const bandSpot = (slot: { x: number; y: number }, size: number) => `translate(${
 /** Bots and their way to dusk cloud, as a short band: asleep on this computer, on the cloud, or hopping across.
  * One bot stands alone; a group chat's bots (up to three drawn) stand side by side and hop one after another. */
 export function CloudHopScene({ bots, on, asleep = false, sky = true, className }: {
-  bots: readonly Pick<Bot, "id" | "color" | "mascotBody" | "name">[];
+  bots: readonly Pick<Bot, "id" | "color" | "look" | "name">[];
   on: "laptop" | "cloud";
   asleep?: boolean;
   /** false: no sky of its own, the scene sits on its card's surface */
@@ -125,7 +125,7 @@ export function CloudHopScene({ bots, on, asleep = false, sky = true, className 
         const dx = (index - (shown.length - 1) / 2) * BAND.gap;
         const from = { x: BAND_ON.laptop.x + dx, y: BAND_ON.laptop.y }, to = { x: BAND_ON.cloud.x + dx, y: BAND_ON.cloud.y };
         const peak = `translate(${(from.x + to.x) / 2 - size / 2}px, ${Math.min(from.y, to.y) - size - 26}px)`;
-        const mascot = <MausAvatar color={bot.color} bodyId={bot.mascotBody ?? undefined} size={size} state={state} trackPointer={false} animated={!reduced} label="" />;
+        const mascot = <MausAvatar color={bot.color} look={bot.look} size={size} state={state} trackPointer={false} animated={!reduced} label="" />;
         if (reduced) return <span key={`${bot.id}-${on}`} data-bot-at={on} className="absolute left-0 top-0 block animate-fade-in" style={{ transform: bandSpot(on === "cloud" ? to : from, size) }}>{mascot}</span>;
         const order = on === "cloud" ? index : shown.length - 1 - index;
         return <motion.span key={bot.id} data-bot-at={on} className="absolute left-0 top-0 block will-change-transform" initial={false}

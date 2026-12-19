@@ -71,6 +71,11 @@ const MOTIONS = {
     return { eye: calm > 0.6 ? "sleepy" : "pill", open: 1 - pulse(t, 0.7, 0.15) - pulse(t, 1.85, 0.2) - pulse(t, 5.35, 0.2),
       earRaiseL: -50 * calm + settle, earRaiseR: -50 * calm + settle, scaleY: 1 - 0.035 * calm + 0.02 * b, scaleX: 1 + 0.03 * calm - 0.012 * b, ripple: 1.5, ripplePhase: (TAU * t) / 3 };
   } },
+  chilled: { seconds: 6, stillAt: 2, pose(t) {
+    const b = sine(t, 3);
+    return { eye: "sleepy", open: 1 - pulse(t, 4.2, 0.22), earRaiseL: -50 + 1.5 * b, earRaiseR: -50 + 1.5 * b,
+      scaleY: 0.965 + 0.02 * b, scaleX: 1.03 - 0.012 * b, ripple: 1.5, ripplePhase: (TAU * t) / 3 };
+  } },
   petted: { seconds: 3, stillAt: 1.4, pose(t) {
     const touch = hold(t, 0.3, 0.55, 2.3, 2.5), stroke = Math.sin((TAU * (t - 0.5)) / 0.9) * touch;
     const spring = 12 * pulse(t, 2.5, 0.3);

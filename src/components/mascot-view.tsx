@@ -1,27 +1,29 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
-import { createPixel, stillFrame, stillSvgPaths, type PixelBot, type PixelState } from "@/pixel/engine";
-import { duskBody } from "../../shared/body-migration";
-import { EXPRESSION_STATES, pixelReaction, pixelState, type MarkGaze, type MarkPoke, type MarkReaction } from "./mascot-engine";
+import { TAKO_VIEWBOX } from "@/tako/draw";
+import { createTako, stillTakoMarkup, takoReaction, type TakoBot } from "@/tako/engine";
+import { takoMotion } from "@/tako/poses";
+import { takoLookId } from "../../shared/tako-looks";
+import { EXPRESSION_STATES, type MarkGaze, type MarkPoke, type MarkReaction } from "./mascot-engine";
+import { usePrefersReducedMotion } from "./mascot-clock";
 import { onMascotCue } from "./mascot-events";
-import { ATTENTION } from "./mascot-attention";
 
 const useClientLayoutEffect = typeof document === "undefined" ? useEffect : useLayoutEffect;
 
-/** How long a mark keeps looking at the composer after the last keystroke. */
 const WATCH_MS = 1400;
 const COMPOSER_GAZE = { x: 0.15, y: 0.75 };
+const POKE_REACTION: Record<MarkPoke, MarkReaction> = { spin: "spin", bounce: "hop", nod: "nod" };
 
 export interface DuskMarkProps {
-  /** Any body id a bot was saved with; unknown ids wear the default. */
-  body: string;
-  /** CSS paint for the body. */
+  /** Any look id a bot was saved with; unknown ids draw the plain tako. */
+  look?: string | null;
+  /** CSS paint for the body and its look. */
   colour: string;
-  /** CSS paint for the eyes. */
+  /** CSS paint for the eyes and a hat's brim line. */
   eyes?: string;
   state?: string;
   size?: number;
-  /** False draws the state's eyes once and never moves. */
+  /** False draws the state's still frame once and never moves. */
   animated?: boolean;
   /** A resting mark looks up, surprised, while the pointer is on it. */
   emphasized?: boolean;
@@ -30,8 +32,10 @@ export interface DuskMarkProps {
   /** Index into the older expression list, held until it changes. */
   expression?: number;
   label?: string | null;
-  /** False: no blinks or settling of its own between turns. */
+  /** False: no motion of its own between turns. */
   life?: boolean;
+  /** False shows the tako pondering where a thinking state would play the three dots. */
+  thinkingDots?: boolean;
   /** The bot whose app moments (a message typed, a chat opened) this mark answers. */
   cueKey?: string;
   className?: string;
@@ -47,88 +51,37 @@ export interface DuskMarkHandle {
   react: (kind: MarkReaction) => void;
 }
 
-/** How a body is drawn in its box so every body looks the same size: `scale` evens out visual weight (mostly filled area,
- * some bounding box) and `x`/`y` move the silhouette's optical centre to the box's centre, all as fractions of the box. */
-export interface BodyFit { scale: number; x: number; y: number }
-
-// the median body's weight; the largest a body may grow to is 96% of the box on its longer side
-const FIT_TARGET = 0.716;
-const FIT_MAX_EXTENT = 0.96;
-const fits = new Map<string, BodyFit>();
-const staticPaths = new Map<string, { G: number; body: string; eyes: string }>();
-
-function cachedStillPaths(body: string, state: PixelState): { G: number; body: string; eyes: string } {
-  const key = `${body}:${state}`;
-  const known = staticPaths.get(key);
-  if (known) return known;
-  const computed = stillSvgPaths(body, { scale: 1, state });
-  staticPaths.set(key, computed);
-  return computed;
-}
-
-export function bodyFit(body: string): BodyFit {
-  const known = fits.get(body);
-  if (known) return known;
-  const f = stillFrame(body, { scale: 1 });
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, area = 0, sy = 0;
-  for (let y = 0; y < f.H; y++) for (let x = 0; x < f.W; x++) {
-    if (!f.paint[y * f.W + x]) continue;
-    area++; sy += y + 0.5;
-    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-  }
-  let fit: BodyFit = { scale: 1, x: 0, y: 0 };
-  if (area) {
-    const G = f.G, w = (x1 - x0 + 1) / G, h = (y1 - y0 + 1) / G, a = area / (G * G);
-    const weight = 0.7 * Math.sqrt(a) + 0.3 * Math.sqrt(w * h);
-    const scale = Math.min(FIT_TARGET / weight, FIT_MAX_EXTENT / Math.max(w, h));
-    const cx = ((x0 + x1 + 1) / 2 - f.px) / G;
-    // optical middle: halfway between the box's middle and where the paint's weight sits
-    const cy = (((y0 + y1 + 1) / 2 + sy / area) / 2 - f.pt) / G;
-    fit = { scale, x: (0.5 - cx) * scale, y: (0.5 - cy) * scale };
-  }
-  fits.set(body, fit);
-  return fit;
-}
-
-/** Where the drawn box sits inside a `size` box for `fit`, in whole pixels so the pixel grid stays crisp. */
-function fitBox(fit: BodyFit, size: number) {
-  const drawn = Math.round(size * fit.scale);
-  return { drawn, left: Math.round((size - drawn) / 2 + fit.x * size), top: Math.round((size - drawn) / 2 + fit.y * size) };
-}
-
 const expressionState = (index: number) => EXPRESSION_STATES[((index % EXPRESSION_STATES.length) + EXPRESSION_STATES.length) % EXPRESSION_STATES.length]!;
 
 export const DuskMark = forwardRef<DuskMarkHandle, DuskMarkProps>(function DuskMark(
-  { body, colour, eyes, state = "idle", size = 44, animated = true, emphasized = false, gaze = null, expression, label, life = true, cueKey, className, style },
+  { look, colour, eyes, state = "idle", size = 44, animated = true, emphasized = false, gaze = null, expression, label, life = true, thinkingDots = true, cueKey, className, style },
   ref,
 ) {
-  const shape = duskBody(body);
-  const box = fitBox(bodyFit(shape), size);
-  const el = useRef<HTMLSpanElement>(null);
-  const bot = useRef<PixelBot | null>(null);
-  const [held, setHeld] = useState<PixelState | null>(null);
-  const shown: PixelState = held ?? (expression !== undefined ? expressionState(expression) : emphasized && pixelState(state) === "idle" ? "surprised" : pixelState(state));
-  const staticSvg = !animated && !gaze;
-  const latest = useRef({ colour, eyes, shown, life, gaze });
-  latest.current = { colour, eyes, shown, life, gaze };
+  const lookId = takoLookId(look);
+  const svg = useRef<SVGSVGElement>(null);
+  const bot = useRef<TakoBot | null>(null);
+  const [held, setHeld] = useState<string | null>(null);
+  const shown = held ?? (expression !== undefined ? expressionState(expression) : emphasized && state === "idle" ? "surprised" : state);
+  const moving = animated && !usePrefersReducedMotion();
+  const paint = { ink: colour, face: eyes || "#fff", look: lookId };
+  const still = stillTakoMarkup(shown, paint, gaze);
+  const [firstFrame] = useState(still);
   const watching = useRef(false);
+  const latest = useRef({ shown, paint, life, gaze });
+  latest.current = { shown, paint, life, gaze };
   const applyLook = () => bot.current?.look(watching.current ? COMPOSER_GAZE : latest.current.gaze);
 
   useClientLayoutEffect(() => {
-    if (staticSvg || !el.current) return;
+    if (!moving || !svg.current) return;
     const p = latest.current;
-    const made = createPixel(el.current, {
-      body: shape, size: box.drawn, colour: p.colour, eyes: p.eyes, state: p.shown, animated, life: p.life,
-      follow: animated && p.life && size >= ATTENTION.minPx,
-    });
+    const made = createTako(svg.current, { state: p.shown, size, paint: p.paint, life: p.life, thinkingDots });
     bot.current = made;
     applyLook();
     return () => { made.destroy(); bot.current = null; };
-  }, [shape, size, box.drawn, animated, staticSvg]);
+  }, [moving, size, thinkingDots]);
 
   useEffect(() => { bot.current?.setState(shown); }, [shown]);
-  useEffect(() => { bot.current?.setColour(colour); }, [colour]);
-  useEffect(() => { bot.current?.setEyes(eyes); }, [eyes]);
+  useEffect(() => { bot.current?.setPaint(latest.current.paint); }, [colour, eyes, lookId]);
   useEffect(() => { bot.current?.setLife(life); }, [life]);
   useEffect(() => { applyLook(); }, [gaze?.x, gaze?.y, gaze === null]);
 
@@ -137,7 +90,7 @@ export const DuskMark = forwardRef<DuskMarkHandle, DuskMarkProps>(function DuskM
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = onMascotCue(cueKey, (cue) => {
       if (cue !== "watch") {
-        const kind = pixelReaction(cue);
+        const kind = takoReaction(cue);
         if (kind) bot.current?.react(kind);
         return;
       }
@@ -153,24 +106,16 @@ export const DuskMark = forwardRef<DuskMarkHandle, DuskMarkProps>(function DuskM
     blink: () => bot.current?.blink(),
     spin: () => bot.current?.react("spin"),
     setExpression: (index: number) => setHeld(expressionState(index)),
-    poke: (kind?: MarkPoke) => {
-      const r = kind ? pixelReaction(kind) : null;
-      if (r) bot.current?.react(r); else bot.current?.poke();
-    },
-    react: (kind: MarkReaction) => {
-      const r = pixelReaction(kind);
-      if (r === "poke") bot.current?.poke(); else if (r) bot.current?.react(r);
-    },
+    poke: (kind?: MarkPoke) => (kind ? bot.current?.react(POKE_REACTION[kind]) : bot.current?.poke()),
+    react: (kind: MarkReaction) => bot.current?.react(kind),
   }), []);
-
-  const still = staticSvg ? cachedStillPaths(shape, shown) : null;
 
   return (
     <span
       data-dusk-mark=""
-      data-body={shape}
+      data-look={lookId}
       data-state={state}
-      data-pixel-state={shown}
+      data-motion={takoMotion(shown, false)}
       data-colour={colour}
       data-eyes={eyes || "#fff"}
       role={label ? "img" : undefined}
@@ -178,57 +123,18 @@ export const DuskMark = forwardRef<DuskMarkHandle, DuskMarkProps>(function DuskM
       aria-hidden={label ? undefined : true}
       className={className}
       style={{ display: "inline-block", position: "relative", width: size, height: size, flexShrink: 0, ...style }}
-      onDoubleClick={animated ? (event) => bot.current?.poke(event.clientX) : undefined}
+      onDoubleClick={moving ? () => bot.current?.poke() : undefined}
     >
-      {still ? (
-        <svg
-          aria-hidden="true"
-          width={box.drawn}
-          height={box.drawn}
-          viewBox={`0 0 ${still.G} ${still.G}`}
-          overflow="visible"
-          shapeRendering="crispEdges"
-          style={{ position: "absolute", left: box.left, top: box.top, pointerEvents: "none" }}
-        >
-          <path d={still.body} fill={colour} />
-          <path d={still.eyes} fill={eyes || "#fff"} />
-        </svg>
-      ) : (
-        <span ref={el} style={{ position: "absolute", left: box.left, top: box.top, width: box.drawn, height: box.drawn }} />
-      )}
+      <svg
+        ref={svg}
+        aria-hidden="true"
+        width={size}
+        height={size}
+        viewBox={TAKO_VIEWBOX}
+        overflow="visible"
+        style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
+        dangerouslySetInnerHTML={{ __html: moving ? firstFrame : still }}
+      />
     </span>
   );
 });
-
-/** A 1px pixel ring one grid step outside a body's silhouette, for a picker's hovered or chosen shape. Without
- * `corners` the ring leaves out the cells that touch the body only at a corner, so a slanted edge is one cell thick. */
-export function BodyRing({ body, size, className, corners = true }: { body: string; size: number; className?: string; corners?: boolean }) {
-  const shape = duskBody(body);
-  const d = useMemo(() => ringPath(shape, size, corners), [shape, size, corners]);
-  const { drawn, left, top } = fitBox(bodyFit(shape), size);
-  // the viewBox is widened so the ring lands where the fitted mark is drawn
-  const unit = d.G / drawn;
-  return (
-    <svg aria-hidden="true" width={size} height={size} viewBox={`${-left * unit} ${-top * unit} ${size * unit} ${size * unit}`} overflow="visible" shapeRendering="crispEdges" className={className}>
-      <path d={d.path} fill="currentColor" />
-    </svg>
-  );
-}
-
-function ringPath(body: string, size: number, corners: boolean) {
-  const { G, body: silhouette } = stillSvgPaths(body, { size });
-  const on = new Set<string>();
-  for (const m of silhouette.matchAll(/M(-?\d+) (-?\d+)h(\d+)/g)) for (let i = 0; i < Number(m[3]); i++) on.add(`${Number(m[1]) + i},${m[2]}`);
-  const ring = new Set<string>();
-  for (const key of on) {
-    const [x, y] = key.split(",").map(Number) as [number, number];
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      if (!corners && dx !== 0 && dy !== 0) continue;
-      const k = `${x + dx},${y + dy}`;
-      if (!on.has(k)) ring.add(k);
-    }
-  }
-  let path = "";
-  for (const key of ring) { const [x, y] = key.split(","); path += `M${x} ${y}h1v1h-1z`; }
-  return { G, path };
-}

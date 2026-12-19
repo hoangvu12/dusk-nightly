@@ -11,7 +11,7 @@ import {
 } from "./Avatar";
 
 const attr = (markup: string, name: string) => markup.match(new RegExp(`data-${name}="([^"]+)"`))?.[1];
-const bodyOf = (markup: string) => attr(markup, "body");
+const lookOf = (markup: string) => attr(markup, "look");
 
 const render = (props: Partial<MausAvatarProps>) =>
   renderToStaticMarkup(createElement(MausAvatar, { color: "green", animated: false, ...props }));
@@ -21,53 +21,42 @@ const renderBot = (bot: Partial<BotAvatarProps["bot"]>) =>
     createElement(BotAvatar, { bot: { color: "green", ...bot }, animated: false }),
   );
 
-describe("MausAvatar body", () => {
-  it("wears kit when no body is given", () => {
-    expect(bodyOf(render({}))).toBe("kit");
+describe("MausAvatar look", () => {
+  it("is the plain tako when no look is given", () => {
+    expect(lookOf(render({}))).toBe("plain");
   });
 
-  it("wears the body it is given, drawing an older body as the one it moved to", () => {
-    expect(bodyOf(render({ bodyId: "starry" }))).toBe("starry");
-    expect(bodyOf(render({ bodyId: "cursor" }))).toBe("kit");
-    expect(bodyOf(render({ bodyId: "flower" }))).toBe("sprout");
-    expect(bodyOf(render({ bodyId: "teardrop" }))).toBe("drip");
-    expect(bodyOf(render({ bodyId: "squircle" }))).toBe("loaf");
+  it("wears the look it is given", () => {
+    expect(lookOf(render({ look: "wizard" }))).toBe("wizard");
+    expect(lookOf(renderBot({ look: "shades" }))).toBe("shades");
   });
 
-  it("falls back to kit for an unknown body", () => {
-    // SAFETY: "hexagram" is deliberately not a body id, to exercise the runtime fallback for persisted or streamed data.
-    expect(bodyOf(render({ bodyId: "hexagram" as MausAvatarProps["bodyId"] }))).toBe("kit");
+  it("draws an unknown look, or an older body id, as the plain tako", () => {
+    expect(lookOf(render({ look: "hexagram" }))).toBe("plain");
+    expect(lookOf(renderBot({ look: "starry" }))).toBe("plain");
   });
 
   it("paints the body with the bot's electric colour", () => {
-    expect(attr(render({ bodyId: "pip", color: "blue" }), "colour")).toBe("#286ef9");
+    expect(attr(render({ color: "blue" }), "colour")).toBe("#286ef9");
   });
 
   it("draws the face of the state it rests in", () => {
     expect(render({ state: "sleeping" })).toContain('data-state="sleeping"');
-    expect(render({ state: "streaming" })).toContain('data-pixel-state="working"');
-    expect(render({ state: "failed" })).toContain('data-pixel-state="error"');
+    expect(render({ state: "streaming" })).toContain('data-motion="talking"');
+    expect(render({ state: "failed" })).toContain('data-motion="failed"');
   });
 });
 
 describe("mascot facial feature colors", () => {
-  it.each(["white", "black"] as const)("uses %s for the eyes on every pixel body", (mascotFaceColor) => {
+  it.each(["white", "black"] as const)("uses %s for the eyes in every look", (mascotFaceColor) => {
     const ink = mascotFaceColor === "white" ? "#ffffff" : "#000000";
-    for (const mascotBody of ["cursor", "starry"] as const) {
-      for (const color of ["green", "chrome"] as const) expect(attr(renderBot({ color, mascotBody, mascotFaceColor }), "eyes")).toBe(ink);
+    for (const look of ["plain", "shades"]) {
+      for (const color of ["green", "chrome"] as const) expect(attr(renderBot({ color, look, mascotFaceColor }), "eyes")).toBe(ink);
     }
   });
 
   it("draws the eyes white when no face ink is chosen", () => {
     for (const bot of [{ color: "chrome" as const, mascotFaceColor: null }, {}]) expect(attr(renderBot(bot), "eyes")).toBe("#fff");
-  });
-
-  it("draws a bot saved in a costume as its pixel body, white eyes and all", () => {
-    const markup = renderBot({ mascotBody: "pumpkin" });
-    expect(attr(markup, "body")).toBe("pip");
-    expect(attr(markup, "eyes")).toBe("#fff");
-    expect(markup).toContain('shape-rendering="crispEdges"');
-    expect(markup.match(/<path /g)).toHaveLength(2);
   });
 
   it("does not paint features over an uploaded image", () => {

@@ -531,7 +531,7 @@ interface MascotProps {
 }
 
 /** What a mascot draws from its bot: everything else in a summary (its chat, its line, the reply it streams) leaves it be. */
-const sameMascot = (a: AmbientBot, b: AmbientBot) => a.id === b.id && a.name === b.name && a.color === b.color && a.body === b.body && a.face === b.face
+const sameMascot = (a: AmbientBot, b: AmbientBot) => a.id === b.id && a.name === b.name && a.color === b.color && a.look === b.look && a.face === b.face
   && a.avatar === b.avatar && a.status === b.status && a.step === b.step && a.asks === b.asks && a.quiet === b.quiet;
 
 const DockMascot = memo(function DockMascot({ index, cheer, bot, labels, tile, cell, live, reduced, showing, news, state, handlers }: MascotProps) {

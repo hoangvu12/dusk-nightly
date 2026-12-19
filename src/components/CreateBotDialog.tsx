@@ -2,30 +2,25 @@ import { ModalLayer } from "./ui/ModalLayer";
 import { ScrimMotion, SheetMotion, useDialogMotion } from "./ui/SheetMotion";
 import { AnimatePresence } from "motion/react";
 import { useEffect, useId, useRef, useState, type FocusEvent as ReactFocusEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { DUSK_BODY_IDS, type DuskBodyId } from "../../shared/body-migration";
+import { TAKO_LOOK_IDS, type TakoLookId } from "../../shared/tako-looks";
 import { takeImportName } from "../../shared/import-name";
-import { MAUS_COLOR_LABEL, PICKER_COLORS, colorSwatch, rowsOfFive, type MausColor } from "@/lib/mascot";
+import { MAUS_COLOR_LABEL, PICKER_COLORS, colorSwatch, type MausColor } from "@/lib/mascot";
 import { useStore } from "@/state/store";
 import { prefetchBotDefaults } from "@/lib/bot-defaults-prefetch";
 import { stoppedAtBotLimit } from "@/lib/bot-limit";
 import { CREATE_BOT_EVENT, openCreateBot, takeCreateBotSection } from "@/lib/create-bot-request";
 import { openNewGroup } from "@/lib/new-group-request";
 import { t } from "@/lib/i18n";
-import { upperFirst } from "@/lib/lower-first";
 import { cn } from "@/lib/cn";
 import { MausAvatar, type MausAvatarHandle } from "./Avatar";
 import { focusComposerWhenShown } from "./AskCard";
 import { Icon } from "./Icon";
 import { hoverGaze } from "./mascot-engine";
-import { BodyRing } from "./mascot-view";
+import { LookGrid } from "./LookGrid";
 import { NewBotDevice } from "./DeviceMenu";
 import { SIMPLE_BUTTONS, SIMPLE_CARD, SettingsGroup } from "./SettingsPrimitives";
 import { compactBackdropStyle, compactSheetStyle } from "./compact-settings-sheet";
 import "../styles/settings.css";
-
-/** Our bodies, in two rows of five. */
-const SHAPES: DuskBodyId[][] = rowsOfFive(DUSK_BODY_IDS);
-
 
 export { openCreateBot };
 
@@ -51,16 +46,16 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () => 
   const { state, dispatch } = useStore();
   const [name, setName] = useState("");
 
-  // the dialog opens on a shape and colour of its own choosing, a new one each time
-  const [body, setBody] = useState<DuskBodyId>(() => pick(DUSK_BODY_IDS));
+  // the dialog opens on a look and colour of its own choosing, a new one each time
+  const [lookId, setLookId] = useState<TakoLookId>(() => pick(TAKO_LOOK_IDS));
   const [color, setColor] = useState<MausColor>(() => pick(PICKER_COLORS));
   const [device, setDevice] = useState<string>();
   const dialog = useRef<HTMLDivElement>(null);
   const played = useDialogMotion();
   const mascot = useRef<MausAvatarHandle>(null);
   const preview = useRef<HTMLSpanElement>(null);
-  // the preview watches whichever shape or colour the pointer or focus is on
-  const [look, setLook] = useState<{ x: number; y: number }>(FACING);
+  // the preview watches whichever look or colour the pointer or focus is on
+  const [gaze, setGaze] = useState<{ x: number; y: number }>(FACING);
   const titleId = useId();
   const pending = state.botCreationPending === true;
   // the dialog stays until the bot exists, and keeps the draft when it could not be made
@@ -82,14 +77,14 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () => 
     const mark = preview.current?.getBoundingClientRect();
     if (!mark) return;
     const tile = target.getBoundingClientRect();
-    setLook(hoverGaze(mark, tile.left + tile.width / 2, tile.top + tile.height / 2));
+    setGaze(hoverGaze(mark, tile.left + tile.width / 2, tile.top + tile.height / 2));
   };
   const watch = {
     onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => lookAt(event.currentTarget),
     onFocus: (event: ReactFocusEvent<HTMLElement>) => { if (event.currentTarget.matches(":focus-visible")) lookAt(event.currentTarget); },
   };
-  const rest = () => setLook(FACING);
-  const pickBody = (id: DuskBodyId) => { if (id !== body) { setBody(id); mascot.current?.react?.("hop"); } };
+  const rest = () => setGaze(FACING);
+  const pickLook = (id: TakoLookId) => { if (id !== lookId) { setLookId(id); mascot.current?.react?.("hop"); } };
   const pickColor = (next: MausColor) => { if (next !== color) { setColor(next); mascot.current?.react?.("wiggle"); } };
   const rename = (next: string) => {
     if (!name.trim() && next.trim()) mascot.current?.react?.("greet");
@@ -102,7 +97,7 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () => 
     started.current = false;
     setError(null);
     setCreating(true);
-    dispatch({ type: "newBot", section, device, look: { name: name.trim(), color, mascotBody: body },
+    dispatch({ type: "newBot", section, device, look: { name: name.trim(), color, look: lookId },
       // the new chat's box takes the keyboard from this closing dialog, however long the bot took to make
       onCreated: () => { if (dialog.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); onClose(); focusComposerWhenShown(); }, onError: (message) => { setCreating(false); setError(message); } });
   };
@@ -155,8 +150,8 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () => 
           </div>
           <div className="settings-scroll">
             <div className={cn("settings-pane", SIMPLE_BUTTONS)} style={{ gap: 20, paddingBottom: 12 }}>
-              <span ref={preview} className="flex self-center" data-create-bot-preview>
-                <MausAvatar ref={mascot} bodyId={body} color={color} size={96} gaze={look} />
+              <span ref={preview} className="flex self-center pt-6" data-create-bot-preview>
+                <MausAvatar ref={mascot} look={lookId} color={color} size={88} gaze={gaze} />
               </span>
               <div className={SIMPLE_CARD}>
                 <input
@@ -172,17 +167,9 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () => 
                 />
               </div>
               {sameName && <p role="status" data-create-bot-same-name className="-mt-3 mb-0 px-3 text-[12px] leading-4 text-ink-secondary">{t("createBot.sameName", { name: sameName, next: takeImportName(name, new Set(state.bots.map((bot) => bot.name.toLowerCase())), 80) })}</p>}
-              <SettingsGroup label={t("botPanel.avatar.shapes")}>
+              <SettingsGroup label={t("botPanel.avatar.looks")}>
                 <div className={SIMPLE_CARD}>
-                  <div role="group" aria-label={t("botPanel.avatar.shapes")} className="flex flex-col gap-1 py-1.5" onPointerLeave={rest} onBlur={rest}>
-                    {SHAPES.map((row) => (
-                      <div key={row[0]} className="flex justify-center gap-x-[clamp(0px,calc((100%-240px)/4),8px)]">
-                        {row.map((id) => (
-                          <ShapeTile key={id} id={id} color={color} selected={id === body} onPick={() => pickBody(id)} {...watch} />
-                        ))}
-                      </div>
-                    ))}
-                  </div>
+                  <LookGrid color={color} selected={lookId} onPick={pickLook} onPointerLeave={rest} onBlur={rest} {...watch} />
                 </div>
               </SettingsGroup>
               <SettingsGroup label={t("botPanel.avatar.colors")}>
@@ -231,36 +218,4 @@ function CreateBotForm({ section, onClose }: { section?: string; onClose: () => 
   );
 }
 
-const MARK = 36;
-
-/** The preview faces the viewer at rest, turning only toward the shape or colour the pointer or focus is on. */
 const FACING = { x: 0, y: 0 } as const;
-
-/** A shape to pick, in the chosen colour. Hovered, focused or chosen, a 1px ring follows its outline 3px out: faint on
- * hover, darker once chosen. */
-function ShapeTile({ id, color, selected, onPick, onPointerEnter, onFocus }: {
-  id: DuskBodyId; color: MausColor; selected: boolean; onPick: () => void;
-  onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => void; onFocus: (event: ReactFocusEvent<HTMLElement>) => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={t("botPanel.avatar.shapeNamed", { name: upperFirst(id) })}
-      aria-pressed={selected}
-      onClick={onPick}
-      onPointerEnter={onPointerEnter}
-      onFocus={onFocus}
-      className="group/shape relative inline-flex size-12 cursor-pointer appearance-none items-center justify-center border-0 bg-transparent p-0 text-black outline-none focus-visible:outline-none!"
-    >
-      <MausAvatar bodyId={id} color={color} size={MARK} animated={false} trackPointer={false} />
-      <BodyRing
-        body={id}
-        size={MARK}
-        className={cn(
-          "pointer-events-none absolute text-ink opacity-0",
-          selected ? "opacity-24" : "group-hover/shape:opacity-12 group-focus-visible/shape:opacity-24",
-        )}
-      />
-    </button>
-  );
-}

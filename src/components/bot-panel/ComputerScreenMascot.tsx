@@ -17,7 +17,7 @@ export function AsleepMascot({ bot }: { bot: Bot }) {
   return (
     <span data-asleep-mascot="" className="relative flex size-8">
       <span className="computer-asleep-breathe flex">
-        <MausAvatar color={bot.color} bodyId={bot.mascotBody ?? undefined} gradient={[ASLEEP_GREY, ASLEEP_GREY, ASLEEP_GREY]} size={32} state="sleeping" label={bot.name} />
+        <MausAvatar color={bot.color} look={bot.look} gradient={[ASLEEP_GREY, ASLEEP_GREY, ASLEEP_GREY]} size={32} state="sleeping" label={bot.name} />
       </span>
       <span aria-hidden="true" className="absolute inset-[4px_4px_28px_28px]">
         {[0, 4, 8].map((left) => <span key={left} className="computer-asleep-z" style={{ left }} />)}
@@ -28,12 +28,12 @@ export function AsleepMascot({ bot }: { bot: Bot }) {
 
 /** Grok's starting screen: the grey mascot plays its waking clip over a shimmering line, until the first frame lands.
  * `cover` is the dark full view; otherwise it fills the panel's frame. */
-export function ComputerWaking({ bot, cover = false, updating = false }: { bot: Pick<Bot, "name" | "color" | "mascotBody">; cover?: boolean; updating?: boolean }) {
+export function ComputerWaking({ bot, cover = false, updating = false }: { bot: Pick<Bot, "name" | "color" | "look">; cover?: boolean; updating?: boolean }) {
   const grey = cover ? COVER_GREY : ASLEEP_GREY;
   return (
     <div data-computer-waking="" role="status" className={cn("pointer-events-none absolute inset-0 z-[3]", cover ? "flex flex-col items-center justify-center gap-2 bg-[rgb(20,20,20)] text-center" : COMPUTER_FILL_CLASS)}>
       <span data-waking-mascot="" className="flex">
-        <MausAvatar color={bot.color} bodyId={bot.mascotBody ?? undefined} gradient={[grey, grey, grey]} size={cover ? 56 : 32} state="waking" label={bot.name} />
+        <MausAvatar color={bot.color} look={bot.look} gradient={[grey, grey, grey]} size={cover ? 56 : 32} state="waking" label={bot.name} />
       </span>
       <span className={cn("max-w-[80%] text-pretty", cover ? "computer-waking-text text-[12px] leading-4" : "computer-waking-line font-medium")}>
         {t(updating ? "botPanel.screen.updating" : "computer.botWaking", { name: bot.name })}

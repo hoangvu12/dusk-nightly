@@ -23,7 +23,7 @@ function eye(kind: TakoEye, side: number, p: TakoPose, paint: string): string {
   if (kind !== "pill" && kind !== "round" && p.open < 1) {
     return squashed(x, y + (EYE_DROP[kind] ?? 0), p.open, eye(kind, side, { ...p, open: 1 }, paint));
   }
-  const line = (d: string) => `<path d="${d}" fill="none" stroke="${paint}" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const line = (d: string) => `<path d="${d}" fill="none" style="stroke:${paint}" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>`;
   const narrow = 1 - 0.25 * clamp01((side * p.lookX) / 6), open = clamp01(p.open);
   if (kind === "happy") return line(`M ${f(x - 6.5)} ${f(y + 3)} Q ${f(x)} ${f(y - 8)} ${f(x + 6.5)} ${f(y + 3)}`);
   if (kind === "squeeze") return line(`M ${f(x + side * 5)} ${f(y - 6)} L ${f(x - side * 4)} ${f(y)} L ${f(x + side * 5)} ${f(y + 6)}`);
@@ -48,7 +48,7 @@ const LENS: Record<Exclude<TakoEye, "happy">, LensShape> = {
 function lens(kind: TakoEye, side: number, paint: string): string {
   const cx = side * LENS_X;
   if (kind === "happy") {
-    return `<path d="M ${cx - 9.5} 3.5 Q ${cx} -17 ${cx + 9.5} 3.5 Q ${cx} -4.5 ${cx - 9.5} 3.5 Z" stroke="${paint}" stroke-width="2" stroke-linejoin="round"/>`;
+    return `<path d="M ${cx - 9.5} 3.5 Q ${cx} -17 ${cx + 9.5} 3.5 Q ${cx} -4.5 ${cx - 9.5} 3.5 Z" style="stroke:${paint}" stroke-width="2" stroke-linejoin="round"/>`;
   }
   const o = LENS[kind], cy = LENS_Y + o.drop;
   return `<rect x="${cx - o.w / 2}" y="${cy - o.h / 2}" width="${o.w}" height="${o.h}" rx="${o.r}"${o.turn ? ` transform="rotate(${side * o.turn} ${cx} ${cy})"` : ""}/>`;
@@ -66,7 +66,7 @@ function thinkingDots(p: TakoPose, ink: string): string {
   let out = "";
   for (let i = 0; i < 3; i++) {
     const d = Math.min(Math.abs(p.litDot - i), 3 - Math.abs(p.litDot - i)), lit = clamp01(1 - d);
-    out += `<circle cx="${(i - 1) * 15}" cy="0" r="${f((4.4 + 2.4 * lit) * p.dots)}" fill="${ink}" opacity="${f(0.5 + 0.5 * lit)}"/>`;
+    out += `<circle cx="${(i - 1) * 15}" cy="0" r="${f((4.4 + 2.4 * lit) * p.dots)}" style="fill:${ink}" opacity="${f(0.5 + 0.5 * lit)}"/>`;
   }
   return out;
 }
@@ -75,21 +75,24 @@ function ear(side: number, raised: number): string {
   return `<ellipse cx="${side * 25}" cy="-25" rx="13.5" ry="8.5" transform="rotate(${f(-side * raised)} ${side * 16} -20) rotate(${-side * 32} ${side * 25} -25)"/>`;
 }
 
+const attributeSafe = (css: string) => css.replace(/["<>&]/g, "");
+
 export interface TakoPaint {
   ink: string;
   face?: string;
   look?: string | null;
 }
 
-export function takoMarkup(p: TakoPose, { ink, face = "#fff", look }: TakoPaint): string {
+export function takoMarkup(p: TakoPose, paint: TakoPaint): string {
+  const ink = attributeSafe(paint.ink), face = attributeSafe(paint.face ?? "#fff"), look = paint.look;
   let out = p.dots > 0 ? thinkingDots(p, ink) : "";
   if (p.dots >= 1) return out;
   const id = takoLookId(look), worn = id === "shades" ? null : TAKO_LOOKS[id];
   const bumps = [0, 1, 2, 3].map((i) => `q -8.5 ${f(12 + p.ripple * Math.sin(p.ripplePhase + i * 1.7))} -17 0`).join(" ");
   const eyes = worn ? eye(p.eye, -1, p, face) + eye(p.eye, 1, p, face) : shades(p, face);
-  const brim = worn?.brim ? `<path d="${worn.brim}" fill="none" stroke="${face}" stroke-width="${BRIM_LINE_WIDTH}" stroke-linecap="round" stroke-linejoin="round"/>` : "";
+  const brim = worn?.brim ? `<path d="${worn.brim}" fill="none" style="stroke:${face}" stroke-width="${BRIM_LINE_WIDTH}" stroke-linecap="round" stroke-linejoin="round"/>` : "";
   out += `<g transform="translate(${f(p.x)} ${f(p.y)}) scale(${f(1 - p.dots)}) translate(0 26) rotate(${f(p.tilt)}) scale(${f(p.scaleX)} ${f(p.scaleY)}) translate(0 -26)">`
-    + `<g fill="${ink}" stroke="${ink}" stroke-width="0"><path d="M 34 22 ${bumps} C -41 -8 -25 -31 0 -31 C 25 -31 41 -8 34 22 Z"/>${ear(-1, p.earRaiseL)}${ear(1, p.earRaiseR)}${worn?.ink ?? ""}</g>`
-    + `${brim}<g fill="${face}">${eyes}</g></g>`;
+    + `<g style="fill:${ink};stroke:${ink}" stroke-width="0"><path d="M 34 22 ${bumps} C -41 -8 -25 -31 0 -31 C 25 -31 41 -8 34 22 Z"/>${ear(-1, p.earRaiseL)}${ear(1, p.earRaiseR)}${worn?.ink ?? ""}</g>`
+    + `${brim}<g style="fill:${face}">${eyes}</g></g>`;
   return out;
 }

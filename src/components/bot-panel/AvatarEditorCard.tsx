@@ -1,19 +1,13 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { upperFirst } from "@/lib/lower-first";
-import { MAUS_COLOR_LABEL, PICKER_COLORS, colorSwatch, rowsOfFive, type MausState } from "@/lib/mascot";
+import { MAUS_COLOR_LABEL, PICKER_COLORS, colorSwatch, type MausState } from "@/lib/mascot";
 import type { Bot } from "@/state/store";
-import { DEFAULT_BOT_BODY, wearsBody, type BotBodyId } from "../../../shared/bot-body";
-import { DUSK_BODY_IDS } from "../../../shared/body-migration";
-import { MausAvatar } from "../Avatar";
-import { BodyRing } from "../mascot-view";
+import { takoLookId } from "../../../shared/tako-looks";
+import { LookGrid } from "../LookGrid";
 import { useAvatarImage, type AvatarPatch } from "../avatar-editing";
 
 export type AvatarEditorTab = "bot" | "generate" | "upload";
-
-/** Our bodies, in two rows of five. */
-const SHAPE_ROWS = rowsOfFive(DUSK_BODY_IDS);
 
 export function AvatarEditorCard({ bot, onPatch, onClose }: {
   bot: Bot;
@@ -25,35 +19,13 @@ export function AvatarEditorCard({ bot, onPatch, onClose }: {
   const { crop, busy, error } = image;
   const showsImage = crop !== "mascot" && Boolean(bot.avatarUrl);
   const cardRef = useRef<HTMLDivElement>(null);
-  // The card is a dialog: focus moves into it, onto the chosen shape, so Escape and Tab work from the start.
+  // The card is a dialog: focus moves into it, onto the chosen look, so Escape and Tab work from the start.
   useEffect(() => {
     const card = cardRef.current;
     if (!card || typeof card.querySelector !== "function") return;
     (card.querySelector<HTMLElement>('[aria-pressed="true"]') ?? card.querySelector<HTMLElement>("button"))?.focus();
   }, []);
   const pickMascot = (patch: AvatarPatch) => onPatch(crop === "mascot" ? patch : { ...patch, avatarCrop: "mascot" });
-  const body = bot.mascotBody ?? DEFAULT_BOT_BODY;
-  const shapeButton = (id: BotBodyId) => {
-    const chosen = !showsImage && wearsBody(body, id);
-    return (
-      <button
-        key={id}
-        type="button"
-        disabled={busy}
-        aria-pressed={chosen}
-        aria-label={t("botPanel.avatar.shapeNamed", { name: upperFirst(id) })}
-        title={id}
-        onClick={() => pickMascot({ mascotBody: id })}
-        className="group/shape relative flex size-12 cursor-pointer items-center justify-center disabled:opacity-50"
-      >
-        <span className="relative flex">
-          <MausAvatar color={bot.color} faceColor={bot.mascotFaceColor} bodyId={id} size={36} animated={false} trackPointer={false} />
-          <BodyRing body={id} size={36} className={cn("pointer-events-none absolute inset-0 text-ink", chosen ? "opacity-24" : "opacity-0 group-hover/shape:opacity-12")} />
-        </span>
-      </button>
-    );
-  };
-
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
@@ -73,11 +45,7 @@ export function AvatarEditorCard({ bot, onPatch, onClose }: {
       <div className="p-3">
         {(
           <div className="flex flex-col gap-3">
-            <div aria-label={t("botPanel.avatar.shapes")} className="flex flex-col gap-2 py-1.5">
-              {SHAPE_ROWS.map((row, index) => (
-                <div key={index} className="flex justify-center gap-2">{row.map(shapeButton)}</div>
-              ))}
-            </div>
+            <LookGrid color={bot.color} faceColor={bot.mascotFaceColor} selected={showsImage ? null : takoLookId(bot.look)} disabled={busy} onPick={(look) => pickMascot({ look })} />
             <div aria-label={t("botPanel.avatar.colors")} className="mx-auto flex w-[232px] flex-wrap justify-center gap-2 py-2">
               {PICKER_COLORS.map((color) => (
                 <button

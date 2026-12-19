@@ -142,8 +142,8 @@ export function SpotCloudCard({ cta, card }: { cta: SpotCta; card: NonNullable<S
       <div className="flex items-center gap-3 pe-5">
         <span aria-hidden="true" className="flex shrink-0">
           {card.invested
-            ? <MausAvatar color="blue" bodyId="kit" size={34} state="celebrate" animated={false} trackPointer={false} />
-            : <MausAvatar color="purple" bodyId="wisp" size={34} state="sleeping" animated={false} trackPointer={false} />}
+            ? <MausAvatar color="blue" size={34} state="celebrate" animated={false} trackPointer={false} />
+            : <MausAvatar color="purple" size={34} state="sleeping" animated={false} trackPointer={false} />}
         </span>
         <div className="min-w-0">
           {card.title && <p className="m-0 text-[14px] font-semibold leading-[1.3] text-ink">{card.title}</p>}

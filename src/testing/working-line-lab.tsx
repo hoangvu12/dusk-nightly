@@ -70,7 +70,7 @@ function Turn({ pick, elapsed, start, seed }: { pick: WorkingLinePick; elapsed: 
           since={since}
           phase={step?.phase ?? "friendly:thinking"}
           phrases={step?.phrases ?? ["Thinking"]}
-          avatar={(shown) => <WorkingMascot line={pick} bot={BOT} size={26} seed={seed} mood={workingMood({ phase: shown && !shown.startsWith("label:") ? shown : writing ? TYPING_PHASE : step?.phase })} />}
+          avatar={(shown) => <WorkingMascot bot={BOT} size={26} mood={workingMood({ phase: shown && !shown.startsWith("label:") ? shown : writing ? TYPING_PHASE : step?.phase })} />}
         />}
       </div>
     </div>

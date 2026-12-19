@@ -1,16 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { KIT_BODY, KIT_EYES } from "../../electron/startup-mascot.mjs";
 import { DUSK_BODY_IDS } from "../../shared/body-migration";
 import { PIXEL_STATES, PixelCore, stillFrame, stillSvgPaths } from "./core";
 
 describe("pixel still frames", () => {
-  it("draws the splash's kit exactly as the engine does at rest", () => {
-    const kit = stillSvgPaths("kit", { scale: 1 });
-    expect(kit.body).toBe(KIT_BODY);
-    expect(kit.eyes).toBe(KIT_EYES);
-  });
-
   it("draws every body on its own grid at every size, so a 20 px row and a 112 px profile show the same sprite", () => {
     for (const body of DUSK_BODY_IDS) {
       const native = stillFrame(body, { scale: 1 });

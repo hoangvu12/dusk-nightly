@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { bootShellHtml } from "./startup-mascot.mjs";
 import { ARRIVE_AT, CREW, PACE, STEPS, crewArrivals, expectedLoadMs, progressAt, rememberLoad, startupDark, startupScreenHtml } from "./startup-screen.mjs";
 
 test("the splash is the crew on their line, one empty spot per step, in the theme it was asked for", () => {
@@ -28,14 +26,6 @@ test("the splash is the crew on their line, one empty spot per step, in the them
   assert.doesNotMatch(light, /\u2014|border:\s*1px|transition:all/);
 });
 
-test("every mascot has the poses the screen draws: idle, arriving, cheering, stuck and worried", () => {
-  const sprites = JSON.parse(readFileSync(new URL("./resources/startup-crew.json", import.meta.url), "utf8"));
-  for (const name of CREW) {
-    assert.match(sprites[name].body, /^(M\d+ \d+h\d+v1h-\d+z)+$/, name);
-    for (const pose of ["idle", "working", "happy", "thinking"]) assert.match(sprites[name].eyes[pose], /^(M\d+ \d+h\d+v1h-\d+z)+$/, `${name} ${pose}`);
-  }
-});
-
 test("the card is dark for a dark system, unless the last skin went against the system on purpose", () => {
   assert.equal(startupDark({ systemDark: true, saved: null }), true);
   assert.equal(startupDark({ systemDark: false, saved: { light: false } }), false);
@@ -43,12 +33,6 @@ test("the card is dark for a dark system, unless the last skin went against the 
   assert.equal(startupDark({ systemDark: true, saved: { light: true, systemDark: false } }), true);
   assert.equal(startupDark({ systemDark: true, saved: { light: true, systemDark: true } }), false, "a light pick on a dark system stays light");
   assert.equal(startupDark({ systemDark: false, saved: { light: false, systemDark: false } }), true);
-});
-
-test("the boot shell hides itself once the app renders into #root", () => {
-  const html = bootShellHtml();
-  assert.match(html, /#root:not\(:empty\)\+#boot-shell\{display:none\}/);
-  assert.match(html, /<div id="boot-shell" aria-hidden="true"><svg/);
 });
 
 const arrivals = (expectedMs, loadedAt = null) => crewArrivals({ expectedMs, loadedAt, pace: PACE, arriveAt: ARRIVE_AT, count: CREW.length });

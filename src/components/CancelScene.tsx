@@ -1,14 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import day from "@/assets/cancel/desk-day.webp";
 import dusk from "@/assets/cancel/desk-dusk.webp";
 import night from "@/assets/cancel/desk-night.webp";
 import { MASCOT_INK, type MausColor } from "@/lib/mascot";
-import { createPixel, type PixelState } from "@/pixel/engine";
-import { duskBody } from "../../shared/body-migration";
+import { DuskMark } from "./mascot-view";
+import type { MarkState } from "./mascot-engine";
 
 export type SceneTime = "day" | "dusk" | "night";
-export interface SceneBot { id: string; color: string; body: string | null }
+export interface SceneBot { id: string; color: string; look: string | null }
 
 const SCENE: Record<SceneTime, string> = { day, dusk, night };
 /** the bench's open stretch between the letters and the calendar holds four bots side by side, as shares of the scene's width */
@@ -22,20 +22,12 @@ const BENCH_LINE = "19.6%";
 
 const ink = (color: string) => Object.hasOwn(MASCOT_INK, color) ? MASCOT_INK[color as MausColor] : MASCOT_INK.blue;
 
-/** one real pixel bot in its own colour and body */
-export function SceneSprite({ bot, size, state }: { bot: SceneBot; size: number; state: PixelState }) {
-  const el = useRef<HTMLSpanElement>(null);
-  const body = duskBody(bot.body);
-  useLayoutEffect(() => {
-    if (!el.current || size <= 0) return;
-    const made = createPixel(el.current, { body, size, colour: ink(bot.color), state });
-    return () => made.destroy();
-  }, [body, bot.color, size, state]);
-  return <span ref={el} aria-hidden="true" style={{ position: "relative", display: "inline-block", flexShrink: 0, width: size, height: size }} />;
+export function SceneSprite({ bot, size, state }: { bot: SceneBot; size: number; state: MarkState }) {
+  return <DuskMark look={bot.look} colour={ink(bot.color)} state={state} size={size} />;
 }
 
 /** the cancel flow's pixel desk at a time of day, with the person's own bots standing on the bench */
-export function CancelScene({ time, bots, state, className, children }: { time: SceneTime; bots: readonly SceneBot[]; state: PixelState; className?: string; children?: ReactNode }) {
+export function CancelScene({ time, bots, state, className, children }: { time: SceneTime; bots: readonly SceneBot[]; state: MarkState; className?: string; children?: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {

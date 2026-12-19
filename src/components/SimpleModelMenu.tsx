@@ -49,7 +49,7 @@ export type PickerScope = "bot" | "all";
 export interface SimpleModelMenuProps extends SimpleMenuActions {
   menu: SimpleMenu;
   query: string;
-  bot: Pick<Bot, "name" | "color" | "avatarUrl" | "avatarCrop" | "avatarZoom" | "avatarFocusX" | "avatarFocusY" | "mascotBody">;
+  bot: Pick<Bot, "name" | "color" | "avatarUrl" | "avatarCrop" | "avatarZoom" | "avatarFocusX" | "avatarFocusY" | "look">;
   botModel: { label: string; title: string };
   thinking?: SimpleThinking | null;
   idPrefix: string;
