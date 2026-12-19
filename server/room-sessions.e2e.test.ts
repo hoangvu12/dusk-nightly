@@ -1,9 +1,6 @@
 // Room sessions end to end, through the isolated launcher and the
 // repository's fake Claude: what each room turn's engine was launched with
 // and the exact text it received, counted by unique sentinels.
-//
-// The fake is a CLI new enough to promise strict resume (FAKE_CLAUDE_VERSION),
-// which is what makes a room turn eligible at all.
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -94,7 +91,6 @@ async function build(session: Awaited<ReturnType<typeof launchVerificationServer
   const save = () => writeFileSync(planPath, JSON.stringify(plan));
   save();
   const bot = async (name: string) => (await control("new-bot", "--name", name) as { bot: Pick<WireBot, "id" | "name"> }).bot;
-  /** The room, with each member handle pointed at the Team Bot seated for it. */
   const room = async (name: string, members: Array<{ id: string }>) => {
     const { channel } = await control("new-channel", "--name", name, "--members", members.map((member) => member.id).join(",")) as { channel: Pick<WireGroup, "id"> & { activeTaskId: string } };
     const seated = ((await api("GET", "/api/bots?messages=0")).body as { groups: WireGroup[] }).groups.find((group) => group.id === channel.id)!.memberIds;
@@ -181,8 +177,6 @@ it("sends a member's next turn only the new lines, in the same session, and star
   expect(f.launches(editor.id)).toHaveLength(1);
   const original = f.sessionOf(f.launches(editor.id)[0]);
 
-  // Compact now: the next turn starts a fresh session with the room's recent
-  // messages, under the usual chip.
   await expect.poll(async () => (await f.read(bay)).memberContext?.[editor.id]?.tokens, { timeout: 10_000 }).toBe(20_000);
   expect((await f.api("POST", `/api/groups/${bay.id}/members/${editor.id}/compact`, {})).status).toBe(202);
   f.replies(editor.id, "Outro tightened. FOXTROT_2");
@@ -384,8 +378,6 @@ it("sends the whole window again after Claude Code compacted the member's sessio
   expect(count(f.text(second), "ALPHA_7")).toBe(0);
   const compactions = (await f.messages(bay.activeTaskId)).map((message) => message.tool?.name ?? "").filter((name) => name.startsWith("context compact"));
   expect(compactions.slice(0, 2)).toEqual(["context compaction started (auto)", expect.stringMatching(/^context compacted: re-sent the last \d+ digests?$/)]);
-  // The session holds the CLI's summary now, not the room's lines: the next
-  // turn carries the whole window.
   expect(f.text(third)).not.toContain(NOTE);
   for (const sentinel of ["ALPHA_7", "CHARLIE_7", "ECHO_7"]) expect(count(f.text(third), sentinel), sentinel).toBe(1);
   // No reset and no resume by id: the one warm process, as on main.

@@ -10,14 +10,11 @@ import { handleToolCall, request } from "../scripts/mcp-server.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { openSse } from "./testing/sse.ts";
 
-/** Points each handle at the Team Bot seated for it in the room. */
 const seat = (room: { memberIds: string[] }, members: Array<{ id: string }>) => members.forEach((member, index) => { member.id = room.memberIds[index]!; });
-/** A person typing in the app, so the room's members answer at once. */
 const say = async (url: string, roomId: string, text: string) => {
   const response = await fetch(`${url}/api/groups/${roomId}/messages`, { method: "POST", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify({ text }) });
   if (!response.ok) throw new Error(`say: ${response.status}`);
 };
-/** A worker's room job, and its silent turn on the person's line. */
 const worker = (jobs: Array<Record<string, unknown> & { match: string }>) => ({ script: [
   ...jobs.map(({ match, ...job }, index) => ({ key: `job-${index}`, match: [match], ...job })),
   { key: "hello", match: ["Split the work"], reply: "" },

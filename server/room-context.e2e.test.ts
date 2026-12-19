@@ -82,7 +82,6 @@ it("drops a member's reading once another member's turn replaces its warm proces
       .map(line => JSON.parse(line) as { botId: string; pid: number });
     await fetch(url + "/api/config", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ context: { autoCompact: false } }) });
 
-    // Both answer, Editor first; Cutter shares the room's thread and engine, so the driver closes Editor's warm process.
     await send("@Editor Cut the intro.");
     await expect.poll(async () => Object.keys((await read()).memberContext ?? {}), { timeout: 5_000 }).toEqual([second.id]);
     await send("@Editor Tighten the outro.");

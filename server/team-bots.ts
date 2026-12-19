@@ -5,7 +5,7 @@ export const TEAM_BOTS_SECTION = "Team Bots";
 type Source = Pick<BotRecord, "id" | "name" | "title" | "description" | "soul" | "color" | "mascotExpression" | "mascotBody" | "mascotFaceColor"
   | "modelSelection" | "visibility" | "toolScope" | "createdBy" | "reportsTo">;
 
-/** Who the bot is, never what it knows or can sign in to: no memory, chats, connected apps, vault, browser profile or folder. */
+/** Security invariant: who the bot is, never what it knows or can sign in to: no memory, chats, connected apps, vault, browser profile or folder. */
 export function teamBotProfile(source: Source) {
   return {
     name: source.name, title: source.title, description: source.description, soul: source.soul ?? "", color: source.color,
@@ -25,7 +25,6 @@ export function teamBotProfile(source: Source) {
   };
 }
 
-/** Puts each swapped member's Team Bot in its place, keeping order, holds and a chosen responder. */
 export function swapRoomMembers(group: Pick<GroupRecord, "memberIds" | "defaultResponder" | "holds" | "heldMessages">, swap: ReadonlyMap<string, string>): void {
   const to = (id: string) => swap.get(id) ?? id;
   group.memberIds = [...new Set(group.memberIds.map(to))];

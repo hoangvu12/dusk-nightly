@@ -30,7 +30,6 @@ it("work handed into a room whose folder was deleted still runs, in the member's
       setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
     });
     [lead.id, cliff.id] = room.memberIds;
-    // Cliff's own folder is fine: a direct message would run there.
     const own = join(dataDir, "cliff-own");
     mkdirSync(own);
     await api("PATCH", `/api/bots/${cliff.id}`, { cwd: own });

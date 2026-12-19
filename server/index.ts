@@ -23,7 +23,7 @@ import { autoCompactWindow } from "./drivers/claude.ts"; import { moveCodexModel
 import { RoomContextTracker, roomResetNote } from "./room-context.ts";
 import { createRoomTranscript } from "./host/room-transcript.ts";
 import { createRoomSessions } from "./host/room-sessions.ts";
-import { ROOM_WALL_REFUSAL, roomWallRefused, walledRoom } from "./room-wall.ts"; import { createGroupTools } from "./host/group-tools.ts";
+import { ROOM_WALL_REFUSAL, roomWallRefused, isGroupRoom } from "./room-wall.ts"; import { createGroupTools } from "./host/group-tools.ts";
 import { ownerTurnRefusal, createCloudRoutineAuthors, ownerOnlyConversation } from "./cloud-owner-turns.ts"; import { createOwnHome } from "./own-home.ts"; import { createPlacesElsewhere } from "./places-elsewhere.ts"; import { createPlacesElsewhereRoutes } from "./routes/places-elsewhere.ts"; import { roomTurnFolder } from "./room-folder.ts"; import { cloudConnectedAppsBrokerUrl, startCloudHomeConnectedApps, stopCloudHomeConnectedApps } from "./cloud-connected-apps.ts"; import { createTeamConnectionsHost } from "./host/team-connections-host.ts"; import { createCloudOwnerTurns } from "./host/cloud-owner-turns.ts"; import { createTeamConnectionRoutes } from "./routes/team-connections.ts";
 import { STATUS_REPLY_TIMEOUT_MS } from "./runtime/status-reply.ts"; import { outputSchemaProblem } from "./runtime/output-check.ts"; import { createSubmitOutputRoutes } from "./routes/submit-output.ts"; import { createCoordinator, type ComposedTurn, type CoordinateBotsCall, type Coordinator, type HandoffOpener, type HandoffOptions, type HandoffView, type HostTurnResult } from "./coordinator.ts";
 import { queuedBehindPersonText, turnWaitedOnPerson, UnansweredApprovals } from "./waiting-on-person.ts";
@@ -9520,7 +9520,6 @@ function routineSourceOwner(run: Pick<RoutineRun, "botId" | "sourceThreadId" | "
 }
 
 function mainThreadTasks(botId: string) { const tasks = store.tasks(botId), own = store.bot(botId)?.defaultBot?.person ? [...tasks].sort((a, b) => a.createdAt - b.createdAt)[0]?.threadId : undefined; const listed = CLOUD_TEAM ? tasks.filter((task) => teamHost.audienceOf(task.threadId) === "team" || task.threadId === own) : CLOUD_HOME ? tasks.filter((task) => !cloudGuestOpened(task.threadId)) : tasks; return listed.map((task) => messengerHost.isMessengerThread(task.threadId) ? { ...task, chatApp: true } : task); }
-/** A room send to the speaking bot's own person: its main 1:1 chat, never the room, and only where that person is the owner. */
 function sendToOwnPerson(botId: string, roomThreadId: string, text: string): boolean {
   if (CLOUD_TEAM || cloudGuestDriven(roomThreadId)) return false;
   const target = botMainThread(botId);
@@ -10565,7 +10564,7 @@ async function runClaimedGroupMemberTurn(
     ? group.threadId === threadId
     : Boolean(group && store.groupTaskByThread(group.id, threadId));
   if (!group || !bot || !ownsThread) return false;
-  const walled = walledRoom(group);
+  const walled = isGroupRoom(group);
   if (walled && !bot.teamBot) {
     store.appendMessage(threadId, { role: "bot", kind: "activity", from: { botId: bot.id, name: bot.name, color: bot.color }, tool: failedTurnRow(`${bot.name} is a personal bot: only Team Bots answer in rooms`) });
     return true;
@@ -13895,7 +13894,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
       }
       if (proactive.fence.refusesRoute(internalSender, internalCapability.threadId, method, path)) return json(res, 403, { error: READ_AND_DRAFT_REFUSAL }); if (botApiThread(internalCapability.threadId) && botApiRouteRefused(method, path)) return json(res, 403, { error: BOT_API_REFUSAL });
       if (cloudGuestDriven(internalCapability.threadId) && outsideRouteRefused(method, path)) return json(res, 403, { error: OUTSIDE_REFUSAL });
-      if (roomWallRefused(path) && walledRoom(store.groupByThread(internalCapability.threadId))) return json(res, 403, { error: ROOM_WALL_REFUSAL });
+      if (roomWallRefused(path) && isGroupRoom(store.groupByThread(internalCapability.threadId))) return json(res, 403, { error: ROOM_WALL_REFUSAL });
       const requiredCapabilityKind = path === "/api/internal/hook"
         ? "hooks"
         : path === SECRET_RUN_PATH ? "secrets"

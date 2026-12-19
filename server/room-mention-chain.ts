@@ -46,9 +46,7 @@ export class MentionChain {
   private answered = new Map<string, { by: { id: string; name: string }; hop: number }>();
   /** botId -> the bots whose replies had landed when its turn began, so were in what it read. */
   private seen = new Map<string, Set<string>>();
-  /** Bots whose turn for this message ended without a word: they had nothing to add yet, so a mention still brings them in. */
   private passedOn = new Set<string>();
-  /** botId -> the bots that handed it work while it was still answering, with the hop they handed it from. */
   private handedTo = new Map<string, Map<string, number>>();
   private names = new Map<string, string>();
 
@@ -127,7 +125,6 @@ export class MentionChain {
     return woken;
   }
 
-  /** `bot`'s turn for this message ended without a word: the first teammate that @mentioned it meanwhile brings it in. */
   passed(botId: string): NextSpeaker[] {
     const mentions = [...this.waiting.get(botId) ?? [], ...this.handedTo.get(botId) ?? []];
     this.waiting.delete(botId);

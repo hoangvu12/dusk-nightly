@@ -6,7 +6,7 @@ import { escapeNotes } from "../peer-provenance.ts";
 import type { Message } from "../store.ts";
 import { turnClockLine, withTurnClock } from "../turn-clock.ts";
 import {
-  createRoomSessions, renderRoomDelta,
+  ABANDONED_TURN_MS, KEPT_MS, createRoomSessions, renderRoomDelta,
   type RoomDispatch, type RoomDispatchInput, type RoomSessionEngine,
 } from "./room-sessions.ts";
 import { createRoomTranscript } from "./room-transcript.ts";
@@ -17,10 +17,8 @@ const CLOCK = turnClockLine(Date.UTC(2026, 9, 13, 9, 30), "UTC");
 const IDLE_MS = sessionIdlePolicy("CLAUDE").idleMs;
 const MIN = 60_000;
 const HOUR = 60 * MIN;
-/** How long a turn never seen to end is kept (ABANDONED_TURN_MS in the module). */
-const DAY = 24 * 60 * 60_000;
-/** How long a member's record and last reading outlive its last turn (KEPT_MS in the module). */
-const WEEK = 7 * DAY;
+const DAY = ABANDONED_TURN_MS;
+const WEEK = KEPT_MS;
 
 const engine = (instanceId: string, driverKind = "claudeAgent", strictResume = true): RoomSessionEngine =>
   ({ instanceId, driverKind, adapter: { capabilities: { strictResume } } });
@@ -1441,7 +1439,6 @@ describe("room sessions: randomized rooms", () => {
         } else if (cursor !== undefined) {
           seen.deltas += 1;
           if (longTurnBy === botId) seen.afterLongTurn += 1;
-          // The driver goes on in the member's own warm process, or reopens the session from disk, holding what it held.
           if (slot?.botId !== botId || slot.session !== cursor) seen.fromDisk += 1;
           if (turn.result.text.includes("changed since")) seen.updates += 1;
           if (random() < 0.1) {

@@ -26,7 +26,6 @@ async function withRooms(test: (f: any) => Promise<void>) {
     closeSync(log);
     await expect.poll(() => fetch(`${session.info.url}/api/health`, { signal: AbortSignal.timeout(1_000) }).then(r => r.ok, () => false), { timeout: 20_000 }).toBe(true);
   };
-  /** Points a bot's handle at the Team Bot seated for it in a room. */
   const seat = async (bot: { id: string }) => {
     const copy = (await api("/api/bots?messages=0")).bots.find((one: any) => one.teamCopyOf === bot.id);
     if (copy) bot.id = copy.id;
@@ -227,7 +226,6 @@ it("does not turn incidental mentions into extra participants in initiating or d
   f.plan[observer.id] = { reply: "" };
   await f.start(); expect((await f.wait()).status).toBe("settled");
   const turns = f.provider().map((turn: any) => turn.botId);
-  // the observer's one turn is its own on the person's line in the source room
   expect(turns.filter((id: string) => id === observer.id)).toHaveLength(1);
   expect(turns.filter((id: string) => id !== observer.id)).toEqual([f.sender.id, f.target.id, f.sender.id]);
   expect(f.nodes().every((n: any) => n.status === "completed")).toBe(true);

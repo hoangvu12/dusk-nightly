@@ -962,7 +962,6 @@ const CHIEF_TARGET_TOOL_NAMES = new Set(["propose_profile", "propose_model"]);
 const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
 
 const LOCAL_VM_TOOL_NAMES = new Set(["vm_exec"]);
-/** Refused in a room's thread (room-wall.ts, chat-widgets.ts, chat-apps.ts, routes/waits.ts), and list_waits, since a room holds no wait. */
 const ROOM_REFUSED_TOOL_NAMES = new Set(["request_credential", "use_secret", "request_sign_in", "fill_login", "request_screen_access", "mcp_server", "connect_ai_key", "manage_dusk", "get_bot", "dusk_action", "show_widget", "show_ui", "show_html", "show_products", REACT_TOOL, ...WAIT_TOOL_NAMES, JOB_TOOL]);
 const CLOUD_HOME_SURFACE = {
   type: "string", enum: ["auto", "cloud", "browser"],

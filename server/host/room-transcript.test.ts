@@ -9,7 +9,6 @@ const writer = { botId: "writer", name: "Writer", color: "blue" };
 let at = 0;
 const row = (id: string, fields: Partial<Message>): Message => ({ id, at: at++, role: "user", kind: "text", ...fields });
 
-/** One room thread with every kind of row a member's turn reads, or is not shown. */
 function thread(): Message[] {
   return [
     ...Array.from({ length: 21 }, (_, n) => row(`old${n}`, { text: `Earlier line ${n}.` })),

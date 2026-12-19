@@ -1,5 +1,3 @@
-// Against the real server and the fake Claude CLI: the talking style and the voice rules reach a 1:1 turn, a routine run,
-// a room turn, members answering at once, and what a bot wrote lands with the safety net applied.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -74,7 +72,6 @@ it("puts the person's talking style and the voice rules in every turn type, and 
     expect(promptOf()).toContain("no name prefix, no em dashes");
     for (const reply of await roomReplies(room.threadId)) expect(reply.text).toBe("Nothing new, still waiting on your pick.");
 
-    // a room of one member, its own name as a prefix
     const solo = (await api("POST", "/api/groups", { name: "Kitchen", memberIds: [basil.id] })).group as { id: string; threadId: string };
     await api("PATCH", `/api/groups/${solo.id}/setup`, { action: "skip" });
     await api("POST", `/api/groups/${solo.id}/messages`, { text: "@Basil prefix-check" });

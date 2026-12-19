@@ -1400,7 +1400,6 @@ export class Store {
     return bot;
   }
 
-  /** The bot that joins a room for `id`: itself when it is a Team Bot, otherwise its clean Team Bot copy, made once. */
   teamBotFor(id: string): BotRecord | null {
     const bot = this.bot(id);
     if (!bot || bot.teamBot) return bot;

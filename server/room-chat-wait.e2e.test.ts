@@ -114,7 +114,6 @@ const createBot = async (name: string, instanceId: string) =>
     requireAvailableModel: true,
   })).body.bot;
 
-/** The room, with each member handle pointed at the Team Bot seated for it. */
 const createRoom = async (name: string, members: Array<{ id: string }>) => {
   const group = (await api("POST", "/api/groups", {
     name,

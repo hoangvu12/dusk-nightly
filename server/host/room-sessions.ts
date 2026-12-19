@@ -8,8 +8,8 @@ import { isRoomContextMessage, type RoomLine, type RoomWindow } from "./room-tra
 
 export const ROOM_SESSION_ENGINES: ReadonlySet<string> = new Set(["claudeAgent"]);
 
-const ABANDONED_TURN_MS = 24 * 60 * 60_000;
-const KEPT_MS = 7 * ABANDONED_TURN_MS;
+export const ABANDONED_TURN_MS = 24 * 60 * 60_000;
+export const KEPT_MS = 7 * ABANDONED_TURN_MS;
 
 export interface RoomSessionEngine {
   instanceId: string;

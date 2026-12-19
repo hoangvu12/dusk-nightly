@@ -175,7 +175,6 @@ const makeCoordinator = async (
   return { id, threadId: str(field(created.body, "bot", "threadId")) };
 };
 
-/** The room, with each member handle pointed at the Team Bot seated for it. */
 const makeRoom = async (
   name: string,
   members: Array<{ id: string; threadId: string }>,
@@ -257,7 +256,6 @@ beforeAll(async () => {
 
 }, 60_000);
 
-/** Each room seats Team Bot copies, so a test's bots are removed after it to stay under the workspace's bot limit. */
 afterEach(async () => {
   const { body } = await api("GET", "/api/bots?messages=0");
   for (const group of field(body, "groups") as Array<{ id: string }>) await api("DELETE", `/api/groups/${group.id}`);
@@ -461,7 +459,6 @@ describe("post_to_room", () => {
   it("writes a bot-authored message and starts nobody's turn", async () => {
     const poster = await makeBot("Poster", "Posting");
     const listener = await makeBot("Listener", "Posting");
-    // every member answers a person, so silence means no turn ran
     const room = await makeRoom("Standup", [poster, listener], "Posting");
 
     rmSync(fakeClaudeDump, { force: true });
@@ -807,7 +804,6 @@ describe("provenance on a peer-authored room message", () => {
 
 describe("limits counted per turn on a bearer that outlives the turn", () => {
   it("stops a turn at its eighth room post by default, takes the configured cap, and the next turn may post again", async () => {
-    // members that pass on the person's lines, so only the posts count toward the room's ceiling
     const poster = await makeBot("Turn Poster", "Turn posts", "quiet");
     const mate = await makeBot("Turn Mate", "Turn posts", "quiet");
     const room = await makeRoom("Turn room", [poster, mate], "Turn posts");

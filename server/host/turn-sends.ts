@@ -17,7 +17,6 @@ export function resumeOnce(deps: { busy: () => boolean; start: (note: string) =>
 
 export type SendOutcome = "posted" | "private" | "repeated" | "stopped" | "capped" | "refused";
 
-/** A room turn's sends, private ones included. */
 export const ROOM_SENDS_PER_TURN = 3;
 
 const RESULTS: Record<SendOutcome | "lost", { text: string; isError?: true }> = {
@@ -45,7 +44,6 @@ interface Turn {
 
 export interface TurnSendsDeps {
   publishUnreported(threadId: string, sent: SentMessage): void;
-  /** How many sends a turn in this thread may deliver; undefined for no limit. */
   sendCap?(threadId: string): number | undefined;
   interrupt(threadId: string): void;
   log?: (line: string) => void;

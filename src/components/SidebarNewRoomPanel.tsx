@@ -12,7 +12,6 @@ export function defaultGroupName(names: string[]): string {
   return new Intl.ListFormat(activeLocale(), { style: "long", type: "conjunction" }).format(shown);
 }
 
-/** A personal bot whose Team Bot copy exists is offered as that copy. */
 export function roomPickable<T extends { id: string; hidden?: boolean; teamCopyOf?: string }>(bots: readonly T[]): T[] {
   const copied = new Set(bots.filter((bot) => !bot.hidden && bot.teamCopyOf).map((bot) => bot.teamCopyOf));
   return bots.filter((bot) => !bot.hidden && !copied.has(bot.id));

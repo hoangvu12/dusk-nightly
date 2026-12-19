@@ -22,7 +22,6 @@ export function roomWallRefused(path: string): boolean {
   return WALLED_PATHS.has(path) || path.startsWith("/api/internal/connectors/");
 }
 
-/** A room conversation, not a two-bot channel: the turn runs as the room's Team Bot. */
-export function walledRoom(group: { dm?: boolean } | undefined): boolean {
+export function isGroupRoom(group: { dm?: boolean } | undefined): boolean {
   return Boolean(group && !group.dm);
 }
