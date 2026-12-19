@@ -11369,13 +11369,11 @@ async function runClaimedGroupMemberTurn(
   const roomRootId = orchestration?.coordination?.id ?? internalGeneration;
   const roomRoot = coordinator.node(roomRootId);
   const handedOut = roomRoot !== undefined && coordinator.children(roomRootId).some((child) => child.createdAt >= (roomRoot.startedAt ?? 0));
-  if (
-    (orchestration?.followMentions ?? true) &&
-    roomRoot !== undefined && roomRoot.parentId === undefined &&
-    !handedOut &&
-    !isCancelled?.() &&
-    replyText.trim()
-  ) {
+  const followsMentions = (orchestration?.followMentions ?? true) && roomRoot !== undefined && roomRoot.parentId === undefined && !handedOut && !isCancelled?.();
+  if (followsMentions && !replyText.trim()) {
+    for (const cued of mentionChainFor(spoken).passed(bot.id)) if (isCancelled?.() || !(await runGroupMemberTurn(groupId, threadId, cued.id, cued.hop, spoken, undefined, undefined, isCancelled, onProviderHandshakeStarted, onProviderHandshakeSettled, skillAuthoringClaim, undefined, operation))) return false;
+  }
+  if (followsMentions && replyText.trim()) {
     const members = group.memberIds
       .map((id) => store.bot(id))
       .filter((b): b is NonNullable<typeof b> => Boolean(b) && b!.id !== bot.id);

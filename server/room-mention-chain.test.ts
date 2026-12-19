@@ -120,4 +120,25 @@ describe("who a bot's @mention wakes in a room", () => {
     expect(handOver.decide(ben, "ada", 0, heard, false, false)).toBeNull();
     expect(handOver.wake(ben)).toEqual([]);
   });
+
+  it("brings in a teammate that had passed on the message when a teammate hands it work, before or after it passed", () => {
+    const heard = new Set(["ada", "ben"]);
+    const after = new MentionChain();
+    expect(after.passed("ben")).toEqual([]);
+    expect(after.decide(ada, "ben", 0, heard, false)).toEqual({ id: "ben", hop: 1, cue: { by: ada, closing: false } });
+    const asked = new MentionChain();
+    asked.passed("ben");
+    expect(asked.decide(ada, "ben", 0, heard, false, true)).toEqual({ id: "ben", hop: 1, cue: { by: ada, closing: false } });
+    const before = new MentionChain();
+    expect(before.decide(ada, "ben", 0, heard, false)).toBeNull();
+    expect(before.passed("ben")).toEqual([{ id: "ben", hop: 1, cue: { by: ada, closing: false } }]);
+    expect(before.decide(ben, "ada", 1, heard, false)?.cue).toEqual({ by: ben, closing: true });
+  });
+
+  it("leaves a teammate that answered alone when a hand-off reached it mid-reply", () => {
+    const chain = new MentionChain();
+    expect(chain.decide(ada, "ben", 0, new Set(["ada", "ben"]), false)).toBeNull();
+    expect(chain.wake(ben)).toEqual([]);
+    expect(chain.passed("ben")).toEqual([]);
+  });
 });

@@ -46,6 +46,11 @@ export class MentionChain {
   private answered = new Map<string, { by: { id: string; name: string }; hop: number }>();
   /** botId -> the bots whose replies had landed when its turn began, so were in what it read. */
   private seen = new Map<string, Set<string>>();
+  /** Bots whose turn for this message ended without a word: they had nothing to add yet, so a mention still brings them in. */
+  private passedOn = new Set<string>();
+  /** botId -> the bots that handed it work while it was still answering, with the hop they handed it from. */
+  private handedTo = new Map<string, Map<string, number>>();
+  private names = new Map<string, string>();
 
   /** `botId`'s turn for this message is starting. */
   begin(botId: string): void {
@@ -68,12 +73,13 @@ export class MentionChain {
   decide(speaker: { id: string; name: string }, id: string, hop: number, heard: ReadonlySet<string>, speakerClosing: boolean, asks = false): NextSpeaker | null {
     if (id === speaker.id) return null;
     const by = { id: speaker.id, name: speaker.name };
+    this.names.set(speaker.id, speaker.name);
     if (this.askedBy.get(speaker.id)?.has(id) === true && heard.has(id) && !this.closed.has(id)) {
       this.closed.add(id);
       return this.cued(id, hop, { by, closing: true });
     }
     // a teammate still answering this message: the speaker waits for that reply and gets one closing turn once it lands
-    if (asks && !speakerClosing && heard.has(id) && !this.finished.has(id) && !this.closed.has(speaker.id)) {
+    if (asks && !speakerClosing && heard.has(id) && !this.finished.has(id) && !this.passedOn.has(id) && !this.closed.has(speaker.id)) {
       const waiters = this.waiting.get(id) ?? new Map<string, number>();
       waiters.set(speaker.id, hop);
       this.waiting.set(id, waiters);
@@ -84,7 +90,14 @@ export class MentionChain {
       this.answered.set(speaker.id, { by: { id, name: this.finished.get(id)! }, hop });
       return null;
     }
-    if (speakerClosing || heard.has(id) || hop >= MENTION_DEPTH) return null;
+    if (!speakerClosing && hop < MENTION_DEPTH && heard.has(id) && !this.finished.has(id) && !this.passedOn.has(id)) {
+      const handers = this.handedTo.get(id) ?? new Map<string, number>();
+      handers.set(speaker.id, hop);
+      this.handedTo.set(id, handers);
+      return null;
+    }
+    if (speakerClosing || (heard.has(id) && !this.passedOn.has(id)) || hop >= MENTION_DEPTH) return null;
+    this.passedOn.delete(id);
     const askers = this.askedBy.get(id) ?? new Set<string>();
     askers.add(speaker.id);
     this.askedBy.set(id, askers);
@@ -94,6 +107,7 @@ export class MentionChain {
   /** `bot`'s reply for this message has landed: the bots that asked it while it was still answering speak again, once. */
   wake(bot: { id: string; name: string }): NextSpeaker[] {
     this.finished.set(bot.id, bot.name);
+    this.handedTo.delete(bot.id);
     const woken: NextSpeaker[] = [];
     // its own reply landed after the teammate it waited on had already answered
     const own = this.answered.get(bot.id);
@@ -111,6 +125,21 @@ export class MentionChain {
       woken.push(this.cued(id, hop, { by: { id: bot.id, name: bot.name }, closing: true }));
     }
     return woken;
+  }
+
+  /** `bot`'s turn for this message ended without a word: the first teammate that @mentioned it meanwhile brings it in. */
+  passed(botId: string): NextSpeaker[] {
+    const mentions = [...this.waiting.get(botId) ?? [], ...this.handedTo.get(botId) ?? []];
+    this.waiting.delete(botId);
+    this.handedTo.delete(botId);
+    const first = mentions.find(([id, hop]) => hop < MENTION_DEPTH && !this.closed.has(id));
+    if (!first) {
+      this.passedOn.add(botId);
+      return [];
+    }
+    const [by, hop] = first;
+    this.askedBy.set(botId, new Set([...this.askedBy.get(botId) ?? [], ...mentions.map(([id]) => id)]));
+    return [this.cued(botId, hop, { by: { id: by, name: this.names.get(by)! }, closing: false })];
   }
 
   private cued(id: string, hop: number, cue: MentionCue): NextSpeaker {
