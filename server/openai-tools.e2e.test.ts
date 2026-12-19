@@ -170,6 +170,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
       const keptPrivate = async (shown: { messages: any[] }, said: string) => {
         expect(shown.messages.some((message: any) => message.text?.includes(said))).toBe(false);
         await expect.poll(() => resumes.slice(resumedBefore).some((resume) => resume.messages[0]?.content?.startsWith(`You are API tool ${mode},`)), { timeout: 15_000 }).toBe(true);
+        await expect.poll(async () => (await api("GET", "/api/bots")).bots.find((item: any) => item.id === bot.id).busy, { timeout: 15_000 }).toBe(false);
       };
       expect((await control(["send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "Write the verification artifact if a structured tool is requested."])).success).toBe(true);
       const wait = () => control(["wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "20"]);
