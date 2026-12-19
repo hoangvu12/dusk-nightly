@@ -53,7 +53,7 @@ describe("the boot cover on a switch of place", () => {
     render(false);
     act(() => switching!(true));
     expect(handed).toHaveLength(1);
-    expect(handed[0]).toMatchObject({ crew: loadingLaunch().crew, color: loadingLaunch().color });
+    expect(handed[0]).toMatchObject({ color: loadingLaunch().color, mood: loadingLaunch().mood });
     expect(handed[0]!.elapsed).toBeLessThan(50);
   });
 
@@ -94,13 +94,13 @@ describe("a first-run welcome on its way", () => {
 
 describe("the page a switch opened", () => {
   it("goes on with the mascot the page before handed on, already there", () => {
-    const look = loadingLaunch(10_000, () => ({ crew: "pip", color: "green", mood: "thinking", elapsed: 900 }));
-    expect(look).toMatchObject({ crew: "pip", color: "green", mood: "thinking", seen: true, start: 9_100 });
+    const look = loadingLaunch(10_000, () => ({ color: "green", mood: "thinking", elapsed: 900 }));
+    expect(look).toMatchObject({ color: "green", mood: "thinking", seen: true, start: 9_100 });
   });
 
   it("picks its own when nothing was handed on, or something malformed", () => {
     resetLoadingLaunch();
-    expect(loadingLaunch(0, () => ({ crew: "<b>", color: "green", mood: "thinking", elapsed: 1 })).seen).toBe(false);
+    expect(loadingLaunch(0, () => ({ color: "<b>", mood: "thinking", elapsed: 1 })).seen).toBe(false);
     resetLoadingLaunch();
     expect(loadingLaunch(0, () => null).start).toBe(0);
   });

@@ -10,7 +10,7 @@ function fakeWindow() {
   contents.send = (channel, value) => contents.sent.push([channel, value]);
   return { webContents: contents, destroyed: false, isDestroyed() { return this.destroyed; } };
 }
-const LOOK = { crew: "kit", color: "blue", mood: "searching", elapsed: 0 };
+const LOOK = { color: "blue", mood: "searching", elapsed: 0 };
 
 test("a switch covers the page at the click and uncovers it when it ends without a new page", async () => {
   const win = fakeWindow();
@@ -77,7 +77,7 @@ test("the mascot handed on is taken once, while fresh, and dropped when the swit
 
 test("only a well-formed mascot is kept", () => {
   assert.equal(handedLook(null), null);
-  assert.equal(handedLook({ ...LOOK, crew: "<img>" }), null);
+  assert.equal(handedLook({ ...LOOK, color: "<img>" }), null);
   assert.equal(handedLook({ ...LOOK, elapsed: -1 }), null);
   assert.equal(handedLook({ ...LOOK, elapsed: Number.NaN }), null);
   assert.equal(handedLook({ ...LOOK, elapsed: 1e9 }).elapsed, HANDED_LOOK_MS);
@@ -104,7 +104,7 @@ test("only the window's own page hands on or takes a mascot", () => {
   assert.equal(fromOther.returnValue, null);
   const own = { sender: win.webContents };
   handlers.get("workspaces:switch-look-take")(own);
-  assert.equal(own.returnValue.crew, "kit");
+  assert.equal(own.returnValue.color, "blue");
 });
 
 test("the page a switch opened knows it, for a while; a switch that stays on its page opens none", async () => {

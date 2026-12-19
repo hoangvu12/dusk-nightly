@@ -28,7 +28,7 @@ export function loaderRecentlyShown(now = performance.now()): boolean {
 }
 
 /**
- * The one whole-screen wait: one of the startup card's crew in this launch's colour, alive while it waits (it hops in,
+ * The one whole-screen wait: the tako in this launch's colour, alive while it waits (it hops in,
  * blinks, looks about, hops, naps if it runs long), a short line that changes now and then, and a cheer and a hop away
  * once `leaving`, after which `onGone` runs. A wait shorter than a moment never shows it. `waking`: the computer is
  * still starting, so the mascot naps first and wakes up. `naps` false keeps it awake however long the wait runs.
