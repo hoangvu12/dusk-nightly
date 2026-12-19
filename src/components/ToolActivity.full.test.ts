@@ -71,3 +71,15 @@ describe("ToolActivity: a clipped step", () => {
     expect(shown()).toBe("all of it");
   });
 });
+
+describe("ToolActivity: a step the bot saved to a file", () => {
+  it("says how much of it the bot can read again, and whether it was cut", async () => {
+    render({ output: preview, savedOutput: { file: "a.txt", bytes: 12_480, lines: 312, cut: false } });
+    await toggle(true);
+    expect(host.textContent).toContain("The bot can read all of it again: 12,480 bytes, 312 lines.");
+    render({ output: preview, savedOutput: { file: "a.txt", bytes: 51_380_224, lines: 700_000, cut: true } });
+    expect(host.textContent).toContain("The bot can read only its first 51,380,224 bytes (700,000 lines): the rest was too large to keep.");
+    render({ output: preview });
+    expect(host.textContent).not.toContain("The bot can read");
+  });
+});

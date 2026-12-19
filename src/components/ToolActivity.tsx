@@ -9,5 +9,5 @@ import { TranscriptNote } from "./TranscriptNote";
 export function ToolActivity({ tool, place = null, live = false, source, onCancel }: { tool: NonNullable<Message["tool"]>; place?: Place | null; live?: boolean; source?: MessageAttachmentContext; onCancel?: () => void }) {
   const notice = noticeLine(tool);
   if (notice) return <TranscriptNote text={notice} warning={tool.ok === false} />;
-  return <ToolCallRow view={callView(tool, live)} place={place} source={source} clipped={tool.clipped} onCancel={live ? onCancel : undefined} />;
+  return <ToolCallRow view={callView(tool, live)} place={place} source={source} clipped={tool.clipped} saved={tool.savedOutput} onCancel={live ? onCancel : undefined} />;
 }

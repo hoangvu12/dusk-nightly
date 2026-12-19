@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -76,17 +76,19 @@ describe("modelPlace", () => {
 describe("hostShellLaunch", () => {
   it("makes the working folder and passes it and the hidden folders in the environment, never on argv", () => {
     const folder = join(mkdtempSync(join(tmpdir(), "host-shell-")), "chat");
-    const launch = hostShellLaunch(folder, ["/data"]);
+    const output = join(dirname(folder), "agent-tools");
+    const launch = hostShellLaunch(folder, ["/data"], output);
     expect(existsSync(folder)).toBe(true);
     expect(launch!.args.join(" ")).not.toContain(folder);
-    expect(launch!.env).toMatchObject({ DUSK_SHELL_CWD: folder, DUSK_SHELL_HIDDEN: "[\"/data\"]" });
-    expect(hostShellLaunch(undefined, [])).toBeNull();
+    expect(launch!.env).toMatchObject({ DUSK_SHELL_CWD: folder, DUSK_SHELL_HIDDEN: "[\"/data\"]", DUSK_SHELL_OUTPUT_DIR: output });
+    expect(launch!.box.rw).toEqual([folder, output]);
+    expect(hostShellLaunch(undefined, [], output)).toBeNull();
   });
 
   it.skipIf(process.platform === "win32")("asks the bot box to keep its working folder and the bot's own folder writable, so a boxed cloud shell can run there", () => {
     const dataDir = "/data/.duskbot", folder = join(dataDir, "workspaces", "bot-a");
     const launch = { command: "/usr/bin/node", args: [], env: {}, box: { rw: [folder], botId: "bot-a" } };
-    expect(hostShellLaunch(join(mkdtempSync(join(tmpdir(), "host-shell-")), "chat"), [], "bot-a")!.box).toMatchObject({ botId: "bot-a" });
+    expect(hostShellLaunch(join(mkdtempSync(join(tmpdir(), "host-shell-")), "chat"), [], join(tmpdir(), "host-shell-out"), "bot-a")!.box).toMatchObject({ botId: "bot-a" });
     const plan = planBox({ dataDir, home: "/data", codeRoots: ["/app"], engineRoots: [], seccompFd: 3, bridges: [] }, { ...launch, ...launch.box });
     expect(visibleInBox(plan, join(folder, "notes.txt"))).toBe("rw");
     expect(visibleInBox(plan, join(dataDir, "workspaces", "bot-b", "MEMORY.md"))).not.toBe("rw");
@@ -95,6 +97,7 @@ describe("hostShellLaunch", () => {
 
 describe("run_command", () => {
   const cwd = mkdtempSync(join(tmpdir(), "host-shell-"));
+  const outputDir = join(cwd, "agent-tools");
   it.each([
     { text: "ASCII control", split: true },
     { text: "你好🙂 café", split: false },
@@ -114,37 +117,51 @@ describe("run_command", () => {
     const result = await runProcess(process.execPath, ["--input-type=module", "-e", script], {
       cwd, env: { PATH: process.env.PATH, HOME: cwd }, timeoutMs: 10_000,
     });
-    expect(result).toEqual({ code: 0, stdout: text, stderr: text, timedOut: false });
+    expect(result).toEqual({ code: 0, stdout: text, stderr: text, output: text + text, timedOut: false });
   });
 
   it.skipIf(process.platform === "win32")("runs in the working folder and reports exit code and output", async () => {
-    const ok = await runCommand({ command: "pwd; echo out; echo err 1>&2" }, { cwd });
+    const ok = await runCommand({ command: "pwd; echo out; sleep 0.2; echo err 1>&2" }, { cwd, outputDir });
     expect(ok.isError).toBeUndefined();
-    expect(ok.text).toMatch(/^exit code 0\n--- stdout ---\n.*host-shell-.*\nout\n--- stderr ---\nerr$/s);
-    const failed = await runCommand({ command: "exit 3" }, { cwd });
+    expect(ok.text).toMatch(/^exit code 0\n.*host-shell-.*\nout\nerr$/s);
+    const failed = await runCommand({ command: "exit 3" }, { cwd, outputDir });
     expect(failed).toEqual({ text: "exit code 3\n(no output)", isError: true });
   });
+  it.skipIf(process.platform === "win32")("saves a long output whole, so its middle can be read without running the command again", async () => {
+    const result = await runCommand({ command: "echo ran >> runs.txt; seq 1 100000; sleep 0.3; echo failed-at-the-end 1>&2; exit 2" }, { cwd, outputDir });
+    expect(result.isError).toBe(true);
+    const [status, notice] = result.text.split("\n");
+    expect(status).toBe("exit code 2");
+    const path = /saved to (\S+) \(([\d,]+) bytes, ([\d,]+) lines\)/.exec(notice!)!;
+    expect(dirname(path[1]!)).toBe(outputDir);
+    expect(path[3]).toBe("100,001");
+    const saved = readFileSync(path[1]!, "utf8").split("\n");
+    expect(saved[49_999]).toBe("50000");
+    expect(saved.at(-1)).toBe("failed-at-the-end");
+    expect(Buffer.byteLength(result.text)).toBeLessThan(16_500);
+    expect(readFileSync(join(cwd, "runs.txt"), "utf8")).toBe("ran\n");
+  });
   it.skipIf(process.platform === "win32")("stops a command at its limit", async () => {
-    const result = await runCommand({ command: "sleep 5", timeout_seconds: 1 }, { cwd });
+    const result = await runCommand({ command: "sleep 5", timeout_seconds: 1 }, { cwd, outputDir });
     expect(result).toEqual({ text: "The command was stopped: it ran past its 1-second limit.", isError: true });
   });
   it.skipIf(process.platform === "win32")("says a command killed by signal 9 before its limit was most likely out of memory", async () => {
-    const result = await runCommand({ command: "echo started; kill -9 $$", timeout_seconds: 60 }, { cwd });
+    const result = await runCommand({ command: "echo started; kill -9 $$", timeout_seconds: 60 }, { cwd, outputDir });
     expect(result.isError).toBe(true);
     expect(result.text).toMatch(/^The command was killed \(signal 9\) before its time limit, most likely because the computer ran out of memory\./);
     expect(result.text).toContain("started");
   });
   it("keeps dusk bot's variables and API keys out of the command's environment", async () => {
     let seen: NodeJS.ProcessEnv = {};
-    const run: Runner = async (_file, _args, options) => { seen = options.env; return { code: 0, stdout: "", stderr: "", timedOut: false }; };
-    await runCommand({ command: "env" }, { cwd, env: { PATH: "/bin", DUSK_MCP_TOKEN_DATA: "x", OPENAI_COMPAT_API_KEY: "k", ELECTRON_RUN_AS_NODE: "1" }, run });
+    const run: Runner = async (_file, _args, options) => { seen = options.env; return { code: 0, stdout: "", stderr: "", output: "", timedOut: false }; };
+    await runCommand({ command: "env" }, { cwd, outputDir, env: { PATH: "/bin", DUSK_MCP_TOKEN_DATA: "x", OPENAI_COMPAT_API_KEY: "k", ELECTRON_RUN_AS_NODE: "1" }, run });
     expect(seen).toEqual({ PATH: "/bin" });
     expect(commandEnvironment({ dusk_cloud_x: "1", HOME: "/h" })).toEqual({ HOME: "/h" });
   });
   it("runs PowerShell on Windows, its output read as UTF-8", async () => {
     let call: string[] = [];
-    const run: Runner = async (file, args) => { call = [file, ...args]; return { code: 0, stdout: "hi", stderr: "", timedOut: false }; };
-    await runCommand({ command: "Get-ChildItem" }, { cwd, platform: "win32", env: {}, run });
+    const run: Runner = async (file, args) => { call = [file, ...args]; return { code: 0, stdout: "hi", stderr: "", output: "", timedOut: false }; };
+    await runCommand({ command: "Get-ChildItem" }, { cwd, outputDir, platform: "win32", env: {}, run });
     expect(call[0]).toBe("powershell.exe");
     expect(call).toEqual(expect.arrayContaining(["-NoProfile", "-NonInteractive", "-Command"]));
     // Windows PowerShell writes in the console's code page, so a file named "résumé" came back garbled and the next step could not find it
@@ -159,7 +176,7 @@ describe("run_command", () => {
     expect(shellInvocation("x", "win32", { Path: "C:\\Tools", SystemRoot: "C:\\Windows" }, () => false).file).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
   });
   it("refuses an empty command", async () => {
-    expect(await runCommand({ command: "  " }, { cwd })).toEqual({ text: "command is required.", isError: true });
+    expect(await runCommand({ command: "  " }, { cwd, outputDir })).toEqual({ text: "command is required.", isError: true });
   });
 });
 
@@ -180,17 +197,17 @@ describe("find_files", () => {
     const calls: string[] = [];
     const run: Runner = async (file, args, options) => {
       calls.push(file);
-      return file === "mdfind" ? { code: 0, stdout: "", stderr: "", timedOut: false } : runProcess(file, args, options);
+      return file === "mdfind" ? { code: 0, stdout: "", stderr: "", output: "", timedOut: false } : runProcess(file, args, options);
     };
     const byName = await findFiles({ query: "club halyard card" }, { platform: "darwin", home, env: process.env, run });
     expect(calls).toEqual(["mdfind", "find"]);
     expect(byName).toEqual({ text: join(home, "Desktop/old stuff/scans 2024/IMG_4471 halyard paddle club card.txt") });
     const byContent = await findFiles({ query: "quillmoor cabin", in_content: true }, { platform: "darwin", home, env: process.env, run });
     expect(byContent).toEqual({ text: join(home, "Library/Mobile Documents/com~apple~CloudDocs/Trips/oct-weekend.md") });
-    const linux = await findFiles({ query: "paddle" }, { platform: "linux", home, env: process.env, run: async (file, args, options) => (file === "locate" ? { code: 0, stdout: "", stderr: "", timedOut: false } : runProcess(file, args, options)) });
+    const linux = await findFiles({ query: "paddle" }, { platform: "linux", home, env: process.env, run: async (file, args, options) => (file === "locate" ? { code: 0, stdout: "", stderr: "", output: "", timedOut: false } : runProcess(file, args, options)) });
     expect(linux.text).toContain("IMG_4471 halyard paddle club card.txt");
     const outside = await findFiles({ query: "quillmoor cabin", in_content: true }, { platform: "darwin", home, env: process.env,
-      run: async (file, args, options) => (file === "mdfind" ? { code: 0, stdout: "/Applications/Notes Helper.app/quillmoor.txt\n", stderr: "", timedOut: false } : runProcess(file, args, options)) });
+      run: async (file, args, options) => (file === "mdfind" ? { code: 0, stdout: "/Applications/Notes Helper.app/quillmoor.txt\n", stderr: "", output: "", timedOut: false } : runProcess(file, args, options)) });
     expect(outside).toEqual({ text: [join(home, "Library/Mobile Documents/com~apple~CloudDocs/Trips/oct-weekend.md"), "/Applications/Notes Helper.app/quillmoor.txt"].join("\n") });
     rmSync(home, { recursive: true, force: true });
   });
@@ -202,17 +219,17 @@ describe("find_files", () => {
     expect(where).toEqual({ file: "where.exe", args: ["/r", "C:\\Users\\a", "*it's 50%*"] });
   });
   it("lists matches without dusk bot's own folders, and says when nothing matched", async () => {
-    const run: Runner = async () => ({ code: 0, stdout: "/Users/a/Documents/invoice.pdf\n/Users/a/Library/Application Support/dusk/x/invoice.json\n", stderr: "", timedOut: false });
+    const run: Runner = async () => ({ code: 0, stdout: "/Users/a/Documents/invoice.pdf\n/Users/a/Library/Application Support/dusk/x/invoice.json\n", stderr: "", output: "", timedOut: false });
     const found = await findFiles({ query: "invoice" }, { platform: "darwin", home: "/Users/a", hidden: ["/Users/a/Library/Application Support/dusk"], env: {}, run });
     expect(found).toEqual({ text: "/Users/a/Documents/invoice.pdf" });
-    const none = await findFiles({ query: "zzz" }, { platform: "darwin", home: "/Users/a", env: {}, run: async () => ({ code: 0, stdout: "", stderr: "", timedOut: false }) });
+    const none = await findFiles({ query: "zzz" }, { platform: "darwin", home: "/Users/a", env: {}, run: async () => ({ code: 0, stdout: "", stderr: "", output: "", timedOut: false }) });
     expect(none.text).toMatch(/^No files matched "zzz"\./);
   });
   it("falls back to where.exe when Windows Search cannot run", async () => {
     const calls: string[] = [];
     const run: Runner = async (file) => {
       calls.push(file);
-      return file === "powershell.exe" ? { code: 1, stdout: "", stderr: "no index", timedOut: false } : { code: 0, stdout: "C:\\Users\\a\\cv.docx\r\n", stderr: "", timedOut: false };
+      return file === "powershell.exe" ? { code: 1, stdout: "", stderr: "no index", output: "", timedOut: false } : { code: 0, stdout: "C:\\Users\\a\\cv.docx\r\n", stderr: "", output: "", timedOut: false };
     };
     const found = await findFiles({ query: "cv" }, { platform: "win32", home: "C:\\Users\\a", env: {}, run });
     expect(calls).toEqual(["powershell.exe", "where.exe"]);
@@ -226,7 +243,7 @@ describe("find_files", () => {
 
 describe("the MCP server", () => {
   it("lists its two tools and answers calls", async () => {
-    const options = { cwd: tmpdir(), hidden: [], run: (async () => ({ code: 0, stdout: "/a/b.txt\n", stderr: "", timedOut: false })) as Runner, platform: "darwin" as const, env: {} };
+    const options = { cwd: tmpdir(), outputDir: join(tmpdir(), "host-shell-out"), hidden: [], run: (async () => ({ code: 0, stdout: "/a/b.txt\n", stderr: "", output: "", timedOut: false })) as Runner, platform: "darwin" as const, env: {} };
     const listed = await handleHostShellRpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }, options);
     expect((listed!.result as { tools: Array<{ name: string }> }).tools.map((tool) => tool.name)).toEqual(["run_command", "find_files"]);
     const called = await handleHostShellRpc({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "find_files", arguments: { query: "b" } } }, options);
@@ -243,7 +260,7 @@ describe("the MCP server", () => {
     expect(described("win32")).not.toMatch(/ls -la|\| head/);
     expect(described("darwin")).toContain("ls -la ~/Downloads | head -50");
     expect(described("linux")).not.toContain("PowerShell");
-    const listed = await handleHostShellRpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cwd: tmpdir(), hidden: [], platform: "win32", env: {} });
+    const listed = await handleHostShellRpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { cwd: tmpdir(), outputDir: join(tmpdir(), "host-shell-out"), hidden: [], platform: "win32", env: {} });
     expect(JSON.stringify(listed)).toContain("write PowerShell, not bash");
   });
 });

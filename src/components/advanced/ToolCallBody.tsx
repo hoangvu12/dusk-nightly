@@ -3,7 +3,7 @@ import { Check, Copy } from "../../icons";
 import { api } from "@/state/api";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
-import { t } from "@/lib/i18n";
+import { activeLocale, t } from "@/lib/i18n";
 import { resultLines, type CallView, type DiffLine } from "@/lib/tool-call-view";
 import type { MessageAttachmentContext } from "../AttachmentPreview";
 import { SourceList } from "./Sources";
@@ -13,7 +13,9 @@ const LIST_LIMIT = 12;
 const DIFF_LIMIT = 160;
 
 /** What an opened call shows: the terminal for a command, the diff for an edit, the hits for a search, else its input and result. */
-export function ToolCallBody({ view, full, liveTail, frozen = false }: { view: CallView; full: FullOutput; liveTail?: readonly string[]; frozen?: boolean }) {
+export type SavedOutput = { bytes: number; lines: number; cut: boolean };
+
+export function ToolCallBody({ view, full, saved, liveTail, frozen = false }: { view: CallView; full: FullOutput; saved?: SavedOutput; liveTail?: readonly string[]; frozen?: boolean }) {
   const output = full.output ?? view.output;
   const shown = { ...view, output, ...(output !== view.output && (view.kind === "search" || view.kind === "list" || view.kind === "web") ? { results: resultLines(output) } : {}) };
   return (
@@ -25,9 +27,12 @@ export function ToolCallBody({ view, full, liveTail, frozen = false }: { view: C
         : (view.kind === "search" || view.kind === "list" || view.kind === "web") && shown.results ? <ResultList results={shown.results} />
         : <InputOutput view={shown} />}
       {(full.state === "loading" || full.state === "failed") && <p className="adv-hint" role="status">{t(full.state === "loading" ? "toolDetail.loadingFull" : "toolDetail.partial")}</p>}
+      {saved && <p className="adv-hint" data-testid="tool-saved-output">{t(saved.cut ? "toolDetail.savedCut" : "toolDetail.saved", { bytes: count(saved.bytes), lines: count(saved.lines) })}</p>}
     </div>
   );
 }
+
+const count = (value: number) => new Intl.NumberFormat(activeLocale()).format(value);
 
 function emptyLine(view: CallView): string {
   return view.state === "running" ? t("toolDetail.waiting") : view.state === "unknown" ? t("toolDetail.unverified") : t("toolDetail.noOutput");

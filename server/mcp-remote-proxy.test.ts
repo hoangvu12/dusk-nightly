@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -562,19 +562,19 @@ describe("remote MCP tool directory", () => {
     expect(fake.calls).toEqual([]);
   });
 
-  it("behind the gate, checks and trims call_tool as the tool it runs, and leaves schemas whole", async () => {
+  it("behind the gate, checks call_tool as the tool it runs, saves its big result, and leaves schemas whole", async () => {
     // more than forty selected tools: still a searched catalog, with a narrow selection
     const selected = [...catalog.filter((tool) => tool.name.endsWith("_list")).map((tool) => tool.name), "payments_get", "stats_get"];
     expect(selected.length).toBeGreaterThan(40);
     const padded = whopLikeCatalog(300, 1_000);
     fake = await startFakeHttpMcp({ tools: padded, callResult: () => ({ content: [{ type: "text", text: "r".repeat(5_000) }] }) });
-    const gated = gateServer({ name: "whop", server: spec(fake.url), threadId: "directory-fixture", budget: 600,
+    const gated = gateServer({ name: "whop", server: spec(fake.url), botId: "bot-directory", threadId: "directory-fixture", budget: 600,
       toolScope: { allow: selected.map((name) => `mcp:whop:${name}`) }, directory: true });
     expect(gated!.env.DUSK_GATE_DIRECTORY).toBe("1");
     start(gated!);
     await initialize();
     const listed = (await request("tools/list")).result.tools;
-    expect(listed.map((tool: { name: string }) => tool.name)).toEqual([SEARCH_TOOL, DESCRIBE_TOOL, CALL_TOOL, "query_result"]);
+    expect(listed.map((tool: { name: string }) => tool.name)).toEqual([SEARCH_TOOL, DESCRIBE_TOOL, CALL_TOOL]);
     expect(listed[0].description).toContain(`${selected.length} tools`);
     const found = json(await call(SEARCH_TOOL, { query: "create payments", limit: 20 })).matches.map((match: { name: string }) => match.name);
     expect(found.every((name: string) => selected.includes(name))).toBe(true);
@@ -588,8 +588,13 @@ describe("remote MCP tool directory", () => {
     expect(described.result.content[0].text.length).toBeGreaterThan(600);
     expect(JSON.parse(described.result.content[0].text).inputSchema).toEqual(padded.find((tool) => tool.name === "payments_list")!.inputSchema);
     const ran = (await call(CALL_TOOL, { name: "payments_list", arguments: { company_id: "biz_1" } })).result.content[0].text;
-    expect(ran).toContain("⚠️ TRUNCATED by dusk bot:");
+    expect(ran).toContain("Below are its first 600 bytes");
     expect(fake.calls).toEqual([{ name: "payments_list", arguments: { company_id: "biz_1" } }]);
+    const written = (await call(CALL_TOOL, { name: "payments_list", arguments: { company_id: "biz_2" }, write_to_file: true })).result.content[0].text;
+    const path = /^\[Output written to (\S+agent-tools\/[0-9a-f-]{36}\.txt) \(/.exec(written)![1]!;
+    expect(written).not.toContain("rrr");
+    expect(readFileSync(path, "utf8")).toBe("r".repeat(5_000));
+    expect(fake.calls.at(-1)).toEqual({ name: "payments_list", arguments: { company_id: "biz_2" } });
   });
 
   it("reads the catalog again after the server says it changed", async () => {

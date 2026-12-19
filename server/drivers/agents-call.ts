@@ -22,7 +22,8 @@ import type { HarnessClient, Json } from "./agents-client.ts";
 import { humanCheckAnswer, signInBefore } from "./sign-in-answers.ts";
 import { forgetText } from "./agents-call-forget.ts";
 import { memorySearchText } from "./memory-search-text.ts";
-import { boundedAgentResult } from "./agents-result.ts";
+import { savedAgentResult, TOOL_OUTPUT_PATH } from "./agents-result.ts";
+import { READ_FILE_TOOL } from "../tool-output-file.ts";
 import { attachablePath } from "./box-attach.ts";
 import { outOfBounds } from "./agents-schema.ts";
 import { callResearchTool, RESEARCH_TOOL_NAMES } from "./agents-research-tools.ts";
@@ -175,11 +176,10 @@ function preferText(r: Json): string {
     : `Already in ${whose} About me, or they removed it before: nothing to save or pass on.`;
 }
 
-export const capResult = (text: string, context: ToolCallContext) => boundedAgentResult(text, (retained, truncated) => {
-  if (context.externalRuntime) throw new Error("External runtime results are not cached");
-  return context.client.api("/api/internal/tool-result", { method: "POST", signal: AbortSignal.timeout(3_000),
-    body: JSON.stringify({ text: retained, truncated }) });
-});
+export const capResult = (text: string, context: ToolCallContext, force = false) => savedAgentResult(text, (body) => {
+  if (context.externalRuntime) throw new Error("A standing external runtime cannot save files in the chat");
+  return context.client.api(TOOL_OUTPUT_PATH, { method: "POST", signal: AbortSignal.timeout(30_000), body });
+}, force);
 
 function ordinal(n: number): string {
   const rem100 = n % 100;
@@ -234,7 +234,26 @@ function recallWhen(at: unknown, dateOnly: boolean): string {
 
 const RECALL_FORMAT = { when: recallWhen, speaker: recallSpeaker };
 
-export async function callTool(called: string, input: Json, context: ToolCallContext): Promise<ToolCallResult> {
+const FILE_ARGUMENT = /^\$file:(.+)$/s;
+
+async function withSavedFiles(value: unknown, context: ToolCallContext): Promise<unknown> {
+  if (typeof value === "string") {
+    const path = FILE_ARGUMENT.exec(value)?.[1];
+    if (!path) return value;
+    const { ok, body } = await context.client.apiResponse(`/api/internal/read-file?${new URLSearchParams({ path, whole: "1" })}`, { signal: AbortSignal.timeout(30_000) });
+    if (!ok || body.isError || typeof body.text !== "string") throw new Error(`${value} could not be used: ${String(body.text ?? body.error ?? "the file could not be read")} Nothing was run.`);
+    return body.text;
+  }
+  if (Array.isArray(value)) return Promise.all(value.map((item) => withSavedFiles(item, context)));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await withSavedFiles(item, context)])));
+  }
+  return value;
+}
+
+export async function callTool(called: string, typed: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  let input: Json;
+  try { input = await withSavedFiles(typed, context) as Json; } catch (error) { return { text: (error as Error).message, isError: true }; }
   const { name, arguments: args } = resolveAgentsCall(called, input);
   const refused = outOfBounds(name, fullInputSchema(name), args);
   if (refused) return { text: refused, isError: true };
@@ -296,16 +315,14 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (name === SEND_MESSAGE_TOOL) return callSendMessageTool(args, context.client);
   if (name === MESSAGE_THREAD_TOOL) return callMessageThread(args, context);
   if (name === READ_THREAD_TOOL || name === STOP_THREAD_TOOL) return callWorkerThread(name === READ_THREAD_TOOL ? "read" : "stop", args, context);
-  if (name === "tool_result_read") {
-    if (typeof args.id !== "string" || !/^r-[0-9a-f-]{36}$/.test(args.id) ||
-      (args.offset !== undefined && (!Number.isSafeInteger(args.offset) || Number(args.offset) < 0))) {
-      return { text: "Use the saved result id and a non-negative integer offset from its notice.", isError: true };
+  if (name === READ_FILE_TOOL) {
+    if (typeof args.path !== "string" || (["offset", "limit", "column"] as const).some((key) => args[key] !== undefined && !Number.isSafeInteger(args[key]))) {
+      return { text: "read_file takes the saved file's path and whole-number offset, limit and column.", isError: true };
     }
-    const r = await api(`/api/internal/tool-result?id=${encodeURIComponent(args.id)}&offset=${args.offset ?? 0}`, { signal: AbortSignal.timeout(3_000) });
-    const text = String(r.text ?? "");
-    return { text: `${text}\n\n[${Number(r.nextOffset) < Number(r.length)
-      ? `Read more with tool_result_read id "${args.id}" and offset ${r.nextOffset}.`
-      : `End of retained result.${r.truncated ? " The original tail exceeded the storage limit and was omitted." : ""}`}]` };
+    const query = new URLSearchParams({ path: String(args.path) });
+    for (const key of ["offset", "limit", "column"] as const) if (typeof args[key] === "number") query.set(key, String(args[key]));
+    const { ok, body } = await apiResponse(`/api/internal/read-file?${query}`, { signal: AbortSignal.timeout(30_000) });
+    return { text: String(body.text ?? body.error ?? "Could not read that file."), ...(!ok || body.isError ? { isError: true } : {}) };
   }
   if (name === "list_room_targets") {
     const r = await api("/api/internal/room-targets");

@@ -20,6 +20,7 @@ import { browserLanguage, browserTimeZone, languageList } from "./chrome/wrapper
 import { displayScreen } from "./display.ts";
 import type { Download } from "./cdp/downloads.ts";
 import { BrowserService, type BrowserServiceOptions, type BrowserTarget } from "./service.ts";
+import { saveToolOutput } from "../tool-output.ts";
 import { LiveV1 } from "./viewers/live-v1.ts";
 import { StreamV2, type StreamRequest } from "./viewers/stream-v2.ts";
 
@@ -237,7 +238,7 @@ export class RuntimeRouter {
     const target = chromeTarget(session, spec);
     let result: unknown;
     try {
-      result = await (target ? this.#chrome.service.agentRpc(target, method, params, dispatch) : this.#old.agentRpc(session, spec, method, params, dispatch, ctx));
+      result = await (target ? this.#chrome.service.agentRpc(target, method, params, dispatch, ctx && ((text: string) => saveToolOutput({ botId: ctx.botId, threadId: ctx.threadId }, text).text)) : this.#old.agentRpc(session, spec, method, params, dispatch, ctx));
     } catch (error) {
       if (error instanceof ClaimRefused) return { isError: true, content: [{ type: "text", text: error.message }] };
       const refusal = method === "tools/call" ? browserRefusal(error) : null;

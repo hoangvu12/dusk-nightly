@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ import { BrowserService, type BrowserServiceOptions } from "./service.ts";
 import type { Backend } from "./backends.ts";
 import { FakeBackend, FakeChrome, type FakeDocument, type FakePage } from "./testing/fake-chrome.ts";
 import { TOOL_LIST } from "./tools.ts";
+import { saveToolOutput } from "../tool-output.ts";
 
 const folders: string[] = [];
 const services: BrowserService[] = [];
@@ -46,6 +47,7 @@ const swapPage = (): FakeDocument => ({
 function documents(url: string): FakeDocument {
   if (url.endsWith("/form")) return FORM;
   if (url.endsWith("/swap")) return swapPage();
+  if (url.endsWith("/long")) return { title: "long", text: `${"word ".repeat(7_000)}THE END`, elements: [] };
   return { title: url.split("/").pop() ?? "", text: `page ${url}`, elements: [] };
 }
 
@@ -86,6 +88,17 @@ describe("the bots' browser tools", () => {
     const clicked = text(await call("agent_browser_click", { ref: "e2" }));
     expect(clicked).toContain("Clicked e2.");
     expect(clicked).toContain(`Text that appeared on the page: "Hello".`);
+  });
+
+  it("saves a long page read whole to the chat's file when the call has a chat, instead of cutting it", async () => {
+    const { service, target, call } = setup();
+    await call("agent_browser_open", { url: "https://example.com/long" });
+    const save = (whole: string) => saveToolOutput({ botId: "bot-a", threadId: "thread-long" }, whole).text;
+    const read = await service.agentRpc(target, "tools/call", { name: "agent_browser_read", arguments: { maxChars: 40_000 } }, undefined, save) as { content: Array<{ text: string }> };
+    const shown = read.content.map((part) => part.text).join("\n");
+    const path = /Full output saved to (\S+) /.exec(shown)?.[1];
+    expect(path, shown.slice(0, 600)).toBeDefined();
+    expect(readFileSync(path!, "utf8")).toContain(`${"word ".repeat(7_000)}THE END`);
   });
 
   it("accepts the names agent-browser advertised, with their arguments", async () => {

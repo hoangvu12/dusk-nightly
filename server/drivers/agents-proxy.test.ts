@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { childEnv } from "../testing/dusk-env.ts";
-import { ToolResults } from "../tool-results.ts";
+import { readToolOutput, saveToolOutput } from "../tool-output.ts";
 import { waitForExit } from "../testing/cleanup.ts";
 import { fullInputSchema } from "./agents-catalog.ts";
 
@@ -16,10 +16,10 @@ const TOKEN = "test-comms-token";
 let stub: Server;
 let stubPort = 0;
 let lastAuth: string | undefined;
-const savedToolResults = new ToolResults();
 const savedOwner = { botId: "bot-asker", threadId: "thread-asker" };
 let failSavingResult = false;
 let savedResultWrites = 0;
+let fileReads = 0;
 let lastCoordinateBody: any = null;
 let coordinateResponse: unknown = { ok: true };
 let lastRoomsQuery = "";
@@ -195,26 +195,27 @@ beforeAll(async () => {
       res.writeHead(401, { "content-type": "application/json" });
       return res.end(JSON.stringify({ error: "unauthorized" }));
     }
-    if (req.method === "POST" && req.url === "/api/internal/tool-result") {
+    if (req.method === "POST" && req.url === "/api/internal/tool-output") {
       savedResultWrites++;
       if (failSavingResult) {
         res.writeHead(503, { "content-type": "application/json" });
-        return res.end(JSON.stringify({ error: "cache unavailable" }));
+        return res.end(JSON.stringify({ error: "disk unavailable" }));
       }
       let raw = "";
       req.on("data", chunk => { raw += chunk; });
       req.on("end", () => {
         const body = JSON.parse(raw);
-        res.writeHead(201, { "content-type": "application/json" });
-        res.end(JSON.stringify(savedToolResults.save(savedOwner, body.text, body.truncated)));
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(saveToolOutput(savedOwner, body.text, { pathOnly: body.force === true })));
       });
       return;
     }
-    if (req.method === "GET" && req.url?.startsWith("/api/internal/tool-result?")) {
+    if (req.method === "GET" && req.url?.startsWith("/api/internal/read-file?")) {
+      fileReads++;
       const url = new URL(req.url, "http://fixture");
-      const result = savedToolResults.read(savedOwner, url.searchParams.get("id") ?? "", Number(url.searchParams.get("offset")));
-      res.writeHead(result ? 200 : 404, { "content-type": "application/json" });
-      return res.end(JSON.stringify(result ?? { error: "saved result unavailable" }));
+      const number = (key: string) => url.searchParams.has(key) ? Number(url.searchParams.get(key)) : undefined;
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(JSON.stringify(readToolOutput(savedOwner, url.searchParams.get("path") ?? "", { offset: number("offset"), limit: number("limit") })));
     }
     if (req.method === "GET" && req.url?.startsWith("/api/internal/agents")) {
       res.writeHead(200, { "content-type": "application/json" });
@@ -616,28 +617,29 @@ describe("agents-proxy MCP surface", () => {
     expect(response.result.content[0].text).not.toContain("card is now visible");
   });
 
-  it("caps large replies and retrieves the retained tail through MCP", async () => {
+  it("saves a large reply to the chat's folder and reads any part of it back through MCP", async () => {
     const original = agentsResponse;
     agentsResponse = { bots: Array.from({ length: 80 }, (_, i) => ({ id: `bot-${i}`, name: `Fixture-${i}`, device: "desktop-e", state: "x".repeat(400) })) };
     try {
       const result = await callTool("list_bots", {});
       const preview = result.result.content[0].text;
       expect(result.result.isError).toBeFalsy();
-      expect(preview.length).toBeLessThan(17_000);
-      const id = /id "(r-[0-9a-f-]{36})"/.exec(preview)![1];
-      const page = await callTool("tool_result_read", { id, offset: 16_000 });
+      expect(Buffer.byteLength(preview)).toBeLessThan(17_000);
+      const path = /saved to (\S+\.txt)/.exec(preview)![1];
+      const page = await callTool("read_file", { path, offset: 30, limit: 2 });
       expect(page.result.isError).toBeFalsy();
-      expect(page.result.content[0].text).toContain("Fixture-");
-      expect(page.result.content[0].text.length).toBeLessThan(17_000);
-      const writes = savedResultWrites;
-      for (const offset of [-1, 0.5, "0"]) {
-        expect((await callTool("tool_result_read", { id, offset })).result.isError).toBe(true);
+      expect(page.result.content[0].text).toMatch(/^ {4}30\t.*Fixture-[\s\S]*Continue with offset 32\.\]$/);
+      expect((await callTool("read_file", { path, offset: -1 })).result.content[0].text).toContain("[End of file:");
+      const reads = fileReads;
+      for (const offset of [0.5, "0"]) {
+        expect((await callTool("read_file", { path, offset })).result.isError).toBe(true);
       }
-      expect(savedResultWrites).toBe(writes);
+      expect(fileReads).toBe(reads);
+      const writes = savedResultWrites;
       failSavingResult = true;
-      const withoutCache = await callTool("list_bots", {});
-      expect(withoutCache.result.isError).toBeFalsy();
-      expect(withoutCache.result.content[0].text).toContain("could not be saved");
+      const withoutDisk = await callTool("list_bots", {});
+      expect(withoutDisk.result.isError).toBeFalsy();
+      expect(withoutDisk.result.content[0].text).toContain("could not be saved");
       expect(savedResultWrites).toBe(writes + 1);
     } finally { agentsResponse = original; }
   });
@@ -659,7 +661,7 @@ describe("agents-proxy MCP surface", () => {
     expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual([
       "set_status",
       "send_message",
-      "tool_result_read",
+      "read_file",
       "list_room_targets",
       "coordinate_bots",
       "submit_output",
@@ -811,7 +813,7 @@ describe("agents-proxy MCP surface", () => {
   it("advertises read annotations only for the reviewed built-in reads", async () => {
     const list = await rpc("tools/list");
     const readNames = [
-      "set_status", "send_message", "tool_result_read", "list_room_targets",
+      "set_status", "send_message", "read_file", "list_room_targets",
       "submit_output", "assignment_status", "list_bots", "get_bot", "usage_limits", "list_documents", "list_rooms", "list_threads", "read_thread", "list_engines", "list_models",
       "list_team_setup", "list_team_library", "decide", "extract", "list_devices",
       "session_search", "trigger_info", "list_waits", "skills_list",
@@ -2273,7 +2275,7 @@ describe("standing external runtime", () => {
     }
   });
 
-  it("bounds large replies without calling the out-of-scope result-cache route", async () => {
+  it("bounds large replies without asking the harness to save them", async () => {
     coordinateResponse = { receipts: [{ botId: "bot-helper", botName: "Helper", outcome: "queued", detail: "x".repeat(30_000), requestId: "external-asg-big" }],
       message: "End your turn after sending all work." };
     const before = savedResultWrites;
@@ -2281,7 +2283,7 @@ describe("standing external runtime", () => {
       const result = await externalCall("coordinate_bots", { bot_ids: ["bot-helper"], message: "A short question", consult: true });
       expect(result.result.isError).toBeFalsy();
       expect(result.result.content[0].text.length).toBeLessThan(17_000);
-      expect(result.result.content[0].text).toContain("The original operation was not retried");
+      expect(result.result.content[0].text).toContain("The tool was not run again");
       expect(savedResultWrites).toBe(before);
     } finally { coordinateResponse = { ok: true }; }
   });
@@ -2752,9 +2754,8 @@ describe("tool bridge", () => {
       const preview = result.result.content[0].text;
       expect(result.result.isError).toBeFalsy();
       expect(preview.length).toBeLessThan(17_000);
-      const id = /id "(r-[0-9a-f-]{36})"/.exec(preview)![1];
-      // the notice names tool_result_read, which stays in the list
-      const page = await chief("tools/call", { name: "tool_result_read", arguments: { id, offset: 16_000 } });
+      const path = /saved to (\S+\.txt)/.exec(preview)![1];
+      const page = await chief("tools/call", { name: "read_file", arguments: { path, offset: 30, limit: 1 } });
       expect(page.result.isError).toBeFalsy();
       expect(page.result.content[0].text).toContain("Fixture-");
     } finally { agentsResponse = original; }

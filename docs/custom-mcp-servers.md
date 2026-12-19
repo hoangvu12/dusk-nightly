@@ -515,16 +515,14 @@ servers gets the enabled tools on its next task.
 - **Addresses are checked.** A URL server needs a full `http://` or
   `https://` address with no credentials in it; header names must be valid
   HTTP field names and values a single line.
-- **The result gate covers commands.** An oversized tool result from a stdio
-  server never reaches the model whole (`DUSK_MCP_RESULT_BUDGET`, 8,000
-  characters by default). A JSON result is *shaped*: the gate keeps the whole
-  payload on its side, shows the model its shape (keys, array sizes, item
-  keys) and the first records, and lists one read-only tool beside the
-  server's own, `query_result`, that runs a JMESPath query over the held
-  result and returns only what it selects. Answers go through the same
-  budget, so no path returns the whole payload, and the tool is pre-allowed
-  for Claude because it reads nothing the server has not already returned.
-  Held results live as long as the session's MCP connection (64 MB per
-  server, oldest first). A result that is not JSON is cut to the budget as
-  before. A URL server's results arrive untrimmed.
+- **The result gate covers commands.** A stdio server's result over 24,000
+  bytes never reaches the model whole: the gate saves it, secrets masked, to
+  the chat's own `agent-tools` folder and answers with the file's path, size
+  and line count, then its first 16,000 bytes. The bot reads other lines with
+  `read_file` instead of calling the tool again. `DUSK_MCP_RESULT_BUDGET`, or
+  a server's own `resultBudget`, below that only shortens what is shown
+  inline; `0` turns the gate off. Saved files stay until the chat is deleted.
+  A URL server's results arrive unsaved. Behind a searched catalog,
+  `call_tool` takes `write_to_file: true` to save even a small result and
+  answer with only its path.
 - `"enabled": false` parks an entry without deleting it.

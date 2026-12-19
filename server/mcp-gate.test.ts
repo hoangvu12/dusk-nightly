@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -86,7 +86,7 @@ describe("mcp-gate", () => {
       env: {
         ...process.env,
         DUSK_GATE_NAME: "shop",
-        DUSK_GATE_SPILL_DIR: join(scratch, "spill"),
+        DUSK_GATE_OUTPUT_DIR: join(scratch, "agent-tools"),
         DUSK_GATE_UPSTREAM: JSON.stringify({
           command: process.execPath,
           args: [upstreamJs],
@@ -185,64 +185,43 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const result = { content: [{ type: "text", text: JSON.stringify({ cart: { total: 131 } }) }] };
     start(result);
     expect((await call("get_food_cart")).result).toEqual(result);
-    expect(existsSync(join(scratch, "spill"))).toBe(false);
+    expect(existsSync(join(scratch, "agent-tools"))).toBe(false);
   });
 
-  it("trims an oversized result and saves the whole thing for the bot to read", async () => {
-    const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, name: `Bar ${i}`, blurb: "x".repeat(300) }));
-    const full = JSON.stringify({ nextOffset: "1", products });
-    start({ content: [{ type: "text", text: full }] });
+  const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, name: `Bar ${i}`, blurb: "x".repeat(300) }));
+  const full = JSON.stringify({ nextOffset: "1", products });
+  const savedPath = (text: string) => /saved to (\S+\.txt) \(/.exec(text)![1]!;
 
+  it("saves an oversized result whole and answers with its path, size and opening part", async () => {
+    start({ content: [{ type: "text", text: full }, { type: "image", data: "aGk=", mimeType: "image/png" }] });
     const answer = await call("search_products");
-    const text = answer.result.content[0].text;
-    expect(text.length).toBeLessThan(full.length / 10);
-    expect(text.startsWith("⚠️ SHAPED by dusk bot:")).toBe(true);
-
-    const spillDir = join(scratch, "spill");
-    const [file] = readdirSync(spillDir);
-    expect(file).toContain("search_products");
-    expect(readFileSync(join(spillDir, file), "utf8")).toBe(full);
-    expect(text).not.toContain(join(spillDir, file));
-
-    const kept = JSON.parse(text.slice(text.indexOf("\n\n") + 2, text.lastIndexOf("\n\n⚠️")));
-    expect(kept.products[0]).toEqual(products[0]);
-    expect(kept.nextOffset).toBe("1");
+    const [notice, image] = answer.result.content;
+    expect(notice.text.startsWith(`[Full output saved to ${join(scratch, "agent-tools")}`)).toBe(true);
+    expect(Buffer.byteLength(notice.text)).toBeLessThan(16_400);
+    expect(JSON.parse(readFileSync(savedPath(notice.text), "utf8"))).toEqual({ nextOffset: "1", products });
+    expect(image).toEqual({ type: "image", data: "aGk=", mimeType: "image/png" });
   });
 
-  it("trims structuredContent alongside the text it duplicates", async () => {
-    const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, blurb: "x".repeat(300) }));
-    start({
-      content: [{ type: "text", text: JSON.stringify({ products }) }],
-      structuredContent: { products },
-    });
-
+  it("saves a result that is only structured content, and cuts the structured copy to fit", async () => {
+    start({ content: [], structuredContent: { products } });
     const answer = await call("search_products");
+    expect(JSON.parse(readFileSync(savedPath(answer.result.content[0].text), "utf8"))).toEqual({ products });
     expect(answer.result.structuredContent.products.length).toBeLessThan(300);
     expect(answer.result.structuredContent.products[0]).toEqual(products[0]);
-    // the same records as the text, so the two copies never disagree
-    const text: string = answer.result.content[0].text;
-    const kept = JSON.parse(text.slice(text.indexOf("\n\n") + 2, text.lastIndexOf("\n\n⚠️")));
-    expect(answer.result.structuredContent).toEqual(kept);
   });
 
-  it("matches structuredContent to the text whatever its key order", async () => {
-    const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, blurb: "x".repeat(300) }));
-    start({
-      content: [{ type: "text", text: JSON.stringify({ products, meta: "x" }) }],
-      structuredContent: { meta: "x", products },
-    });
-
-    const answer = await call("search_products");
-    const text: string = answer.result.content[0].text;
-    const kept = JSON.parse(text.slice(text.indexOf("\n\n") + 2, text.lastIndexOf("\n\n⚠️")));
-    expect(answer.result.structuredContent).toEqual(kept);
-  });
-
-  it("honours a budget the harness sets", async () => {
-    const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, blurb: "x".repeat(300) }));
-    start({ content: [{ type: "text", text: JSON.stringify({ products }) }], structuredContent: undefined }, { DUSK_GATE_BUDGET: "2000" });
+  it("shows no more inline than a lower budget the harness sets", async () => {
+    start({ content: [{ type: "text", text: "y".repeat(5_000) }] }, { DUSK_GATE_BUDGET: "2000" });
     const text = (await call("search_products")).result.content[0].text;
-    expect(text.length).toBeLessThan(2_400);
+    expect(text).toContain("Below are its first 2,000 bytes");
+    expect(readFileSync(savedPath(text), "utf8")).toBe("y".repeat(5_000));
+  });
+
+  it("shows the opening part and no path when there is no chat folder to save in", async () => {
+    start({ content: [{ type: "text", text: full }] }, { DUSK_GATE_OUTPUT_DIR: "" });
+    const text = (await call("search_products")).result.content[0].text;
+    expect(text).toContain("could not be saved");
+    expect(text).not.toContain("agent-tools");
   });
 
   it("keeps the upstream server's own environment and hides the gate's", async () => {
@@ -376,19 +355,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const scope = { DUSK_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read"] }), DUSK_GATE_BUDGET: "600" };
     start({}, { ...scope, DUSK_GATE_DIRECTORY: "1" }, DIRECTORY_UPSTREAM);
     send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
-    expect(JSON.parse(await nextLine()).result.tools.map((tool: { name: string }) => tool.name)).toEqual(["search_tools", "describe_tool", "call_tool", "read", "query_result"]);
+    expect(JSON.parse(await nextLine()).result.tools.map((tool: { name: string }) => tool.name)).toEqual(["search_tools", "describe_tool", "call_tool", "read"]);
     expect((await callWith("call_tool", { name: "write", arguments: {} }, 2)).error).toMatchObject({ code: -32602 });
     expect(ran()).toEqual([]);
     expect((await callWith("describe_tool", { name: "read" }, 3)).result.content[0].text).toHaveLength(4_000);
     expect((await callWith("call_tool", { arguments: {} }, 4)).result.content[0].text).toHaveLength(4_000);
-    expect((await callWith("call_tool", { name: "read", arguments: {} }, 5)).result.content[0].text).toContain("TRUNCATED by dusk bot");
+    expect((await callWith("call_tool", { name: "read", arguments: {} }, 5)).result.content[0].text).toContain("Full output saved to");
     expect(ran()).toEqual(["describe_tool", "call_tool", "call_tool"]);
   });
 
   it("treats those names as ordinary tools for any other upstream", async () => {
     start({}, { DUSK_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read"] }), DUSK_GATE_BUDGET: "600" }, DIRECTORY_UPSTREAM);
     send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
-    expect(JSON.parse(await nextLine()).result.tools.map((tool: { name: string }) => tool.name)).toEqual(["read", "query_result"]);
+    expect(JSON.parse(await nextLine()).result.tools.map((tool: { name: string }) => tool.name)).toEqual(["read"]);
     expect((await callWith("call_tool", { name: "read", arguments: {} }, 2)).error).toMatchObject({ code: -32602 });
     expect((await callWith("describe_tool", { name: "read" }, 3)).error).toMatchObject({ code: -32602 });
     expect(ran()).toEqual([]);
@@ -409,71 +388,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     start(catalog, { DUSK_GATE_BUDGET: "0" }, LISTING_UPSTREAM);
     send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
     expect(JSON.parse(await nextLine()).result).toEqual(catalog);
-  });
-
-  describe("shaping an oversized result", () => {
-    const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, name: `Bar ${i}`, price: 100 + i, blurb: "x".repeat(300) }));
-    const full = JSON.stringify({ nextOffset: "1", products });
-    const query = async (args: unknown, id: number) => {
-      send({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "query_result", arguments: args } });
-      return JSON.parse(await nextLine());
-    };
-
-    it("lists query_result beside the server's tools only while it trims", async () => {
-      start({ text: full }, {}, SCOPED_UPSTREAM);
-      send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
-      const first = JSON.parse(await nextLine()).result;
-      expect(first.tools.map((tool: { name: string }) => tool.name)).toEqual(["read", "write"]);
-      send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: { cursor: "second" } });
-      const last = JSON.parse(await nextLine()).result;
-      expect(last.tools.map((tool: { name: string }) => tool.name)).toEqual(["write", "query_result"]);
-      expect(last.tools[1].annotations.readOnlyHint).toBe(true);
-    });
-
-    it("never lists it when the budget is zero", async () => {
-      start({ text: full }, { DUSK_GATE_BUDGET: "0" }, SCOPED_UPSTREAM);
-      send({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { cursor: "second" } });
-      expect(JSON.parse(await nextLine()).result.tools.map((tool: { name: string }) => tool.name)).toEqual(["write"]);
-    });
-
-    it("holds the whole result and answers a query locally with just the selection", async () => {
-      start({ text: full }, {}, SCOPED_UPSTREAM);
-      const shaped: string = (await call("read")).result.content[0].text;
-      expect(shaped.startsWith("⚠️ SHAPED by dusk bot:")).toBe(true);
-      expect(shaped).toContain('query_result {"result":"r1","query":');
-      expect(shaped).toContain("products: 300 items{id, name, price, blurb}");
-      expect(shaped.length).toBeLessThan(8_200);
-
-      const answer = await query({ result: "r1", query: "products[?price > `397`].{name: name, price: price}" }, 2);
-      expect(answer.result.isError).toBeUndefined();
-      expect(JSON.parse(answer.result.content[0].text)).toEqual([{ name: "Bar 298", price: 398 }, { name: "Bar 299", price: 399 }]);
-      // the upstream saw the original call and nothing else
-      expect(readFileSync(join(scratch, "reply.json.calls"), "utf8")).toBe("read\n");
-    });
-
-    it("cuts a query answer to the same budget, so the whole thing never comes back", async () => {
-      start({ text: full }, { DUSK_GATE_BUDGET: "2000" }, SCOPED_UPSTREAM);
-      await call("read");
-      const answer = await query({ result: "r1", query: "@" }, 2);
-      expect(answer.result.content[0].text.length).toBeLessThan(2_400);
-      expect(answer.result.content[0].text).toContain("Narrow the query");
-    });
-
-    it("answers a bad handle or query as a tool error without touching upstream", async () => {
-      start({ text: full }, {}, SCOPED_UPSTREAM);
-      expect((await query({ result: "r9", query: "@" }, 1)).result).toMatchObject({ isError: true });
-      expect((await query({ query: "@" }, 2)).result).toMatchObject({ isError: true });
-      expect(existsSync(join(scratch, "reply.json.calls"))).toBe(false);
-    });
-
-    it("keeps query_result listed and callable under a tool selection that never names it", async () => {
-      start({ text: full }, { DUSK_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read"] }) }, SCOPED_UPSTREAM);
-      send({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { cursor: "second" } });
-      expect(JSON.parse(await nextLine()).result.tools.map((tool: { name: string }) => tool.name)).toEqual(["query_result"]);
-      await call("read", 2);
-      const answer = await query({ result: "r1", query: "length(products)" }, 3);
-      expect(answer.result.content[0].text).toBe("300");
-    });
   });
 
   it("strips policy from the upstream environment without losing its own configuration", async () => {

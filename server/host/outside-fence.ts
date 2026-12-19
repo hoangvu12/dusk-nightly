@@ -7,8 +7,8 @@
 const EXACT: ReadonlySet<string> = new Set([
   "POST /api/internal/hook",
   "POST /api/internal/tool-timing",
-  "GET /api/internal/tool-result",
-  "POST /api/internal/tool-result",
+  "GET /api/internal/read-file",
+  "POST /api/internal/tool-output",
   "POST /api/internal/options-card",
   // In its own conversation, where a place's inbox labels a guest's words and keeps them from the owner's; a team refuses it.
   "POST /api/internal/people/message",

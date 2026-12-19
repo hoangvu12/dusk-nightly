@@ -38,7 +38,6 @@ import * as procs from "../procs.ts";
 import * as localInject from "./local-inject.ts";
 import { botBox } from "../bot-box/box.ts";
 import { boxUploadsDir } from "../bot-box/plan.ts";
-import { spillDir } from "../mcp-gate-config.ts";
 import { claudeRulePath } from "./engine-read-scope.ts";
 import { launchDumps } from "../testing/launch-dumps.ts";
 import { serveSessionRoutes } from "../testing/session-routes.ts";
@@ -1557,7 +1556,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
         expect(deny).not.toContain(rule("Read", open));
         expect(deny).not.toContain(rule("Read", open, true));
       }
-      expect(added(seen.argv)).toEqual(expect.arrayContaining([own, soul, join(DATA_DIR, "attachments"), spillDir("t-reads")]));
+      expect(added(seen.argv)).toEqual(expect.arrayContaining([own, soul, join(DATA_DIR, "attachments")]));
       expect(added(seen.argv)).not.toContain(cwd);
     });
 
@@ -2240,9 +2239,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.mcpConfig.mcpServers.dusk).toMatchObject({ type: "http", url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\//) });
     const allowed = seen.argv[seen.argv.indexOf("--allowedTools") + 1].split(",");
     expect(allowed).not.toContain("mcp__shop");
-    expect(allowed).toContain("mcp__shop__query_result");
-    // the project's look-alike was shadowed by the harness mount, which has no query tool
-    expect(allowed).not.toContain("mcp__dusk__query_result");
   });
 
   it("mounts a bot's own MCP server behind the result gate", async () => {
@@ -2269,9 +2265,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(Number(shop.env.DUSK_GATE_BUDGET)).toBeGreaterThan(0);
     expect(JSON.stringify(seen.argv)).not.toContain("secret");
     expect(seen.mcpConfig.mcpServers.dusk).not.toHaveProperty("command");
-    // The gate's own read-only query tool never asks; the server's tools still do.
     const allowed = seen.argv[seen.argv.indexOf("--allowedTools") + 1].split(",");
-    expect(allowed).toContain("mcp__shop__query_result");
     expect(allowed).not.toContain("mcp__shop");
   });
 
@@ -2288,7 +2282,6 @@ describe("ClaudeDriver turns (fake CLI)", () => {
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.mcpConfig.mcpServers.shop).toMatchObject({ command: "npx", args: ["shop"] });
-    expect(seen.argv[seen.argv.indexOf("--allowedTools") + 1]).not.toContain("query_result");
   });
 
   it("gives each bot server its own result budget, over the app-wide one", async () => {
@@ -2473,8 +2466,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(allowed).toContain("mcp__agents");
     expect(allowed).not.toContain("mcp__notes");
     expect(allowed).not.toContain("mcp__constructor");
-    // only the gate's own query over held results is pre-allowed
-    expect(allowed.filter((name: string) => name.startsWith("mcp__notes"))).toEqual(["mcp__notes__query_result"]);
+    expect(allowed.filter((name: string) => name.startsWith("mcp__notes"))).toEqual([]);
     expect(JSON.stringify(seen.argv)).not.toContain("tok-notes");
   });
 

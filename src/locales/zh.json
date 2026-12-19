@@ -692,6 +692,8 @@
   "toolDetail.noOutput": "这次调用没有记录任何输出。",
   "toolDetail.loadingFull": "正在加载完整结果…",
   "toolDetail.partial": "仅显示结果开头部分：无法加载其余内容。",
+  "toolDetail.saved": "机器人可以重新读取全部内容：{bytes} 字节，{lines} 行。",
+  "toolDetail.savedCut": "机器人只能读取前 {bytes} 字节（{lines} 行）：其余部分太大，没有保留。",
   "toolDetail.previewHint": "已缩短并自动屏蔽的预览。分享前请先检查。",
   "toolDetail.tool": "工具",
   "toolStep.runCommand": "运行命令",

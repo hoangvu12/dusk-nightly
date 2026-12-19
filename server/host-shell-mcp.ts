@@ -10,11 +10,13 @@ import { createInterface } from "node:readline";
 
 import { WORKSPACE_CREDENTIAL_ENV } from "./credential-env.ts";
 import { execStopText } from "./exec-outcome.ts";
+import { FILE_MAX_BYTES, saveOutputIn } from "./tool-output-file.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "./proxy-paths.ts";
 
 export const HOST_SHELL_SERVER = "shell";
 export const HOST_SHELL_CWD_ENV = "DUSK_SHELL_CWD";
 export const HOST_SHELL_HIDDEN_ENV = "DUSK_SHELL_HIDDEN";
+export const HOST_SHELL_OUTPUT_ENV = "DUSK_SHELL_OUTPUT_DIR";
 /** Set by `duskbot serve` for the server it starts on the person's own computer. */
 export const SELF_HOSTED_ENV = "DUSK_SELF_HOSTED";
 
@@ -46,7 +48,7 @@ export function hostShellTools(platform: NodeJS.Platform = process.platform) {
     {
       name: "run_command",
       description:
-        `Run a shell command on the person's own computer, the one dusk bot runs on, and get its exit code, stdout and stderr back as text. It starts in your working folder, so files you make there can be attached to the chat. Use it for all command-line work: listing or reading files, moving or renaming them, converting a file, running a script with python3 or node, git, curl. ${shell.how} For a long job raise timeout_seconds (default 60, at most 300), or start it in the background with its output in a file and read that file later.`,
+        `Run a shell command on the person's own computer, the one dusk bot runs on, and get its exit code and output back as text. It starts in your working folder, so files you make there can be attached to the chat. Use it for all command-line work: listing or reading files, moving or renaming them, converting a file, running a script with python3 or node, git, curl. ${shell.how} Don't cut the output short just for size: a long one is saved whole to a file whose path comes back, and read_file reads any lines of it. For a long job raise timeout_seconds (default 60, at most 300), or start it in the background with its output in a file and read that file later.`,
       inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -77,7 +79,7 @@ export function hostShellTools(platform: NodeJS.Platform = process.platform) {
   ] as const;
 }
 
-export interface ExecResult { code: number | null; stdout: string; stderr: string; timedOut: boolean; signal?: NodeJS.Signals | null }
+export interface ExecResult { code: number | null; stdout: string; stderr: string; output: string; timedOut: boolean; signal?: NodeJS.Signals | null }
 
 function clip(text: string, limit = OUTPUT_LIMIT): string {
   return text.length > limit ? `${text.slice(0, limit)}\n…(cut at ${limit} characters)` : text;
@@ -125,8 +127,9 @@ export type Runner = (file: string, args: string[], options: { cwd: string; env:
 export const runProcess: Runner = (file, args, { cwd, env, timeoutMs }) => new Promise((done) => {
   const posix = process.platform !== "win32";
   const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: posix, windowsHide: true });
-  let stdout = "", stderr = "", timedOut = false;
+  let stdout = "", stderr = "", output = "", timedOut = false;
   const take = (into: "out" | "err") => (chunk: string) => {
+    if (output.length <= FILE_MAX_BYTES) output += chunk;
     if (into === "out") { if (stdout.length <= OUTPUT_LIMIT) stdout += chunk; }
     else if (stderr.length <= OUTPUT_LIMIT) stderr += chunk;
   };
@@ -142,13 +145,13 @@ export const runProcess: Runner = (file, args, { cwd, env, timeoutMs }) => new P
     } catch { child.kill("SIGKILL"); }
   };
   const timer = setTimeout(stop, timeoutMs);
-  child.on("error", (error) => { clearTimeout(timer); done({ code: null, stdout, stderr: stderr + error.message, timedOut }); });
-  child.on("close", (code, signal) => { clearTimeout(timer); done({ code, stdout, stderr, timedOut, ...(signal ? { signal } : {}) }); });
+  child.on("error", (error) => { clearTimeout(timer); done({ code: null, stdout, stderr: stderr + error.message, output: output + error.message, timedOut }); });
+  child.on("close", (code, signal) => { clearTimeout(timer); done({ code, stdout, stderr, output, timedOut, ...(signal ? { signal } : {}) }); });
 });
 
 export async function runCommand(
   args: Json,
-  options: { cwd: string; platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; run?: Runner },
+  options: { cwd: string; outputDir: string; platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; run?: Runner },
 ): Promise<{ text: string; isError?: true }> {
   const command = typeof args.command === "string" ? args.command : "";
   if (!command.trim()) return { text: "command is required.", isError: true };
@@ -159,11 +162,9 @@ export async function runCommand(
   const { file, args: argv } = shellInvocation(command, platform, env);
   const result = await (options.run ?? runProcess)(file, argv, { cwd: options.cwd, env, timeoutMs: seconds * 1000 });
   const killed = !result.timedOut && (result.signal === "SIGKILL" || result.code === 137);
-  const lines = [result.timedOut ? `The command was stopped: it ran past its ${seconds}-second limit.` : killed ? execStopText("killed") : `exit code ${result.code ?? "unknown"}`];
-  if (result.stdout) lines.push("--- stdout ---", clip(result.stdout).replace(/\s+$/, ""));
-  if (result.stderr) lines.push("--- stderr ---", clip(result.stderr).replace(/\s+$/, ""));
-  if (!result.stdout && !result.stderr && !result.timedOut && !killed) lines.push("(no output)");
-  return { text: lines.join("\n"), ...(result.code !== 0 || result.timedOut ? { isError: true as const } : {}) };
+  const status = result.timedOut ? `The command was stopped: it ran past its ${seconds}-second limit.` : killed ? execStopText("killed") : `exit code ${result.code ?? "unknown"}`;
+  const output = result.output ? saveOutputIn(() => options.outputDir, result.output.replace(/\s+$/, "")).text : result.timedOut || killed ? "" : "(no output)";
+  return { text: output ? `${status}\n${output}` : status, ...(result.code !== 0 || result.timedOut ? { isError: true as const } : {}) };
 }
 
 /** Windows Search's SQL dialect reads the query from the environment, never from the script text, and quotes it there. */
@@ -298,14 +299,15 @@ export function mountsHostShell(input: {
 
 /** The server's launch line, working in `folder`, its search never listing what lies under `hidden`; where the bot box
  * is on (a dusk cloud home) it runs boxed with `folder` and the bot's own folder writable, as the bot's engine would. */
-export function hostShellLaunch(folder: string | undefined, hidden: readonly string[], botId?: string): { command: string; args: string[]; env: Record<string, string>; box: { rw: string[]; botId?: string } } | null {
+export function hostShellLaunch(folder: string | undefined, hidden: readonly string[], outputDir: string, botId?: string): { command: string; args: string[]; env: Record<string, string>; box: { rw: string[]; botId?: string } } | null {
   if (!folder || !isAbsolute(folder)) return null;
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  return { command: process.execPath, args: [SPAWNED_PROXIES.hostShell], env: { ...AGENTS_NODE_FLAG, [HOST_SHELL_CWD_ENV]: folder, [HOST_SHELL_HIDDEN_ENV]: JSON.stringify(hidden) },
-    box: { rw: [folder], ...(botId ? { botId } : {}) } };
+  mkdirSync(outputDir, { recursive: true, mode: 0o700 });
+  return { command: process.execPath, args: [SPAWNED_PROXIES.hostShell], env: { ...AGENTS_NODE_FLAG, [HOST_SHELL_CWD_ENV]: folder, [HOST_SHELL_HIDDEN_ENV]: JSON.stringify(hidden), [HOST_SHELL_OUTPUT_ENV]: outputDir },
+    box: { rw: [folder, outputDir], ...(botId ? { botId } : {}) } };
 }
 
-export interface HostShellOptions { cwd: string; hidden: readonly string[] }
+export interface HostShellOptions { cwd: string; hidden: readonly string[]; outputDir: string }
 
 /** One JSON-RPC message; undefined for a notification, which gets no answer. */
 export async function handleHostShellRpc(message: unknown, options: HostShellOptions & { run?: Runner; platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv }): Promise<Json | undefined> {
@@ -336,13 +338,14 @@ export async function handleHostShellRpc(message: unknown, options: HostShellOpt
 
 function main(): void {
   const cwd = process.env[HOST_SHELL_CWD_ENV] ?? "";
-  if (!cwd || !isAbsolute(cwd) || !existsSync(cwd)) {
-    process.stderr.write("host-shell-mcp: invalid working folder\n");
+  const outputDir = process.env[HOST_SHELL_OUTPUT_ENV] ?? "";
+  if (!cwd || !isAbsolute(cwd) || !existsSync(cwd) || !isAbsolute(outputDir)) {
+    process.stderr.write("host-shell-mcp: invalid working or output folder\n");
     process.exit(2);
   }
   let hidden: string[] = [];
   try { hidden = JSON.parse(process.env[HOST_SHELL_HIDDEN_ENV] ?? "[]"); } catch { hidden = []; }
-  const options: HostShellOptions = { cwd, hidden: Array.isArray(hidden) ? hidden.filter((path): path is string => typeof path === "string" && isAbsolute(path)) : [] };
+  const options: HostShellOptions = { cwd, outputDir, hidden: Array.isArray(hidden) ? hidden.filter((path): path is string => typeof path === "string" && isAbsolute(path)) : [] };
   let pending = 0, ended = false;
   createInterface({ input: process.stdin }).on("line", (line) => {
     if (!line.trim()) return;

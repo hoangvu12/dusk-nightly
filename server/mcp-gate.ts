@@ -1,7 +1,5 @@
 // stdout is the MCP transport. Never log there.
 import { spawn } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { allowsTool, parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
 import { ERROR_DUMP_REFUSAL, sendsErrorDump } from "../shared/failed-turn.ts";
@@ -10,11 +8,11 @@ import { isOutboundTool } from "../shared/outbound.ts";
 import { bridgedCallTarget } from "./drivers/agents-bridge.ts";
 import { resolveCliSpawn } from "./env-path.ts";
 import { APP_ONLY_REFUSAL, AppObserver, GATE_APPS_ENV, modelVisible, parseAppMount, withUiExtension } from "./mcp-app-observer.ts";
-import { directoryCallTarget, isDirectoryTool } from "./mcp-directory.ts";
-import { QUERY_TOOL, QUERY_TOOL_NAME, ResultStore, answerQuery, describeShape, exampleQuery } from "./mcp-shape.ts";
+import { CALL_TOOL, directoryCallTarget, isDirectoryTool } from "./mcp-directory.ts";
 import { fitToolList } from "./mcp-tool-schema.ts";
-import { DEFAULT_RESULT_BUDGET, type HeldResult, trimResultText, trimStructured } from "./mcp-trim.ts";
+import { trimStructured } from "./mcp-trim.ts";
 import { killCliTree } from "./procs.ts";
+import { PREVIEW_BYTES, saveOutputIn, SPILL_BYTES } from "./tool-output-file.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
 import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
 import { withNextStepResult } from "./tool-next-step.ts";
@@ -38,14 +36,12 @@ function gateEnvironment(): NodeJS.ProcessEnv {
   }
 }
 /** The gate's own settings never reach the upstream server's environment. */
-const GATE_ENV_KEYS = ["DUSK_GATE_NAME", "DUSK_GATE_SPILL_DIR", "DUSK_GATE_BUDGET", "DUSK_GATE_UPSTREAM", "DUSK_GATE_SPILL_HINT", "DUSK_GATE_TOOL_SCOPE", "DUSK_GATE_DIRECTORY", GATE_APPS_ENV];
+const GATE_ENV_KEYS = ["DUSK_GATE_NAME", "DUSK_GATE_OUTPUT_DIR", "DUSK_GATE_BUDGET", "DUSK_GATE_UPSTREAM", "DUSK_GATE_TOOL_SCOPE", "DUSK_GATE_DIRECTORY", GATE_APPS_ENV];
 const gateEnv = gateEnvironment();
 const NAME = gateEnv.DUSK_GATE_NAME || "mcp";
-const SPILL_DIR = gateEnv.DUSK_GATE_SPILL_DIR || "";
+const OUTPUT_DIR = gateEnv.DUSK_GATE_OUTPUT_DIR || "";
 const rawBudget = Number(gateEnv.DUSK_GATE_BUDGET);
-const BUDGET = Number.isFinite(rawBudget) && rawBudget >= 0 ? rawBudget : DEFAULT_RESULT_BUDGET;
-const SPILL_MAX_AGE_MS = 24 * 60 * 60_000;
-const SPILL_HINT = gateEnv.DUSK_GATE_SPILL_HINT === "1";
+const BUDGET = Number.isFinite(rawBudget) && rawBudget >= 0 ? rawBudget : SPILL_BYTES;
 const DIRECTORY = gateEnv.DUSK_GATE_DIRECTORY === "1";
 const SCHEMA_PROFILE = toolSchemaProfileFromEnv(process.env);
 const TOOL_LIMIT = toolLimitFromEnv(process.env);
@@ -99,113 +95,27 @@ function upstreamSpec(): Upstream {
   return spec;
 }
 
-function sweepSpill(dir: string): void {
-  let entries: string[];
-  try {
-    entries = readdirSync(dir);
-  } catch {
-    return;
-  }
-  const cutoff = Date.now() - SPILL_MAX_AGE_MS;
-  for (const entry of entries) {
-    try {
-      const path = join(dir, entry);
-      if (statSync(path).mtimeMs < cutoff) rmSync(path, { force: true });
-    } catch {
-    }
-  }
-}
+const isTextBlock = (block: unknown): block is Json & { text: string } => isRecord(block) && block.type === "text" && typeof block.text === "string";
 
-let spilled = 0;
-/** Whole results the model can query instead of re-reading: one gate, one MCP connection, one session. */
-const store = new ResultStore();
-
-/** Keep the parsed payload for query_result; only a JSON result can be queried, text is cut as before. */
-function hold(tool: string, text: string): HeldResult | undefined {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-  if (value === null || typeof value !== "object") return undefined;
-  const handle = store.put(tool, value, text.length);
-  return { handle, shape: describeShape(value), example: exampleQuery(value) };
-}
-
-function spill(tool: string, text: string): string | undefined {
-  if (!SPILL_DIR) return undefined;
-  const safeTool = tool.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 60) || "tool";
-  const path = join(SPILL_DIR, `${Date.now()}-${process.pid}-${spilled++}-${safeTool}.json`);
-  try {
-    mkdirSync(SPILL_DIR, { recursive: true, mode: 0o700 });
-    writeFileSync(path, text, { mode: 0o600 });
-    return path;
-  } catch (error) {
-    process.stderr.write(`mcp-gate(${NAME}): could not save the full result: ${String(error)}\n`);
-    return undefined;
-  }
-}
-
-/** Object key order aside (a server may build the two copies differently); array order counts. */
-function sameJson(text: string, value: unknown): boolean {
-  try {
-    return sameValue(JSON.parse(text), value, 0);
-  } catch {
-    return false;
-  }
-}
-
-function sameValue(a: unknown, b: unknown, depth: number): boolean {
-  if (a === b) return true;
-  if (depth > 200 || !a || !b || typeof a !== "object" || typeof b !== "object") return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => sameValue(item, b[i], depth + 1));
-  }
-  const left = a as Record<string, unknown>;
-  const right = b as Record<string, unknown>;
-  const keys = Object.keys(left);
-  return keys.length === Object.keys(right).length
-    && keys.every((key) => Object.hasOwn(right, key) && sameValue(left[key], right[key], depth + 1));
-}
-
-function trimCallResult(result: Json, tool: string): boolean {
+function saveCallResult(result: Json, tool: string, toFile: boolean): boolean {
   if (BUDGET === 0) return false;
-  const content = result.content;
-  if (!Array.isArray(content)) return false;
-
-  const textBlocks = content.filter(
-    (block): block is Json & { text: string } =>
-      Boolean(block) && typeof block === "object" && (block as Json).type === "text" && typeof (block as Json).text === "string",
-  );
-  const total = textBlocks.reduce((sum, block) => sum + block.text.length, 0);
-  if (!textBlocks.length || total <= BUDGET) return false;
-
-  const share = Math.floor(BUDGET / textBlocks.length);
-  const path = spill(tool, textBlocks.map((block) => block.text).join("\n"));
-  const held = textBlocks.length === 1 ? hold(tool, textBlocks[0]!.text) : undefined;
-  const structuredIsText = textBlocks.length === 1 && Boolean(result.structuredContent) && typeof result.structuredContent === "object"
-    && sameJson(textBlocks[0]!.text, result.structuredContent);
-  let trimmed = false;
-  let keptValue: unknown;
-  for (const block of textBlocks) {
-    const outcome = trimResultText({ text: block.text, budget: share, spillPath: path, spillHint: SPILL_HINT, toolName: tool, held });
-    if (!outcome.trimmed) continue;
-    block.text = outcome.text;
-    keptValue = outcome.value;
-    trimmed = true;
+  const content = Array.isArray(result.content) ? result.content : [];
+  const textBlocks = content.filter(isTextBlock);
+  const text = textBlocks.length ? textBlocks.map((block) => block.text).join("\n") : isRecord(result.structuredContent) ? JSON.stringify(result.structuredContent) : "";
+  const pathOnly = toFile && result.isError !== true;
+  if (!pathOnly && Buffer.byteLength(text) <= Math.min(BUDGET, SPILL_BYTES)) return false;
+  const saved = saveOutputIn(() => {
+    if (!OUTPUT_DIR) throw new Error(`no output folder for ${tool}`);
+    return OUTPUT_DIR;
+  }, text, { maxInlineBytes: BUDGET, pathOnly });
+  result.content = [{ type: "text", text: saved.text }, ...content.filter((block) => !isTextBlock(block))];
+  // structurally only, so it stays valid against the tool's output schema
+  if (pathOnly) delete result.structuredContent;
+  else if (isRecord(result.structuredContent)) {
+    const structured = trimStructured(result.structuredContent, Math.min(BUDGET, PREVIEW_BYTES));
+    if (structured) result.structuredContent = structured.value as Json;
   }
-
-  // Trim structuredContent too, or the provider gets a second full copy; structurally only, so it stays valid against the output schema.
-  if (trimmed && result.structuredContent && typeof result.structuredContent === "object") {
-    if (structuredIsText && keptValue && typeof keptValue === "object") {
-      result.structuredContent = keptValue as Json;
-    } else {
-      const structured = trimStructured(result.structuredContent, BUDGET);
-      if (structured) result.structuredContent = structured.value as Json;
-    }
-  }
-  return trimmed;
+  return true;
 }
 
 // Validate before starting a process: corrupt policy must never become pass-through.
@@ -218,7 +128,6 @@ const observer = (() => {
 })();
 const appOnly = new Set<string>();
 const spec = upstreamSpec();
-if (SPILL_DIR) sweepSpill(SPILL_DIR);
 
 // Security: the engine hands every MCP child its own DUSK_* names, a per-turn bearer among them; the upstream gets none
 // of them, only the server's own record (spec.env).
@@ -263,7 +172,7 @@ child.on("error", (error) => {
 child.stderr.pipe(process.stderr);
 
 type Pending =
-  | { kind: "call"; tool: string; trim: boolean; params?: Json }
+  | { kind: "call"; tool: string; trim: boolean; toFile: boolean; params?: Json }
   | { kind: "list" | "other" }
   | { kind: "initialize"; original?: string };
 
@@ -286,12 +195,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   const id = requestKey(message?.id);
   const params = isRecord(message?.params) ? message.params : undefined;
-  // The gate's own read-only tool: it reads a held result and never reaches upstream, so no selection or app rule applies.
-  if (BUDGET > 0 && message?.method === "tools/call" && params?.name === QUERY_TOOL_NAME) {
-    if (!id) return;
-    process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, result: answerQuery(store, params.arguments, BUDGET) })}\n`);
-    return;
-  }
   if (scope && message?.method === "tools/call") {
     if (!id || typeof params?.name !== "string"
       || (params.arguments !== undefined && !isRecord(params.arguments))) {
@@ -323,7 +226,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (message.method === "tools/call") {
       const name = typeof params?.name === "string" ? params.name : "tool";
       const target = callTarget(name, params?.arguments);
-      pending.set(id, { kind: "call", tool: target ?? name, trim: target !== undefined, ...(observer && params ? { params } : {}) });
+      const toFile = name === CALL_TOOL && isRecord(params?.arguments) && params.arguments.write_to_file === true;
+      pending.set(id, { kind: "call", tool: target ?? name, trim: target !== undefined, toFile, ...(observer && params ? { params } : {}) });
     } else if (message.method === "initialize" && observer) {
       if (observer.mount.extension) {
         pending.set(id, { kind: "initialize", original: line });
@@ -386,20 +290,15 @@ createInterface({ input: child.stdout }).on("line", (line) => {
   if (SCHEMA_PROFILE && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
     result.tools = fitToolList(result.tools, SCHEMA_PROFILE, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));
   }
-  if (BUDGET > 0 && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools) && result.nextCursor === undefined) {
-    result.tools = [...result.tools.filter((tool: unknown) => !isRecord(tool) || tool.name !== QUERY_TOOL_NAME), QUERY_TOOL];
-  }
   if (TOOL_LIMIT !== undefined && request?.kind === "list" && message.error === undefined && isRecord(result)) {
     message.result = capToolListResult(result, TOOL_LIMIT, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));
   }
   if (request?.kind === "call" && observer && message.error === undefined) observer.returned(request.params, result);
   if (request?.kind === "call" && request.trim && isRecord(result)) {
     try {
-      if (trimCallResult(result, request.tool)) {
-        process.stderr.write(`mcp-gate(${NAME}): trimmed ${request.tool} to ${BUDGET} chars\n`);
-      }
+      saveCallResult(result, request.tool, request.toFile);
     } catch (error) {
-      process.stderr.write(`mcp-gate(${NAME}): could not trim ${request.tool}: ${String(error)}\n`);
+      process.stderr.write(`mcp-gate(${NAME}): could not save ${request.tool}'s result: ${String(error)}\n`);
       process.stdout.write(`${line}\n`);
       return;
     }

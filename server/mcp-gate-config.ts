@@ -6,9 +6,10 @@ import { DATA_DIR } from "./config.ts";
 import type { SendTurnInput } from "./contracts.ts";
 import { unbridgedServer } from "./drivers/agents-bridge.ts";
 import { GATE_APPS_ENV, REMOTE_MCP_APPS_ENV, type AppMount } from "./mcp-app-observer.ts";
-import { DEFAULT_RESULT_BUDGET, QUERY_TOOL_NAME } from "./mcp-trim.ts";
 import { REMOTE_MCP_CALL_MS_ENV, REMOTE_MCP_CONFIG_ENV, remoteMcpSpec } from "./mcp-http.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
+import { agentToolsDir } from "./tool-output.ts";
+import { SPILL_BYTES } from "./tool-output-file.ts";
 import { TOOL_SCHEMA_PROFILE_ENV, type ToolSchemaProfileId } from "./tool-schema-profile.ts";
 
 export type { AppMount } from "./mcp-app-observer.ts";
@@ -21,15 +22,13 @@ export function appMountFor(name: string, turn: Pick<SendTurnInput, "integration
   return { server: name, harnessUrl: agents.DUSK_HARNESS_URL, token: agents.DUSK_COMMS_TOKEN, extension: app.extension };
 }
 
-/** `DUSK_MCP_RESULT_BUDGET=0` mounts bot servers directly, for a bot that needs whole payloads. */
 export function resultBudget(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.DUSK_MCP_RESULT_BUDGET;
-  if (raw === undefined || raw === "") return DEFAULT_RESULT_BUDGET;
+  if (raw === undefined || raw === "") return SPILL_BYTES;
   const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : DEFAULT_RESULT_BUDGET;
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : SPILL_BYTES;
 }
 
-/** A bot-owned server's own `resultBudget` (0 = never trim), else the app-wide one. */
 export function serverResultBudget(
   name: string,
   perServer: Readonly<Record<string, number>> | undefined,
@@ -45,7 +44,6 @@ export function hasOwnResultBudget(name: string, perServer: Readonly<Record<stri
   return typeof own === "number" && Number.isFinite(own) && own >= 1;
 }
 
-/** a URL server uses the metadata proxy; a result limit of its own adds a trimming gate. */
 export function customServerGate(
   name: string,
   owned: boolean,
@@ -56,10 +54,6 @@ export function customServerGate(
     budget: owned ? serverResultBudget(name, perServer, env) : 0,
     gateRemote: owned && hasOwnResultBudget(name, perServer),
   };
-}
-
-export function spillDir(threadId: string): string {
-  return join(DATA_DIR, "tool-results", threadId.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 80) || "thread");
 }
 
 export interface StdioServer {
@@ -148,6 +142,7 @@ export function mcpStdioServer(server: unknown, options: StdioServerOptions = {}
 export function gateServer(input: {
   name: string;
   server: unknown;
+  botId?: string;
   threadId: string;
   budget: number;
   toolScope?: ToolScope;
@@ -193,7 +188,7 @@ export function gateServer(input: {
   const env = {
     DUSK_GATE_NAME: name,
     DUSK_GATE_UPSTREAM: JSON.stringify({ command: upstream.command, args: upstream.args ?? [], env: upstream.env ?? {} }),
-    DUSK_GATE_SPILL_DIR: spillDir(input.threadId),
+    ...(input.botId ? { DUSK_GATE_OUTPUT_DIR: agentToolsDir({ botId: input.botId, threadId: input.threadId }) } : {}),
     DUSK_GATE_BUDGET: String(budget),
     ...(scoped ? { DUSK_GATE_TOOL_SCOPE: JSON.stringify(parsed.scope) } : {}),
     ...(directory ? { DUSK_GATE_DIRECTORY: "1" } : {}),
@@ -211,17 +206,4 @@ export function gateServer(input: {
       ...(input.configEnvName ? { [input.configEnvName]: JSON.stringify(env) } : env),
     },
   };
-}
-
-/** `mcp__<server>__query_result` for each mount that is a trimming gate, which lists its own read-only query over held
- * results (mcp-shape.ts). It reads nothing the server has not already returned, so an engine may pre-allow it while the
- * server's own tools still ask. A mount that replaced a gate (a harness server shadowing a project one) has none. */
-export function gateQueryTools(servers: Readonly<Record<string, unknown>>): string[] {
-  return Object.entries(servers).flatMap(([name, spec]) => {
-    const { args, env } = (spec ?? {}) as { args?: unknown; env?: Record<string, string> };
-    if (!Array.isArray(args) || args[0] !== SPAWNED_PROXIES.mcpGate) return [];
-    let config: Record<string, unknown> | undefined = env;
-    if (args[1] === "--config-env") try { config = JSON.parse(env?.[String(args[2])] ?? "{}"); } catch { return []; }
-    return Number(config?.DUSK_GATE_BUDGET) > 0 ? [`mcp__${name}__${QUERY_TOOL_NAME}`] : [];
-  });
 }

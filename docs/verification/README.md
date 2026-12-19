@@ -111,7 +111,7 @@ Use only mapped, tested commands:
 - [Shared-workspace governance: bot visibility and admin activity](shared-workspace-governance.md)
 - [Who can see, chat with and change each team bot](team-bot-access.md)
 - [Usage ledger](usage-ledger.md)
-- [Bounded built-in tool results](tool-results.md)
+- [Saved tool output](tool-output.md)
 - [PDF extraction and assigned library files](pdf-extraction.md)
 - [Memory: recall, upkeep and the tidy-up](memory-layer.md)
 

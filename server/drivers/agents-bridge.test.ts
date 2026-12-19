@@ -178,7 +178,8 @@ describe("what a bridged turn is listed", () => {
       required: ["query"],
     });
     const useSchema = use.inputSchema as { properties: Record<string, Record<string, unknown>>; required: string[] };
-    expect(Object.keys(useSchema.properties)).toEqual(["name", "arguments"]);
+    expect(Object.keys(useSchema.properties)).toEqual(["name", "arguments", "write_to_file"]);
+    expect(useSchema.properties.write_to_file).toMatchObject({ type: "boolean" });
     expect(useSchema.properties.name).toMatchObject({ type: "string" });
     // a plain object: the tool itself reads what is in it
     expect(useSchema.properties.arguments).toMatchObject({ type: "object", additionalProperties: true });

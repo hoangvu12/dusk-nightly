@@ -3,8 +3,9 @@ import { DATA_DIR } from "./config.ts";
 import { remoteMcpCacheIdentity, remoteMcpCacheKey } from "./mcp-remote-proxy-cache.ts";
 import { describe, expect, it } from "vitest";
 
-import { customServerGate, gateQueryTools, gateServer, hasOwnResultBudget, mcpStdioServer, resultBudget, serverResultBudget } from "./mcp-gate-config.ts";
-import { DEFAULT_RESULT_BUDGET } from "./mcp-trim.ts";
+import { customServerGate, gateServer, hasOwnResultBudget, mcpStdioServer, resultBudget, serverResultBudget } from "./mcp-gate-config.ts";
+import { SPILL_BYTES } from "./tool-output-file.ts";
+import { agentToolsDir } from "./tool-output.ts";
 
 const server = { command: "example-mcp", args: ["--stdio"], env: { TOKEN: "disposable-test-token" } };
 const input = { name: "notes", server, threadId: "disposable-thread", budget: 0 };
@@ -29,18 +30,21 @@ describe("MCP scope configuration", () => {
 
 describe("result budget", () => {
   it("uses a server's own budget, else the environment's, else the default", () => {
-    expect(resultBudget({})).toBe(DEFAULT_RESULT_BUDGET);
+    expect(resultBudget({})).toBe(SPILL_BYTES);
     expect(serverResultBudget("motion", { motion: 40_000 }, {})).toBe(40_000);
     // 0 is a real setting (never trim), not a missing one
     expect(serverResultBudget("motion", { motion: 0 }, { DUSK_MCP_RESULT_BUDGET: "12000" })).toBe(0);
     expect(serverResultBudget("notes", { motion: 40_000 }, { DUSK_MCP_RESULT_BUDGET: "12000" })).toBe(12_000);
-    expect(serverResultBudget("notes", undefined, {})).toBe(DEFAULT_RESULT_BUDGET);
+    expect(serverResultBudget("notes", undefined, {})).toBe(SPILL_BYTES);
     // an inherited name is not a setting
-    expect(serverResultBudget("toString", {}, {})).toBe(DEFAULT_RESULT_BUDGET);
+    expect(serverResultBudget("toString", {}, {})).toBe(SPILL_BYTES);
   });
 
-  it("hands the gate the budget it was given", () => {
-    expect(gateServer({ ...input, budget: 40_000 })!.env.DUSK_GATE_BUDGET).toBe("40000");
+  it("hands the gate the budget it was given, and the bot's chat folder for big results", () => {
+    const gated = gateServer({ ...input, budget: 40_000, botId: "bot-gate", threadId: "thread-gate" })!;
+    expect(gated.env.DUSK_GATE_BUDGET).toBe("40000");
+    expect(gated.env.DUSK_GATE_OUTPUT_DIR).toBe(agentToolsDir({ botId: "bot-gate", threadId: "thread-gate" }));
+    expect(gateServer({ ...input, budget: 40_000 })!.env.DUSK_GATE_OUTPUT_DIR).toBeUndefined();
   });
 });
 
@@ -160,21 +164,5 @@ describe("tool directory configuration", () => {
     expect(customServerGate("whop", true, { whop: 0 }, env)).toEqual({ budget: 0, gateRemote: false });
     expect(customServerGate("notes", true, { whop: 40_000 }, env)).toEqual({ budget: 12_000, gateRemote: false });
     expect(customServerGate("whop", false, { whop: 40_000 }, env)).toEqual({ budget: 0, gateRemote: false });
-  });
-});
-
-describe("the gate's own query tool", () => {
-  const server = { command: "npx", args: ["shop"] };
-  const configEnvName = `DUSK_GATE_CONFIG_${"a".repeat(64)}`;
-
-  it("is named for each mount that is a trimming gate, whatever carries its configuration", () => {
-    const trimming = gateServer({ name: "shop", server, threadId: "t", budget: 8_000 })!;
-    const scopedOnly = gateServer({ name: "notes", server, threadId: "t", budget: 0, toolScope: { allow: ["mcp:notes:*"] } })!;
-    const private_ = gateServer({ name: "files", server, threadId: "t", budget: 0, toolScope: { allow: ["mcp:files:*"] }, configEnvName })!;
-    const privateTrimming = { ...private_, env: { [configEnvName]: JSON.stringify({ ...JSON.parse(private_.env[configEnvName]!), DUSK_GATE_BUDGET: "500" }) } };
-    expect(gateQueryTools({ shop: trimming, notes: scopedOnly, files: private_, docs: server, dusk: { command: "node", args: ["perm-proxy.js"] },
-      lookalike: { ...server, env: { DUSK_GATE_BUDGET: "8000" } } }))
-      .toEqual(["mcp__shop__query_result"]);
-    expect(gateQueryTools({ files: privateTrimming, broken: { args: trimming.args, env: {} } })).toEqual(["mcp__files__query_result"]);
   });
 });

@@ -61,7 +61,7 @@ export function turnStdioMcpServers(turn: SendTurnInput, options: { schemaProfil
     }
     if (apps) observedCommands.set(name, apps);
     const stdio = (apps || schemaProfile) && turn.toolScope === undefined
-      ? gateServer({ name, server, threadId: turn.threadId, budget: 0, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}), schemaProfile })
+      ? gateServer({ name, server, botId: turn.botId, threadId: turn.threadId, budget: 0, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}), schemaProfile })
       : server;
     if (!stdio) continue;
     servers.push({ name, command: stdio.command, args: stdio.args ?? [], env: stdio.env ?? {} });
@@ -74,7 +74,7 @@ export function turnStdioMcpServers(turn: SendTurnInput, options: { schemaProfil
     const gated = gateServer({
       name: server.name,
       server: remote ? remote.server : { command: server.command, args: server.args, env: server.env },
-      threadId: turn.threadId,
+      botId: turn.botId, threadId: turn.threadId,
       budget: 0,
       toolScope: turn.toolScope,
       nodeEnv: { ELECTRON_RUN_AS_NODE: "1" },
@@ -109,7 +109,7 @@ function withToolShares(servers: TurnStdioMcpServer[], turn: SendTurnInput, budg
     const share = { [TOOL_LIMIT_ENV]: String(shares.get(server.name) ?? 0) };
     if (server.args.some((arg) => LIMITING_PROXY.test(arg))) return { ...server, env: { ...server.env, ...share } };
     const gated = gateServer({ name: server.name, server: { command: server.command, args: server.args, env: server.env },
-      threadId: turn.threadId, budget: 0, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, limitsTools: true });
+      botId: turn.botId, threadId: turn.threadId, budget: 0, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, limitsTools: true });
     if (!gated) throw new Error("A tool limit requires an MCP gate.");
     return { name: server.name, command: gated.command, args: gated.args, env: { ...gated.env, ...share } };
   });

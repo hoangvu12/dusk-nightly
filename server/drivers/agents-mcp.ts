@@ -75,7 +75,7 @@ export function agentsMcp(env: NodeJS.ProcessEnv, stop?: AbortSignal): (msg: Jso
           const { text, isError, passthrough } = await callTool(name, args, context);
           await sendToolReceipt(context, name, args, startedAt, { ok: !isError, error: text });
           if (passthrough) return ok(id, passthrough);
-          const shown = name === "tool_result_read" ? text : await capResult(text, context);
+          const shown = await capResult(text, context, !isError && bridged?.writeToFile === true);
           return textResult(id, isError ? withNextStep(shown) : shown, isError);
         } catch (e) {
           await sendToolReceipt(context, name, args, startedAt, { ok: false, error: (e as Error).message });

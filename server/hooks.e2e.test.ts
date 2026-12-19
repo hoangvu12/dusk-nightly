@@ -18,7 +18,7 @@ interface Msg {
   role: string;
   kind: string;
   text?: string;
-  tool?: { name: string; itemId?: string; fullResult?: boolean; output?: string };
+  tool?: { name: string; itemId?: string; fullResult?: boolean; savedOutput?: { file: string; bytes: number; lines: number; cut: boolean }; output?: string };
   digest?: { hookCoverage: string; tools: Array<{ name: string; count: number }> };
 }
 
@@ -107,7 +107,7 @@ function harness(label: string, serverEnv: Record<string, string>, instanceEnv: 
 posixOnly("engine hooks e2e (fake Claude honouring the settings hooks)", () => {
   const h = harness("on", {});
 
-  it("delivers full tool results through PostToolUse: spilled to a private file, attached to the activity row, digest evidence full", async () => {
+  it("delivers full tool results through PostToolUse: saved to the chat's agent-tools folder, attached to the activity row, digest evidence full", async () => {
     const bot = await h.runTurn();
     const tools: Msg[] = bot.messages.filter((m: Msg) => m.kind === "activity" && m.tool);
     expect(tools.map((m) => m.tool!.name)).toEqual(["Bash", "Read"]);
@@ -117,10 +117,11 @@ posixOnly("engine hooks e2e (fake Claude honouring the settings hooks)", () => {
       expect(row.tool).not.toHaveProperty("outputPath");
     }
     expect(JSON.stringify(tools)).not.toContain(h.home());
-    const root = join(h.home(), ".duskbot", "tool-results");
+    const root = join(h.home(), ".duskbot", "task-workspaces", bot.id);
     const threads = readdirSync(root);
     expect(threads).toHaveLength(1);
-    const dir = join(root, threads[0]!);
+    const dir = join(root, threads[0]!, "agent-tools");
+    expect(readdirSync(dir).sort()).toEqual(tools.map((row) => row.tool!.savedOutput!.file).sort());
     const files = readdirSync(dir).map((name) => join(dir, name));
     expect(files).toHaveLength(2);
     for (const file of files) expect(statSync(file).mode & 0o777).toBe(0o600);

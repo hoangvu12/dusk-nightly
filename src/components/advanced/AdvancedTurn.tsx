@@ -137,7 +137,7 @@ function StepGroupRow({ group, threadId, liveTail, cancelTool }: { group: StepGr
   const itemId = group.message.tool?.itemId;
   return (
     <div data-mid={group.message.id} className="contents">
-      <ToolCallRow view={group.view} source={{ threadId, messageId: group.message.id }} clipped={group.message.tool?.clipped} liveTail={liveTail}
+      <ToolCallRow view={group.view} source={{ threadId, messageId: group.message.id }} clipped={group.message.tool?.clipped} saved={group.message.tool?.savedOutput} liveTail={liveTail}
         onCancel={itemId && cancelTool ? () => cancelTool(itemId) : undefined} />
     </div>
   );
@@ -166,7 +166,7 @@ function ExploreGroup({ items, threadId }: { items: Array<{ message: Message; vi
       <Collapse open={open} id={id} className="adv-nested">
         {items.map((item) => (
           <div key={item.message.id} data-mid={item.message.id} className="contents">
-            <ToolCallRow view={item.view} source={{ threadId, messageId: item.message.id }} clipped={item.message.tool?.clipped} />
+            <ToolCallRow view={item.view} source={{ threadId, messageId: item.message.id }} clipped={item.message.tool?.clipped} saved={item.message.tool?.savedOutput} />
           </div>
         ))}
       </Collapse>

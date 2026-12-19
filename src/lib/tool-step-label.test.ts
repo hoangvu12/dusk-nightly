@@ -38,7 +38,7 @@ describe("toolStepLabel", () => {
     [{ name: "mcp__agents__memory_update" }, "Update memory"],
     [{ name: "mcp__agents__attach_file" }, "Attach a file"],
     [{ name: "mcp__agents__x_search" }, "Search X"],
-    [{ name: "agents_tool_result_read" }, "Read more of a result"],
+    [{ name: "agents_read_file" }, "Read a file"],
     [{ name: "tool" }, "Use a tool"],
     [{ name: "mcp__agents__mcp_server", label: "removed MCP server linear" }, "removed MCP server linear"],
   ])("names %o as %s", (tool, label) => {

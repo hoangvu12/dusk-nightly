@@ -75,7 +75,6 @@ const STEP_KEYS: Record<string, LocaleKey> = {
   memory_update: "toolStep.updateMemory",
   memory_log: "toolStep.updateMemory",
   attach_file: "toolStep.attachFile",
-  tool_result_read: "toolStep.readResult",
   select_computer: "toolStep.pickComputer",
   trigger: "toolStep.manageAutomations",
   trigger_info: "toolStep.checkAutomations",

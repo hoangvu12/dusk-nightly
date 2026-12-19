@@ -476,12 +476,13 @@ export class ToolDirectory {
       },
       {
         name: CALL_TOOL,
-        description: `Run one tool of ${who} by its exact name, with its input as arguments, and get its result. Find the name with ${SEARCH_TOOL} first; every tool it finds stays available here.`,
+        description: `Run one tool of ${who} by its exact name, with its input as arguments, and get its result. Find the name with ${SEARCH_TOOL} first; every tool it finds stays available here. write_to_file saves the result to a file and gives you only its path, to read with read_file.`,
         inputSchema: {
           type: "object",
           properties: {
             name: nameField,
             arguments: { type: "object", description: "The tool's input, matching its input fields.", additionalProperties: true },
+            write_to_file: { type: "boolean", description: "Save the result to a file, even a small one." },
           },
           required: ["name"],
           additionalProperties: false,

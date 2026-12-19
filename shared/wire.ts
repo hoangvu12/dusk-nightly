@@ -564,6 +564,8 @@ export interface WireMessage extends HelperIntroField, SetupCardFields, WaitLine
     /** Whether the harness captured the full redacted result. Private
      * server-local spill paths are not exposed to clients. */
     fullResult?: boolean;
+    /** The saved redacted result: its file name in the chat's agent-tools folder, its size, and whether it was cut. */
+    savedOutput?: { file: string; bytes: number; lines: number; cut: boolean };
   };
   /** A bot line a "post" webhook wrote: whoever called the webhook chose
    * its words. On a room line this also carries `from`, so the room renders

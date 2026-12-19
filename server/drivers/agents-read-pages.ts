@@ -6,19 +6,16 @@ import { recordsText } from "../records-block.ts";
 
 export const READ_PAGES_TOOL = "read_pages";
 const MAX_URLS = 5;
-const PAGE_CHARS = 15_000;
-/** Kept under the agents result cap, so a batch of pages is never saved aside as one oversized result. */
-const BATCH_CHARS = 22_000;
 
 export const READ_PAGES_DEFINITION = {
   name: READ_PAGES_TOOL,
-  description: `Read 1 to ${MAX_URLS} public web pages at once, as clean text with headings, lists and [text](url) links. Free. Pages on this computer or a private network are refused. A long page is cut and ends with the exact call that reads on.`,
+  description: `Read 1 to ${MAX_URLS} public web pages at once, as clean text with headings, lists and [text](url) links. Free. Pages on this computer or a private network are refused. A long answer is saved whole to a file: read the rest of it with read_file rather than calling again.`,
   inputSchema: {
     type: "object",
     additionalProperties: false,
     properties: {
       urls: { type: "array", minItems: 1, maxItems: MAX_URLS, items: { type: "string", minLength: 1, maxLength: 2048 }, description: `1 to ${MAX_URLS} http or https addresses.` },
-      offset: { type: "integer", minimum: 0, description: "Read on from this character of a page cut earlier. Default 0." },
+      offset: { type: "integer", minimum: 0, description: "Start each page at this character. Default 0." },
     },
     required: ["urls"],
   },
@@ -38,20 +35,15 @@ function onThisComputer(raw: string): boolean {
   }
 }
 
-function pageText(page: PageRead, offset: number, budget: number): string {
+function pageText(page: PageRead, offset: number): string {
   if (!page.ok && page.refused && onThisComputer(page.url)) return `## ${page.url}\nFailed: ${LOCAL_PAGE_ROUTE}`;
   if (!page.ok) return `## ${page.url}\nFailed: ${page.error}`;
   const head = `## ${page.url}`;
   if (!page.text) return `${head}\nThe page has no readable text. It may need a browser to run its scripts.`;
   if (offset >= page.text.length) return `${head}\nNothing past character ${offset}: the page has ${page.text.length} characters.`;
-  const end = Math.min(page.text.length, offset + budget);
-  const body = page.text.slice(offset, end);
+  const body = page.text.slice(offset);
   const lines = [head, offset > 0 ? `(from character ${offset})` : "", recordsText("a web page", page.title ? `# ${page.title}\n${body}` : body)].filter(Boolean);
-  if (end < page.text.length) {
-    lines.push(`[Cut at character ${end} of ${page.text.length}. Read on with ${READ_PAGES_TOOL} ${JSON.stringify({ urls: [page.url], offset: end })}]`);
-  } else if (page.cut) {
-    lines.push("[The page was larger than this reader takes; this is its first part.]");
-  }
+  if (page.cut) lines.push("[The page was larger than this reader takes; this is its first part.]");
   return lines.join("\n");
 }
 
@@ -60,8 +52,7 @@ export async function callReadPages(args: Json, read: Reader = (url) => readPage
   if (!urls.length) return { text: `${READ_PAGES_TOOL} needs urls: 1 to ${MAX_URLS} web addresses.`, isError: true };
   if (urls.length > MAX_URLS) return { text: `${READ_PAGES_TOOL} reads at most ${MAX_URLS} pages per call.`, isError: true };
   const offset = typeof args.offset === "number" && Number.isInteger(args.offset) && args.offset > 0 ? args.offset : 0;
-  const budget = Math.min(PAGE_CHARS, Math.floor(BATCH_CHARS / urls.length));
   const pages = await Promise.all(urls.map((url) => read(url).catch((): PageRead => ({ ok: false, url, error: "The page could not be reached." }))));
-  const text = pages.map((page) => pageText(page, offset, budget)).join("\n\n");
+  const text = pages.map((page) => pageText(page, offset)).join("\n\n");
   return pages.every((page) => !page.ok) ? { text, isError: true } : { text };
 }

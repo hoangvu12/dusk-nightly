@@ -10,7 +10,7 @@ import { placeLabelKey, type Place } from "@/lib/place";
 import type { MessageAttachmentContext } from "../AttachmentPreview";
 import { PlaceIcon } from "../PlaceIcon";
 import { Collapse } from "./Collapse";
-import { ToolCallBody, useFullOutput } from "./ToolCallBody";
+import { ToolCallBody, useFullOutput, type SavedOutput } from "./ToolCallBody";
 import { SiteIcon, SiteStack } from "./Sources";
 import "./advanced.css";
 
@@ -49,10 +49,11 @@ const statusKey = (view: CallView) => view.state === "running" ? "toolDetail.run
 
 /** One tool call on the row grid: icon, verb and what it worked on, line counts, duration, chevron. Opens to what went in
  * and came out. */
-export function ToolCallRow({ view, source, clipped, place, liveTail, onCancel }: {
+export function ToolCallRow({ view, source, clipped, saved, place, liveTail, onCancel }: {
   view: CallView;
   source?: MessageAttachmentContext;
   clipped?: boolean;
+  saved?: SavedOutput;
   place?: Place | null;
   /** A running command's newest output lines: the row opens to them until the person folds it. */
   liveTail?: readonly string[];
@@ -95,7 +96,7 @@ export function ToolCallRow({ view, source, clipped, place, liveTail, onCancel }
         </button>
       )}
       <Collapse open={open} id={id}>
-        <ToolCallBody view={view} full={full} liveTail={shownTail} frozen={picked === null && !liveTail?.length && Boolean(lastTail.current)} />
+        <ToolCallBody view={view} full={full} saved={saved} liveTail={shownTail} frozen={picked === null && !liveTail?.length && Boolean(lastTail.current)} />
       </Collapse>
     </div>
   );
