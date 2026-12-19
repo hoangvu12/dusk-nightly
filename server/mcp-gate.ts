@@ -8,7 +8,7 @@ import { isOutboundTool } from "../shared/outbound.ts";
 import { bridgedCallTarget } from "./drivers/agents-bridge.ts";
 import { resolveCliSpawn } from "./env-path.ts";
 import { APP_ONLY_REFUSAL, AppObserver, GATE_APPS_ENV, modelVisible, parseAppMount, withUiExtension } from "./mcp-app-observer.ts";
-import { directoryCallTarget, isDirectoryTool } from "./mcp-directory.ts";
+import { CALL_TOOL, directoryCallTarget, isDirectoryTool } from "./mcp-directory.ts";
 import { fitToolList } from "./mcp-tool-schema.ts";
 import { trimStructured } from "./mcp-trim.ts";
 import { killCliTree } from "./procs.ts";
@@ -97,19 +97,21 @@ function upstreamSpec(): Upstream {
 
 const isTextBlock = (block: unknown): block is Json & { text: string } => isRecord(block) && block.type === "text" && typeof block.text === "string";
 
-function saveCallResult(result: Json, tool: string): boolean {
+function saveCallResult(result: Json, tool: string, toFile: boolean): boolean {
   if (BUDGET === 0) return false;
   const content = Array.isArray(result.content) ? result.content : [];
   const textBlocks = content.filter(isTextBlock);
   const text = textBlocks.length ? textBlocks.map((block) => block.text).join("\n") : isRecord(result.structuredContent) ? JSON.stringify(result.structuredContent) : "";
-  if (Buffer.byteLength(text) <= Math.min(BUDGET, SPILL_BYTES)) return false;
+  const pathOnly = toFile && result.isError !== true;
+  if (!pathOnly && Buffer.byteLength(text) <= Math.min(BUDGET, SPILL_BYTES)) return false;
   const saved = saveOutputIn(() => {
     if (!OUTPUT_DIR) throw new Error(`no output folder for ${tool}`);
     return OUTPUT_DIR;
-  }, text, { maxInlineBytes: BUDGET });
+  }, text, { maxInlineBytes: BUDGET, pathOnly });
   result.content = [{ type: "text", text: saved.text }, ...content.filter((block) => !isTextBlock(block))];
   // structurally only, so it stays valid against the tool's output schema
-  if (isRecord(result.structuredContent)) {
+  if (pathOnly) delete result.structuredContent;
+  else if (isRecord(result.structuredContent)) {
     const structured = trimStructured(result.structuredContent, Math.min(BUDGET, PREVIEW_BYTES));
     if (structured) result.structuredContent = structured.value as Json;
   }
@@ -170,7 +172,7 @@ child.on("error", (error) => {
 child.stderr.pipe(process.stderr);
 
 type Pending =
-  | { kind: "call"; tool: string; trim: boolean; params?: Json }
+  | { kind: "call"; tool: string; trim: boolean; toFile: boolean; params?: Json }
   | { kind: "list" | "other" }
   | { kind: "initialize"; original?: string };
 
@@ -224,7 +226,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (message.method === "tools/call") {
       const name = typeof params?.name === "string" ? params.name : "tool";
       const target = callTarget(name, params?.arguments);
-      pending.set(id, { kind: "call", tool: target ?? name, trim: target !== undefined, ...(observer && params ? { params } : {}) });
+      const toFile = name === CALL_TOOL && isRecord(params?.arguments) && params.arguments.write_to_file === true;
+      pending.set(id, { kind: "call", tool: target ?? name, trim: target !== undefined, toFile, ...(observer && params ? { params } : {}) });
     } else if (message.method === "initialize" && observer) {
       if (observer.mount.extension) {
         pending.set(id, { kind: "initialize", original: line });
@@ -293,7 +296,7 @@ createInterface({ input: child.stdout }).on("line", (line) => {
   if (request?.kind === "call" && observer && message.error === undefined) observer.returned(request.params, result);
   if (request?.kind === "call" && request.trim && isRecord(result)) {
     try {
-      saveCallResult(result, request.tool);
+      saveCallResult(result, request.tool, request.toFile);
     } catch (error) {
       process.stderr.write(`mcp-gate(${NAME}): could not save ${request.tool}'s result: ${String(error)}\n`);
       process.stdout.write(`${line}\n`);

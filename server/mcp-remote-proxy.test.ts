@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -590,6 +590,11 @@ describe("remote MCP tool directory", () => {
     const ran = (await call(CALL_TOOL, { name: "payments_list", arguments: { company_id: "biz_1" } })).result.content[0].text;
     expect(ran).toContain("Below are its first 600 bytes");
     expect(fake.calls).toEqual([{ name: "payments_list", arguments: { company_id: "biz_1" } }]);
+    const written = (await call(CALL_TOOL, { name: "payments_list", arguments: { company_id: "biz_2" }, write_to_file: true })).result.content[0].text;
+    const path = /^\[Output written to (\S+agent-tools\/[0-9a-f-]{36}\.txt) \(/.exec(written)![1]!;
+    expect(written).not.toContain("rrr");
+    expect(readFileSync(path, "utf8")).toBe("r".repeat(5_000));
+    expect(fake.calls.at(-1)).toEqual({ name: "payments_list", arguments: { company_id: "biz_2" } });
   });
 
   it("reads the catalog again after the server says it changed", async () => {

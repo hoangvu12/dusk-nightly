@@ -522,5 +522,7 @@ servers gets the enabled tools on its next task.
   `read_file` instead of calling the tool again. `DUSK_MCP_RESULT_BUDGET`, or
   a server's own `resultBudget`, below that only shortens what is shown
   inline; `0` turns the gate off. Saved files stay until the chat is deleted.
-  A URL server's results arrive unsaved.
+  A URL server's results arrive unsaved. Behind a searched catalog,
+  `call_tool` takes `write_to_file: true` to save even a small result and
+  answer with only its path.
 - `"enabled": false` parks an entry without deleting it.
