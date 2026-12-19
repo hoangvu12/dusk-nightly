@@ -114,6 +114,17 @@ const createBot = async (name: string, instanceId: string) =>
     requireAvailableModel: true,
   })).body.bot;
 
+/** The room, with each member handle pointed at the Team Bot seated for it. */
+const createRoom = async (name: string, members: Array<{ id: string }>) => {
+  const group = (await api("POST", "/api/groups", {
+    name,
+    memberIds: members.map((member) => member.id),
+    setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
+  })).body.group;
+  members.forEach((member, index) => { member.id = group.memberIds[index]; });
+  return group;
+};
+
 const snapshot = async (groupId: string) => {
   const state = (await api("GET", "/api/bots?messages=40")).body;
   const room = state.groups.find((group: { id: string }) => group.id === groupId);
@@ -182,11 +193,7 @@ describe("chat rooms wait for a member busy elsewhere", { timeout: 45_000 }, () 
   it("parks on a responder busy in a 1:1, then lets them reply once that turn settles, in order", async () => {
     const busy = await createBot("Busy", "patient");
     const quick = await createBot("Quick", "quick");
-    const room = (await api("POST", "/api/groups", {
-      name: "Wait chat",
-      memberIds: [busy.id, quick.id],
-      setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
-    })).body.group;
+    const room = await createRoom("Wait chat", [busy, quick]);
 
     try {
       await holdBusy(busy.id, "Finish this first");
@@ -215,11 +222,7 @@ describe("chat rooms wait for a member busy elsewhere", { timeout: 45_000 }, () 
   it("waits for a teammate summoned by a chained @mention who is busy elsewhere", async () => {
     const ace = await createBot("Ace", "summoner");
     const bee = await createBot("Bee", "patient");
-    const room = (await api("POST", "/api/groups", {
-      name: "Chained chat",
-      memberIds: [ace.id, bee.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: ace.id } },
-    })).body.group;
+    const room = await createRoom("Chained chat", [ace, bee]);
 
     try {
       await holdBusy(bee.id, "Bee, finish this first");

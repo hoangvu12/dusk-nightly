@@ -214,18 +214,21 @@ it("resumes a member's own session after another member's turn on the same engin
   f.replies(editor.id, "Intro cut. BRAVO_3");
   f.replies(writer.id, "Call it Dawn. DELTA_3");
   await f.send(bay, "@Editor Cut the intro. ALPHA_3");
-  await f.send(bay, "@Writer Name the film. CHARLIE_3");
   f.replies(editor.id, "Title set. FOXTROT_3");
-  await f.send(bay, "@Editor Use that title. ECHO_3");
+  f.replies(writer.id, "Dawn it is. GOLF_3");
+  await f.send(bay, "@Editor Use the writer's title. ECHO_3");
 
-  expect(f.turns(writer.id)).toHaveLength(1);
   const [, back] = f.turns(editor.id);
   expect(f.text(back)).toContain(NOTE);
   for (const sentinel of ["ALPHA_3", "BRAVO_3"]) expect(count(f.text(back), sentinel), sentinel).toBe(0);
-  for (const sentinel of ["CHARLIE_3", "DELTA_3", "ECHO_3"]) expect(count(f.text(back), sentinel), sentinel).toBe(1);
-  const [own, resumed] = f.launches(editor.id);
-  expect(resumed!.resume).toBe(f.sessionOf(own));
-  expect(f.launches(writer.id).map((launch) => launch.resume)).toEqual([null]);
+  for (const sentinel of ["DELTA_3", "ECHO_3"]) expect(count(f.text(back), sentinel), sentinel).toBe(1);
+  const [, writerBack] = f.turns(writer.id);
+  for (const sentinel of ["ALPHA_3", "BRAVO_3", "DELTA_3"]) expect(count(f.text(writerBack), sentinel), sentinel).toBe(0);
+  for (const sentinel of ["ECHO_3", "FOXTROT_3"]) expect(count(f.text(writerBack), sentinel), sentinel).toBe(1);
+  for (const member of [editor, writer]) {
+    const [own, resumed] = f.launches(member.id);
+    expect(resumed?.resume ?? f.sessionOf(own), member.id).toBe(f.sessionOf(own));
+  }
 }), hostTimeout(90_000));
 
 it("sends the whole window after a failed turn and after a stopped one, and when the driver cannot reopen the session", () => fixture(async (f) => {
@@ -299,6 +302,7 @@ it("gives a member a line posted while its turn ran once, in its next turn, unde
   const editor = await f.bot("Editor");
   const writer = await f.bot("Writer");
   const bay = await f.room("Edit bay", [editor, writer]);
+  f.replies(writer.id, "");
   f.replies(editor.id, "Intro cut. BRAVO_5");
   await f.send(bay, "@Editor Cut the intro. ALPHA_5");
 
@@ -310,6 +314,7 @@ it("gives a member a line posted while its turn ran once, in its next turn, unde
   f.replies(writer.id, "Posted.", { steps: [{ tool: "post_to_room", arguments: { group_id: bay.id, message: "Deploy status: green. POSTED_5" } }] });
   await f.control("send", "--bot", writer.id, "--text", "Post the deploy status in the Edit bay room.");
   expect(await f.control("wait", "--bot", writer.id, "--timeout", "40")).toMatchObject({ status: "settled" });
+  f.replies(writer.id, "");
   expect((await f.messages(bay.activeTaskId)).filter((message) => message.peerPost).map((message) => message.text)).toEqual(["Deploy status: green. POSTED_5"]);
   f.open(f.gate("editor"));
   expect(await f.control("wait", "--channel", bay.id, "--timeout", "40")).toMatchObject({ status: "settled" });
@@ -338,7 +343,6 @@ it("gives a member a line posted while its turn ran once, in its next turn, unde
   f.replies(editor.id, "Exported. HOTEL_5");
   await f.send(bay, "@Editor Export it. GOLF_5");
   expect(f.text(f.turns(editor.id)[3])).toBe(delta("Editor", digest("Editor", "Outro tightened."), `${PERSON}: "@Editor Export it. GOLF_5"`));
-  // The writer never took a room turn, so the editor's session was never displaced.
   expect(f.launches(editor.id)).toHaveLength(1);
 }), hostTimeout(120_000));
 

@@ -138,14 +138,11 @@ async function cleanupRooms() {
 afterEach(cleanupRooms);
 async function room() {
   vmState(); rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
-  const bots = [];
-  for (const name of ["VM lead", "VM worker"]) {
-    const { bot } = await api("POST", "/api/bots", { name });
-    bots.push(bot);
-  }
-  const { group } = await api("POST", "/api/groups", { name: "Fixture VM room", memberIds: bots.map(b => b.id),
-    setup: { bulletin: "", defaultResponder: { kind: "member", botId: bots[0].id } } });
-  rooms.set(group.id, bots.map(bot => bot.id));
+  const { bot: personal } = await api("POST", "/api/bots", { name: "VM lead" });
+  const { group } = await api("POST", "/api/groups", { name: "Fixture VM room", memberIds: [personal.id],
+    setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+  const bots = [(await api("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.id === group.memberIds[0])];
+  rooms.set(group.id, [bots[0].id, personal.id]);
   return { bots, group };
 }
 const send = (id: string) => api("POST", `/api/groups/${id}/messages`, { text: "Reply once." });
@@ -248,38 +245,10 @@ describe("Group Local VM ownership on the real isolated server", () => {
     }
   }, 45_000);
 
-  // Linux accepts only its own validated runtime descriptor, which a fixture cannot forge.
-  it.skipIf(process.platform === "linux")("mounts a channel speaker's own This computer destination behind the control gate", async () => {
+  it("keeps a room speaker set to This computer off it, with no screen tools and no word of the user's desktop", async () => {
     const { bots, group } = await room();
     mkdirSync(dirname(cuaDescriptor), { recursive: true });
-    writeFileSync(cuaDescriptor, JSON.stringify({ mode: "embedded", socketPath: "/fixture/cua.sock", mcpCommand: "/fixture/cua-driver", mcpArgs: ["mcp"], mcpEnv: {} }));
-    await appHandsItOver();
-    try {
-      await api("PATCH", `/api/bots/${bots[0].id}`, { computer: "local" });
-      await send(group.id);
-      const sent = await dump() as { systemPrompt: string };
-      const c = computer(sent);
-      expect(c).toBeTruthy();
-      expect(c.env.DUSK_CUA_COMMAND).toBe("/fixture/cua-driver");
-      expect(c.args.some((arg: string) => arg.includes("container-mcp"))).toBe(false);
-      expect(sent.systemPrompt).toContain("You can act on the user's computer");
-      expect(sent.systemPrompt).toContain("tell them it is on this computer");
-      expect((await gate(c)).status).toBe(200);
-      writeFileSync(finishFile, "finish");
-      await idle(bots[0].id);
-      expect((await gate(c)).status).toBe(401);
-      expect(JSON.stringify(await api("GET", "/api/bots?messages=30"))).not.toContain("not available in channels yet");
-    } finally {
-      rmSync(cuaDescriptor, { force: true });
-      await appHandsItOver();
-    }
-  });
-
-  // the turn goes on without screen tools instead of failing, and the bot is told this computer's apps are not available
-  async function speaksWithoutThisComputer(reason: string) {
-    const { bots, group } = await room();
-    mkdirSync(dirname(cuaDescriptor), { recursive: true });
-    writeFileSync(cuaDescriptor, JSON.stringify({ mode: "unavailable", reason }), { mode: 0o600 });
+    writeFileSync(cuaDescriptor, JSON.stringify({ mode: "unavailable", reason: "embedded host failed: the computer helper did not start" }), { mode: 0o600 });
     await appHandsItOver();
     try {
       await api("PATCH", `/api/bots/${bots[0].id}`, { computer: "local" });
@@ -289,22 +258,12 @@ describe("Group Local VM ownership on the real isolated server", () => {
       writeFileSync(finishFile, "finish");
       await idle(bots[0].id);
       expect(JSON.stringify(await api("GET", "/api/bots?messages=30"))).not.toContain(THIS_COMPUTER_NOT_READY);
-      return JSON.stringify(sent);
+      expect(sent.systemPrompt).not.toContain("You can act on the user's computer");
+      expect(JSON.stringify(sent)).not.toContain("Control of this computer's desktop apps");
     } finally {
       rmSync(cuaDescriptor, { force: true });
       await appHandsItOver();
     }
-  }
-
-  it("lets a channel speaker on This computer reply without screen tools while the computer helper is not ready", async () => {
-    expect(await speaksWithoutThisComputer("embedded host failed: the computer helper did not start"))
-      .toContain("Control of this computer's desktop apps is not available");
-  });
-
-  it.skipIf(process.platform === "linux")("tells a channel speaker which macOS grant is still off, instead of failing the turn", async () => {
-    const sent = await speaksWithoutThisComputer("embedded host failed: Screen Recording required; grant access in System Settings and restart dusk bot");
-    expect(sent).toContain("Control of this computer's desktop apps is not available");
-    if (process.platform === "darwin") expect(sent).toContain("macOS has not given dusk bot Screen Recording on this Mac yet");
   });
 
   it("runs a channel speaker's own VPS destination on its engine, waking and reusing its computer", async () => {

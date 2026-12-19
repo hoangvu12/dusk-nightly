@@ -44,6 +44,7 @@ describe.skipIf(process.platform === "win32")("parallel room threads", () => {
       const yuri = (await control("new-bot", "--name", "Yuri")).bot;
 
       const solo = (await control("new-channel", "--name", "Solo room", "--members", xena.id)).channel;
+      xena.id = (await room(solo.id)).memberIds[0];
       const soloFirst = solo.activeTaskId as string;
       const soloSecond = await newThread(solo.id, "Second");
       const soloThird = await newThread(solo.id, "Third");
@@ -74,6 +75,7 @@ describe.skipIf(process.platform === "win32")("parallel room threads", () => {
 
       rmSync(gate);
       const pair = (await control("new-channel", "--name", "Pair room", "--members", `${xena.id},${yuri.id}`)).channel;
+      yuri.id = (await room(pair.id)).memberIds[1];
       const pairFirst = pair.activeTaskId as string;
       const pairSecond = await newThread(pair.id, "Yuri's thread");
       await Promise.all([

@@ -116,8 +116,16 @@ const createBot = async (name: string, instanceId: string) =>
     requireAvailableModel: true,
   })).body.bot;
 
-const createRoom = async (name: string, memberIds: string[], defaultResponder: unknown) =>
-  (await api("POST", "/api/groups", { name, memberIds, setup: { bulletin: "", defaultResponder } })).body.group;
+const personalIds: string[] = [];
+
+const createRoom = async (name: string, members: Array<{ id: string }>) => {
+  const group = (await api("POST", "/api/groups", { name, memberIds: members.map((member) => member.id), setup: { bulletin: "", defaultResponder: { kind: "everyone" } } })).body.group;
+  members.forEach((member, index) => {
+    personalIds.push(member.id);
+    member.id = group.memberIds[index];
+  });
+  return group;
+};
 
 const snapshot = async (groupId: string) => {
   const state = (await api("GET", "/api/bots?messages=60")).body;
@@ -139,18 +147,21 @@ const cleanup = async (roomId: string | undefined, botIds: string[]) => {
   writeFileSync(slowGate, "cleanup");
   if (roomId) await api("POST", `/api/groups/${roomId}/interrupt`, {}).catch(() => undefined);
   if (roomId) await api("DELETE", `/api/groups/${roomId}`).catch(() => undefined);
-  for (const botId of botIds) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
+  for (const botId of [...botIds, ...personalIds.splice(0)]) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);
 };
 
 describe("stop @Bot holds one room member", { timeout: 60_000 }, () => {
   it("ends that member's turn, skips it on every route, saves the hold, and brings it back with what it missed", async () => {
     const ann = await createBot("Ann", "quick");
     const bee = await createBot("Bee", "patient");
-    const room = await createRoom("Hold room", [ann.id, bee.id], { kind: "everyone" });
+    const room = await createRoom("Hold room", [ann, bee]);
     try {
       rmSync(slowGate, { force: true });
       await send(room.id, "@Bee start the long job");
-      await expect.poll(async () => (await snapshot(room.id)).room?.busyBotId, { timeout: 15_000 }).toBe(bee.id);
+      await expect.poll(async () => {
+        const { room: current, messages } = await snapshot(room.id);
+        return { beeBusy: (current?.busyBotIds ?? [current?.busyBotId]).includes(bee.id), ann: botTexts(messages, ann.id).length };
+      }, { timeout: 15_000 }).toEqual({ beeBusy: true, ann: 0 });
 
       await send(room.id, "stop @Bee");
       await expect.poll(async () => {
@@ -159,15 +170,15 @@ describe("stop @Bot holds one room member", { timeout: 60_000 }, () => {
           held: Object.keys(current?.holds ?? {}),
           working: current?.working,
           heldChips: chips(messages, HELD("Bee")).length,
-          annSpoke: botTexts(messages, ann.id).length > 0,
         };
-      }, { timeout: 15_000 }).toEqual({ held: [bee.id], working: false, heldChips: 1, annSpoke: false });
+      }, { timeout: 15_000 }).toEqual({ held: [bee.id], working: false, heldChips: 1 });
+      const annBefore = botTexts((await snapshot(room.id)).messages, ann.id).length;
 
       await send(room.id, "Hello team");
       await expect.poll(async () => {
         const { room: current, messages } = await snapshot(room.id);
         return { working: current?.working, ann: botTexts(messages, ann.id).length, heldChips: chips(messages, HELD("Bee")).length };
-      }, { timeout: 15_000 }).toEqual({ working: false, ann: 1, heldChips: 1 });
+      }, { timeout: 15_000 }).toEqual({ working: false, ann: annBefore + 1, heldChips: 1 });
       const beforeResume = await snapshot(room.id);
       const beeTextsWhileHeld = botTexts(beforeResume.messages, bee.id).length;
 
@@ -197,16 +208,17 @@ describe("stop @Bot holds one room member", { timeout: 60_000 }, () => {
   it("holds and releases one member from its own control", async () => {
     const ann = await createBot("Ann", "quick");
     const bee = await createBot("Bee", "quick");
-    const room = await createRoom("Control room", [ann.id, bee.id], { kind: "member", botId: bee.id });
+    const room = await createRoom("Control room", [ann, bee]);
     try {
       const held = await api("POST", `/api/groups/${room.id}/holds`, { botId: bee.id, held: true });
       expect(held.status).toBe(200);
       expect(Object.keys(held.body.group.holds)).toEqual([bee.id]);
       await send(room.id, "Anyone there?");
-      await expect.poll(async () => chips((await snapshot(room.id)).messages, HELD("Bee")).length, { timeout: 15_000 }).toBe(1);
-      const { messages } = await snapshot(room.id);
-      expect(botTexts(messages, bee.id)).toHaveLength(0);
-      expect(botTexts(messages, ann.id)).toHaveLength(0);
+      await expect.poll(async () => {
+        const { room: current, messages } = await snapshot(room.id);
+        return { working: current?.working, heldChips: chips(messages, HELD("Bee")).length, ann: botTexts(messages, ann.id).length };
+      }, { timeout: 15_000 }).toEqual({ working: false, heldChips: 1, ann: 1 });
+      expect(botTexts((await snapshot(room.id)).messages, bee.id)).toHaveLength(0);
 
       expect((await api("POST", `/api/groups/${room.id}/holds`, { botId: "nobody", held: true })).status).toBe(404);
       expect((await api("POST", `/api/groups/${room.id}/holds`, { botId: bee.id })).status).toBe(400);
@@ -224,7 +236,7 @@ describe("a member's room reply is its final message", { timeout: 60_000 }, () =
   it("keeps working notes out of the reply: a teammate named in one is not summoned", async () => {
     const nora = await createBot("Nora", "narrator");
     const ann = await createBot("Ann", "quick");
-    const room = await createRoom("Notes room", [nora.id, ann.id], { kind: "member", botId: nora.id });
+    const room = await createRoom("Notes room", [nora, ann]);
     try {
       await send(room.id, "How is it going?");
       await expect.poll(async () => {
@@ -237,27 +249,23 @@ describe("a member's room reply is its final message", { timeout: 60_000 }, () =
         ["Let me check with @Ann later.", false],
         ["All done here.", true],
       ]);
-      expect(botTexts(messages, ann.id)).toHaveLength(0);
+      await expect.poll(async () => (await snapshot(room.id)).room?.working, { timeout: 15_000 }).toBe(false);
+      expect(botTexts((await snapshot(room.id)).messages, ann.id)).toHaveLength(1);
     } finally {
       await cleanup(room?.id, [nora.id, ann.id]);
     }
   });
 
-  it("re-asks once for a short result when a turn ends without one", async () => {
+  it("takes a turn that sends nothing as complete: nothing is posted for it and it is not asked again", async () => {
     const pat = await createBot("Pat", "passer");
     const ann = await createBot("Ann", "quick");
-    const room = await createRoom("Pass room", [pat.id, ann.id], { kind: "member", botId: pat.id });
+    const room = await createRoom("Pass room", [pat, ann]);
     try {
       await send(room.id, "Did the title get fixed?");
-      await expect.poll(async () => {
-        const { room: current, messages } = await snapshot(room.id);
-        return {
-          working: current?.working,
-          chip: chips(messages, "Pat finished without a summary, asking for a short result").length,
-          said: botTexts(messages, pat.id).map((message) => message.text),
-        };
-      }, { timeout: 15_000 }).toEqual({ working: false, chip: 1, said: ["Result: the title is fixed."] });
-      expect(botTexts((await snapshot(room.id)).messages, ann.id)).toHaveLength(0);
+      const passes = () => { try { return readFileSync(join(home, "passer-replies.txt"), "utf8").trim(); } catch { return ""; } };
+      await expect.poll(async () => ({ passes: passes(), working: (await snapshot(room.id)).room?.working }), { timeout: 15_000 }).toEqual({ passes: "1", working: false });
+      expect(botTexts((await snapshot(room.id)).messages, pat.id)).toEqual([]);
+      expect(passes()).toBe("1");
     } finally {
       await cleanup(room?.id, [pat.id, ann.id]);
     }

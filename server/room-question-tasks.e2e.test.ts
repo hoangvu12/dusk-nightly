@@ -32,14 +32,14 @@ it("keeps live room questions fenced but allows task changes after their turn se
   try {
     const created = await api<{ bot: WireBot }>("POST", "/api/bots", { name: "Room question holder" });
     expect(created.status).toBe(201);
-    const bot = created.body.bot;
-    expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
     const roomReply = await api<{ group: WireGroup }>("POST", "/api/groups", {
-      name: "Question room", memberIds: [bot.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },
+      name: "Question room", memberIds: [created.body.bot.id],
+      setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
     });
     expect(roomReply.status).toBe(201);
     const room = roomReply.body.group;
+    const bot = { id: room.memberIds[0]! };
+    expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
     const spare = await api<{ task: GroupTask }>("POST", `/api/groups/${room.id}/tasks`, { title: "Other task" });
     expect(spare.status).toBe(201);
     const spareThreadId = spare.body.task.threadId;

@@ -17,10 +17,11 @@ it("shows a bot's room context, compacts on request, and compacts before a turn 
   try {
     const bot = (await control("new-bot", "--name", "Editor") as { bot: Pick<WireBot, "id" | "name"> }).bot;
     const other = (await control("new-bot", "--name", "Outsider") as { bot: Pick<WireBot, "id"> }).bot;
-    writeFileSync(join(dataDir, "room-plan.json"), JSON.stringify({ [bot.id]: { reply: "Edited." } }));
     const room = (await control("new-channel", "--name", "Edit bay", "--members", bot.id) as { channel: Pick<WireGroup, "id"> & { activeTaskId: string } }).channel;
     const read = async () => ((await (await fetch(url + "/api/bots?messages=0")).json()) as { groups: WireGroup[] })
       .groups.find(group => group.id === room.id)!;
+    bot.id = (await read()).memberIds[0]!;
+    writeFileSync(join(dataDir, "room-plan.json"), JSON.stringify({ [bot.id]: { reply: "Edited." } }));
     const chips = async () => ((await (await fetch(`${url}/api/threads/${room.activeTaskId}/messages`)).json()) as { messages: Array<{ kind: string; tool?: { name: string } }> })
       .messages.filter(message => message.kind === "activity" && /compacted/i.test(message.tool?.name ?? "")).map(message => message.tool!.name);
     const send = async (text: string) => {
@@ -68,10 +69,11 @@ it("drops a member's reading once another member's turn replaces its warm proces
   try {
     const first = (await control("new-bot", "--name", "Editor") as { bot: Pick<WireBot, "id"> }).bot;
     const second = (await control("new-bot", "--name", "Cutter") as { bot: Pick<WireBot, "id"> }).bot;
-    writeFileSync(join(dataDir, "room-plan.json"), JSON.stringify({ [first.id]: { reply: "Edited." }, [second.id]: { reply: "Cut." } }));
     const room = (await control("new-channel", "--name", "Edit bay", "--members", `${first.id},${second.id}`) as { channel: Pick<WireGroup, "id"> }).channel;
     const read = async () => ((await (await fetch(url + "/api/bots?messages=0")).json()) as { groups: WireGroup[] })
       .groups.find(group => group.id === room.id)!;
+    [first.id, second.id] = (await read()).memberIds as [string, string];
+    writeFileSync(join(dataDir, "room-plan.json"), JSON.stringify({ [first.id]: { reply: "Edited." }, [second.id]: { reply: "Cut." } }));
     const send = async (text: string) => {
       await control("send-channel", "--channel", room.id, "--text", text);
       expect(await control("wait", "--channel", room.id, "--timeout", "30")).toMatchObject({ status: "settled" });
@@ -80,14 +82,12 @@ it("drops a member's reading once another member's turn replaces its warm proces
       .map(line => JSON.parse(line) as { botId: string; pid: number });
     await fetch(url + "/api/config", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ context: { autoCompact: false } }) });
 
+    // Both answer, Editor first; Cutter shares the room's thread and engine, so the driver closes Editor's warm process.
     await send("@Editor Cut the intro.");
-    await expect.poll(async () => (await read()).memberContext?.[first.id]?.tokens, { timeout: 5_000 }).toBe(CONTEXT_TOKENS);
-    // Cutter shares the room's thread and engine, so the driver closes Editor's warm process.
-    await send("@Cutter Trim the middle.");
     await expect.poll(async () => Object.keys((await read()).memberContext ?? {}), { timeout: 5_000 }).toEqual([second.id]);
     await send("@Editor Tighten the outro.");
     const editorTurns = turns().filter(turn => turn.botId === first.id);
     expect(editorTurns[1]!.pid).not.toBe(editorTurns[0]!.pid);
-    await expect.poll(async () => Object.keys((await read()).memberContext ?? {}), { timeout: 5_000 }).toEqual([first.id]);
+    await expect.poll(async () => Object.keys((await read()).memberContext ?? {}), { timeout: 5_000 }).toEqual([second.id]);
   } finally { await fixture.close(); }
 }, 90_000);

@@ -18,7 +18,6 @@ import { withAnswer } from "./testing/your-computer.ts";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const RERUN_NOTE = "dusk bot restarted while your previous turn here was running";
 const RERUN_CHIP = "Resuming after a restart";
-const SECRET_PROVIDED = "dusk bot credential update: the user securely provided";
 const SEAT_FREE = "the computer this conversation waited for is free again";
 const INTERRUPTED_OUTWARD = "Interrupted by a dusk bot restart after it already";
 const GOAL_RUN_ENDED = "The goal run this step belonged to ended with the restart.";
@@ -50,7 +49,6 @@ function readRuntimeDb(dataDir: string): RuntimeDb {
 
 const chipText = (message: any): string => [message.tool?.name, message.tool?.output, message.text].filter(Boolean).join("\n");
 
-type Responder = { kind: "member"; botId: string } | { kind: "mentions" } | { kind: "everyone" };
 
 async function scenario(test: (f: any) => Promise<void>, options: { fake?: Record<string, string>; scripted?: boolean } = {}) {
   const parentEnv: NodeJS.ProcessEnv = { ...process.env, ...options.fake };
@@ -92,9 +90,10 @@ async function scenario(test: (f: any) => Promise<void>, options: { fake?: Recor
     };
     writeFileSync(planPath, JSON.stringify(plan));
 
-    const room = async (name: string, memberIds: string[], defaultResponder: Responder) => {
-      const created = await api("POST", "/api/groups", { name, memberIds, setup: { bulletin: "", defaultResponder } });
+    const room = async (name: string, members: Array<{ id: string }>) => {
+      const created = await api("POST", "/api/groups", { name, memberIds: members.map((member) => member.id), setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
       expect(created.status, JSON.stringify(created.body)).toBeLessThan(300);
+      members.forEach((member, index) => { member.id = created.body.group.memberIds[index]; });
       roomThread = created.body.group.threadId;
       return created.body.group as { id: string; threadId: string };
     };
@@ -151,7 +150,7 @@ const nothingLive = (f: any) => f.db().assignments.filter((row: any) => !["compl
 
 it("R1 runs each responder of a person's room message as a root in the room thread", () => scenario(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
-  const room = await f.room("Engineering", [f.clive.id, mira.id], { kind: "mentions" });
+  const room = await f.room("Engineering", [f.clive, mira]);
   f.script(f.clive.id, { key: "C0", match: ["R1-JOB"], reply: "R1-CLIVE: the invoices are in." });
   f.script(mira.id, { key: "M0", match: ["R1-JOB"], reply: "R1-MIRA: the total is 42." });
   await f.post(room, "@Clive @Mira R1-JOB: summarise the week's invoices.");
@@ -180,6 +179,7 @@ it("R1 runs each responder of a person's room message as a root in the room thre
 
 it("R2 a member's coordinate_bots reuses its turn's root, and a Chief's Full reaches the teammate's row and turn", () => scenario(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
+  const room = await f.room("Engineering", [f.clive, mira]);
   expect((await f.api("PATCH", `/api/bots/${f.clive.id}`, { chiefOfStaff: true })).status).toBe(200);
   // Full on the Chief is the operator's grant, seeded on the stored record while the server is down.
   await f.restart("SIGTERM", {}, () => {
@@ -188,102 +188,28 @@ it("R2 a member's coordinate_bots reuses its turn's root, and a Chief's Full rea
     chief.approvalMode = "full"; chief.autoApprove = false;
     writeFileSync(join(f.dataDir, "bots.json"), JSON.stringify(stored, null, 2));
   });
-  const room = await f.room("Engineering", [f.clive.id, mira.id], { kind: "member", botId: f.clive.id });
   f.script(f.clive.id,
     { key: "C0", match: ["R2-JOB"], steps: [{ arguments: { bot_ids: [mira.id], message: "R2-BRIEF: check the export numbers." } }], reply: "R2-SENT: Mira is on it." },
     { key: "C1", match: ["A room request you sent ended.", "R2-RESULT"], reply: "R2-FINAL: confirmed, 42." });
-  f.script(mira.id, { key: "M0", match: ["R2-BRIEF"], reply: "R2-RESULT: the numbers add up." });
+  f.script(mira.id, { key: "M0", match: ["R2-BRIEF"], reply: "R2-RESULT: the numbers add up." }, { key: "M-ROOM", match: ["R2-JOB"], reply: "" });
   await f.post(room, "R2-JOB: have Mira check the export numbers and confirm.");
   await f.final(room.threadId, "R2-FINAL", 45_000);
-  await expect.poll(() => f.db().assignments.map((row: any) => row.status), { timeout: 15_000 }).toEqual(["completed", "completed"]);
+  await expect.poll(() => f.db().assignments.map((row: any) => row.status), { timeout: 15_000 }).toEqual(["completed", "completed", "completed"]);
   const rows = f.db().assignments;
-  const root = rows.find((row: any) => !row.parentId);
+  const root = rows.find((row: any) => !row.parentId && row.assignee.botId === f.clive.id);
   const child = rows.find((row: any) => row.parentId);
   expect(root).toMatchObject({ id: child.parentId, status: "completed", executions: 2, level: "full",
-    assignee: { botId: f.clive.id, destination: { kind: "room_thread", groupId: room.id, threadId: room.threadId } } });
+    assignee: { botId: f.clive.id, destination: { kind: "room_thread", groupId: room.id, threadId: memberRunThreadId(room.threadId, f.clive.id) } } });
   expect(child).toMatchObject({ rootId: root.id, status: "completed", outcome: "done", level: "full", result: "R2-RESULT: the numbers add up.",
-    assignee: { botId: mira.id, destination: { kind: "room_thread", groupId: room.id, threadId: room.threadId } },
-    requester: { kind: "bot_turn", botId: f.clive.id, threadId: room.threadId, chief: true } });
+    assignee: { botId: mira.id, destination: { kind: "room_thread", groupId: room.id, threadId: memberRunThreadId(room.threadId, f.clive.id) } },
+    requester: { kind: "bot_turn", botId: f.clive.id, threadId: memberRunThreadId(room.threadId, f.clive.id), chief: true } });
   expect(f.db().events.find((event: any) => event.assignmentId === child.id && event.kind === "started")?.detail).toContain("level full");
   expect(f.turn("C0").permissionMode).toBe("bypassPermissions");
   expect(f.turn("M0").permissionMode).toBe("bypassPermissions");
-  expect(f.turns().map((record: any) => record.planKey)).toEqual(["C0", "M0", "C1"]);
+  expect(f.turns(f.clive.id).map((record: any) => record.planKey)).toEqual(["C0", "C1"]);
+  expect(f.turns(mira.id).map((record: any) => record.planKey).sort()).toEqual(["M-ROOM", "M0"]);
   expect(nothingLive(f)).toEqual([]);
 }), hostTimeout(120_000));
-
-const parkOnCredential = async (f: any, room: { id: string; threadId: string }, job: string) => {
-  f.script(f.clive.id, { key: "C0", match: [job], steps: [{ tool: "request_credential", arguments: { credential_id: "xaiApiKey", reason: `${job} fixture model` } }], reply: `${job}-ASKED: waiting for the key.` });
-  await f.post(room, `${job}: set up the Grok model; ask me for the key you need.`);
-  await f.final(room.threadId, `${job}-ASKED`);
-  await expect.poll(() => f.roomRoots(room.threadId)[0]?.status, { timeout: 15_000 }).toBe("needs_input");
-  const card = (await f.messages(room.threadId)).find((message: any) => message.kind === "secret");
-  expect(card).toBeDefined();
-  expect(card.from.botId).toBe(f.clive.id);
-  expect(card.secret.resumed).toBeUndefined();
-  const parked = f.roomRoots(room.threadId)[0];
-  expect(parked).toMatchObject({ status: "needs_input", cards: [card.id], executions: 1, question: expect.stringContaining("provide") });
-  expect(f.eventsOf(parked.id)).toContain("parked");
-  await expect.poll(async () => (await f.roomView(room.id)).working, { timeout: 15_000 }).toBe(false);
-  expect((await f.roomView(room.id)).busyBotId).toBeNull();
-  expect((await f.bots()).find((candidate: any) => candidate.id === f.clive.id).busy).toBe(false);
-  await f.settle(500);
-  expect(f.turns(f.clive.id).map((record: any) => record.planKey)).toEqual(["C0"]);
-  return { card, parked };
-};
-
-it("R3 parks a member's root on its credential card, keeps the room taking messages, and resumes the member with the provided line", () => scenario(async (f) => {
-  const room = await f.room("Engineering", [f.clive.id], { kind: "member", botId: f.clive.id });
-  const { card, parked } = await parkOnCredential(f, room, "R3-JOB");
-  f.script(f.clive.id, { key: "C-TYPED", match: ["R3-TYPED"], reply: "R3-TYPED-DONE: hello back." }, { key: "C1", match: [SECRET_PROVIDED], reply: "R3-DONE: the model is set up." });
-  await f.post(room, "R3-TYPED: hello while the card waits.");
-  await f.final(room.threadId, "R3-TYPED-DONE");
-  await expect.poll(() => f.roomRoots(room.threadId).map((row: any) => row.status), { timeout: 15_000 }).toEqual(["needs_input", "completed"]);
-  expect(f.roomRoots(room.threadId)[0]).toMatchObject({ id: parked.id, cards: [card.id], executions: 1 });
-  expect((await f.api("PUT", "/api/config", { xai: { key: "xai-fixture-key" } })).status).toBe(200);
-  const provided = await f.api("POST", `/api/bots/${f.clive.id}/secret-cards/${card.id}/provided`, { threadId: room.threadId });
-  expect(provided.status, JSON.stringify(provided.body)).toBe(200);
-  expect(provided.body).toEqual({ provided: true, resumed: true });
-  await f.final(room.threadId, "R3-DONE");
-  await expect.poll(() => f.roomRoots(room.threadId)[0]?.status, { timeout: 15_000 }).toBe("completed");
-  expect(f.roomRoots(room.threadId)).toHaveLength(2);
-  expect(f.roomRoots(room.threadId)[0]).toMatchObject({ id: parked.id, status: "completed", outcome: "done", executions: 2, result: "R3-DONE: the model is set up." });
-  expect(f.roomRoots(room.threadId)[0].cards).toBeUndefined();
-  expect(f.eventsOf(parked.id)).toEqual(expect.arrayContaining(["parked", "answered", "started", "settled"]));
-  expect(f.turns(f.clive.id).map((record: any) => record.planKey)).toEqual(["C0", "C-TYPED", "C1"]);
-  expect(f.own(f.turn("C1"))).toContain(SECRET_PROVIDED);
-  expect((await f.messages(room.threadId)).find((message: any) => message.id === card.id).secret).toMatchObject({ provided: true, resumed: true });
-  expect((await f.api("POST", `/api/bots/${f.clive.id}/secret-cards/${card.id}/provided`, { threadId: room.threadId })).status).toBe(200);
-  await f.settle(500);
-  expect(f.turns(f.clive.id).map((record: any) => record.planKey)).toEqual(["C0", "C-TYPED", "C1"]);
-  expect(nothingLive(f)).toEqual([]);
-  expect((await f.roomView(room.id)).working).toBe(false);
-}), hostTimeout(90_000));
-
-it("R4 Stop in the room cancels the parked root and stops the card; providing afterwards saves but starts nothing", () => scenario(async (f) => {
-  const room = await f.room("Engineering", [f.clive.id], { kind: "member", botId: f.clive.id });
-  const { card, parked } = await parkOnCredential(f, room, "R4-JOB");
-  expect((await f.api("POST", `/api/groups/${room.id}/interrupt`, { threadId: room.threadId })).status).toBe(200);
-  await expect.poll(() => f.roomRoots(room.threadId)[0]?.status, { timeout: 15_000 }).toBe("cancelled");
-  expect(f.roomRoots(room.threadId)[0]).toMatchObject({ id: parked.id, status: "cancelled", outcome: "stopped", executions: 1 });
-  const stopped = (await f.messages(room.threadId)).find((message: any) => message.id === card.id).secret;
-  expect(stopped).toMatchObject({ stopped: true });
-  expect(stopped.resumed).toBeUndefined();
-  expect(stopped.provided).toBeUndefined();
-  expect((await f.api("PUT", "/api/config", { xai: { key: "xai-fixture-key" } })).status).toBe(200);
-  const provided = await f.api("POST", `/api/bots/${f.clive.id}/secret-cards/${card.id}/provided`, { threadId: room.threadId });
-  expect(provided.status, JSON.stringify(provided.body)).toBe(200);
-  expect(provided.body).toEqual({ provided: true, resumed: false });
-  await f.settle(1_500);
-  const after = (await f.messages(room.threadId)).find((message: any) => message.id === card.id).secret;
-  expect(after).toMatchObject({ provided: true, stopped: true });
-  expect(after.resumed).toBeUndefined();
-  expect(f.roomRoots(room.threadId)).toHaveLength(1);
-  expect(f.roomRoots(room.threadId)[0]).toMatchObject({ status: "cancelled", outcome: "stopped", executions: 1 });
-  expect(f.turns(f.clive.id).map((record: any) => record.planKey)).toEqual(["C0"]);
-  expect((await f.messages(room.threadId)).filter((message: any) => message.kind === "activity" && String(message.tool?.name ?? "").startsWith("error:"))).toEqual([]);
-  expect((await f.roomView(room.id))).toMatchObject({ working: false, busyBotId: null });
-  expect((await f.bots()).find((candidate: any) => candidate.id === f.clive.id).busy).toBe(false);
-}), hostTimeout(60_000));
 
 // The host desktop fallback exists on macOS and Windows only.
 const itHost = process.platform === "linux" ? it.skip : it;
@@ -430,7 +356,7 @@ itHost("R5 queues a member's root on the computer seat at the wait ceiling, FIFO
 }, hostTimeout(120_000));
 
 it("R6 reruns a member's cut turn once after a restart, in place, with the restart note and the member's resuming chip", () => scenario(async (f) => {
-  const room = await f.room("Engineering", [f.clive.id], { kind: "member", botId: f.clive.id });
+  const room = await f.room("Engineering", [f.clive]);
   f.script(f.clive.id,
     { key: "C-RERUN", match: ["R6-JOB", RERUN_NOTE], reply: "R6-FINAL: migrated once." },
     { key: "C-CUT", match: ["R6-JOB"], readyFile: f.ready("cut"), gateFile: f.gate("cut"), reply: "never" });
@@ -463,7 +389,7 @@ it("R6 does not rerun a member's cut turn that already pushed: the root ends wit
   const home = mkdtempSync(join(tmpdir(), "dusk-room-roots-outward-"));
   try {
     await scenario(async (f) => {
-      const room = await f.room("Engineering", [f.clive.id], { kind: "member", botId: f.clive.id });
+      const room = await f.room("Engineering", [f.clive]);
       await f.post(room, "R6B-JOB: push the release branch.");
       await expect.poll(async () => (await f.messages(room.threadId)).some((message: any) => message.kind === "activity" && message.tool?.name === "Bash" && message.tool.ok === true), { timeout: 30_000 }).toBe(true);
       await expect.poll(() => f.roomRoots(room.threadId)[0]?.status, { timeout: 15_000 }).toBe("running");
@@ -499,7 +425,7 @@ it("R6 does not rerun a member's cut turn that already pushed: the root ends wit
 
 it("R7 does not rerun a cut goal step after a restart: its run ended with the restart, the step ends with that reason, silently", () => scenario(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
-  const room = await f.room("Engineering", [f.clive.id, mira.id], { kind: "member", botId: f.clive.id });
+  const room = await f.room("Engineering", [f.clive, mira]);
   f.script(f.clive.id, { key: "C-STEP", match: ["R7-GOAL"], readyFile: f.ready("step"), gateFile: f.gate("step"), reply: "never" });
   await f.post(room, "R7-GOAL: get the export verified.", { mode: "goal" });
   await expect.poll(() => existsSync(f.ready("step")), { timeout: 30_000 }).toBe(true);
@@ -525,45 +451,26 @@ it("R7 does not rerun a cut goal step after a restart: its run ended with the re
   expect(nothingLive(f)).toEqual([]);
 }), hostTimeout(90_000));
 
-it("R7 a goal step the watchdog stops after it posted a credential card fails as stalled and stops the card", () => scenario(async (f) => {
-  const mira = await f.bot("Mira", "Engineering");
-  const room = await f.room("Engineering", [f.clive.id, mira.id], { kind: "member", botId: f.clive.id });
-  f.script(f.clive.id, { key: "C-STEP", match: ["R7S-GOAL"], steps: [{ tool: "request_credential", arguments: { credential_id: "xaiApiKey", reason: "R7S fixture model" } }],
-    gateFile: f.gate("step"), reply: "R7S-LATE: never shown." });
-  await f.post(room, "R7S-GOAL: set up the Grok model; ask me for the key you need.", { mode: "goal" });
-  const messages = (): Promise<Array<{ id: string; kind: string; secret?: { stopped?: boolean }; goalRun?: { status: string } }>> => f.messages(room.threadId);
-  await expect.poll(async () => (await messages()).find((message) => message.kind === "secret")?.id, { timeout: 30_000 }).toBeTruthy();
-  const card = (await messages()).find((message) => message.kind === "secret")!;
-  const step = f.roomRoots(room.threadId)[0];
-  expect(step).toMatchObject({ status: "running", goalRunId: expect.any(String) });
-  writeFileSync(join(f.dataDir, "stall-turns"), "now");
-  try { await expect.poll(() => f.roomRoots(room.threadId)[0]?.status, { timeout: 20_000 }).toBe("failed"); } finally { rmSync(join(f.dataDir, "stall-turns"), { force: true }); }
-  expect(f.roomRoots(room.threadId)[0]).toMatchObject({ id: step.id, status: "failed", outcome: "stalled", executions: 1 });
-  expect(f.roomRoots(room.threadId)[0].cards).toBeUndefined();
-  expect((await messages()).find((message) => message.id === card.id)?.secret).toMatchObject({ stopped: true });
-  // The run retries a stalled step once: that attempt ends without a decision, and so does the run.
-  f.open("step");
-  await expect.poll(async () => (await messages()).find((message) => message.kind === "goal.run")?.goalRun?.status, { timeout: 30_000 }).not.toBe("working");
-  expect(nothingLive(f)).toEqual([]);
-}, { fake: { DUSK_TEST_STALL_CLOCK: "1" } }), hostTimeout(60_000));
-
 it("R8 runs a chained @mention as a root of its own, with the hop recorded", () => scenario(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
-  const room = await f.room("Engineering", [f.clive.id, mira.id], { kind: "member", botId: f.clive.id });
+  const room = await f.room("Engineering", [f.clive, mira]);
   f.script(f.clive.id, { key: "C0", match: ["R8-JOB"], reply: "R8-CLIVE: @Mira please confirm the total." });
-  f.script(mira.id, { key: "M1", match: ["R8-JOB", "R8-CLIVE"], reply: "R8-MIRA: confirmed, 42." });
+  f.script(mira.id, { key: "M1", match: ["R8-JOB", "R8-CLIVE"], reply: "R8-MIRA: confirmed, 42." }, { key: "M0", match: ["R8-JOB"], reply: "" });
   await f.post(room, "R8-JOB: what is the week's total?");
   await f.final(room.threadId, "R8-MIRA");
-  await expect.poll(() => f.roomRoots(room.threadId).map((row: any) => row.status), { timeout: 15_000 }).toEqual(["completed", "completed"]);
-  const [first, mentioned] = f.roomRoots(room.threadId);
+  await expect.poll(() => f.roomRoots(room.threadId).map((row: any) => row.status), { timeout: 15_000 }).toEqual(["completed", "completed", "completed"]);
+  const roots = f.roomRoots(room.threadId);
+  const first = roots.find((row: any) => row.assignee.botId === f.clive.id);
+  const mentioned = roots.find((row: any) => row.brief.startsWith("Mentioned by"));
   expect(first).toMatchObject({ assignee: { botId: f.clive.id }, executions: 1, result: "R8-CLIVE: @Mira please confirm the total." });
   expect(first.brief).toContain("R8-JOB");
-  expect(mentioned).toMatchObject({ assignee: { botId: mira.id, destination: { kind: "room_thread", threadId: room.threadId } }, depth: 0, executions: 1,
-    requester: { kind: "person", threadId: room.threadId }, origin: { kind: "person", quote: expect.stringContaining("R8-JOB") }, result: "R8-MIRA: confirmed, 42." });
+  const miraRun = memberRunThreadId(room.threadId, mira.id);
+  expect(mentioned).toMatchObject({ assignee: { botId: mira.id, destination: { kind: "room_thread", threadId: miraRun } }, depth: 0, executions: 1,
+    requester: { kind: "person", threadId: miraRun }, origin: { kind: "person", quote: expect.stringContaining("R8-JOB") }, result: "R8-MIRA: confirmed, 42." });
   expect(mentioned.brief.startsWith("Mentioned by Clive (hop 1): R8-CLIVE"), mentioned.brief).toBe(true);
   expect(mentioned.parentId).toBeUndefined();
-  expect(f.db().assignments).toHaveLength(2);
-  expect(f.turns().map((record: any) => record.planKey)).toEqual(["C0", "M1"]);
+  expect(f.db().assignments).toHaveLength(3);
+  expect(f.turns().map((record: any) => record.planKey).sort()).toEqual(["C0", "M0", "M1"]);
   expect(nothingLive(f)).toEqual([]);
   expect((await f.roomView(room.id))).toMatchObject({ working: false, busyBotId: null });
 }), hostTimeout(60_000));

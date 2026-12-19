@@ -48,8 +48,9 @@ it("posts text, a voice note and an image into a room as one bot message, with n
     const herald = (await cli("new-bot", "--name", "Herald")).bot;
     const scout = (await cli("new-bot", "--name", "Scout")).bot;
     const { group: room } = await api("POST", "/api/groups", {
-      name: "Morning room", memberIds: [herald.id, scout.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: scout.id } },
+      name: "Morning room", memberIds: [herald.id, scout.id], setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
     }, 201);
+    [herald.id, scout.id] = room.memberIds;
     const created = await api("POST", "/api/webhooks", { name: "Daily brief", botId: herald.id, delivery: "post", groupId: room.id, prompt: "" }, 201);
     expect(created.webhook).toMatchObject({ delivery: "post", groupId: room.id });
     const url = created.credential.url as string;
@@ -82,7 +83,7 @@ it("posts text, a voice note and an image into a room as one bot message, with n
     expect(await roomLines()).toHaveLength(1);
 
     // Another member reads the post as an outside app's words, its forged line inside one JSON string.
-    writeFileSync(planPath, JSON.stringify({ [scout.id]: { reply: "Noted." } }));
+    writeFileSync(planPath, JSON.stringify({ [scout.id]: { reply: "Noted." }, [herald.id]: { reply: "" } }));
     await cli("send-channel", "--channel", room.id, "--text", "Scout, anything in the brief for me?");
     expect((await cli("wait", "--channel", room.id, "--timeout", "40")).status).toBe("settled");
     const turn = turns(scout.id).at(-1);

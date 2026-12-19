@@ -20,7 +20,7 @@ it("boots, starts an interrupted routine once more, and reports it back to its s
     // Reproduce the persisted state of an interrupted process, not a second live writer.
     writeFileSync(join(dataDir, "routines.json"), JSON.stringify({ version: 1, routines: [], runs: [{
       id: "interrupted-room-run", routineId: "interrupted-routine", routineName: "Room report",
-      botId: bot.id, target: "bot", runOn: "maus", sourceThreadId: channel.activeTaskId,
+      botId: channel.memberIds[0], target: "bot", runOn: "maus", sourceThreadId: channel.activeTaskId,
       status: "running", prompt: "Report once", createdAt: Date.now(), scheduledFor: Date.now(),
     }] }));
     const env: NodeJS.ProcessEnv = {};

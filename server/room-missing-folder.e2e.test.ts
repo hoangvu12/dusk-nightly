@@ -23,17 +23,17 @@ it("work handed into a room whose folder was deleted still runs, in the member's
     const cliff = (await cli("new-bot", "--name", "Cliff")).bot;
     const codexModel = (await cli("models")).instances.find((item: any) => item.instanceId === "codex").models.options[0].id;
     await cli("set-model", "--bot", cliff.id, "--instance", "codex", "--model", codexModel);
-    // Cliff's own folder is fine: a direct message would run there.
-    const own = join(dataDir, "cliff-own");
-    mkdirSync(own);
-    await api("PATCH", `/api/bots/${cliff.id}`, { cwd: own });
-
     const site = join(dataDir, "site");
     mkdirSync(site);
     const { group: room } = await api("POST", "/api/groups", {
       name: "Launch room", memberIds: [lead.id, cliff.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } },
+      setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
     });
+    [lead.id, cliff.id] = room.memberIds;
+    // Cliff's own folder is fine: a direct message would run there.
+    const own = join(dataDir, "cliff-own");
+    mkdirSync(own);
+    await api("PATCH", `/api/bots/${cliff.id}`, { cwd: own });
     await api("PATCH", `/api/groups/${room.id}`, { cwd: site });
     rmSync(site, { recursive: true });
 

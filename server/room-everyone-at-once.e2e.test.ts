@@ -37,9 +37,9 @@ async function harness(env: Record<string, string>) {
   const team = async (names: string[], approvalMode?: "ask") => {
     const bots = [];
     for (const name of names) bots.push((await control("new-bot", "--name", name)).bot as { id: string; name: string });
+    const created = (await api("POST", "/api/groups", { name: "Launch room", memberIds: bots.map((bot) => bot.id) })).group as WireGroup;
+    bots.forEach((bot, index) => { bot.id = created.memberIds[index]!; });
     if (approvalMode) for (const bot of bots) await api("PATCH", `/api/bots/${bot.id}`, { approvalMode });
-    // a room set to everyone, with setup skipped
-    const created = (await api("POST", "/api/groups", { name: "Launch room", memberIds: bots.map((bot) => bot.id), defaultResponder: { kind: "everyone" } })).group as WireGroup;
     await api("PATCH", `/api/groups/${created.id}/setup`, { action: "skip" });
     return { bots, roomId: created.id, threadId: created.threadId };
   };
@@ -47,7 +47,7 @@ async function harness(env: Record<string, string>) {
 }
 
 describe.skipIf(process.platform === "win32")("a room message goes to everyone at once", () => {
-  it("runs every member side by side, lands each reply on its own, targets @mentions, and stops them all", async () => {
+  it("runs every member side by side, lands each reply on its own, mentioned or not, and stops them all", async () => {
     const gateDir = mkdtempSync(join(tmpdir(), "dusk-everyone-at-once-"));
     const gate = join(gateDir, "finish.gate");
     const h = await harness({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate });
@@ -75,12 +75,9 @@ describe.skipIf(process.platform === "win32")("a room message goes to everyone a
       expect(await h.speaking(roomId)).toEqual([]);
 
       rmSync(gate);
-      const [xena, yuri, zane] = bots;
-      await h.send(roomId, "@Xena and @Yuri, just you two");
-      const pair = [xena!.id, yuri!.id].sort();
-      await expect.poll(() => h.speaking(roomId), POLL).toEqual(pair);
-      expect(await h.busy()).toEqual(pair);
-      expect(await h.busy()).not.toContain(zane!.id);
+      await h.send(roomId, "@Xena and @Yuri, mostly you two");
+      await expect.poll(() => h.speaking(roomId), POLL).toEqual(ids);
+      expect(await h.busy()).toEqual(ids);
 
       await h.api("POST", `/api/groups/${roomId}/interrupt`, { threadId });
       await expect.poll(async () => (await h.room(roomId)).working, POLL).toBe(false);
@@ -140,19 +137,23 @@ describe.skipIf(process.platform === "win32")("a room message goes to everyone a
   it("a member's @mention brings in only that teammate, never the whole room", async () => {
     const dir = mkdtempSync(join(tmpdir(), "dusk-everyone-chain-"));
     const markers = join(dir, "markers.json");
-    writeFileSync(markers, JSON.stringify({ "pass-it-on": "Over to @Zane for this one." }));
+    writeFileSync(markers, JSON.stringify({
+      "Xena @mentioned you": "Zane here.",
+      "@mentioned you": "Woken by a mention.",
+      "as Xena.": "Over to @Zane for this one.",
+      "as Yuri.": "",
+      "as Zane.": "",
+      "as Will.": "",
+    }));
     const h = await harness({ FAKE_CLAUDE_MARKER_REPLIES: markers });
     try {
       const { bots, roomId, threadId } = await h.team(["Xena", "Yuri", "Zane", "Will"]);
-      const [xena, yuri, zane, will] = bots;
-      // Xena and Yuri answer at once; both bring in Zane, who answers once; Will is never asked
-      await h.send(roomId, "@Xena and @Yuri: pass-it-on");
-      await expect.poll(async () => (await h.replies(threadId)).map((reply) => reply.from?.botId).sort(), POLL)
-        .toEqual([xena!.id, yuri!.id, zane!.id].sort());
+      const [xena, , zane] = bots;
+      await h.send(roomId, "Who takes this one?");
+      await expect.poll(async () => (await h.replies(threadId)).map((reply) => [reply.from?.botId, reply.text?.trim()]), POLL)
+        .toEqual([[xena!.id, "Over to @Zane for this one."], [zane!.id, "Zane here."]]);
       await expect.poll(async () => (await h.room(roomId)).working, POLL).toBe(false);
-      const replies = await h.replies(threadId);
-      expect(replies.at(-1)?.from?.botId).toBe(zane!.id);
-      expect(replies.some((reply) => reply.from?.botId === will!.id)).toBe(false);
+      expect((await h.replies(threadId)).map((reply) => reply.text?.trim())).toEqual(["Over to @Zane for this one.", "Zane here."]);
     } finally {
       await h.fixture.close();
       rmSync(dir, { recursive: true, force: true });

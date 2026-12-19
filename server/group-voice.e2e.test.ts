@@ -1,5 +1,5 @@
 // Against the real server and the fake Claude CLI: the talking style and the voice rules reach a 1:1 turn, a routine run,
-// a room turn, a room's leader and members answering at once, and what a bot wrote lands with the safety net applied.
+// a room turn, members answering at once, and what a bot wrote lands with the safety net applied.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,26 +70,17 @@ it("puts the person's talking style and the voice rules in every turn type, and 
     const roomSystem = dump()?.systemPrompt ?? "";
     expectVoice(roomSystem);
     expect(roomSystem).toContain('Talk to Sam as "you"');
-    expect(roomSystem).toContain("tag them once as @Sam");
     expect(promptOf()).toMatch(/(Basil|Nova) is answering this same message at the same time/);
     expect(promptOf()).toContain("no name prefix, no em dashes");
     for (const reply of await roomReplies(room.threadId)) expect(reply.text).toBe("Nothing new, still waiting on your pick.");
 
-    // one member, its own name as a prefix
-    await api("POST", `/api/groups/${room.id}/messages`, { text: "@Basil prefix-check" });
-    await expect.poll(async () => (await roomReplies(room.threadId)).length, POLL).toBe(3);
-    expect((await roomReplies(room.threadId)).at(-1)).toEqual({ by: "Basil", text: "Dinner plan is ready, want it?" });
+    // a room of one member, its own name as a prefix
+    const solo = (await api("POST", "/api/groups", { name: "Kitchen", memberIds: [basil.id] })).group as { id: string; threadId: string };
+    await api("PATCH", `/api/groups/${solo.id}/setup`, { action: "skip" });
+    await api("POST", `/api/groups/${solo.id}/messages`, { text: "@Basil prefix-check" });
+    await expect.poll(async () => (await roomReplies(solo.threadId)).length, POLL).toBe(1);
+    expect((await roomReplies(solo.threadId)).at(-1)).toEqual({ by: "Basil", text: "Dinner plan is ready, want it?" });
     expect(promptOf()).not.toContain("same time");
-
-    // a room with a leader: one combined answer to a check-in
-    const led = (await api("POST", "/api/groups", { name: "Kitchen", memberIds: [nova.id, basil.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: nova.id, leader: true } } })).group as { id: string; threadId: string };
-    await api("POST", `/api/groups/${led.id}/messages`, { text: "How's everyone doing?" });
-    await expect.poll(async () => (await roomReplies(led.threadId)).length, POLL).toBeGreaterThan(0);
-    await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).groups.find((group: any) => group.id === led.id)?.working, POLL).toBe(false);
-    const leaderSystem = dump()?.systemPrompt ?? "";
-    expectVoice(leaderSystem);
-    expect(leaderSystem).toContain("When Sam asks the whole group something");
   } finally {
     await fixture.close();
     rmSync(dir, { recursive: true, force: true });

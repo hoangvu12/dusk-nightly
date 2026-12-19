@@ -26,11 +26,19 @@ async function withRooms(test: (f: any) => Promise<void>) {
     closeSync(log);
     await expect.poll(() => fetch(`${session.info.url}/api/health`, { signal: AbortSignal.timeout(1_000) }).then(r => r.ok, () => false), { timeout: 20_000 }).toBe(true);
   };
+  /** Points a bot's handle at the Team Bot seated for it in a room. */
+  const seat = async (bot: { id: string }) => {
+    const copy = (await api("/api/bots?messages=0")).bots.find((one: any) => one.teamCopyOf === bot.id);
+    if (copy) bot.id = copy.id;
+    return bot;
+  };
   try {
     const sender = (await cli("new-bot", "--name", "Director", "--section", "A")).bot;
     const target = (await cli("new-bot", "--name", "Engineer", "--section", "A")).bot;
     const source = (await tool("create_channel", { name: "Planning", member_ids: [sender.id], bulletin: "SOURCE_ONLY" })).channel;
     const destination = (await tool("create_channel", { name: "Engineering", member_ids: [target.id], bulletin: "DESTINATION_ONLY" })).channel;
+    await seat(sender);
+    await seat(target);
     const planPath = join(session.info.dataDir, "room-plan.json");
     const plan: Record<string, any> = {
       [sender.id]: { steps: [{ arguments: { group_id: destination.id, bot_ids: [target.id], message: "Please build CSV" } }], reply: "Assigned", resumeReply: "Reviewed downstream outcome" },
@@ -43,7 +51,7 @@ async function withRooms(test: (f: any) => Promise<void>) {
     const start = async () => { savePlan(); return cli("send-channel", "--channel", source.id, "--text", "@Director Start the assignment"); };
     const wait = async () => cli("wait", "--channel", source.id, "--timeout", "30");
     const provider = () => readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").map(line => JSON.parse(line));
-    await test({ session, api, cli, tool, sender, target, source, destination, plan, savePlan, nodes, handoffs, messages, start, wait, provider, restart });
+    await test({ session, api, cli, tool, seat, sender, target, source, destination, plan, savePlan, nodes, handoffs, messages, start, wait, provider, restart });
   } finally {
     if (restarted) await waitForExit(restarted, { signal: "SIGTERM" });
     await session.close();
@@ -52,8 +60,9 @@ async function withRooms(test: (f: any) => Promise<void>) {
 
 async function addSupervisingChief(f: any, section = "") {
   const chief = (await f.cli("new-bot", "--name", "Supervisor")).bot;
-  await f.api(`/api/bots/${chief.id}`, { section, chiefOfStaff: true }, "PATCH");
   await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id, chief.id] });
+  await f.seat(chief);
+  await f.api(`/api/bots/${chief.id}`, { section, chiefOfStaff: true }, "PATCH");
   f.plan[chief.id] = { reply: "Supervisor checked the work" };
   return chief;
 }
@@ -80,6 +89,7 @@ it("coordinates in a room that mixes sidebar sections, with the Chief in it", ()
   const chief = await addSupervisingChief(f);
   const outsider = (await f.cli("new-bot", "--name", "Outsider", "--section", "Finance")).bot;
   await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id, chief.id, outsider.id] });
+  await f.seat(outsider);
   f.plan[outsider.id] = { reply: "Finance numbers checked" };
   f.plan[f.sender.id].steps = [{ arguments: { bot_ids: [chief.id, outsider.id], message: "Review the work here" } }];
   await f.start(); expect((await f.wait()).status).toBe("settled");
@@ -155,6 +165,7 @@ it("lets an explicitly authorized Chief coordinate another team, which can consu
   await f.api(`/api/bots/${f.sender.id}`, { chiefOfStaff: true }, "PATCH");
   const reviewer = (await f.cli("new-bot", "--name", "Reviewer", "--section", "Engineering")).bot;
   const reviewRoom = (await f.tool("create_channel", { name: "Quality", member_ids: [reviewer.id] })).channel;
+  await f.seat(reviewer);
   f.plan[f.target.id] = {
     steps: [{ arguments: { group_id: reviewRoom.id, bot_ids: [reviewer.id], message: "Check the CSV output" } }],
     reply: "Sent for verification", resumeReply: "CSV implemented and checked",
@@ -188,6 +199,7 @@ it("hands work to a bot in another department, into a room whose readers are in 
   await f.api(`/api/bots/${f.target.id}`, { section: "Other company" }, "PATCH");
   const outsider = (await f.cli("new-bot", "--name", "Outsider", "--section", "Elsewhere")).bot;
   for (const room of [f.source, f.destination]) await f.tool("update_channel", { channel_id: room.id, member_ids: [...room.memberIds, outsider.id] });
+  await f.seat(outsider);
   await f.start(); expect((await f.wait()).status).toBe("settled");
   const node = f.handoffs()[0];
   expect(node).toMatchObject({ botId: f.target.id, groupId: f.destination.id, status: "completed" });
@@ -208,11 +220,16 @@ it("does not turn incidental mentions into extra participants in initiating or d
   for (const room of [f.source, f.destination]) {
     await f.tool("update_channel", { channel_id: room.id, member_ids: [...room.memberIds, observer.id] });
   }
+  await f.seat(observer);
   f.plan[f.sender.id].reply = "Assigned; @Observer is mentioned only as context";
   f.plan[f.sender.id].resumeReply = "Reviewed; @Observer is mentioned only as context";
   f.plan[f.target.id].reply = "Built CSV; @Observer is mentioned only as context";
+  f.plan[observer.id] = { reply: "" };
   await f.start(); expect((await f.wait()).status).toBe("settled");
-  expect(f.provider().map((turn: any) => turn.botId)).toEqual([f.sender.id, f.target.id, f.sender.id]);
+  const turns = f.provider().map((turn: any) => turn.botId);
+  // the observer's one turn is its own on the person's line in the source room
+  expect(turns.filter((id: string) => id === observer.id)).toHaveLength(1);
+  expect(turns.filter((id: string) => id !== observer.id)).toEqual([f.sender.id, f.target.id, f.sender.id]);
   expect(f.nodes().every((n: any) => n.status === "completed")).toBe(true);
 }), 45_000);
 
@@ -280,6 +297,7 @@ it.each(["allow", "deny"])("honors %s on the sender's peer-approval card", behav
 it.each(["allow", "deny"])("presents all peer approvals together and dispatches only if every recipient is allowed (%s)", behavior => withRooms(async f => {
   const reviewer = (await f.cli("new-bot", "--name", "Reviewer", "--section", "A")).bot;
   await f.tool("update_channel", { channel_id: f.destination.id, member_ids: [f.target.id, reviewer.id] });
+  await f.seat(reviewer);
   await f.api(`/api/bots/${f.sender.id}`, { approvePeerComms: true, approvalMode: "ask" }, "PATCH");
   f.plan[reviewer.id] = { reply: "Reviewed CSV" };
   f.plan[f.sender.id].steps[0].arguments.bot_ids.push(reviewer.id);
@@ -324,10 +342,12 @@ it("pins a busy destination's task even when its active task changes", () => wit
 it("consults multiple existing members, each one's end waking the asker, with no discussion prerequisite or new room settings", () => withRooms(async f => {
   const reviewer = (await f.cli("new-bot", "--name", "Reviewer", "--section", "A")).bot;
   await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id, reviewer.id] });
+  await f.seat(reviewer);
   f.plan[f.sender.id].steps = [{ arguments: { bot_ids: [f.target.id, reviewer.id], message: "Give one risk from your role" } }];
   f.plan[reviewer.id] = { reply: "Privacy risk" };
   await f.start(); expect((await f.wait()).status).toBe("settled");
-  const order = f.provider().map((turn: any) => turn.botId);
+  const asked = (turn: any) => JSON.stringify(turn.prompt).includes("Give one risk from your role");
+  const order = f.provider().filter((turn: any) => turn.botId === f.sender.id || asked(turn)).map((turn: any) => turn.botId);
   expect([order[0], order.at(-1)]).toEqual([f.sender.id, f.sender.id]);
   expect([f.target.id, reviewer.id].map((id) => order.filter((botId: string) => botId === id).length)).toEqual([1, 1]);
   const wakes = order.filter((botId: string) => botId === f.sender.id).length - 1;
@@ -339,12 +359,12 @@ it("consults multiple existing members, each one's end waking the asker, with no
   expect(requests).toHaveLength(1);
   expect(requests[0].text).toBe("@Engineer @Reviewer Give one risk from your role");
   for (const id of [f.target.id, reviewer.id]) {
-    expect(JSON.stringify(f.provider().find((turn: any) => turn.botId === id).prompt).match(/Give one risk from your role/g)).toHaveLength(1);
+    expect(JSON.stringify(f.provider().find((turn: any) => turn.botId === id && asked(turn)).prompt).match(/Give one risk from your role/g)).toHaveLength(1);
   }
 
   const tools = f.provider()[0].evidence[0].result.tools.map((t: any) => t.name);
   expect(tools).toContain("coordinate_bots");
-  expect(tools).toContain("request_credential");
+  expect(tools).not.toContain("request_credential");
   for (const old of ["discuss_room", "assign_room_member", "delegate_bot", "ask_bot", "send_to_bot", "check_delegation", "wait_delegation"]) {
     expect(tools).not.toContain(old);
   }
@@ -427,6 +447,7 @@ it("resolves a unique teammate name in a bot_ids slot, and refuses an ambiguous 
 it("keeps genuinely different room briefs separate", () => withRooms(async f => {
   const reviewer = (await f.cli("new-bot", "--name", "Reviewer", "--section", "A")).bot;
   await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id, reviewer.id] });
+  await f.seat(reviewer);
   f.plan[f.sender.id].steps = [
     { arguments: { bot_ids: [f.target.id], message: "Check the migration" } },
     { arguments: { bot_ids: [reviewer.id], message: "Check the documentation" } },

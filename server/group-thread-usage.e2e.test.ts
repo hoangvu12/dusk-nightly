@@ -21,6 +21,7 @@ it("projects historical usage, clears it on thread switch, and refreshes after a
       const state = await response.json() as { groups: WireGroup[] };
       return state.groups.find(item => item.id === group.id)!;
     };
+    bot.id = (await read()).memberIds[0]!;
     expect((await read()).usage).toBeNull();
     const recorded = { botId: bot.id, botName: bot.name, instanceId: "fixture", driverKind: "claude", model: "fixture", input: 100, output: 10, cachedInput: 80, costUsd: 0.01, trigger: { kind: "owner" as const } };
     appendUsage(dataDir, { ...recorded, threadId: group.activeTaskId, at: "2026-01-01T00:00:00.000Z" });

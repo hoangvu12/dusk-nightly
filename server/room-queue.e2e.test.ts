@@ -10,6 +10,19 @@ import { handleToolCall, request } from "../scripts/mcp-server.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { openSse } from "./testing/sse.ts";
 
+/** Points each handle at the Team Bot seated for it in the room. */
+const seat = (room: { memberIds: string[] }, members: Array<{ id: string }>) => members.forEach((member, index) => { member.id = room.memberIds[index]!; });
+/** A person typing in the app, so the room's members answer at once. */
+const say = async (url: string, roomId: string, text: string) => {
+  const response = await fetch(`${url}/api/groups/${roomId}/messages`, { method: "POST", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify({ text }) });
+  if (!response.ok) throw new Error(`say: ${response.status}`);
+};
+/** A worker's room job, and its silent turn on the person's line. */
+const worker = (jobs: Array<Record<string, unknown> & { match: string }>) => ({ script: [
+  ...jobs.map(({ match, ...job }, index) => ({ key: `job-${index}`, match: [match], ...job })),
+  { key: "hello", match: ["Split the work"], reply: "" },
+] });
+
 it("tells the requester and the room that three same-room jobs run in turn", async () => {
   const session = await launchVerificationServer(process.env, undefined, undefined, undefined, { scripted: true });
   const env = { DUSK_URL: session.info.url };
@@ -21,16 +34,17 @@ it("tells the requester and the room that three same-room jobs run in turn", asy
     const workers: any[] = [];
     for (const name of ["First", "Second", "Third"]) workers.push((await cli("new-bot", "--name", name, "--section", "A")).bot);
     const room = (await tool("create_channel", { name: "Studio", member_ids: [lead.id, ...workers.map(w => w.id)] })).channel;
+    seat(room, [lead, ...workers]);
     const planPath = join(session.info.dataDir, "room-plan.json");
     const gate = join(session.info.dataDir, "first.gate");
     const ready = join(session.info.dataDir, "first.ready");
     writeFileSync(planPath, JSON.stringify({
       [lead.id]: { steps: [{ arguments: { bot_ids: workers.map(w => w.id), message: "Each of you, cut one part" } }], reply: "Assigned", resumeReply: "All parts reviewed" },
-      [workers[0].id]: { reply: "First part cut", gateFile: gate, readyFile: ready },
-      [workers[1].id]: { reply: "Second part cut" },
-      [workers[2].id]: { reply: "Third part cut" },
+      [workers[0].id]: worker([{ match: "Each of you, cut one part", reply: "First part cut", gateFile: gate, readyFile: ready }]),
+      [workers[1].id]: worker([{ match: "Each of you, cut one part", reply: "Second part cut" }]),
+      [workers[2].id]: worker([{ match: "Each of you, cut one part", reply: "Third part cut" }]),
     }));
-    await cli("send-channel", "--channel", room.id, "--text", "@Lead Split the work");
+    await say(session.info.url, room.id, "@Lead Split the work");
     await expect.poll(() => existsSync(ready), { timeout: 30_000 }).toBe(true);
 
     // The requester's receipts: each job's place in the room's line, and a
@@ -46,6 +60,7 @@ it("tells the requester and the room that three same-room jobs run in turn", asy
 
     // The room, while the first job runs: the other two wait on it.
     const frame = await events.until(f => f.kind === "group" && f.group?.id === room.id &&
+      (f.group.queue ?? []).some((e: any) => e.botId === workers[0].id && e.state === "running") &&
       (f.group.queue ?? []).some((e: any) => e.botId === workers[2].id && e.waitingForBotId === workers[0].id), 15_000);
     expect(frame.group.queue.map((e: any) => [e.botId, e.state, e.position, e.of, e.waitingForBotId ?? null])).toEqual([
       [workers[0].id, "running", 1, 3, null],
@@ -55,7 +70,7 @@ it("tells the requester and the room that three same-room jobs run in turn", asy
 
     writeFileSync(gate, "release");
     expect((await cli("wait", "--channel", room.id, "--timeout", "45")).status).toBe("settled");
-    expect(readHandoffs(session.info.dataDir).filter((n: any) => n.parentId).every((n: any) => n.status === "completed")).toBe(true);
+    await expect.poll(() => readHandoffs(session.info.dataDir).filter((n: any) => n.parentId).every((n: any) => n.status === "completed"), { timeout: 20_000 }).toBe(true);
     await events.until(f => f.kind === "group" && f.group?.id === room.id && Array.isArray(f.group.queue) && f.group.queue.length === 0, 15_000);
   } finally {
     events.close();
@@ -73,6 +88,7 @@ it("shows a round of @mentioned members waiting on the one replying", async () =
     const first = (await cli("new-bot", "--name", "First", "--section", "A")).bot;
     const second = (await cli("new-bot", "--name", "Second", "--section", "A")).bot;
     const room = (await tool("create_channel", { name: "Studio", member_ids: [first.id, second.id] })).channel;
+    seat(room, [first, second]);
     const planPath = join(session.info.dataDir, "room-plan.json");
     const gate = join(session.info.dataDir, "first.gate");
     writeFileSync(planPath, JSON.stringify({ [first.id]: { reply: "First here", gateFile: gate }, [second.id]: { reply: "Second here" } }));
@@ -102,6 +118,7 @@ it("with parallel room jobs on, runs each member's job in its own thread at once
     const first = (await cli("new-bot", "--name", "First", "--section", "A")).bot;
     const second = (await cli("new-bot", "--name", "Second", "--section", "A")).bot;
     const room = (await tool("create_channel", { name: "Studio", member_ids: [lead.id, first.id, second.id] })).channel;
+    seat(room, [lead, first, second]);
     const planPath = join(session.info.dataDir, "room-plan.json");
     const file = (name: string) => join(session.info.dataDir, name);
     writeFileSync(planPath, JSON.stringify({
@@ -114,13 +131,13 @@ it("with parallel room jobs on, runs each member's job in its own thread at once
         ],
         reply: "Assigned", resumeReply: "All parts reviewed",
       },
-      [first.id]: { turns: [
-        { reply: "First part cut", gateFile: file("first.gate"), readyFile: file("first.ready") },
-        { reply: "Trailer cut" },
-      ] },
-      [second.id]: { reply: "Second part cut", gateFile: file("second.gate"), readyFile: file("second.ready") },
+      [first.id]: worker([
+        { match: "Each of you, cut one part", reply: "First part cut", gateFile: file("first.gate"), readyFile: file("first.ready") },
+        { match: "Then cut the trailer", reply: "Trailer cut" },
+      ]),
+      [second.id]: worker([{ match: "Each of you, cut one part", reply: "Second part cut", gateFile: file("second.gate"), readyFile: file("second.ready") }]),
     }));
-    await cli("send-channel", "--channel", room.id, "--text", "@Lead Split the work");
+    await say(session.info.url, room.id, "@Lead Split the work");
     // Both members are mid-job at the same moment: neither waits on the other.
     await expect.poll(() => existsSync(file("first.ready")) && existsSync(file("second.ready")), { timeout: 30_000 }).toBe(true);
     const jobs = () => readHandoffs(session.info.dataDir).filter((n: any) => n.parentId);
@@ -143,7 +160,7 @@ it("with parallel room jobs on, runs each member's job in its own thread at once
     expect((await cli("wait", "--channel", room.id, "--timeout", "45")).status).toBe("settled");
     await expect.poll(() => jobs().every((n: any) => n.status === "completed"), { timeout: 20_000 }).toBe(true);
     // The trailer ran after the first job, in the same thread.
-    const firstTurns = lines().filter((t: any) => t.botId === first.id);
+    const firstTurns = lines().filter((t: any) => t.botId === first.id && t.planKey !== "hello");
     expect(firstTurns.map((t: any) => t.threadId)).toEqual([firstJob.threadId, firstJob.threadId]);
 
     // The room reads coherently: where each job went, each result card, and
