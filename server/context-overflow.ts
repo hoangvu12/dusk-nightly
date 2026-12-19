@@ -67,7 +67,7 @@ export class ContextOverflow {
       if (!armed.turnId && event.type === "turn.started") armed.turnId = event.turnId;
       if (event.turnId !== armed.turnId) return false;
       if (showsWorkDone(event)) armed.showedWork = true;
-      if (event.type === "runtime.error" && overflowsInput(event) && !armed.stopped()) {
+      if (event.type === "runtime.error" && overflowsInput(event)) {
         armed.phase = "overflowed";
         armed.held.push(event);
         return true;
