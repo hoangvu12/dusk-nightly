@@ -54,13 +54,13 @@ posixOnly("usage attribution e2e", () => {
       await new Promise((r) => setTimeout(r, 100));
     }
   };
-  /** The turns booked for this bot; the short acknowledgement written beside a turn is the bot's own, on a turn-beat thread. */
+  /** The turns booked for this bot; the short acknowledgement and quick replies written beside a turn are the bot's own, on turn-beat and side-reply threads. */
   const ledger = (botId: string) => {
     const file = join(home, ".duskbot", "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`);
     if (!existsSync(file)) return [];
     // The server may be appending a line as this reads: only complete lines count, and the caller's wait reads again.
     const text = readFileSync(file, "utf8");
-    return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((row) => row.botId === botId && !String(row.threadId).startsWith("turn-beat-"));
+    return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((row) => row.botId === botId && !/^(turn-beat|side-reply)-/.test(String(row.threadId)));
   };
   const newBot = async (instanceId: string, model: string) => {
     const created = (await api("POST", "/api/bots")).body.bot;
@@ -122,8 +122,6 @@ posixOnly("usage attribution e2e", () => {
       if (child.exitCode !== null) throw new Error(`server exited ${child.exitCode}. stderr:\n${stderr}`);
       await new Promise((r) => setTimeout(r, 150));
     }
-    // a person's message sent while a turn works is steered or queued here, not answered on the side with a call of its own
-    expect((await api("PATCH", "/api/config", { features: { quickUpdates: false } })).status).toBe(200);
   }, 30_000);
 
   afterAll(async () => {
@@ -188,6 +186,7 @@ posixOnly("usage attribution e2e", () => {
     let steered: Reply;
     try {
       steered = await asPaired("POST", `/api/bots/${bot.id}/messages`, { text: "and also this" });
+      await waitFor(async () => (await getBot(bot.id)).messages.some((m: any) => m.sideReply), "the quick reply");
     } finally {
       writeFileSync(finishGate, "finish");
     }

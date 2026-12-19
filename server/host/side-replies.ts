@@ -57,15 +57,13 @@ export interface SideSendFacts {
   oneOnOne: boolean;
   /** The turn waits on the person (a question, a sign-in) or on their choice of computer: the message is that answer. */
   waitingOnPerson: boolean;
-  /** features.quickUpdates: the app may write short messages in the bot's name. */
-  quickUpdates: boolean;
   writer: boolean;
 }
 
 /** Whether a message sent while the bot works gets a quick reply instead of the old steer-or-queue path. */
 export function repliesWhileWorking(facts: SideSendFacts): boolean {
   return facts.personsOwn && !facts.spoken && !facts.images && !facts.command && (facts.followUp === undefined || facts.followUp === "steer") &&
-    !facts.room && facts.oneOnOne && !facts.waitingOnPerson && facts.quickUpdates && facts.writer;
+    !facts.room && facts.oneOnOne && !facts.waitingOnPerson && facts.writer;
 }
 
 export type SideOutcome = "steered" | "queued" | "folded" | "dropped" | "fallback";

@@ -44,9 +44,9 @@
   is a message like any other.
 - Never in rooms: room messages keep queueing for the room's next turn and room
   routing picks who answers. Never for apps, teammates, routines, relayed
-  lines, calls, images, slash commands, an explicit Queue or Send now, a turn waiting on
-  the person, or with `features.quickUpdates` off (the default; it is on only
-  once the person turns on Quick updates while working).
+  lines, calls, images, slash commands, an explicit Queue or Send now, or a turn waiting on
+  the person. Quick updates while working (`features.quickUpdates`) has no say:
+  it only turns on the quick model's own "On it", plan and milestone lines.
 
 ## Enter steers, Ctrl/⌘+Enter queues
 

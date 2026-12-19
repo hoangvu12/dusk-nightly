@@ -365,7 +365,7 @@ describe("side reply routing", () => {
 });
 
 describe("who gets a quick reply", () => {
-  const facts: SideSendFacts = { personsOwn: true, spoken: false, images: false, command: false, room: false, oneOnOne: true, waitingOnPerson: false, quickUpdates: true, writer: true };
+  const facts: SideSendFacts = { personsOwn: true, spoken: false, images: false, command: false, room: false, oneOnOne: true, waitingOnPerson: false, writer: true };
 
   it("the person's own typed message in their one-to-one chat", () => {
     expect(repliesWhileWorking(facts)).toBe(true);
@@ -377,7 +377,7 @@ describe("who gets a quick reply", () => {
     expect(repliesWhileWorking({ ...facts, room: true, oneOnOne: false })).toBe(false);
   });
 
-  it("never for apps, teammates, calls, images, slash commands, chosen waits, open questions, quick updates off or no writer", () => {
+  it("never for apps, teammates, calls, images, slash commands, chosen waits, open questions or no writer", () => {
     expect(repliesWhileWorking({ ...facts, personsOwn: false })).toBe(false);
     expect(repliesWhileWorking({ ...facts, spoken: true })).toBe(false);
     expect(repliesWhileWorking({ ...facts, images: true })).toBe(false);
@@ -386,7 +386,6 @@ describe("who gets a quick reply", () => {
     expect(repliesWhileWorking({ ...facts, followUp: "restart" })).toBe(false);
     expect(repliesWhileWorking({ ...facts, oneOnOne: false })).toBe(false);
     expect(repliesWhileWorking({ ...facts, waitingOnPerson: true })).toBe(false);
-    expect(repliesWhileWorking({ ...facts, quickUpdates: false })).toBe(false);
     expect(repliesWhileWorking({ ...facts, writer: false })).toBe(false);
   });
 });

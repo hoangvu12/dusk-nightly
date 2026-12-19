@@ -115,11 +115,11 @@ posixOnly("mid-turn steering e2e", () => {
       "<<<\nfrom my phone: and the return train too": "Sure, I'll look at the return train as well.",
       "<<<\nhow's it going?": "Going well, still running the tests.",
       "<<<\nalso make the hero button green": "Sure, right after the tests.",
+      "<<<\nsecond": "Sure, right after this step.",
     }));
     writeFileSync(
       join(home, ".duskbot", "config.json"),
       JSON.stringify({
-        features: { quickUpdates: true },
         instances: {
           claude: { driver: "claudeAgent", environment: { FAKE_CLAUDE_MODE: "slow" }, config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" } },
           claudeSteer: {
@@ -628,8 +628,7 @@ posixOnly("mid-turn steering e2e", () => {
   }, 40_000);
 
   it("rejects a delayed steer acknowledgement after the bot is deleted", async () => {
-    // the direct steer path: with replies while working on, the send returns at once and steers in the background
-    expect((await api("PATCH", "/api/config", { features: { quickUpdates: false } })).status).toBe(200);
+    // an image skips the quick reply, so the send itself waits for the engine to take the steer
     const created = (await api("POST", "/api/bots")).body.bot;
     await api("PATCH", `/api/bots/${created.id}`, {
       modelSelection: { instanceId: "claudeRace", model: "claude-fake" },
@@ -642,9 +641,13 @@ posixOnly("mid-turn steering e2e", () => {
       "the race turn tool chip",
     );
 
+    const attachments = join(home, ".duskbot", "attachments");
+    mkdirSync(attachments, { recursive: true });
+    const imagePath = join(attachments, "123e4567-e89b-42d3-a456-426614174009.png");
+    writeFileSync(imagePath, png("delayed png"));
     // The fake paused stdin after the first prompt; this exceeds a pipe's buffer, so the steer cannot acknowledge until the gate opens.
     const delayed = api("POST", `/api/bots/${created.id}/messages`, {
-      text: `delayed ownership check ${"x".repeat(900_000)}`,
+      text: `delayed ownership check ${"x".repeat(900_000)}\n\n<attached-image path="${imagePath}" name="shot.png" />`,
       threadId: created.threadId,
     });
     const prematurelySettled = await Promise.race([
@@ -660,21 +663,18 @@ posixOnly("mid-turn steering e2e", () => {
     const rejected = await delayed;
     expect(rejected.status).toBe(404);
     expect(rejected.body.error).toMatch(/no such bot/i);
-    expect((await api("PATCH", "/api/config", { features: { quickUpdates: true } })).status).toBe(200);
   }, 40_000);
 
-  it("an engine without a live session shows the person's line at once and runs it next; only a chosen queue waits in the queue", async () => {
-    // with quick updates off a person's message takes the plain path, as before replies while working
-    expect((await api("PATCH", "/api/config", { features: { quickUpdates: false } })).status).toBe(200);
+  it("an engine without a live session shows the person's line at once, answers it on the side and runs it next; only a chosen queue waits in the queue", async () => {
+    rmSync(acpToolGate, { force: true });
     const created = (await api("POST", "/api/bots")).body.bot;
-    await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "acp", model: "fake-model" } });
+    await api("PATCH", `/api/bots/${created.id}`, { modelSelection: { instanceId: "acpLong", model: "fake-model" } });
     expect((await api("POST", `/api/bots/${created.id}/messages`, { text: "first" })).status).toBe(202);
-    await waitFor(async () => (await getBot(created.id)).busy === true, "the hung turn to start");
+    await waitFor(async () => (await getBot(created.id)).messages.some((m: any) => m.kind === "activity" && /sleep/.test(JSON.stringify(m.tool ?? {}))), "the long step");
     const person = await asPairedPerson();
     const sent = await person("POST", `/api/bots/${created.id}/messages`, { text: "second", sendId: "steer-acp-second" });
     const chosen = await person("POST", `/api/bots/${created.id}/messages`, { text: "third", followUp: "queue" });
     const again = await person("POST", `/api/bots/${created.id}/messages`, { text: "second", sendId: "steer-acp-second" });
-    expect((await api("PATCH", "/api/config", { features: { quickUpdates: true } })).status).toBe(200);
     expect(sent.status).toBe(202);
     expect(sent.body).toMatchObject({ ok: true, steered: true, threadId: created.threadId });
     expect(sent.body.queued).toBeUndefined();
@@ -686,16 +686,17 @@ posixOnly("mid-turn steering e2e", () => {
     expect((await getBot(created.id)).messages.some((m: any) => m.text === "third")).toBe(false);
     const queues = (await api("GET", "/api/bots")).body.botQueuedMessages ?? {};
     expect((queues[created.threadId] ?? []).map((item: any) => item.text)).toEqual(["third"]);
-    await api("POST", `/api/bots/${created.id}/interrupt`);
+    await waitFor(async () => (await getBot(created.id)).messages.some((m: any) => m.sideReply && m.text === "Sure, right after this step."), "the quick reply", 20_000);
+    expect((await getBot(created.id)).busy).toBe(true);
+    writeFileSync(acpToolGate, "go");
     await waitFor(
       async () => (await getBot(created.id)).messages.some((m: any) => m.text === "third"),
       "the person's line, then the chosen queue, to run",
       20_000,
     );
     expect((await getBot(created.id)).messages.filter((m: any) => m.text === "second")).toHaveLength(1);
-    await api("POST", `/api/bots/${created.id}/interrupt`);
-    await waitFor(async () => (await getBot(created.id)).busy === false, "the queued turns to settle");
-  }, 40_000);
+    await waitFor(async () => (await getBot(created.id)).busy === false, "the queued turns to settle", 20_000);
+  }, 60_000);
 
   it("replies while working: a question is answered on the side, a correction is acknowledged, each reaches the turn marked as answered, and the reply never stops it", async () => {
     rmSync(quickFinishGate, { force: true });
