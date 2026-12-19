@@ -129,7 +129,7 @@ export function createAmbientWindow({ BrowserWindow, surface, url, level, platfo
       acceptFirstMouse: true,
       hiddenInMissionControl: true,
       enableLargerThanScreen: true,
-      title: surface === "island" ? "dusk bot island" : "dusk bot dock",
+      title: surface === "island" ? "Takodachi island" : "Takodachi dock",
       webPreferences: {
         contextIsolation: true,
         sandbox: true,

@@ -206,24 +206,24 @@ export function createTokenApps(deps: TokenAppsDeps) {
   async function callback(query: URLSearchParams, posted?: { token?: unknown }): Promise<{ ok: boolean; text: string; page?: true }> {
     const state = query.get("state") ?? "";
     const entry = [...pending.values()].find((one) => one.code?.state === state && !one.result);
-    if (!entry?.code || entry.expiresAt < now()) return { ok: false, text: "This sign-in is over. Go back to dusk bot and start again." };
+    if (!entry?.code || entry.expiresAt < now()) return { ok: false, text: "This sign-in is over. Go back to Takodachi and start again." };
     const label = entry.connector.label;
     if (entry.connector.flow === "fragment") {
       if (!posted) return { ok: true, text: "", page: true };
       const token = typeof posted.token === "string" && /^[A-Za-z0-9_-]{16,256}$/u.test(posted.token) ? posted.token : null;
       if (!token) { entry.result = { status: "failed", message: "The sign-in was cancelled." }; return { ok: false, text: "The sign-in was cancelled. You can close this tab." }; }
       const result = await finish(entry, { token }, { key: clients[entry.connector.id]!.clientId, token });
-      return result.status === "connected" ? { ok: true, text: `${label} is connected. You can close this tab.` } : { ok: false, text: "The sign-in didn't finish. Go back to dusk bot and try again." };
+      return result.status === "connected" ? { ok: true, text: `${label} is connected. You can close this tab.` } : { ok: false, text: "The sign-in didn't finish. Go back to Takodachi and try again." };
     }
     const code = query.get("code");
     if (!code) { entry.result = { status: "failed", message: "The sign-in was cancelled." }; return { ok: false, text: "The sign-in was cancelled. You can close this tab." }; }
     try {
       const tokens = await exchangeCode(entry.connector, clients[entry.connector.id]!, code, entry.code.verifier, entry.code.redirect, fetchImpl, now());
       const result = await finish(entry, tokens);
-      return result.status === "connected" ? { ok: true, text: `${label} is connected. You can close this tab.` } : { ok: false, text: "The sign-in didn't finish. Go back to dusk bot and try again." };
+      return result.status === "connected" ? { ok: true, text: `${label} is connected. You can close this tab.` } : { ok: false, text: "The sign-in didn't finish. Go back to Takodachi and try again." };
     } catch {
       entry.result = { status: "failed", message: "The sign-in didn't finish. Start again." };
-      return { ok: false, text: "The sign-in didn't finish. Go back to dusk bot and try again." };
+      return { ok: false, text: "The sign-in didn't finish. Go back to Takodachi and try again." };
     }
   }
 
@@ -335,7 +335,7 @@ export function createTokenApps(deps: TokenAppsDeps) {
 const token = new URLSearchParams(location.hash.slice(1)).get("token");
 history.replaceState(null, "", location.pathname + location.search);
 fetch(location.pathname + location.search, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) })
-  .then((r) => r.text()).then((t) => { document.getElementById("m").textContent = t; }, () => { document.getElementById("m").textContent = "The sign-in didn't finish. Go back to dusk bot and try again."; });
+  .then((r) => r.text()).then((t) => { document.getElementById("m").textContent = t; }, () => { document.getElementById("m").textContent = "The sign-in didn't finish. Go back to Takodachi and try again."; });
 </script>`);
       return true;
     }

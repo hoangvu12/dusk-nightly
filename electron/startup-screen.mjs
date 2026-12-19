@@ -34,7 +34,7 @@ export const THEMES = Object.freeze({
 
 /** What each launch milestone (a startup trace mark) tells the person, in order. The first shows as the card opens. */
 export const STEPS = Object.freeze([
-  ["opening", "Opening dusk bot"],
+  ["opening", "Opening Takodachi"],
   ["credentials", "Unlocking your sign-ins"],
   ["server", "Starting your bots"],
   ["window", "Opening your workspace"],
@@ -147,11 +147,11 @@ export function startupScreenHtml({ dark = false, expectedMs = PACE.firstRunMs }
   @media(prefers-reduced-motion:reduce){.scene,.txt{transition:none}}
   </style></head><body>
   <canvas class="scene" width="${W}" height="${H}" aria-hidden="true"></canvas>
-  <p class="brand">dusk bot</p>
+  <p class="brand">Takodachi</p>
   <button class="close" aria-label="Close" data-act="close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
   <main class="txt">
   <p class="line" role="status">${STEPS[0][1]}</p>
-  <div class="meta" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-valuetext="0 of ${CREW.length} here" aria-label="Opening dusk bot"><b class="here">0 of ${CREW.length}</b> here<span class="pct">0%</span></div>
+  <div class="meta" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-valuetext="0 of ${CREW.length} here" aria-label="Opening Takodachi"><b class="here">0 of ${CREW.length}</b> here<span class="pct">0%</span></div>
   <p class="detail"></p>
   <div class="actions"><button class="go" data-act="retry">Try again</button><button class="stop" data-act="quit">Quit</button></div>
   </main><script>${pageScript({ crew, ghost: t.ghost, shadow: t.shadow, track: t.track, expectedMs })}</script></body></html>`;
