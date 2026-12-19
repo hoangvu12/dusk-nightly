@@ -11,7 +11,8 @@ import { existsSync, realpathSync, rmSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { rm as removeDirectory } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { ToolResults, TOOL_RESULT_MAX_CHARS } from "./tool-results.ts";
+import { deleteThreadToolOutputs, readToolOutput, saveToolOutput } from "./tool-output.ts";
+import { FILE_MAX_BYTES } from "./tool-output-text.ts";
 import { join } from "node:path";
 import { aboutYouPrompt } from "./about-you.ts";
 import { authorizeExternalRuntime, externalRuntimeIsActive, type ExternalRuntimeGrant } from "./external-runtime.ts";
@@ -4675,6 +4676,7 @@ store.onChange((change) => {
       broadcast({ kind: "thread", threadId: change.threadId, activeLeafId: change.activeLeafId });
       break;
     case "thread.deleted":
+      deleteThreadToolOutputs(change.threadId);
       directRequestOwners.delete(change.threadId);
       stoppedTurns.delete(change.threadId);
       turnStops.forget(change.threadId);
@@ -13603,7 +13605,6 @@ ROUTES.push(createLiveRoutes({
   },
 }));
 
-const toolResults = new ToolResults();
 // the trail (server/trail.ts): a request that names itself with x-dusk-trail is recorded, with every event it causes
 const handleRequest = (req: IncomingMessage, res: ServerResponse) => withRequestTrail(req, res, () => {
   const send = req.method === "POST" ? /^\/api\/(?:bots|groups)\/([\w-]+)\/messages(?:\?|$)/.exec(req.url ?? "") : null;
@@ -14102,22 +14103,21 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         return json(res, 200, ingestEngineHook(internalCapability, body));
       }
       if (await dispatchRoutes([createVaultPlaceholderRoutes({ placeholders: vaultPlaceholders, owner: internalCapability, readBody: readInternalBody })], { req, res, url, path, method, auth, json, readBody })) return;
-      if (method === "POST" && path === "/api/internal/tool-result") {
-        const body = await readInternalBody();
-        if (!body || typeof body.text !== "string" || !body.text || body.text.length > TOOL_RESULT_MAX_CHARS ||
-          (body.truncated !== undefined && typeof body.truncated !== "boolean")) {
-          return json(res, 400, { error: "Expected bounded text and an optional truncated boolean." });
+      if (method === "POST" && path === "/api/internal/tool-output") {
+        const body = await readBody(req, 8 * FILE_MAX_BYTES);
+        requireActiveInternalCapability();
+        if (typeof body?.text !== "string" || (body.force !== undefined && typeof body.force !== "boolean")) {
+          return json(res, 400, { error: "Expected text and an optional force boolean." });
         }
-        return json(res, 201, toolResults.save(internalCapability, body.text, body.truncated));
+        return json(res, 200, saveToolOutput(internalCapability, body.text, { force: body.force === true }));
       }
-      if (method === "GET" && path === "/api/internal/tool-result") {
-        const id = url.searchParams.get("id") ?? "";
-        const offset = Number(url.searchParams.get("offset") ?? "0");
-        if (!/^r-[0-9a-f-]{36}$/.test(id) || !Number.isSafeInteger(offset) || offset < 0) {
-          return json(res, 400, { error: "Expected a saved result id and a non-negative integer offset." });
+      if (method === "GET" && path === "/api/internal/read-file") {
+        const number = (key: string) => url.searchParams.has(key) ? Number(url.searchParams.get(key)) : undefined;
+        const [offset, limit, column] = [number("offset"), number("limit"), number("column")];
+        if ([offset, limit, column].some((n) => n !== undefined && !Number.isSafeInteger(n)) || (limit ?? 1) < 1 || (column ?? 1) < 1) {
+          return json(res, 400, { error: "offset, limit and column are whole numbers; limit and column start at 1." });
         }
-        const result = toolResults.read(internalCapability, id, offset);
-        return result ? json(res, 200, result) : json(res, 404, { error: "Saved result unavailable in this bot's conversation, expired, or offset out of range. Do not repeat an action to retrieve its output." });
+        return json(res, 200, readToolOutput(internalCapability, url.searchParams.get("path") ?? "", { offset: offset || undefined, limit, column }));
       }
       if (method === "POST" && path === "/api/internal/options-card") {
         if (!connectorThread(internalSender.id, internalCapability.threadId)) {

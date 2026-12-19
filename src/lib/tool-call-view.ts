@@ -49,7 +49,7 @@ export const explores = (view: Pick<CallView, "kind">) => EXPLORE.has(view.kind)
 const NAMES: Record<string, CallKind> = {
   bash: "command", shell: "command", terminal: "command", run_command: "command", execute: "command", computer_exec: "command",
   vm_exec: "command", exec_command: "command", local_shell: "command", send_command_input: "command", read_terminal: "command",
-  read: "read", read_file: "read", view: "read", view_file: "read", tool_result_read: "read",
+  read: "read", read_file: "read", view: "read", view_file: "read",
   edit: "edit", multiedit: "edit", str_replace: "edit", str_replace_editor: "edit", apply_patch: "edit", notebookedit: "edit",
   replace_file_content: "edit", multi_replace_file_content: "edit",
   write: "write", create_file: "write", write_to_file: "write", computer_write: "write",

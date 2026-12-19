@@ -968,7 +968,6 @@
   "toolStep.searchPastChats": "Search past chats",
   "toolStep.updateMemory": "Update memory",
   "toolStep.attachFile": "Attach a file",
-  "toolStep.readResult": "Read more of a result",
   "toolStep.pickComputer": "Pick a computer",
   "toolStep.usingWhose": "Using {person}'s {app}",
   "attach.gallery": "Attachments",

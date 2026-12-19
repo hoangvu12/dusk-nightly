@@ -14,7 +14,7 @@ describe("built-in agent tool read policy", () => {
       "list_devices",
       "assignment_status",
       "session_search",
-      "tool_result_read",
+      "read_file",
       "trigger_info",
       "list_waits",
       "skills_list",

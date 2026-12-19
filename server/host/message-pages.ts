@@ -1,5 +1,4 @@
 import type { Message, Store } from "../store.ts";
-import { toolResultPrefix } from "../tool-results.ts";
 
 const MESSAGE_PAGE_MAX = 200;
 /** How much of a tool step's output a conversation page carries: the rest is fetched when the step is opened, so
@@ -29,7 +28,8 @@ export function pageMessage(message: Message): Message | Record<string, unknown>
   if (!tool || message.kind !== "activity" || message.relay || message.roomRequest || message.comm || message.threadRef) return slim;
   const output = tool.output;
   if (output === undefined || output.length <= TOOL_OUTPUT_PREVIEW) return slim;
-  return { ...slim, tool: { ...tool, output: toolResultPrefix(output, TOOL_OUTPUT_PREVIEW), clipped: true } };
+  const head = output.slice(0, TOOL_OUTPUT_PREVIEW);
+  return { ...slim, tool: { ...tool, output: /[\ud800-\udbff]$/.test(head) ? head.slice(0, -1) : head, clipped: true } };
 }
 
 /** A conversation's messages one page at a time (newest first when `before` is absent), and the page around one message. */

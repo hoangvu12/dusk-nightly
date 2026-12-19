@@ -893,7 +893,6 @@
   "toolStep.searchPastChats": "Buscar en chats anteriores",
   "toolStep.updateMemory": "Actualizar la memoria",
   "toolStep.attachFile": "Adjuntar un archivo",
-  "toolStep.readResult": "Leer más de un resultado",
   "toolStep.pickComputer": "Elegir un ordenador",
   "toolStep.usingWhose": "Usando {app} de {person}",
   "attach.gallery": "Adjuntos",

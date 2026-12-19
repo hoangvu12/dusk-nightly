@@ -17,7 +17,7 @@ describe("what a confined turn reaches of dusk bot's own routes", () => {
 
   it("keeps what finishes the work here, asks a person or carries the lineage", () => {
     expect(outsideRouteRefused("POST", "/api/internal/hook")).toBe(false);
-    expect(outsideRouteRefused("GET", "/api/internal/tool-result")).toBe(false);
+    expect(outsideRouteRefused("GET", "/api/internal/read-file")).toBe(false);
     expect(outsideRouteRefused("POST", "/api/internal/options-card")).toBe(false);
     expect(outsideRouteRefused("POST", "/api/internal/coordinate-bots")).toBe(false);
     expect(outsideRouteRefused("post", "/api/internal/connectors/mcp")).toBe(false);

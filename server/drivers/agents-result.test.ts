@@ -1,44 +1,33 @@
 import { expect, it, vi } from "vitest";
-import { boundedAgentResult } from "./agents-result.ts";
-import { TOOL_RESULT_MAX_CHARS } from "../tool-results.ts";
+import { savedAgentResult } from "./agents-result.ts";
 
-const id = "r-37a58e8d-4411-4a9c-bc1a-00c4278201db";
-
-it("leaves small results unchanged without cache I/O", async () => {
+it("leaves small results unchanged without saving", async () => {
   const save = vi.fn();
-  expect(await boundedAgentResult("original result", save)).toBe("original result");
+  expect(await savedAgentResult("original result", save)).toBe("original result");
   expect(save).not.toHaveBeenCalled();
 });
 
-it("returns a bounded preview and an exact next offset without breaking emoji", async () => {
-  const save = vi.fn().mockResolvedValue({ id });
-  const text = `${"x".repeat(15_999)}🌱${"y".repeat(15_000)}`;
-  const reply = await boundedAgentResult(text, save);
-  expect(reply.length).toBeLessThan(17_000);
-  expect(Buffer.from(reply).toString()).toBe(reply);
-  expect(reply).toContain(`id "${id}" and offset 15999`);
-  expect(save).toHaveBeenCalledExactlyOnceWith(text, false);
+it("hands a large result to the harness and returns what it says", async () => {
+  const save = vi.fn().mockResolvedValue({ text: "[Full output saved to /x/agent-tools/a.txt]" });
+  const text = "y".repeat(30_000);
+  expect(await savedAgentResult(text, save)).toBe("[Full output saved to /x/agent-tools/a.txt]");
+  expect(JSON.parse(save.mock.calls[0]![0])).toEqual({ text });
 });
 
-it("redacts before both preview and retention, and admits when the tail is omitted", async () => {
-  const save = vi.fn().mockResolvedValue({ id });
+it("saves even a small result when the call asked for a file", async () => {
+  const save = vi.fn().mockResolvedValue({ text: "[Output written to /x/agent-tools/a.txt]" });
+  expect(await savedAgentResult("tiny", save, true)).toBe("[Output written to /x/agent-tools/a.txt]");
+  expect(JSON.parse(save.mock.calls[0]![0])).toEqual({ text: "tiny", force: true });
+});
+
+it.each([null, {}, { text: 3 }])("shows a redacted preview and never runs the tool again when saving fails: %j", async (saved) => {
   const secret = `ghp_${"x".repeat(30)}`;
-  const reply = await boundedAgentResult(`${secret}\n${"x".repeat(TOOL_RESULT_MAX_CHARS * 2)}`, save);
-  expect(reply).not.toContain(secret);
-  expect(reply).toContain("remaining tail was omitted");
-  expect(save.mock.calls[0]![0]).not.toContain(secret);
-  expect(save.mock.calls[0]![0].length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS);
-  expect(save.mock.calls[0]![1]).toBe(true);
-});
-
-it.each([null, {}, { id: "bad" }])("does not advertise a missing cache handle: %j", async saved => {
-  expect(await boundedAgentResult("x".repeat(30_000), async () => saved)).toContain("could not be saved");
-});
-
-it("does not repeat the operation or claim failure when storing its output fails", async () => {
-  const save = vi.fn().mockRejectedValue(new Error("offline"));
-  const reply = await boundedAgentResult("x".repeat(30_000), save);
+  const save = vi.fn().mockResolvedValue(saved);
+  const reply = await savedAgentResult(`${secret}\n${"🌱".repeat(10_000)}`, save);
   expect(save).toHaveBeenCalledTimes(1);
-  expect(reply).toContain("The original operation was not retried");
-  expect(reply).not.toContain(id);
+  expect(reply).toContain("could not be saved");
+  expect(reply).toContain("The tool was not run again");
+  expect(reply).not.toContain(secret);
+  expect(Buffer.byteLength(reply)).toBeLessThan(16_300);
+  expect(Buffer.from(reply).toString()).toBe(reply);
 });

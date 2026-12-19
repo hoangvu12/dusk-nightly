@@ -33,8 +33,8 @@ const RULE = "read-and-draft";
 const ROUTES: ReadonlySet<string> = new Set([
   "GET /api/internal/session-search",
   "GET /api/internal/session-read",
-  "GET /api/internal/tool-result",
-  "POST /api/internal/tool-result",
+  "GET /api/internal/read-file",
+  "POST /api/internal/tool-output",
   "POST /api/internal/hook",
   "POST /api/internal/connectors/mcp",
   `POST ${SEND_MESSAGE_PATH}`,

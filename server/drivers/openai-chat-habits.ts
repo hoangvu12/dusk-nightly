@@ -50,7 +50,7 @@ export function claimsUnmadeChange(text: string, effectful: number): boolean {
 }
 
 // tools that only report: they never change anything a person would call done
-const LOOKUP_TOOL = /(?:^|_)(?:set_status|find_tool|tool_result_read|ask_user|list_[a-z_]+|[a-z_]+_info|search[a-z_]*|read[a-z_]*|get[a-z_]*|describe|describe_tool|show|load|sql|recall)$/;
+const LOOKUP_TOOL = /(?:^|_)(?:set_status|find_tool|ask_user|list_[a-z_]+|[a-z_]+_info|search[a-z_]*|read[a-z_]*|get[a-z_]*|describe|describe_tool|show|load|sql|recall)$/;
 
 /** a call that runs another tool by name: the agents bridge's use_tool, or call_tool of a server reached by tool search */
 export const BRIDGE_TOOL = /(?:^|_)(?:use_tool|call_tool)$/;

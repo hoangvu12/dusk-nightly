@@ -17,14 +17,14 @@ describe("what a Bot API turn may reach", () => {
     expect(paths.size).toBeGreaterThan(40);
     for (const needed of ["/api/internal/threads", "/api/internal/session-search"]) expect(paths.has(needed), needed).toBe(true);
     const open = [...paths].filter((path) => ["GET", "POST", "PUT", "PATCH", "DELETE"].some((method) => !botApiRouteRefused(method, path))).sort();
-    expect(open).toEqual(["/api/internal/hook", "/api/internal/tool-result"]);
+    expect(open).toEqual(["/api/internal/hook", "/api/internal/read-file", "/api/internal/tool-output"]);
   });
 
   it("takes the method as well as the path", () => {
     expect(botApiRouteRefused("POST", "/api/internal/hook")).toBe(false);
     expect(botApiRouteRefused("post", "/api/internal/hook")).toBe(false);
     expect(botApiRouteRefused("GET", "/api/internal/hook")).toBe(true);
-    expect(botApiRouteRefused("DELETE", "/api/internal/tool-result")).toBe(true);
+    expect(botApiRouteRefused("DELETE", "/api/internal/tool-output")).toBe(true);
     expect(botApiRouteRefused("POST", "/api/internal/hook/x")).toBe(true);
     expect(botApiRouteRefused("POST", "/api/internal/threads")).toBe(true);
   });

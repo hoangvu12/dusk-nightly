@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { agentsEnv, connectMcp, type McpConnection } from "./testing/mounted-mcp.ts";
 
-it("bounds a real skill read, retrieves its tail, isolates owners and expires stopped capabilities", async () => {
+it("saves a real skill read to the chat's folder, reads every line back, isolates owners and deletes it with the chat", async () => {
   const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "hang" });
   const connections: McpConnection[] = [];
   const evidence: unknown[] = [];
@@ -45,51 +45,52 @@ it("bounds a real skill read, retrieves its tail, isolates owners and expires st
     const result = await first.tool("read_skill", { name: "long-checklist" });
     expect(result.isError).toBeFalsy();
     const preview = result.content[0].text as string;
-    expect(preview.length).toBeLessThan(17_000);
-    const id = /id "(r-[0-9a-f-]{36})"/.exec(preview)?.[1];
-    expect(id).toBeTruthy();
-    const read = await first.tool("tool_result_read", { id, offset: 16_000 });
-    expect(read.isError).toBeFalsy();
-    expect(read.content[0].text.length).toBeLessThan(17_000);
-    let tail = "";
-    let offset = 16_000;
-    while (true) {
-      const page = await api(`/api/internal/tool-result?id=${id}&offset=${offset}`, undefined, first.token);
-      expect(page.status).toBe(200);
-      expect(Buffer.from(page.body.text).toString()).toBe(page.body.text);
-      tail += page.body.text;
-      if (page.body.nextOffset === page.body.length) break;
-      expect(page.body.nextOffset).toBeGreaterThan(offset);
-      offset = page.body.nextOffset;
+    expect(Buffer.byteLength(preview)).toBeLessThan(17_000);
+    const path = /saved to (\S+agent-tools\/[0-9a-f-]{36}\.txt) \(([\d,]+) bytes, ([\d,]+) lines\)/.exec(preview)?.[1];
+    expect(path).toBeTruthy();
+    expect(readFileSync(path!, "utf8")).toContain("Step-69");
+    const last = await first.tool("read_file", { path, offset: -3 });
+    expect(last.isError).toBeFalsy();
+    expect(last.content[0].text).toContain("Step-69");
+    expect(last.content[0].text).toContain("[End of file:");
+    let all = "";
+    for (let offset = 1; ;) {
+      const page = (await first.tool("read_file", { path, offset })).content[0].text as string;
+      expect(Buffer.byteLength(page)).toBeLessThan(16_200);
+      all += page;
+      const next = /Continue with offset (\d+)/.exec(page)?.[1];
+      if (!next) break;
+      offset = Number(next);
     }
-    expect(tail).toMatch(/Step-\d+/);
-    for (let i = 0; i < 70; i++) expect(preview.slice(0, 16_000) + tail).toContain(`Step-${String(i).padStart(2, "0")}`);
-    evidence.push({ preview, read, tailIncludesLastStep: true });
-    expect((await api(`/api/internal/tool-result?id=${id}`)).status).toBe(401);
+    for (let i = 0; i < 70; i++) expect(all).toContain(`Step-${String(i).padStart(2, "0")}`);
+    evidence.push({ preview: preview.slice(0, 400), last });
+    expect((await api(`/api/internal/read-file?path=${encodeURIComponent(path!)}`)).status).toBe(401);
     const sibling = (await api(`/api/bots/${bot.id}/tasks`, { title: "Sibling scope" })).body.task;
     const second = await held(bot, sibling.threadId);
-    expect((await second.tool("tool_result_read", { id })).isError).toBe(true);
-    expect((await api(`/api/internal/tool-result?id=${id}&fromThreadId=${bot.threadId}`, undefined, second.token)).status).toBe(403);
+    expect((await second.tool("read_file", { path })).isError).toBe(true);
     const other = (await cli("new-bot", "--name", "Other owner")).bot;
     const third = await held(other);
-    expect((await third.tool("tool_result_read", { id })).isError).toBe(true);
-    expect((await api("/api/internal/tool-result", { text: "x".repeat(128 * 1024 + 1) }, first.token)).status).toBe(400);
-    expect((await first.tool("tool_result_read", { id, offset: -1 })).isError).toBe(true);
-    await cli("messages", "--bot", bot.id, "--task", bot.threadId);
-    await cli("interrupt", "--bot", bot.id, "--task", bot.threadId);
-    await expect.poll(async () => (await api(`/api/internal/tool-result?id=${id}`, undefined, first.token)).status).toBe(401);
-    await expect.poll(async () => (await api("/api/bots")).body.bots.find((b: any) => b.id === bot.id)
-      .tasks.find((t: any) => t.threadId === bot.threadId).busy).toBe(false);
+    expect((await third.tool("read_file", { path })).isError).toBe(true);
+    expect((await first.tool("read_file", { path: "/etc/passwd" })).isError).toBe(true);
+    const stop = async () => {
+      await cli("interrupt", "--bot", bot.id, "--task", bot.threadId);
+      await expect.poll(async () => (await api("/api/bots")).body.bots.find((b: any) => b.id === bot.id)
+        .tasks.find((t: any) => t.threadId === bot.threadId).busy).toBe(false);
+    };
+    await stop();
     const resumed = await held(bot);
-    expect((await resumed.tool("tool_result_read", { id, offset: 16_000 })).isError).toBeFalsy();
-    evidence.push({ checks: ["real skill read capped", "tail retrievable", "unauthenticated refused", "sibling thread refused",
-      "other bot refused", "spoofed thread refused", "oversize save refused", "stopped capability revoked", "next turn can read own result"] });
+    expect((await resumed.tool("read_file", { path, offset: 1, limit: 1 })).isError).toBeFalsy();
+    await stop();
+    expect((await api(`/api/bots/${bot.id}/tasks/${bot.threadId}`, undefined, undefined, "DELETE")).status).toBeLessThan(300);
+    await expect.poll(() => existsSync(path!)).toBe(false);
+    evidence.push({ checks: ["real skill read saved to the chat's agent-tools file", "every line readable with read_file", "unauthenticated refused",
+      "sibling thread refused", "other bot refused", "other paths refused", "next turn reads its own file", "deleting the chat deletes the file"] });
   } finally {
     try {
       await Promise.all(connections.map((connection) => connection.close()));
-      const path = `${fixture.info.logPath}.tool-results.json`;
+      const path = `${fixture.info.logPath}.tool-output.json`;
       writeFileSync(path, JSON.stringify({ url: fixture.info.url, log: fixture.info.logPath, evidence }, null, 2), { mode: 0o600 });
-      console.info(`Tool-result fixture evidence: ${path}`);
+      console.info(`Tool-output fixture evidence: ${path}`);
     } finally { await fixture.close(); }
   }
 }, 90_000);
