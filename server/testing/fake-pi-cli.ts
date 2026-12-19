@@ -3,6 +3,8 @@
 //   FAKE_PI_MODE  happy (default) | tooluse | priced | priced-stop | permission | interleave | question-select | question-input
 //     | turn-error | no-models | exit-early | compaction | compaction-recovery
 //     | compaction-recovery-upstream | prompt-reject | omp-chunk
+//     | compaction-overflow (an overflow, a successful compaction, and the retry overflows again)
+//     | compaction-failed-overflow (an overflow whose compaction fails, so the overflow stands)
 //     | command (its bash tool runs FAKE_PI_COMMAND_FILE's command, read again each turn)
 //     | session-slow (answers new_session after FAKE_PI_SESSION_DELAY_MS, default 800, and dumps {sessionReplied})
 //   FAKE_PI_MODELS  provider/model pairs (default "ollama-cloud/glm-5.2,openai/gpt-4o")
