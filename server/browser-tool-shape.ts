@@ -165,14 +165,16 @@ export function describePageChange(before: PageState, after: PageState): string 
   ].filter(Boolean).join(" ") + title;
 }
 
-export function shapeBrowserToolResult(result: unknown, options: { toolName?: string; budget?: number } = {}): unknown {
+export function shapeBrowserToolResult(result: unknown, options: { toolName?: string; budget?: number; save?: (text: string) => string } = {}): unknown {
   if (!isRecord(result) || !Array.isArray(result.content)) return result;
   const budget = options.budget ?? DEFAULT_BROWSER_RESULT_BUDGET;
   let textParts = 0;
   const content = (result.content as unknown[]).map((part) => {
     if (!isRecord(part) || part.type !== "text" || typeof part.text !== "string") return part;
     textParts++;
-    const outcome = trimResultText({ text: withDialogTool(withoutLifecycle(part.text)), budget, toolName: options.toolName });
+    const whole = withDialogTool(withoutLifecycle(part.text));
+    if (options.save) return { ...part, text: options.save(asPageRecords(part, whole)) };
+    const outcome = trimResultText({ text: whole, budget, toolName: options.toolName });
     const text = asPageRecords(part, outcome.text);
     return { ...part, text: outcome.trimmed ? text + BROWSER_NARROWING_HINT : text };
   });
