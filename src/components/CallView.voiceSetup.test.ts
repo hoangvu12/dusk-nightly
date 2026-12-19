@@ -169,7 +169,7 @@ describe("setting up a voice from the call button", () => {
     fixture.config = { cloudHome: true, tts: { configured: false, ready: false } };
     click(find(render(), "data-call-button"));
     const help = render();
-    expect(help.html).toContain("Your dusk cloud has no voice of its own. Call from the dusk bot app on a Mac or PC, or add a voice service like ElevenLabs.");
+    expect(help.html).toContain("Your dusk cloud has no voice of its own. Call from the Takodachi app on a Mac or PC, or add a voice service like ElevenLabs.");
     expect(help.html).toContain("Set up voice");
     expect(fixture.startCall).not.toHaveBeenCalled();
   });

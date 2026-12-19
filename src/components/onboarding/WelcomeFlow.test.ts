@@ -123,7 +123,7 @@ describe("the welcome", () => {
   it("opens on the welcome with nothing else to decide, and asks nothing about sharing off the desktop app", async () => {
     await show();
     expect(step()).toBe("welcome");
-    expect(title()).toBe("Meet dusk bot");
+    expect(title()).toBe("Wah! Meet Takodachi");
     await press("Get started");
     expect(step()).toBe("ai");
     expect(document.body.querySelector("[data-help-improve]"), "Settings has the switch; the run here has no place step").toBeNull();
@@ -306,7 +306,7 @@ describe("on the desktop app", () => {
     desktop({ platform: "darwin", macPermissions });
     await show();
     expect(step()).toBe("welcome");
-    expect(title()).toBe("Meet dusk bot");
+    expect(title()).toBe("Wah! Meet Takodachi");
     await press("Get started");
     expect(step()).toBe("ai");
     expect(document.body.querySelector("[data-funnel-progress]")?.getAttribute("data-funnel-progress")).toBe("2/2");
@@ -529,7 +529,7 @@ describe("on the desktop app", () => {
     expect(step(), "the hello comes first").toBe("welcome");
     await press("Get started");
     expect(step()).toBe("account");
-    expect(title()).toBe("Sign in to dusk bot");
+    expect(title()).toBe("Sign in to Takodachi");
     expect(text(), "no phone in the pitch while its app is hidden").toContain("One account for your bots and dusk cloud.");
     expect(document.body.querySelector("[data-sign-in-legal]"), "signing in is where the terms line lives").not.toBeNull();
     expect(text(), "no price claim in the pitch").not.toContain("Free.");
@@ -568,7 +568,7 @@ describe("on the desktop app", () => {
     expect(step(), "the hello comes first").toBe("welcome");
     await press("Get started");
     expect(step()).toBe("account");
-    expect(title()).toBe("Sign in to dusk bot");
+    expect(title()).toBe("Sign in to Takodachi");
     expect(document.body.querySelector("[data-funnel-progress]")?.getAttribute("data-funnel-progress")).toBe("2/3");
     expect(button("Continue with Google")).toBeDefined();
     expect(document.body.querySelector("[data-sign-in-legal]"), "signing in is where the terms line lives").not.toBeNull();

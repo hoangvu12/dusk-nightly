@@ -56,7 +56,7 @@ await evaluate("fetch('/api/config', {method:'PUT', headers:{'Content-Type':'app
 await evaluate("fetch('/api/bots').then(r => r.json()).then(data => Promise.all(data.bots.filter(bot => bot.defaultBot).map(bot => fetch('/api/bots/' + bot.id, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({welcomed:false})}).then(r => r.ok)))).then(oks => oks.length > 0 && oks.every(Boolean))");
 // A new install opens in Simple mode; this page's own writes after the clear would otherwise read as an earlier run.
 await evaluate("localStorage.clear(); sessionStorage.clear(); localStorage.setItem('dusk-advanced-mode', '0'); setTimeout(() => { location.search = '?onboarding=1'; }, 0); true");
-await textVisible("Meet dusk bot");
+await textVisible("Wah! Meet Takodachi");
 await evaluate("document.documentElement.dataset.reducedMotion = 'true'; true");
 await screenshot("welcome");
 // The welcome asks nothing and shows no steps, Back or Skip; with an AI already connected the only other screen is the AI.
@@ -105,7 +105,7 @@ assert.equal(starter.modelSelection.model, selected.models.default);
 // The failed save left the server's record empty: a browser without this one's local mark shows the welcome again,
 // and this time it is saved.
 await evaluate("localStorage.removeItem('dusk-email-gate'); setTimeout(() => location.reload(), 0); true");
-await textVisible("Meet dusk bot");
+await textVisible("Wah! Meet Takodachi");
 await click("Get started");
 await textVisible("Connect an AI");
 await holdConfigWrite();

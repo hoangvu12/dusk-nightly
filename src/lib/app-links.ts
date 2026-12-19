@@ -1,4 +1,3 @@
-export const APP_NAME = "dusk bot";
 export const SITE_URL = "https://dusk.bot";
 export const DOCS_URL = `${SITE_URL}/docs`;
 export const HELP_CENTER_URL = DOCS_URL;

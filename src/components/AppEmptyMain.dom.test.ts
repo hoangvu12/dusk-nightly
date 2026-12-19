@@ -41,7 +41,7 @@ it("keeps connecting quietly at first, then says the server can't be reached, wi
 
   act(() => { vi.advanceTimersByTime(1); });
   expect(main().dataset.appLoading).toBe("app.loading.unreachable");
-  expect(main().textContent).toContain("Can't connect to dusk bot");
+  expect(main().textContent).toContain("Can't connect to Takodachi");
   expect(main().textContent).toContain("pnpm dev:server");
   expect(document.querySelector("[role=alert]")).not.toBeNull();
   expect(document.querySelector("[data-app-empty-create]"), "not the no-bots offer").toBeNull();

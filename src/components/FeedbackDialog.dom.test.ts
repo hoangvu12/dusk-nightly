@@ -54,7 +54,7 @@ describe("the Give feedback sheet", () => {
     expect(dialog.getAttribute("aria-labelledby")).toBeTruthy();
     expect(dialog.textContent).toContain("Give feedback");
     expect(dialog.textContent).toContain("What happened, or what would you change?");
-    expect(dialog.textContent).toContain("Goes to the dusk bot team");
+    expect(dialog.textContent).toContain("Goes to the Takodachi team");
     expect(dialog.textContent?.toLowerCase()).not.toContain("email");
     expect($('[role="switch"]')).toBeNull();
     expect(sendButton().disabled).toBe(true);

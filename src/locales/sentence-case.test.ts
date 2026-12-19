@@ -58,7 +58,7 @@ it("sentenceCase capitalises each sentence and keeps dusk, placeholders, code, a
 it("a chat button named inside a sentence keeps its capital, the rest of the sentence is cased as usual", () => {
   expect(entryCase("signIn.humanCheck", "{site} wants a quick human check. Tap Take over and I'll carry on from there.")).toBe("{site} wants a quick human check. Tap Take over and I'll carry on from there.");
   expect(entryCase("chat.x", "Press I'm done when you Finish.")).toBe("Press I'm done when you finish.");
-  expect(english["server.notify.humanCheckBody"]).toBe("Open dusk bot, tap Take over and tick the box.");
+  expect(english["server.notify.humanCheckBody"]).toBe("Open Takodachi, tap Take over and tick the box.");
 });
 
 it("brandCase keeps names, acronyms, placeholders, code and key combos", () => {

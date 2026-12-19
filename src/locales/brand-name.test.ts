@@ -17,8 +17,15 @@ const SHOWN = [
 // a path or the bundle itself (Dusk Bot.app, Logs/Dusk Bot), and comments, keep the bundle's name
 const NOT_SHOWN = /^\s*(?:#|\/\/|\/?\*)|Dusk Bot\.app|\/Dusk Bot\b/;
 
-describe("the name is dusk bot, lowercase", () => {
-  it("in every locale, except where it names the app as System Settings lists it", () => {
+describe("the app is Takodachi, capital T; dusk bot's own services stay lowercase", () => {
+  it("Takodachi keeps its capital T in every locale", () => {
+    const offending = Object.entries(locales).flatMap(([code, pack]) => Object.entries(pack)
+      .filter(([, value]) => [...(value ?? "").matchAll(/takodachi/gi)].some(([name]) => name !== "Takodachi"))
+      .map(([key]) => `${code}:${key}`));
+    expect(offending).toEqual([]);
+  });
+
+  it("dusk bot is lowercase in every locale, except where it names the app as System Settings lists it", () => {
     const offending = Object.entries(locales).flatMap(([code, pack]) => Object.entries(pack)
       .filter(([key, value]) => /dusk bot/i.test(value ?? "") && /Dusk Bot|Dusk bot|dusk Bot/.test(value!) && !SETTINGS_NAME.has(key))
       .map(([key]) => `${code}:${key}`));

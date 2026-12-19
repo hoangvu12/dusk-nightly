@@ -195,7 +195,7 @@ describe("a human check card", () => {
     expect(made).toMatchObject({ site: "pastebin.com", place: "browser" });
     const card = run.messages[0]!;
     expect(card.signIn).toEqual({ url: "https://pastebin.com/", site: "pastebin.com", place: "browser", check: true });
-    expect(card.text).toBe("pastebin.com wants a quick human check. Open this conversation in dusk bot and tap Take over, and Pepper carries on from there.");
+    expect(card.text).toBe("pastebin.com wants a quick human check. Open this conversation in Takodachi and tap Take over, and Pepper carries on from there.");
     expect(card.text).not.toMatch(/please|complete this check/i);
     expect(run.pleas).toEqual([{ key: "b1", reason: "human check on pastebin.com", ref: { botId: "b1", threadId: "t1", messageId: "m1", site: "pastebin.com", place: "browser", check: true } }]);
     expect(run.watched).toEqual([{ botId: "b1", threadId: "t1", messageId: "m1", site: "pastebin.com", place: "browser" }]);

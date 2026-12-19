@@ -15,7 +15,7 @@ beforeEach(() => setLocale("en"));
 
 describe("the disk card", () => {
   it("shows when the cloud is almost full: what is used, what dusk bot can clear, and Free up space", () => {
-    expect(view()).toEqual({ title: "Your cloud is almost full", sentence: "37.4 GB of 40 GB used. dusk bot can clear 4 GB of caches and temporary files.",
+    expect(view()).toEqual({ title: "Your cloud is almost full", sentence: "37.4 GB of 40 GB used. Takodachi can clear 4 GB of caches and temporary files.",
       items: [{ label: "Chats, bots and memory", size: "9 GB" }, { label: "Caches", size: "3.2 GB" }, { label: "Temporary files", size: "800 MB" }],
       tip: null, usedPercent: 93.5 });
     expect(view({ report: report({ almostFull: false }) })).toBeNull();

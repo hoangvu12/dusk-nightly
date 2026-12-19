@@ -148,7 +148,7 @@ dmg:
   sign: true
   icon: build/icon.icns
   # the mounted volume's name in the Finder sidebar and the install window's title bar
-  title: dusk bot
+  title: Takodachi
   # ${arch} is load-bearing: without it the x64 dmg silently overwrites
   # the arm64 one when both arches build (this section overrides both the
   # top-level and mac-level artifactName, so it must carry the arch itself)
@@ -241,7 +241,7 @@ linux:
   # setuid sandbox's path on spaces and "/opt/Dusk Bot" crashed every launch. the name people see is this one
   desktop:
     entry:
-      Name: dusk bot
+      Name: Takodachi
       Comment: Your own team of AI bots, in a chat app
       Keywords: AI;Agents;Chat;Productivity;
 

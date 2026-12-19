@@ -141,7 +141,7 @@ describe("buildApplicationMenu", () => {
   it.each(["darwin", "linux", "win32"])("has a Help menu with the docs, what's new and support on %s", async platform => {
     const { shell } = await import("electron");
     const help = build(platform).find((entry) => entry.role === "help");
-    expect(help.submenu.filter((entry) => entry.label).map((entry) => entry.label)).toEqual(["dusk bot help", "What's new", "Contact support"]);
+    expect(help.submenu.filter((entry) => entry.label).map((entry) => entry.label)).toEqual(["Takodachi help", "What's new", "Contact support"]);
     for (const entry of help.submenu) entry.click?.();
     expect(shell.openExternal.mock.calls.slice(-3).map(([url]) => url)).toEqual(["https://dusk.bot/docs", "https://github.com/hoangvu12/dusk-nightly/releases", "mailto:hello@dusk.bot"]);
   });

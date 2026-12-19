@@ -10,12 +10,12 @@ it("names the place that didn't answer: a dusk cloud is never called 'your compu
 
 it("asks for a phone update instead of 'Your chats didn't load' when the place needs a newer app", () => {
   const card = loadFailedCard("phone_old", "cloud", false);
-  expect([t(card.title), card.action]).toEqual(["Update dusk bot to keep chatting", "update"]);
+  expect([t(card.title), card.action]).toEqual(["Update Takodachi to keep chatting", "update"]);
 });
 
 it("says the place needs an update, and keeps trying, when it is the older one", () => {
   expect(t(loadFailedCard("place_old", "cloud", false).body)).toMatch(/updates itself/);
-  expect(t(loadFailedCard("place_old", "computer", false).body)).toMatch(/Update dusk bot on your computer/);
+  expect(t(loadFailedCard("place_old", "computer", false).body)).toMatch(/Update Takodachi on your computer/);
   expect(loadFailedCard("place_old", "computer", false).action).toBe("retry");
 });
 

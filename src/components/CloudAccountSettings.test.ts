@@ -242,7 +242,7 @@ it("on the person's own Cloud, Settings shows the plan read only, with Manage, a
   await flush(); expect(plan.signIn).toHaveBeenCalledExactlyOnceWith();
   plan.state.mockRejectedValueOnce(new Error("cloud-plan:state is only available in this app's window")); f.values = []; view(); f.effects[0](); await flush();
   const refused = view();
-  expect(refused.html).toContain("Your plan is managed in the dusk bot app on your computer.");
+  expect(refused.html).toContain("Your plan is managed in the Takodachi app on your computer.");
   expect(refused.nodes.some(node => node.type === "button")).toBe(false);
   none(refused.html, ["could not complete", 'role="alert"', "Loading"]);
 });
@@ -257,7 +257,7 @@ it("on My Cloud once it is home, Settings is that app's own: the plan is managed
   plan.state.mockResolvedValueOnce({ status: "paid", tier: "pro", home: true }); f.values = []; view(); f.effects[0](); await flush();
   all(view().html, ["Pro active · verified by dusk cloud", "Your plan, as dusk cloud verified it."]); none(view().html, ["On your computer"]);
   plan.state.mockResolvedValueOnce({ status: "none" }); f.values = []; view(); f.effects[0](); await flush();
-  all(view().html, ["Your plan is managed in the dusk bot app on your computer.", "verified it for the app on your computer"]);
+  all(view().html, ["Your plan is managed in the Takodachi app on your computer.", "verified it for the app on your computer"]);
 });
 
 const pro: CloudAccountState = { ...free, entitlement: { plan: "pro", status: "active", expiresAt: 1_900_000_000_000, version: 2 } };
