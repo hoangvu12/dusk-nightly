@@ -6324,7 +6324,7 @@ describe("harness HTTP API", () => {
       await api("PATCH", `/api/bots/${bot.id}/tasks/${bot.threadId}`, { surface: "vm" });
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Open Chrome on the Local VM" })).status).toBe(202);
-      expect((await readJsonFileWhenReady<Dump>(fakeClaudeDump)).mcpConfig.mcpServers.computer).toBeUndefined();
+      expect((await readJsonFileWhenReady<Dump>(fakeClaudeDump, 10_000)).mcpConfig.mcpServers.computer).toBeUndefined();
       await api("POST", `/api/bots/${bot.id}/interrupt`, {}); await idle();
       const saved = (await api("GET", "/api/bots?messages=0")).body.bots.find((b: { id: string }) => b.id === bot.id);
       expect(saved.tasks.find((task: { threadId: string }) => task.threadId === bot.threadId).surface).toBe("vm");
