@@ -132,10 +132,6 @@ A summary is a checkpoint (`server/compaction-summary.ts`):
   without waiting for the two quiet minutes. The flush adds no extra model
   call.
 
-Room summaries (`server/host/room-earlier.ts`) use the same checkpoint. They
-quote what people in the room said, up to 2,400 bytes, and are capped at
-7,500 bytes. Rooms have no archive.
-
 `scripts/compaction-eval/` measures recall of early facts and task
 continuation across two folds of a 42-turn chat on a live model.
 

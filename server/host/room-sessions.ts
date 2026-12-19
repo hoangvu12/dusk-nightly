@@ -1,24 +1,15 @@
 // Invariant: every window line is in the text sent, or was shown to this same native session in exactly this form; any doubt sends the whole window.
 import { createHash } from "node:crypto";
 
-import { MAX_WINDOW_MINUTES } from "../cache-keepwarm.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import { Handoffs, handedStateUsable, sessionStart, unseenMessages, type HandedState, type HandoffStore, type SessionStart } from "../delta-context.ts";
-import { sessionIdlePolicy } from "../drivers/session-idle.ts";
-import { roomSessionsEnabled } from "../room-context-settings.ts";
 import type { Message } from "../store.ts";
 import { isRoomContextMessage, type RoomLine, type RoomWindow } from "./room-transcript.ts";
 
-export const ROOM_SESSION_ENGINES: Readonly<Record<string, string>> = { claudeAgent: "CLAUDE" };
-
-// Known gap: a process kept warm past this (prompt-cache keep-warm) goes on in the recorded session after a start, so a line can be sent twice.
-export function roomSessionIdleMs(driverKind: string, env: Record<string, string | undefined> = process.env): number | undefined {
-  return Object.hasOwn(ROOM_SESSION_ENGINES, driverKind) ? sessionIdlePolicy(ROOM_SESSION_ENGINES[driverKind]!, env).idleMs : undefined;
-}
-
-const NEAR_COMPACTION = 0.8;
+export const ROOM_SESSION_ENGINES: ReadonlySet<string> = new Set(["claudeAgent"]);
 
 const ABANDONED_TURN_MS = 24 * 60 * 60_000;
+const KEPT_MS = 7 * ABANDONED_TURN_MS;
 
 export interface RoomSessionEngine {
   instanceId: string;
@@ -27,8 +18,6 @@ export interface RoomSessionEngine {
 }
 
 export interface RoomSessionsDeps {
-  settings(): { roomSessions?: boolean } | undefined;
-  env?: NodeJS.ProcessEnv;
   messagesFor(threadId: string): readonly Message[];
   now?(): number;
 }
@@ -41,7 +30,7 @@ export interface RoomDispatchInput {
   guestConfined: boolean;
   reset: boolean;
   hooks: boolean;
-  context?(): { tokens?: number; window?: number; compactAt?: number } | undefined;
+  context?(): { tokens?: number } | undefined;
   config: readonly unknown[];
   window: RoomWindow;
   tail: string;
@@ -60,7 +49,7 @@ export interface RoomSessions {
   onEvent(event: RuntimeEvent): void;
   distrust(threadId: string, botId: string): void;
   forget(threadId: string): void;
-  tracked(): { records: number; flights: number; speakers: number; lines: number; readings: number };
+  tracked(): { records: number; flights: number; lines: number; readings: number };
 }
 
 const OWN = "";
@@ -123,7 +112,6 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
   const now = deps.now ?? Date.now;
   const records = new Map<string, Map<string, MemberRecord>>();
   const inFlight = new Map<string, Flight>();
-  const lastSpeakers = new Map<string, Map<string, { botId: string; at: number }>>();
   const traces = new Map<string, Map<string, Trace>>();
 
   const drop = (threadId: string, botId: string) => {
@@ -166,17 +154,7 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
   };
   const handoffs = new Handoffs(roomStore);
 
-  function clear(): void {
-    for (const threadId of inFlight.keys()) handoffs.forget(threadId);
-    records.clear();
-    inFlight.clear();
-    lastSpeakers.clear();
-    traces.clear();
-  }
-
   function prune(at: number): void {
-    const life = Math.max(0, ...Object.keys(ROOM_SESSION_ENGINES).map((kind) => roomSessionIdleMs(kind) ?? 0));
-    const readingLife = Math.max(ABANDONED_TURN_MS, MAX_WINDOW_MINUTES * 60_000) + 2 * life;
     for (const [threadId, flight] of inFlight) {
       if (at - flight.since <= ABANDONED_TURN_MS) continue;
       land(threadId);
@@ -186,35 +164,19 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
     for (const [threadId, members] of records) {
       for (const [botId, record] of members) {
         if (flying(threadId, botId)) continue;
-        if (record.settledAt === undefined || at - record.settledAt > life) members.delete(botId);
+        if (record.settledAt === undefined || at - record.settledAt > KEPT_MS) members.delete(botId);
       }
       if (!members.size) records.delete(threadId);
     }
-    for (const [threadId, speakers] of lastSpeakers) {
-      for (const [instanceId, last] of speakers) {
-        if (flying(threadId, last.botId) && inFlight.get(threadId)!.instanceId === instanceId) continue;
-        if (at - last.at > life) speakers.delete(instanceId);
-      }
-      if (!speakers.size) lastSpeakers.delete(threadId);
-    }
     for (const [threadId, members] of traces) {
-      for (const [botId, trace] of members) if (!flying(threadId, botId) && at - trace.at > readingLife) members.delete(botId);
+      for (const [botId, trace] of members) if (!flying(threadId, botId) && at - trace.at > KEPT_MS) members.delete(botId);
       if (!members.size) traces.delete(threadId);
     }
   }
 
-  type Reading = ReturnType<NonNullable<RoomDispatchInput["context"]>>;
-  const usable = (value: number | undefined) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined);
-
-  function nearCompaction(context: Reading): boolean {
-    const tokens = usable(context?.tokens);
-    const threshold = usable(context?.compactAt) ?? usable(context?.window);
-    return tokens !== undefined && threshold !== undefined && tokens >= NEAR_COMPACTION * threshold;
-  }
-
-  function contextFell(trace: Trace | undefined, context: () => Reading): boolean {
+  function contextFell(trace: Trace | undefined, reading: number | undefined): boolean {
     if (trace?.ended === undefined) return false;
-    const tokens = usable(context()?.tokens);
+    const tokens = typeof reading === "number" && Number.isFinite(reading) && reading > 0 ? reading : undefined;
     if (tokens === undefined) return false;
     const fell = trace.session === trace.ended && trace.tokens !== undefined && tokens < trace.tokens;
     trace.tokens = tokens;
@@ -223,16 +185,15 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
   }
 
   function unseenLines(
-    record: MemberRecord | undefined, input: RoomDispatchInput, config: string, idleMs: number, context: () => Reading,
+    record: MemberRecord | undefined, input: RoomDispatchInput, config: string,
   ): { session: string; lines: DeltaLine[]; shown: Map<string, string> } | undefined {
     if (!record || input.reset) return undefined;
     const { handed, texts } = record;
     const { order, lines: window, readable } = input.window;
     if (record.instanceId !== input.instance.instanceId || record.adapter !== input.instance.adapter) return undefined;
     if (handed.config !== config) return undefined;
-    if (record.settledAt === undefined || now() - record.settledAt > idleMs) return undefined;
+    if (record.settledAt === undefined) return undefined;
     if (handed.session === undefined || !handedStateUsable(handed, handed.session, order)) return undefined;
-    if (nearCompaction(context())) return undefined;
     if (handed.omitted !== undefined && window.length && order.indexOf(window[0]!.id) <= order.indexOf(handed.omitted)) return undefined;
     const inWindow = new Set(window.map((line) => line.id));
     const unseen = new Map(unseenMessages(readable.map((id) => ({ id, role: "user" as const, text: "" })), order, handed)
@@ -260,31 +221,19 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
   function decide(input: RoomDispatchInput, full: string, today: RoomDispatch["send"]): RoomDispatch {
     const { threadId, botId, instance, window } = input;
     const legacy = (): RoomDispatch => ({ mode: "legacy", text: full, send: today });
-    if (!roomSessionsEnabled(deps.settings(), deps.env)) {
-      clear();
-      return legacy();
-    }
     const at = now();
     prune(at);
     const stale = inFlight.get(threadId);
     if (stale) drop(threadId, stale.botId);
     land(threadId);
 
-    const speakers = lastSpeakers.get(threadId) ?? new Map<string, { botId: string; at: number }>();
-    lastSpeakers.set(threadId, speakers);
-    const spokeLast = speakers.get(instance.instanceId)?.botId === botId;
-    speakers.set(instance.instanceId, { botId, at });
-
-    const idleMs = roomSessionIdleMs(instance.driverKind);
-    if (idleMs === undefined || instance.adapter.capabilities.strictResume !== true || !input.hooks || input.guestConfined) {
+    if (!ROOM_SESSION_ENGINES.has(instance.driverKind) || instance.adapter.capabilities.strictResume !== true || !input.hooks || input.guestConfined) {
       drop(threadId, botId);
       const untracked = traces.get(threadId)?.get(botId);
       if (untracked) untracked.ended = undefined;
       return legacy();
     }
-    let asked: { reading: Reading } | undefined;
-    const context = () => (asked ??= { reading: input.context?.() }).reading;
-    if (contextFell(traces.get(threadId)?.get(botId), context)) drop(threadId, botId);
+    if (contextFell(traces.get(threadId)?.get(botId), input.context?.()?.tokens)) drop(threadId, botId);
 
     const config = createHash("sha256").update(JSON.stringify(input.config)).digest("hex");
     const { order } = window;
@@ -302,7 +251,7 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
       });
     };
 
-    const delta = spokeLast ? unseenLines(records.get(threadId)?.get(botId), input, config, idleMs, context) : undefined;
+    const delta = unseenLines(records.get(threadId)?.get(botId), input, config);
     if (!delta) {
       drop(threadId, botId);
       handoffs.begin(threadId, input.claimId, { ...handoff, resumeCursor: undefined, placed: [] });
@@ -320,7 +269,6 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
 
   function forget(threadId: string): void {
     records.delete(threadId);
-    lastSpeakers.delete(threadId);
     traces.delete(threadId);
     land(threadId);
   }
@@ -345,8 +293,6 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
       return;
     }
     inFlight.delete(event.threadId);
-    const spoke = lastSpeakers.get(event.threadId)?.get(flight.instanceId);
-    if (spoke?.botId === flight.botId) spoke.at = now();
     const members = traces.get(event.threadId) ?? new Map<string, Trace>();
     traces.set(event.threadId, members);
     members.set(flight.botId, { ...members.get(flight.botId), ended: flight.session, at: now() });
@@ -398,7 +344,7 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
     tracked() {
       const count = (map: Map<string, Map<string, unknown>>) => [...map.values()].reduce((n, inner) => n + inner.size, 0);
       const lines = [...records.values()].flatMap((members) => [...members.values()]).reduce((n, record) => n + record.texts.size, 0);
-      return { records: count(records), flights: inFlight.size, speakers: count(lastSpeakers), lines, readings: count(traces) };
+      return { records: count(records), flights: inFlight.size, lines, readings: count(traces) };
     },
   };
 }

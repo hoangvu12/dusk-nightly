@@ -37,7 +37,7 @@ export function userProfileSystemPrompt(profile?: { aboutMe?: string; person?: s
 // Memory is held for the whole conversation, so it sits in the stable half too.
 // Two per-turn sections stay stable on purpose: "setup" sits right after the standing instructions it overrides,
 // and "webhook" keeps its untrusted-data rule in the system prompt, out of reach of the payload it guards.
-const VOLATILE_SECTIONS = new Set(["room-earlier", "mentions",
+const VOLATILE_SECTIONS = new Set(["mentions",
   "plan", "assignment", "routine-execution", "skill-instructions", "playbooks", "device-place", "files"]);
 
 /** One standing rule for a bridged turn, so every tool name the prompt, a description or a result gives

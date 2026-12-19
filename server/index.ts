@@ -86,7 +86,7 @@ import { RoomTurnDeadline, RoomTurnStallRegistry, effectiveRoomTurnTimeoutMinute
 import { roomTurnEnd, type RoomClaimEnd } from "./room-turn-end.ts";
 import { applyHoldDirective, classifyHoldDirective, heldMemberLine, rememberHeldMessage, stopWordPlacement } from "./room-holds.ts";
 import { createPersonStop } from "./host/person-stop.ts"; import { createTurnOrder } from "./host/turn-order.ts"; import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts"; import { settleParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts"; import type { DirectSendInput, DirectSendReceipt } from "./direct-send.ts";
-import { AWAITED_SENT_NEXT, PEER_MESSAGE_MAX } from "./peer-brief.ts"; import { ALL_DELIVERED, WAIT_IN_ROOM, waitForHelpers } from "./coordinate-wait.ts"; import { crossReadTarget, roomSharedWith } from "./cross-bot-read.ts"; import { finishedWithoutSummaryLine, roomTurnNarrationIds } from "./room-reply.ts"; import { createStreamedReply, runsNotice } from "./host/streamed-reply.ts"; import { createTurnSends, resumeOnce, UNDELIVERED_NOTE } from "./host/turn-sends.ts"; import { sentEvent } from "./harness/status-calls.ts"; import { answeredAboveNote, cleanBotVoice, mentionCueNote, roomTalkRules, roomTurnVoiceNote } from "./group-voice.ts"; import { asksFor, MentionChain } from "./room-mention-chain.ts"; import { teammatesNote } from "./teammates-note.ts"; import { createRoomEarlier, ROOM_EARLIER_LABEL } from "./host/room-earlier.ts";
+import { AWAITED_SENT_NEXT, PEER_MESSAGE_MAX } from "./peer-brief.ts"; import { ALL_DELIVERED, WAIT_IN_ROOM, waitForHelpers } from "./coordinate-wait.ts"; import { crossReadTarget, roomSharedWith } from "./cross-bot-read.ts"; import { finishedWithoutSummaryLine, roomTurnNarrationIds } from "./room-reply.ts"; import { createStreamedReply, runsNotice } from "./host/streamed-reply.ts"; import { createTurnSends, resumeOnce, UNDELIVERED_NOTE } from "./host/turn-sends.ts"; import { sentEvent } from "./harness/status-calls.ts"; import { answeredAboveNote, cleanBotVoice, mentionCueNote, roomTalkRules, roomTurnVoiceNote } from "./group-voice.ts"; import { asksFor, MentionChain } from "./room-mention-chain.ts"; import { teammatesNote } from "./teammates-note.ts";
 import { pickComputer } from "./computer-selection.ts";
 import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
 import { chartRenderer, compileChart, dataEngine, validateVegaLite } from "./data/deps.ts";
@@ -7722,7 +7722,7 @@ const handoffs = new Handoffs({
   replies: (threadId, turnId) => store.activePath(threadId)
     .filter((m) => m.role === "bot" && m.kind === "text" && !m.from && m.turnId === turnId).map((m) => m.id),
 });
-const roomSessions = createRoomSessions({ settings: () => cfg.context, messagesFor: (threadId) => store.messagesFor(threadId) });
+const roomSessions = createRoomSessions({ messagesFor: (threadId) => store.messagesFor(threadId) });
 const nativeCompactTokens = (instance: { driverKind: string; instanceId: string }) => instance.driverKind === "claudeAgent" ? Number(autoCompactWindow({ ...process.env, ...cfg.instances?.[instance.instanceId]?.environment })) : undefined;
 
 const loopingEngine = (threadId: string, bot = store.botByThread(threadId)) => bot ? runningTurnInstance(botForThread(bot.id, threadId), threadId)?.adapter : undefined;
@@ -10515,11 +10515,6 @@ function answeredSince(threadId: string, latestUser: Message | undefined, selfId
   return [...names];
 }
 
-const roomEarlier = createRoomEarlier({
-  writer: (botId) => sideJobs.text("compaction", botId)?.generateText ?? null,
-  log: (line) => console.log(line),
-});
-
 function goalRunLive(groupId: string, threadId: string, runId: string): boolean {
   return [...(groupTurnOperations.get(groupId) ?? [])].some((operation) =>
     !operation.cancelled && operation.threadId === threadId && operation.goalRun?.runId === runId && !operation.goalRun.finished);
@@ -11061,7 +11056,6 @@ async function runClaimedGroupMemberTurn(
   const roomMemoryShape = { managedWrites: Boolean(integrations.agents), fileTools: worksInWorkspace, enabled: bot.memoryEnabled !== false };
   const heldRoomMemory = heldMemoryParts(bot, threadId, roomMemoryShape);
   const roomMemory = heldRoomMemory.core;
-  const earlierInRoom = await roomEarlier.prompt(conversationOfRun(threadId), bot.id, roomWindow.earlier);
   if ((roomPlan.browser || roomScreenMissing) && !(roomPlan.computer === undefined && roomTeamComputer) && builtInBrowserEnabled(cfg)) {
     const selectedProfile = walled ? undefined : readyBot.browserProfile;
     await browserEngineInstalled(readyBot.id);
@@ -11097,7 +11091,6 @@ async function runClaimedGroupMemberTurn(
       turn: { botId: readyBot.id, threadId, generation: internalGeneration }, place: "computer",
     }),
     { id: "recall", label: "Recall", text: integrations.agents && bot.memoryEnabled !== false ? SESSION_SEARCH_SYSTEM_PROMPT : "" }, { id: "just-do-it", label: "Just do it", text: preparedApprovalMode === "full" && !isUnattended(bot.id, threadId) ? JUST_DO_IT_PROMPT : "" },
-    { id: "room-earlier", label: ROOM_EARLIER_LABEL, text: earlierInRoom },
     { id: "memory", label: "Memory", text: roomMemory ? `\n${roomMemory.trim()}` : "" },
     { id: "skills", label: "Skills index", text: workspace ? skillsHost.skillsIndex(bot, threadId, instance) : "" },
     { id: "skill-instructions", label: "Skill instructions", text: renderSkillInstructions(selectedSkills, { includeRoot: Boolean(workspace) }) },
@@ -11229,7 +11222,7 @@ async function runClaimedGroupMemberTurn(
     const roomToolScope = toolScopeForTurn(readyBot.id), roomSettings = settingsTurnFields(cfg, shared, DATA_DIR, managedPolicy.restrictsMcp(), readyBot.mcpServers);
     const roomSession = roomSessions.dispatch({
       threadId, botId: readyBot.id, claimId: internalGeneration, instance, guestConfined: roomGuestConfined, reset: Boolean(roomReset), hooks: Boolean(integrations.hooks),
-      context: () => ({ ...roomMemberContexts.forThread(threadId)?.[readyBot.id], compactAt: nativeCompactTokens(instance) }),
+      context: () => roomMemberContexts.forThread(threadId)?.[readyBot.id],
       config: [roomSystem.stable, cwd, readyBot.modelSelection, turnApprovalMode, roomToolScope, Object.keys(roomSettings.claudeCodeMcp ?? {}), integrations],
       window: roomWindow, tail: roomTail, wrap: (body) => withTurnClock(clock, withRecalled(roomRecalled, attachmentsForBox(roomDocuments.apply(roomRefs + body), cwd) + roomShareNote.text + devsReports.note(threadId, Boolean(integrations.agents)))),
     });

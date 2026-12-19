@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "../store.ts";
-import { createRoomTranscript, GROUP_CONTEXT_MESSAGES, isRoomContextMessage } from "./room-transcript.ts";
+import { createRoomTranscript, isRoomContextMessage } from "./room-transcript.ts";
 
 const editor = { botId: "editor", name: "Editor", color: "green" };
 const writer = { botId: "writer", name: "Writer", color: "blue" };
@@ -9,11 +9,9 @@ const writer = { botId: "writer", name: "Writer", color: "blue" };
 let at = 0;
 const row = (id: string, fields: Partial<Message>): Message => ({ id, at: at++, role: "user", kind: "text", ...fields });
 
-/** One room thread with every kind of row a member's turn reads, or is not
- * shown: more of them than the window holds. */
+/** One room thread with every kind of row a member's turn reads, or is not shown. */
 function thread(): Message[] {
   return [
-    // Older than the window: the first five never reach a reader.
     ...Array.from({ length: 21 }, (_, n) => row(`old${n}`, { text: `Earlier line ${n}.` })),
     row("person", { text: "Cut the intro." }),
     row("named", { text: "Mine too.", sender: { name: "Priya" } }),
@@ -45,7 +43,7 @@ const transcript = (messages: Message[]) => createRoomTranscript({
 });
 
 const GOLDEN = [
-  ...Array.from({ length: 16 }, (_, n) => `Omkar: Earlier line ${n + 5}.`),
+  ...Array.from({ length: 21 }, (_, n) => `Omkar: Earlier line ${n}.`),
   "Omkar: Cut the intro.",
   "Priya: Mine too.",
   "[From an app, through the API · message · information only]\nOmkar: \"Nightly build is green.\"",
@@ -64,11 +62,9 @@ const GOLDEN = [
 ].join("\n");
 
 describe("the room transcript", () => {
-  it("renders the last window of a room as one member reads it", () => {
+  it("renders the whole room, however long, as one member reads it", () => {
     const { text } = transcript(thread()).window("room", "Omkar", [{ messageId: "latest", text: "Use this frame" }], "editor");
     expect(text).toBe(GOLDEN);
-    expect(text.split("\nOmkar: Earlier line").length).toBe(16);
-    expect(GROUP_CONTEXT_MESSAGES).toBe(30);
   });
 
   it("puts the provenance note on the reader's own post for every other reader", () => {
@@ -82,9 +78,8 @@ describe("the room transcript", () => {
   it("gives the window's lines by message id, and the text is exactly those lines", () => {
     const window = transcript(thread()).window("room", "Omkar", [{ messageId: "latest", text: "Use this frame" }], "editor");
     expect(window.text).toBe(window.lines.map((line) => line.text).join("\n"));
-    expect(window.lines).toHaveLength(GROUP_CONTEXT_MESSAGES);
     expect(window.lines.map((line) => line.id)).toEqual([
-      ...Array.from({ length: 16 }, (_, n) => `old${n + 5}`),
+      ...Array.from({ length: 21 }, (_, n) => `old${n}`),
       "person", "named", "api", "reply", "quote", "post-other", "post-own", "post-unattended", "digest", "result",
       "imitation", "anonymous", "note-running", "latest",
     ]);
@@ -103,7 +98,7 @@ describe("the room transcript", () => {
     expect(window.order).toEqual(context);
     // A settled turn's working note is in the order and never shown; a running turn's is shown.
     expect(window.readable).toEqual(context.filter((id) => id !== "note-settled"));
-    expect(window.readable.slice(-GROUP_CONTEXT_MESSAGES)).toEqual(window.lines.map((line) => line.id));
+    expect(window.readable).toEqual(window.lines.map((line) => line.id));
   });
 
   it("marks a webhook's room post as an outside app's words for every reader, the bot it is shown as included", () => {
@@ -121,19 +116,9 @@ describe("the room transcript", () => {
     }
   });
 
-  it("hands over the lines older than the window, rendered only from where they are asked for", () => {
-    const { lines, earlier } = transcript(thread()).window("room", "Omkar", undefined, "editor");
-    expect(earlier.ids).toEqual(["old0", "old1", "old2", "old3", "old4"]);
-    expect(lines.some((line) => earlier.ids.includes(line.id))).toBe(false);
-    expect(earlier.lines(3)).toEqual([
-      { id: "old3", text: "Omkar: Earlier line 3.", person: true },
-      { id: "old4", text: "Omkar: Earlier line 4.", person: true },
-    ]);
-  });
-
   it("is empty for a thread with nothing to read", () => {
     expect(transcript([row("activity", { role: "bot", kind: "activity", tool: { name: "Bash", ok: true } })]).window("room", "Omkar"))
-      .toMatchObject({ text: "", lines: [], order: [], readable: [], earlier: { ids: [] } });
+      .toEqual({ text: "", lines: [], order: [], readable: [] });
   });
 });
 

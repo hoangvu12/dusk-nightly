@@ -20,12 +20,6 @@ export interface RoomWindow {
   lines: RoomLine[];
   order: string[];
   readable: string[];
-  /** The readable lines older than the window, oldest first: ids at once, words rendered only for those asked for. */
-  earlier: { ids: string[]; lines(from: number): EarlierLine[] };
-}
-
-export interface EarlierLine extends RoomLine {
-  person: boolean;
 }
 
 export function isRoomContextMessage(m: Pick<Message, "kind" | "text" | "digest" | "roomRequest">): boolean {
@@ -50,8 +44,6 @@ export function createRoomTranscript({ store, teammateReportContext }: RoomTrans
     const narration = roomTurnNarrationIds(messages);
     const context = messages.filter(isRoomContextMessage);
     const readable = context.filter((m) => !narration.has(m.id));
-    const shown = readable.slice(-GROUP_CONTEXT_MESSAGES);
-    const older = readable.slice(0, readable.length - shown.length);
     const render = (m: Message): string => {
       if (m.kind === "digest" && m.digest) {
         return digestPromptLine(m.digest, m.from ? peerName(m.from.name) : "a bot");
@@ -72,16 +64,12 @@ export function createRoomTranscript({ store, teammateReportContext }: RoomTrans
       if (!m.peerPost || !m.from || m.from.botId === readerBotId) return line;
       return `${peerProvenanceNote({ botName: m.from.name, delivery: "post_to_room", unattended: m.peerPost.unattended })}\n${line}`;
     };
-    const texts = shown.map(render);
+    const texts = readable.map(render);
     return {
       text: texts.join("\n"),
-      lines: shown.map((m, index) => ({ id: m.id, text: texts[index]! })),
+      lines: readable.map((m, index) => ({ id: m.id, text: texts[index]! })),
       order: context.map((m) => m.id),
       readable: readable.map((m) => m.id),
-      earlier: {
-        ids: older.map((m) => m.id),
-        lines: (from) => older.slice(Math.max(0, from)).map((m) => ({ id: m.id, text: render(m), person: m.role === "user" })),
-      },
     };
   }
 
