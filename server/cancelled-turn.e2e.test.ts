@@ -126,7 +126,7 @@ it("says in words that a turn nobody stopped was cut off, and retries the room r
     expect(retry!.text).not.toContain("Say hello first.");
 
     const before = requests.length;
-    await api("POST", `/api/groups/${group.id}/messages`, { text: retry!.text, threadId: group.threadId, mode: retry!.mode });
+    await api("POST", `/api/groups/${group.id}/messages`, { text: retry!.text, threadId: group.threadId });
     await control(["wait", "--channel", group.id, "--timeout", "30"]);
     const resent = lastUser(requests.slice(before).at(-1)!);
     expect(resent).toContain("Read the brief.");
