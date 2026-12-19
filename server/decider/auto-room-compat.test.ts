@@ -8,7 +8,7 @@ import { parseTeamBackup } from "../../shared/team-backup.ts";
 import { DATA_DIR } from "../config.ts";
 import { selectGroupGoalCoordinator } from "../group-goal-run.ts";
 import { RoutineManager } from "../routines.ts";
-import { Store, normalizeGroupDefaultResponder, roomResponders, type GroupRecord } from "../store.ts";
+import { Store, roomDefaultResponder, roomResponders, type GroupRecord } from "../store.ts";
 import { createTeamBackup, importTeamBackup } from "../team-backup.ts";
 import { parseTeamManifest } from "../team-manifest.ts";
 
@@ -22,28 +22,13 @@ const MEMBERS = [
 const IDS = MEMBERS.map((member) => member.id);
 
 describe("stored rooms", () => {
-  it("normalizes auto, keeping a fallback only while it is a member", () => {
-    expect(normalizeGroupDefaultResponder({ kind: "auto" }, IDS)).toEqual({ kind: "auto" });
-    expect(normalizeGroupDefaultResponder({ kind: "auto", fallbackBotId: "theo" }, IDS)).toEqual({ kind: "auto", fallbackBotId: "theo" });
-    expect(normalizeGroupDefaultResponder({ kind: "auto", fallbackBotId: "gone" }, IDS)).toEqual({ kind: "auto" });
-    expect(normalizeGroupDefaultResponder({ kind: "auto" }, IDS, true)).toEqual({ kind: "mentions" });
-  });
-
-  it("a room with no choice, or an unknown kind, is led by its first member", () => {
-    expect(normalizeGroupDefaultResponder(undefined, IDS)).toEqual({ kind: "member", botId: "maya", leader: true });
-    expect(normalizeGroupDefaultResponder({ kind: "round-robin" }, IDS)).toEqual({ kind: "member", botId: "maya", leader: true });
-    expect(normalizeGroupDefaultResponder(undefined, ["maya"])).toEqual({ kind: "member", botId: "maya" });
-    expect(normalizeGroupDefaultResponder({ kind: "member", botId: "ravi" }, IDS)).toEqual({ kind: "member", botId: "ravi" });
-  });
-
-  it("without a decision, Auto answers like lead mode; mentions and @everyone win", () => {
-    expect(roomResponders("the navbar is broken", MEMBERS, { kind: "auto" }).map((m) => m.id)).toEqual(["maya"]);
-    expect(roomResponders("the navbar is broken", MEMBERS, { kind: "auto", fallbackBotId: "ravi" }).map((m) => m.id)).toEqual(["ravi"]);
-    expect(roomResponders("@Theo the navbar", MEMBERS, { kind: "auto", fallbackBotId: "ravi" }).map((m) => m.id)).toEqual(["theo"]);
-    expect(roomResponders("@everyone standup", MEMBERS, { kind: "auto" }).map((m) => m.id)).toEqual(IDS);
-    // an archived fallback falls through to the first active member
+  it("every room gives each member a turn, mentioned bots first; a bot pair answers its mentions", () => {
+    expect(roomDefaultResponder(false)).toEqual({ kind: "everyone" });
+    expect(roomDefaultResponder(true)).toEqual({ kind: "mentions" });
+    expect(roomResponders("the navbar is broken", MEMBERS, roomDefaultResponder(false)).map((m) => m.id)).toEqual(IDS);
+    expect(roomResponders("@Ravi the navbar", MEMBERS, roomDefaultResponder(false)).map((m) => m.id)).toEqual(["ravi", "maya", "theo"]);
     const archived = [{ ...MEMBERS[0]!, hidden: true }, ...MEMBERS.slice(1)];
-    expect(roomResponders("hi", archived, { kind: "auto", fallbackBotId: "maya" }).map((m) => m.id)).toEqual(["theo"]);
+    expect(roomResponders("hi", archived, roomDefaultResponder(false)).map((m) => m.id)).toEqual(["theo", "ravi"]);
   });
 
   it("a team goal in an Auto room is led by its fallback", () => {

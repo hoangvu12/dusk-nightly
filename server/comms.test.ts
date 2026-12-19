@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 
-import { mentionedBots, normalizeGroupDefaultResponder, roomResponders } from "./store.ts";
+import { mentionedBots, roomDefaultResponder, roomResponders } from "./store.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { workerPort } from "./testing/worker-port.ts";
@@ -90,7 +90,7 @@ describe("roomResponders", () => {
   });
 
   it("keeps bot-to-bot channels on their last-speaker routing", () => {
-    expect(normalizeGroupDefaultResponder({ kind: "everyone" }, members.map((member) => member.id), true)).toEqual({
+    expect(roomDefaultResponder(true)).toEqual({
       kind: "mentions",
     });
   });

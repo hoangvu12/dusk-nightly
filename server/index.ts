@@ -21,7 +21,7 @@ import { BACKGROUND_CALL_MS, draftSummary, foldPoint } from "./compaction-summar
 import { compactBudget, compactionReading, contextWindowFor, shouldCompact } from "./context-budget.ts";
 import { autoCompactWindow } from "./drivers/claude.ts"; import { moveCodexModels } from "./codex-model-moves.ts";
 import { RoomContextTracker, roomResetNote } from "./room-context.ts";
-import { createRoomTranscript, GROUP_CONTEXT_MESSAGES } from "./host/room-transcript.ts";
+import { createRoomTranscript } from "./host/room-transcript.ts";
 import { createRoomSessions } from "./host/room-sessions.ts";
 import { ROOM_WALL_REFUSAL, roomWallRefused, walledRoom } from "./room-wall.ts"; import { createGroupTools } from "./host/group-tools.ts";
 import { ownerTurnRefusal, createCloudRoutineAuthors, ownerOnlyConversation } from "./cloud-owner-turns.ts"; import { createOwnHome } from "./own-home.ts"; import { createPlacesElsewhere } from "./places-elsewhere.ts"; import { createPlacesElsewhereRoutes } from "./routes/places-elsewhere.ts"; import { roomTurnFolder } from "./room-folder.ts"; import { cloudConnectedAppsBrokerUrl, startCloudHomeConnectedApps, stopCloudHomeConnectedApps } from "./cloud-connected-apps.ts"; import { createTeamConnectionsHost } from "./host/team-connections-host.ts"; import { createCloudOwnerTurns } from "./host/cloud-owner-turns.ts"; import { createTeamConnectionRoutes } from "./routes/team-connections.ts";
@@ -325,7 +325,7 @@ import {
 } from "./store.ts";
 import * as tts from "./tts/index.ts";
 import { createDecider, deciderReady, describeDecider } from "./decider/index.ts"; import { createExtractor, describeHelpers } from "./extractor/index.ts";
-import { createStopLineRoutes } from "./routes/stop-line.ts"; import { decideRoomResponder } from "./decider/room-routing.ts"; import { DUSK_ROUTING_TIMEOUT_MS, duskChooser } from "./decider/dusk-chooser.ts"; import { roomRoutingInput } from "./host/room-routing-input.ts";
+import { createStopLineRoutes } from "./routes/stop-line.ts";
 import { createLiveSession, liveAttachUrl, liveHistoryFrom, LiveSessionError, type LiveBot } from "./live-call.ts";
 import { LiveCallController, LiveCallSignedOutError, openLiveSocket } from "./live-call-controller.ts";
 import { liveCallSettings, liveSettingsFor, liveSettingsForClient, saveLiveSettings } from "./live-settings.ts"; import { azureLiveCallRefusal, liveScopeRefusal } from "./live-access.ts";
@@ -613,7 +613,7 @@ import { createBrowserEvidenceRoutes } from "./routes/browser-evidence.ts";
 import { createSignInCardRoutes } from "./routes/sign-in-cards.ts";
 import { createInternalChiefTeamRoutes } from "./routes/internal-chief-team.ts";
 import { createRoomHoldRoutes } from "./routes/room-holds.ts";
-import { checkedGroupResponder, createGroupRoutes } from "./routes/groups.ts"; import { leaderSystemNote, memberSystemNote, roomLeaderId } from "./room-leader.ts";
+import { checkedGroupResponder, createGroupRoutes } from "./routes/groups.ts";
 import { createChannelRoutes } from "./routes/channels.ts";
 import { createTaskRoutes } from "./routes/tasks.ts";
 import { createTeamRoutes } from "./routes/teams.ts";
@@ -3730,8 +3730,7 @@ function createChannel(value: unknown): GroupRecord {
     chosen = checkedGroupResponder(body.defaultResponder, memberIds) ?? undefined;
     if (!chosen) throw Object.assign(new Error("invalid defaultResponder"), { status: 400 });
   }
-  return store.createGroup(name, memberIds, false, section, setup ?? (chosen ? { defaultResponder: chosen }
-    : deciderReady(cfg, "roomRouting") ? { defaultResponder: { kind: "auto" } } : undefined));
+  return store.createGroup(name, memberIds, false, section, setup ?? (chosen ? { defaultResponder: chosen } : undefined));
 }
 
 function updateChannel(groupId: string, value: unknown, caller?: { botId: string; threadId: string }): GroupRecord {
@@ -4162,9 +4161,7 @@ const handoffTicks = createHandoffTicks(), coordinator: Coordinator = createCoor
       const parent = node.parentId ? coordinator.node(node.parentId) : undefined;
       const sender = parent ? store.bot(parent.botId) : undefined;
       const brief = composed.text;
-      const leaderRoom = parent?.groupId ? store.group(parent.groupId) : undefined;
-      const forLeader = !group && !resumed && sender && leaderRoom && roomLeaderId(leaderRoom) === sender.id ? memberSystemNote(sender.name, leaderRoom.name) : "";
-      const turnText = [brief, forLeader].filter(Boolean).join("\n\n");
+      const turnText = brief;
       const systemInstructions = node.parentId ? coordinationSystemInstructions() : "";
       const request = coordinator.sharedRequest(node);
       if (!resumed && !store.messagesFor(node.threadId).some(m => m.roomRequest?.id === request.id && m.roomRequest.phase === "request")) {
@@ -5152,8 +5149,6 @@ function notify(notification: Notification | null, how?: { routine?: boolean }) 
 
 const roomTurnLevels = createRoomTurnLevels();
 
-type RoutedBy = NonNullable<Message["routedBy"]>;
-const routedRoomReplies = new Map<string, { botId: string; routedBy: RoutedBy }>();
 
 // Providers report cumulative-within-turn numbers; the final value folds into the task's tally at settle.
 const turnUsage = new Map<string, { input: number; output: number; cachedInput?: number }>();
@@ -6956,10 +6951,7 @@ bus.subscribe((event: RuntimeEvent) => {
     const owner = bot ? directRequestOwners.get(event.threadId) : undefined;
     const proven = owner?.messageId && !owner.stopped && owner.generation === directTurnGenerationByThread.get(event.threadId) &&
       owner.turnId && (!event.turnId || event.turnId === owner.turnId);
-    const routed = group && m.role === "bot" && m.kind === "text" ? routedRoomReplies.get(event.threadId) : undefined;
-    const routedBy = routed && speaker && routed.botId === speaker.botId ? routed.routedBy : undefined;
-    if (routedBy) routedRoomReplies.delete(event.threadId);
-    const message = store.appendMessage(event.threadId, group && m.role === "bot" ? { ...m, from: speaker, ...(routedBy ? { routedBy } : {}) }
+    const message = store.appendMessage(event.threadId, group && m.role === "bot" ? { ...m, from: speaker }
       : proven ? { ...m, requestMessageId: owner.messageId } : m);
     return message;
   };
@@ -11016,15 +11008,11 @@ async function runClaimedGroupMemberTurn(
     bot.description && `About: ${bot.description}`,
     `Room members: ${roster}, and ${typeof userName === "string" ? `${userName} (the human)` : roomPeople(threadId, userName)}.`,
     readyGroup.bulletin.trim() && `Room bulletin (shared instructions for everyone):\n${readyGroup.bulletin.trim()}`,
-    !(integrations.agents && roomLeaderId(readyGroup) === bot.id && !roomHandoff?.parentId) && teammatesNote(roomMembers, bot.id),
+    teammatesNote(roomMembers, bot.id),
     roomTalkRules({ person: personNameIn(threadId), dm: readyGroup.dm }),
     integrations.agents && orchestration && !orchestration.roomHandoffId && ROOM_OUTSIDE_PROMPT, sharedNamesNote(roomMembers.filter((member) => member.id !== bot.id), Boolean(integrations.agents)),
     integrations.agents && !walled && CREDENTIAL_PROMPT.trim(),
     integrations.agents && (!orchestration || orchestration.roomHandoffId) && "For actual dusk bot teamwork, discover IDs with list_room_targets and use coordinate_bots for advice or work in this or another room. Do not substitute native coding helpers for these named bots. Consult only when needed to make a decision; no discussion step is mandatory. Give concrete responsibilities, exact accessible paths and acceptance checks. " + HANDOFF_BRIEF_RULE + " End your turn after assigning; results automatically resume you. When they return, finish the requested verification and give the user one final answer. Native helper names are not evidence that a dusk bot teammate participated. Plain @mentions are only for conversational replies in this room." + requesterRule,
-    integrations.agents && roomLeaderId(readyGroup) === bot.id && !roomHandoff?.parentId
-      && leaderSystemNote(bot, roomMembers, personNameIn(threadId) ?? "The person"),
-    roomHandoff?.parentId && roomLeaderId(readyGroup) === coordinator.node(roomHandoff.parentId)?.botId && roomRequester
-      && memberSystemNote(roomRequester, readyGroup.name),
     integrations.agents && TRIGGER_PROMPT.trim(),
     integrations.agents && PROFILE_PROMPT.trim(),
     integrations.agents && skillAuthoringEnabled(cfg) && LEARN_PROMPT.trim(),
@@ -11613,7 +11601,6 @@ async function runMemberAtOnce(
   operation: GroupTurnOperation,
   spoken: Set<string>,
   skillAuthoringClaim: { claimed: boolean },
-  routedBy: RoutedBy | undefined,
 ): Promise<void> {
   if (operation.cancelled || spoken.has(responder.id)) return;
   const verdict = await waitForChatRoomMember(operation, threadId, responder);
@@ -11623,8 +11610,6 @@ async function runMemberAtOnce(
   runs.set(run, false);
   const trigger = turnTriggers.get(threadId);
   if (trigger) turnTriggers.set(run, trigger);
-  const stamp = routedBy ? { botId: responder.id, routedBy } : undefined;
-  if (stamp) routedRoomReplies.set(run, stamp);
   try {
     await runGroupMemberTurn(
       groupId,
@@ -11642,7 +11627,6 @@ async function runMemberAtOnce(
       operation,
     );
   } finally {
-    if (stamp && routedRoomReplies.get(run) === stamp) routedRoomReplies.delete(run);
     releaseRoomMember(responder.id, run);
   }
 }
@@ -11689,24 +11673,6 @@ function startGroupTurn(
   if (options.goalCoordinatorBotId && (channelMode !== "goal" || !requestedGoalCoordinator)) {
     throw Object.assign(new Error("the selected goal coordinator is not an active room member"), { status: 409 });
   }
-  // Read the room before this message is appended just below.
-  const byDusk = group.defaultResponder.kind === "auto" && group.defaultResponder.by === "dusk";
-  // Dusk decides on the quick model of the engine the room's fallback member runs on
-  const duskWriter = () => {
-    const responder = group.defaultResponder;
-    const writerId = (responder.kind === "auto" && responder.fallbackBotId) || group.memberIds.find((id) => !store.bot(id)?.hidden);
-    const text = writerId ? sideJobs.text("room-routing", writerId) : null;
-    return text ? text.generateText : null;
-  };
-  const autoCandidate = !group.dm && channelMode === "chat" && group.defaultResponder.kind === "auto" &&
-    (byDusk ? duskWriter() !== null : deciderReady(cfg, "roomRouting"));
-  const historyBeforeSend = autoCandidate
-    ? (() => {
-        const before = store.messagesFor(threadId);
-        const narration = roomTurnNarrationIds(before);
-        return before.filter((m) => m.kind === "text" && m.text && !narration.has(m.id)).slice(-GROUP_CONTEXT_MESSAGES);
-      })()
-    : [];
   const queuedGroup = options.queuedGroup;
   const message = queuedGroup && queuedGroup.length > 0
     ? (() => {
@@ -11783,11 +11749,7 @@ function startGroupTurn(
     const last = availableMembers.find((b) => b.id === lastSpeakerId) ?? availableMembers[0];
     responders = last ? [last] : [];
   }
-  // Auto's responders are a fallback until the decision model answers; the append and the return stay synchronous.
-  const autoRoute = !options.remoteParent && autoCandidate && !goalCoordinator && routableMembers.length > 1 &&
-    roomResponders(text, availableMembers, { kind: "mentions" }, options.mentions).length === 0;
-
-  if (!responders.length && !goalCoordinator && !autoRoute) {
+  if (!responders.length && !goalCoordinator) {
     const defaultArchivedId = group.defaultResponder.kind === "member" ? group.defaultResponder.botId : undefined;
     const defaultArchived = archived.find((member) => member.id === defaultArchivedId);
     let unavailableMessage: string | undefined;
@@ -11818,22 +11780,17 @@ function startGroupTurn(
         .catch(() => undefined);
     }
   };
-  if (!autoRoute) startTitle(goalCoordinator ?? responders[0]!);
+  startTitle(goalCoordinator ?? responders[0]!);
 
   const operation = beginGroupTurnOperation(
     groupId,
     threadId,
-    goalCoordinator || autoRoute ? [] : responders.map((responder) => responder.id),
+    goalCoordinator ? [] : responders.map((responder) => responder.id),
   );
   // Only a person's own chat line; ownerTurnRefusal still proves it is the owner's.
   if (!options.remoteParent && !goalCoordinator && message.role === "user" && !message.via && (!options.trigger || options.trigger.kind === "user" || options.trigger.kind === "owner")) {
     operation.requestMessageId = message.id;
   }
-  const routing = autoRoute
-    ? decideRoomResponder(byDusk ? duskChooser(duskWriter) : decider, roomRoutingInput(group.name, text, routableMembers, historyBeforeSend, userNameFor(group.threadId), options.sender), {
-        signal: operation.cancellation.signal, ...(byDusk ? { timeoutMs: DUSK_ROUTING_TIMEOUT_MS } : {}),
-      })
-    : null;
   if (queuedGroup && queuedGroup.length > 0) {
     operation.queuedQueueIds = queuedGroup.map((item) => item.id);
   }
@@ -11857,26 +11814,11 @@ function startGroupTurn(
       await runGroupGoalOperation({ groupId, threadId, coordinator: goalCoordinator, members, operation });
     } else {
       let round = responders;
-      let routedBy: RoutedBy | undefined;
-      if (routing) {
-        const route = await routing;
-        if (operation.cancelled) return;
-        const picked = route.kind === "member" ? routableMembers.filter((member) => member.id === route.botId)
-          : route.kind === "members" ? routableMembers.filter((member) => route.botIds.includes(member.id))
-            : route.kind === "everyone" ? routableMembers
-              : [];
-        if (picked.length && route.kind !== "fallback") {
-          round = picked;
-          routedBy = { provider: route.provider, probability: Math.round(route.probability * 100) / 100 };
-        }
-        for (const responder of round) operation.botIds.add(responder.id);
-        if (round[0]) startTitle(round[0]);
-      }
       const spoken = new Set<string>();
       const skillAuthoringClaim = { claimed: false };
       const chained = round.length > 1 && chainsMentions(text, round.map((member) => member.name)); if (chained) round = inMentionOrder(round, text);
       if (round.length > 1 && !chained && operation.requestMessageId !== undefined && membersAnswerAtOnce(group, threadId)) {
-        await Promise.all(round.map((responder) => runMemberAtOnce(groupId, threadId, responder, operation, spoken, skillAuthoringClaim, routedBy)));
+        await Promise.all(round.map((responder) => runMemberAtOnce(groupId, threadId, responder, operation, spoken, skillAuthoringClaim)));
         return;
       }
       if (round.length > 1) operation.line = { pending: round.map(responder => responder.id) };
@@ -11891,29 +11833,22 @@ function startGroupTurn(
         const verdict = await waitForChatRoomMember(operation, threadId, responder);
         if (verdict === "stop") break;
         if (verdict === "skip") { spoken.add(responder.id); advanceLine(undefined); continue; }
-        const stamp = routedBy ? { botId: responder.id, routedBy } : undefined;
-        if (stamp) routedRoomReplies.set(threadId, stamp);
         advanceLine(responder.id);
-        let proceed: boolean;
-        try {
-          proceed = await runGroupMemberTurn(
-            groupId,
-            threadId,
-            responder.id,
-            0,
-            spoken,
-            undefined,
-            undefined,
-            () => operation.cancelled,
-            () => groupProviderHandshakeStarted(operation),
-            () => groupProviderHandshakeSettled(operation),
-            skillAuthoringClaim,
-            undefined,
-            operation,
-          );
-        } finally {
-          if (stamp && routedRoomReplies.get(threadId) === stamp) routedRoomReplies.delete(threadId);
-        }
+        const proceed = await runGroupMemberTurn(
+          groupId,
+          threadId,
+          responder.id,
+          0,
+          spoken,
+          undefined,
+          undefined,
+          () => operation.cancelled,
+          () => groupProviderHandshakeStarted(operation),
+          () => groupProviderHandshakeSettled(operation),
+          skillAuthoringClaim,
+          undefined,
+          operation,
+        );
         if (!proceed) break;
       }
     }
@@ -15397,7 +15332,6 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
             name: redactSecretsInText(parsed.data.name), memberIds, section: chief.section,
             setup: {
               bulletin: redactSecretsInText(parsed.data.bulletin ?? ""),
-              defaultResponder: deciderReady(cfg, "roomRouting") ? { kind: "auto", fallbackBotId: chief.id } : { kind: "member", botId: chief.id },
             },
           });
           internalCapability.createdRooms = (internalCapability.createdRooms ?? 0) + 1;

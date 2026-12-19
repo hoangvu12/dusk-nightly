@@ -1,4 +1,3 @@
-import { DRAIN_COALESCE_MAX_ITEMS } from "../admission.ts";
 import { digestPromptLine } from "../digest.ts";
 import { escapeNotes, peerProvenanceNote, webhookPostNote } from "../peer-provenance.ts";
 import { lineNote } from "../provenance-label.ts";
@@ -7,8 +6,6 @@ import { roomReactionNote } from "../reactions.ts";
 import { speakerOf, transcriptText, type PersonName } from "../replies.ts";
 import { roomTurnNarrationIds } from "../room-reply.ts";
 import type { Message, Store } from "../store.ts";
-
-export const GROUP_CONTEXT_MESSAGES = DRAIN_COALESCE_MAX_ITEMS;
 
 export interface RoomLine {
   id: string;
