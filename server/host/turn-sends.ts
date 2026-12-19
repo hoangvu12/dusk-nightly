@@ -15,10 +15,16 @@ export function resumeOnce(deps: { busy: () => boolean; start: (note: string) =>
   }, 400).unref?.();
 }
 
-export type SendOutcome = "posted" | "repeated" | "stopped";
+export type SendOutcome = "posted" | "private" | "repeated" | "stopped" | "capped" | "refused";
+
+/** A room turn's sends, private ones included. */
+export const ROOM_SENDS_PER_TURN = 3;
 
 const RESULTS: Record<SendOutcome | "lost", { text: string; isError?: true }> = {
   posted: { text: "Sent." },
+  private: { text: "Sent privately to your person." },
+  capped: { text: `Not sent: a turn in a room sends at most ${ROOM_SENDS_PER_TURN} messages. End your turn.`, isError: true },
+  refused: { text: "Not sent: this room can't reach your person privately. Ask them to open their own chat with you.", isError: true },
   repeated: { text: "Not sent again: the chat already shows this message." },
   stopped: { text: "Not sent: the person stopped this turn.", isError: true },
   lost: { text: "Not sent: nothing reached the chat.", isError: true },
@@ -31,6 +37,7 @@ interface Turn {
   privateText: string;
   endSent: boolean;
   sentAny: boolean;
+  delivered: number;
   endCall?: string;
   endArmed: boolean;
   interrupted: boolean;
@@ -38,12 +45,14 @@ interface Turn {
 
 export interface TurnSendsDeps {
   publishUnreported(threadId: string, sent: SentMessage): void;
+  /** How many sends a turn in this thread may deliver; undefined for no limit. */
+  sendCap?(threadId: string): number | undefined;
   interrupt(threadId: string): void;
   log?: (line: string) => void;
 }
 
-const fresh = (turnId: string | undefined, recovery: boolean): Turn =>
-  ({ turnId, recovery, outcomes: [], privateText: "", endSent: false, sentAny: false, endArmed: false, interrupted: false });
+const fresh = (turnId: string | undefined, recovery: boolean, delivered = 0): Turn =>
+  ({ turnId, recovery, outcomes: [], privateText: "", endSent: false, sentAny: false, delivered, endArmed: false, interrupted: false });
 
 const endsTurn = (title: string | undefined, input: unknown) => { const send = sendCall(title, input); return send.kind === "send" && send.endTurn; };
 
@@ -76,7 +85,8 @@ export function createTurnSends(deps: TurnSendsDeps) {
     mark(event: RuntimeEvent): RuntimeEvent {
       const { threadId } = event;
       if (event.type === "turn.started") {
-        turns.set(threadId, fresh(event.turnId, resuming.delete(threadId)));
+        const prior = turns.get(threadId);
+        turns.set(threadId, fresh(event.turnId, resuming.delete(threadId), prior?.turnId !== undefined && prior.turnId === event.turnId ? prior.delivered : 0));
         return event;
       }
       const turn = turns.get(threadId);
@@ -111,11 +121,18 @@ export function createTurnSends(deps: TurnSendsDeps) {
     privateText(threadId: string, text: string): void {
       turnOf(threadId).privateText += text;
     },
+    admits(threadId: string): boolean {
+      const cap = deps.sendCap?.(threadId);
+      return cap === undefined || turnOf(threadId).delivered < cap;
+    },
     landed(threadId: string, sent: { text: string; endTurn?: boolean }, outcome: SendOutcome): void {
       const turn = turnOf(threadId);
       turn.outcomes.push({ text: sent.text, outcome });
-      if (outcome === "stopped") return;
-      if (outcome === "posted") turn.sentAny = true;
+      if (outcome === "stopped" || outcome === "capped" || outcome === "refused") return;
+      if (outcome === "posted" || outcome === "private") {
+        turn.sentAny = true;
+        turn.delivered += 1;
+      }
       if (sent.endTurn) turn.endSent = true;
     },
     endedNeedingResume(threadId: string, engine: string): boolean {
@@ -137,7 +154,7 @@ export function createTurnSends(deps: TurnSendsDeps) {
       if (ctx.method !== "POST" || ctx.path !== SEND_MESSAGE_PATH) return PASS;
       const body = await ctx.readBody().catch(() => null) as Record<string, unknown> | null;
       if (typeof body?.text !== "string" || !body.text.trim()) return void ctx.json(ctx.res, 400, { error: "text must be the message to send." });
-      return void ctx.json(ctx.res, 200, deliver(ctx.threadId, { text: body.text, endTurn: body.end_turn === true }));
+      return void ctx.json(ctx.res, 200, deliver(ctx.threadId, { text: body.text, endTurn: body.end_turn === true, ...(body.to === "dm" ? { privately: true as const } : {}) }));
     },
   };
 }

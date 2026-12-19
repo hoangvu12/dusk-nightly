@@ -178,7 +178,7 @@ const BUILT_IN_ICONS: ReadonlyArray<[RegExp, TraceToolIcon]> = [
   [/^(?:publish_page|unpublish_page|[a-z_]*page_publish[a-z_]*|pages?_[a-z_]+)$/, "page"],
   [/^(?:show_html|show_widget|render_widget|show_chart|show_table|show_card|widget|[a-z_]*_card)$/, "widget"],
   [/^(?:coordinate_bots|ask_bots?|delegate|task|agent|assignment_(?:status|control)|send_to_bot|raise_escalation|select_computer|create_bot)$/, "bots"],
-  [/^(?:(?:open|start|list|close|retry)_threads?|list_bots|list_rooms|list_room_targets|post_to_room|create_room|manage_room)$/, "bots"],
+  [/^(?:(?:open|start|list|close|retry)_threads?|list_bots|list_rooms|list_room_targets|list_group_bots|read_group_chat|post_to_room|create_room|manage_room)$/, "bots"],
   [/^(?:phone|android|adb)(?:_[a-z_]+)?$/, "phone"],
   [/^(?:todowrite|update_plan|plan|think)$/, "plan"],
   [/^(?:generate_image|image_generation|imagegen|create_image)$/, "image"],

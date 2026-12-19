@@ -377,6 +377,23 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       text: `Rooms you can post into:\n${lines.join("\n")}\n\nUse post_to_room with one of these ids. A post adds one message to the room; it does not start anyone's turn, so nobody replies to it automatically.${blocked}`,
     };
   }
+  if (name === "list_group_bots") {
+    const r = await api("/api/internal/group-bots");
+    if (r.error) return { text: String(r.error), isError: true };
+    const bots = Array.isArray(r.bots) ? r.bots.filter(jsonRecord) : [];
+    return { text: `Bots in ${String(r.room)}:\n${bots.map((bot) => `- ${String(bot.name)} [id: ${String(bot.id)}]${bot.title ? `, ${String(bot.title)}` : ""}${bot.you ? " (you)" : ""}`).join("\n")}` };
+  }
+  if (name === "read_group_chat") {
+    const query = new URLSearchParams();
+    if (typeof args.before === "string" && args.before.trim()) query.set("before", args.before.trim());
+    if (args.limit !== undefined) query.set("limit", String(args.limit));
+    const r = await api(`/api/internal/group-chat?${query.toString()}`);
+    if (r.error) return { text: String(r.error), isError: true };
+    const messages = Array.isArray(r.messages) ? r.messages.filter(jsonRecord) : [];
+    if (!messages.length) return { text: `Nothing earlier in ${String(r.room)}.` };
+    const more = typeof r.earlier === "string" ? `\n\nEarlier messages exist: call again with before: "${r.earlier}".` : "";
+    return { text: `${String(r.room)}, oldest first:\n${messages.map((message) => `[${String(message.id)}] ${String(message.text)}`).join("\n")}${more}` };
+  }
   if (name === "post_to_room") {
     const groupId = String(args.group_id ?? "").trim();
     const message = String(args.message ?? "").trim();

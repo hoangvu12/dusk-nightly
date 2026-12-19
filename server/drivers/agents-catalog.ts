@@ -295,6 +295,23 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {
+    name: "list_group_bots",
+    description: "The bots in this group room right now, with their ids and roles. Check it before you @mention someone or say who is here.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+  },
+  {
+    name: "read_group_chat",
+    description: "Read this group room's conversation further back than you remember, oldest first, as everyone in it saw it. It reads only this room, never anyone's private chats.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        before: { type: "string", description: "A message id from an earlier page: read the messages before it. Omit for the newest." },
+        limit: { type: "integer", description: "How many messages, 1 to 100. Default 30." },
+      },
+    },
+  },
+  {
     name: "select_computer",
     description:
       "Choose where this conversation does computer work. Call with no arguments to see the real choices and the current place. A computer comes last: when one of your MCP servers, connected apps or skills covers the site or job, use it and start no computer; auto points you to such a tool instead of starting one. For a screen task, select the place the person asked for, or when they left it open a suitable one or auto, without asking them to use menus. Browser-only work can stay in the browser; work needing desktop apps or something the browser lacks gets an available desktop computer, unasked. Never move work from a computer they named to another one. dusk bot reuses an existing computer first; with a configured provider it can start or provision one for the task, never for ordinary chat or just to inspect availability; their own VPS needs no provider key. A pending result means end this turn at once: dusk bot resumes the original request with that computer's real tools, and you then carry it out without redoing what is done; until then, don't use the old tools or claim it done. This cannot change permissions, override Off, or switch a teammate, routine or channel.",
@@ -952,6 +969,8 @@ const CLOUD_HOME_SURFACE = {
   description: "auto = suitable configured computer, cloud = the bot's sandboxed computer on your own VPS, browser = built-in browser. Omit to list. This server runs in the cloud: the user's own computer and a Local VM are not places here.",
 };
 
+const GROUP_ONLY_TOOL_NAMES = new Set(["list_group_bots", "read_group_chat"]);
+
 export function hiddenInRooms(name: string): boolean {
   return ROOM_REFUSED_TOOL_NAMES.has(name) || BOT_SETUP_TOOL_NAMES.has(name);
 }
@@ -981,6 +1000,7 @@ function catalogTools(profile: CatalogProfile) {
     (profile.screenAccess === true || tool.name !== "request_screen_access") &&
     (profile.slack === true || !SLACK_TOOL_NAMES.has(tool.name)) &&
     (profile.room !== true || !hiddenInRooms(tool.name)) &&
+    (profile.room === true || !GROUP_ONLY_TOOL_NAMES.has(tool.name)) &&
     (profile.pageReader === true || tool.name !== READ_PAGES_TOOL) &&
     (profile.artifacts === true || !ARTIFACT_TOOL_NAMES.has(tool.name)) &&
     (profile.nativeWeb !== true || tool.name !== "web_search_many"));

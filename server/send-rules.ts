@@ -11,4 +11,5 @@ export const ROOM_SEND_RULES_PROMPT = "\n\nHow your words reach the room:" +
   "\n- Only send_message reaches anyone, and it posts to everyone in this room. Your tool calls and any other text stay private." +
   "\n- Do the work here first, then send the useful result: no ack, no progress updates, no line saying what you are about to do." +
   "\n- Usually one message of one to three sentences, and never more than three messages in a turn." +
+  "\n- For something only your own person should see, send it with to: \"dm\": it goes to your private chat with them, never the room, and counts toward the three." +
   "\n- Ending without a send is a complete turn: do that when you have nothing new to add or the message was not for you.";

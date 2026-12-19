@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RuntimeEvent } from "../contracts.ts";
-import { createTurnSends, resumeOnce } from "./turn-sends.ts";
+import { createTurnSends, resumeOnce, ROOM_SENDS_PER_TURN } from "./turn-sends.ts";
 
 const THREAD = "th";
 const at = (fields: Record<string, unknown>) => ({ eventId: "e", provider: "codex", threadId: THREAD, turnId: "t1", createdAt: "2026-12-18T00:00:00.000Z", ...fields }) as unknown as RuntimeEvent;
@@ -156,5 +156,31 @@ describe("the resume after a reply that stayed private", () => {
     vi.useRealTimers();
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain("If they are owed it and your last send did not say it, send it now with send_message; otherwise send nothing.");
+  });
+});
+
+describe("a room turn's sends", () => {
+  it("delivers at most three, private ones included, across a resumed attempt of the same turn, and starts over on the next turn", () => {
+    const sends = createTurnSends({ sendCap: () => ROOM_SENDS_PER_TURN, publishUnreported: () => {}, interrupt: () => {} });
+    const land = (text: string, outcome: "posted" | "private") => {
+      if (!sends.admits(THREAD)) sends.landed(THREAD, { text }, "capped");
+      else sends.landed(THREAD, { text }, outcome);
+      return sends.deliver(THREAD, { text, endTurn: false });
+    };
+    sends.mark(started);
+    expect(land("One.", "posted")).toEqual({ text: "Sent." });
+    expect(land("Just for you.", "private")).toEqual({ text: "Sent privately to your person." });
+    sends.mark(started);
+    expect(land("Three.", "posted")).toEqual({ text: "Sent." });
+    expect(land("Four.", "posted")).toEqual({ text: "Not sent: a turn in a room sends at most 3 messages. End your turn.", isError: true });
+    sends.mark(at({ type: "turn.started", turnId: "t2" }));
+    expect(sends.admits(THREAD)).toBe(true);
+  });
+
+  it("has no limit outside a room", () => {
+    const sends = createTurnSends({ publishUnreported: () => {}, interrupt: () => {} });
+    sends.mark(started);
+    for (let n = 0; n < 5; n++) sends.landed(THREAD, { text: `Line ${n}.` }, "posted");
+    expect(sends.admits(THREAD)).toBe(true);
   });
 });

@@ -23,7 +23,7 @@ import { autoCompactWindow } from "./drivers/claude.ts"; import { moveCodexModel
 import { RoomContextTracker, roomResetNote } from "./room-context.ts";
 import { createRoomTranscript, GROUP_CONTEXT_MESSAGES } from "./host/room-transcript.ts";
 import { createRoomSessions } from "./host/room-sessions.ts";
-import { ROOM_WALL_REFUSAL, roomWallRefused, walledRoom } from "./room-wall.ts";
+import { ROOM_WALL_REFUSAL, roomWallRefused, walledRoom } from "./room-wall.ts"; import { createGroupTools } from "./host/group-tools.ts";
 import { ownerTurnRefusal, createCloudRoutineAuthors, ownerOnlyConversation } from "./cloud-owner-turns.ts"; import { createOwnHome } from "./own-home.ts"; import { createPlacesElsewhere } from "./places-elsewhere.ts"; import { createPlacesElsewhereRoutes } from "./routes/places-elsewhere.ts"; import { roomTurnFolder } from "./room-folder.ts"; import { cloudConnectedAppsBrokerUrl, startCloudHomeConnectedApps, stopCloudHomeConnectedApps } from "./cloud-connected-apps.ts"; import { createTeamConnectionsHost } from "./host/team-connections-host.ts"; import { createCloudOwnerTurns } from "./host/cloud-owner-turns.ts"; import { createTeamConnectionRoutes } from "./routes/team-connections.ts";
 import { STATUS_REPLY_TIMEOUT_MS } from "./runtime/status-reply.ts"; import { outputSchemaProblem } from "./runtime/output-check.ts"; import { createSubmitOutputRoutes } from "./routes/submit-output.ts"; import { createCoordinator, type ComposedTurn, type CoordinateBotsCall, type Coordinator, type HandoffOpener, type HandoffOptions, type HandoffView, type HostTurnResult } from "./coordinator.ts";
 import { queuedBehindPersonText, turnWaitedOnPerson, UnansweredApprovals } from "./waiting-on-person.ts";
@@ -86,7 +86,7 @@ import { RoomTurnDeadline, RoomTurnStallRegistry, effectiveRoomTurnTimeoutMinute
 import { roomTurnEnd, type RoomClaimEnd } from "./room-turn-end.ts";
 import { applyHoldDirective, classifyHoldDirective, heldMemberLine, rememberHeldMessage, stopWordPlacement } from "./room-holds.ts";
 import { createPersonStop } from "./host/person-stop.ts"; import { createTurnOrder } from "./host/turn-order.ts"; import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts"; import { settleParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts"; import type { DirectSendInput, DirectSendReceipt } from "./direct-send.ts";
-import { AWAITED_SENT_NEXT, PEER_MESSAGE_MAX } from "./peer-brief.ts"; import { ALL_DELIVERED, WAIT_IN_ROOM, waitForHelpers } from "./coordinate-wait.ts"; import { crossReadTarget, roomSharedWith } from "./cross-bot-read.ts"; import { roomTurnNarrationIds } from "./room-reply.ts"; import { createStreamedReply, runsNotice } from "./host/streamed-reply.ts"; import { createTurnSends, resumeOnce } from "./host/turn-sends.ts"; import { sentEvent } from "./harness/status-calls.ts"; import { answeredAboveNote, cleanBotVoice, mentionCueNote, roomTalkRules, roomTurnVoiceNote } from "./group-voice.ts"; import { asksFor, MentionChain } from "./room-mention-chain.ts"; import { teammatesNote } from "./teammates-note.ts";
+import { AWAITED_SENT_NEXT, PEER_MESSAGE_MAX } from "./peer-brief.ts"; import { ALL_DELIVERED, WAIT_IN_ROOM, waitForHelpers } from "./coordinate-wait.ts"; import { crossReadTarget, roomSharedWith } from "./cross-bot-read.ts"; import { roomTurnNarrationIds } from "./room-reply.ts"; import { createStreamedReply, runsNotice } from "./host/streamed-reply.ts"; import { createTurnSends, resumeOnce, ROOM_SENDS_PER_TURN } from "./host/turn-sends.ts"; import { sentEvent } from "./harness/status-calls.ts"; import { answeredAboveNote, cleanBotVoice, mentionCueNote, roomTalkRules, roomTurnVoiceNote } from "./group-voice.ts"; import { asksFor, MentionChain } from "./room-mention-chain.ts"; import { teammatesNote } from "./teammates-note.ts";
 import { pickComputer } from "./computer-selection.ts";
 import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
 import { chartRenderer, compileChart, dataEngine, validateVegaLite } from "./data/deps.ts";
@@ -1415,7 +1415,7 @@ utilityParentPort?.on("message", (event) => {
 
 const quickFallback = new QuickModelFallback({ file: join(DATA_DIR, "refused-quick-models.json"), publish: (event) => bus.publish(event), stopped: (threadId) => directRequestOwners.get(threadId)?.stopped === true });
 const rateLimits = createRateLimitWaits(); const bus = new EventBus(undefined, (event) => turnSends.isEndSendStopError(event) || quickFallback.take(event), { statusLanguage: (threadId) => threadLanguage(threadId), mark: (instanceId, event) => turnSends.mark(rateLimits.mark(instanceId, event)) });
-const turnSends = createTurnSends({ interrupt: (threadId) => void runningTurnEngines.get(threadId)?.adapter.interruptTurn(threadId).catch(() => {}), publishUnreported: (threadId, sent) => { const engine = runningTurnEngines.get(threadId); bus.publish(sentEvent({ provider: engine?.driverKind ?? "dusk", providerInstanceId: engine?.instanceId, threadId, createdAt: new Date().toISOString(), turnId: liveTurnByThread.get(threadId) }, sent)); } });
+const turnSends = createTurnSends({ sendCap: (threadId) => store.groupByThread(threadId) ? ROOM_SENDS_PER_TURN : undefined, interrupt: (threadId) => void runningTurnEngines.get(threadId)?.adapter.interruptTurn(threadId).catch(() => {}), publishUnreported: (threadId, sent) => { const engine = runningTurnEngines.get(threadId); bus.publish(sentEvent({ provider: engine?.driverKind ?? "dusk", providerInstanceId: engine?.instanceId, threadId, createdAt: new Date().toISOString(), turnId: liveTurnByThread.get(threadId) }, sent)); } });
 // the store is made further down; the bus only delivers once turns run
 const runtimeTrail = traceRuntimeEvents(bus, (threadId) => store.botByThread(threadId)?.id ?? store.groupByThread(threadId)?.id);
 bus.attach(registry.instances());
@@ -6971,10 +6971,18 @@ bus.subscribe((event: RuntimeEvent) => {
     const row = stoppedTurnRow(store.messagesFor(event.threadId), turnId, byPerson);
     if (row) pushMessage(row);
   };
-  const pushAssistantText = (text: string, turnId: string | undefined, sent?: { text: string; endTurn?: boolean }) => {
+  const pushAssistantText = (text: string, turnId: string | undefined, sent?: { text: string; endTurn?: boolean; privately?: true }) => {
     const spoken = assistantTranscript(text);
     if (spoken.kind === "stopped") {
       pushStoppedTurn(turnId);
+      return;
+    }
+    if (sent && !turnSends.admits(event.threadId)) {
+      turnSends.landed(event.threadId, sent, "capped");
+      return;
+    }
+    if (sent?.privately && group && speaker) {
+      turnSends.landed(event.threadId, sent, sendToOwnPerson(speaker.botId, event.threadId, spoken.text) ? "private" : "refused");
       return;
     }
     const voiced = cleanBotVoice(spoken.text, (speaker ?? bot)?.name); if (voiced.taggedLine && turnId && group && !personTaggedTurns.has(`${event.threadId}:${turnId}`)) personTaggedTurns.set(`${event.threadId}:${turnId}`, voiced.taggedLine);
@@ -9520,6 +9528,15 @@ function routineSourceOwner(run: Pick<RoutineRun, "botId" | "sourceThreadId" | "
 }
 
 function mainThreadTasks(botId: string) { const tasks = store.tasks(botId), own = store.bot(botId)?.defaultBot?.person ? [...tasks].sort((a, b) => a.createdAt - b.createdAt)[0]?.threadId : undefined; const listed = CLOUD_TEAM ? tasks.filter((task) => teamHost.audienceOf(task.threadId) === "team" || task.threadId === own) : CLOUD_HOME ? tasks.filter((task) => !cloudGuestOpened(task.threadId)) : tasks; return listed.map((task) => messengerHost.isMessengerThread(task.threadId) ? { ...task, chatApp: true } : task); }
+/** A room send to the speaking bot's own person: its main 1:1 chat, never the room, and only where that person is the owner. */
+function sendToOwnPerson(botId: string, roomThreadId: string, text: string): boolean {
+  if (CLOUD_TEAM || cloudGuestDriven(roomThreadId)) return false;
+  const target = botMainThread(botId);
+  if (!target) return false;
+  store.appendMessage(target, { role: "bot", kind: "text", text });
+  return true;
+}
+
 function botMainThread(botId: string): string | undefined {
   return mainThread(mainThreadTasks(botId), store.bot(botId)?.threadId, store.bot(botId)?.mainThreadChoice);
 }
@@ -10467,6 +10484,7 @@ function teammateReportContext(requestId: string, readerBotId?: string): string 
 }
 
 const roomTranscript = createRoomTranscript({ store, teammateReportContext });
+const groupTools = createGroupTools({ room: (threadId) => store.groupByThread(threadId), bot: (id) => store.bot(id), window: (threadId, reader) => roomTranscript.window(threadId, userNameFor(threadId), undefined, reader) });
 
 const roomPostBudgets = new Map<string, RoomPostBudget>();
 const ROOM_POST_MAX_CHARS = 4_000;
@@ -14360,6 +14378,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
           return json(res, status, { error: error instanceof Error ? error.message : "could not run the command" });
         }
       }
+      if (groupTools.internal({ method, path, url, botId: internalSender.id, threadId: internalCapability.threadId, json: (status, body) => json(res, status, body) }) !== PASS) return;
       if (method === "GET" && path === "/api/internal/rooms") {
         const from = internalSender;
         const fromThreadId = internalCapability.threadId;

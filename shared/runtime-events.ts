@@ -129,7 +129,9 @@ export type RuntimeEvent = RuntimeEventBase &
     | { type: "item.completed"; itemType: "tool"; ok: boolean; output?: string }
     /** `sent`: the bot's send_message call, the only text of a person-facing turn that reaches the person; any other
      * assistant text there is private. `endTurn`: the call asked for its turn to end with this message. */
-    | { type: "item.completed"; itemType: "assistant_text"; text: string; sent?: true; endTurn?: true }
+    | { type: "item.completed"; itemType: "assistant_text"; text: string; sent?: true; endTurn?: true;
+      /** A room send meant for the bot's own person only, never the room. */
+      privately?: true }
     /** Provider-generated raster bytes, folded into the private attachment
      * store and never forwarded to renderer SSE. */
     | { type: "item.completed"; itemType: "assistant_image"; data: string; alt?: string }

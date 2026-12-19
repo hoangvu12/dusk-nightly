@@ -62,6 +62,7 @@ export function statusCallText(title: string | undefined, input: unknown): strin
 export interface SentMessage {
   text: string;
   endTurn: boolean;
+  privately?: true;
 }
 
 export type SendCall = { kind: "other" } | { kind: "unreadable" } | ({ kind: "send" } & SentMessage);
@@ -70,7 +71,9 @@ export function sendCall(title: string | undefined, input: unknown): SendCall {
   const name = bareName(title);
   const args = parsed(input);
   const message = (value: unknown): SendCall =>
-    record(value) && typeof value.text === "string" && value.text.trim() ? { kind: "send", text: value.text, endTurn: value.end_turn === true } : { kind: "unreadable" };
+    record(value) && typeof value.text === "string" && value.text.trim()
+      ? { kind: "send", text: value.text, endTurn: value.end_turn === true, ...(value.to === "dm" ? { privately: true as const } : {}) }
+      : { kind: "unreadable" };
   if (name === SEND_MESSAGE_TOOL) return message(args);
   if (name === USE_TOOL && record(args) && args.name === SEND_MESSAGE_TOOL) return message(args.arguments);
   return { kind: "other" };
@@ -100,6 +103,7 @@ export function sentEvent(base: Pick<RuntimeEvent, "provider" | "providerInstanc
   return {
     eventId: newId(), provider: base.provider, providerInstanceId: base.providerInstanceId, threadId: base.threadId, createdAt: base.createdAt,
     turnId: base.turnId, type: "item.completed", itemType: "assistant_text", text: sent.text, sent: true, ...(sent.endTurn ? { endTurn: true as const } : {}),
+    ...(sent.privately ? { privately: true as const } : {}),
   };
 }
 
