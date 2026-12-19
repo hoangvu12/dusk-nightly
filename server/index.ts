@@ -233,13 +233,10 @@ import {
   GROUP_GOAL_WAIT_MAX_MS,
   groupGoalCompletionTurnId,
   parseGroupGoalDecision,
-  runGoalRun,
-  selectGroupGoalCoordinator,
   type GoalStepOutcome,
 } from "./group-goal-run.ts";
-import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
 import { createGoalTurns } from "./host/goal-turns.ts";
-import { createGoalCards, type LiveGoalRun } from "./host/goal-cards.ts";
+import { createGoalCards } from "./host/goal-cards.ts";
 import { createOneOnOneGoals } from "./host/one-on-one-goals.ts";
 
 import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
@@ -3623,7 +3620,6 @@ type GroupTurnOperation = {
   line?: RoomRoundLine;
   /** The person's room line this run answers (its member turns, mentions included, act for whoever wrote it), or the handed-on work it does. */
   requestMessageId?: string; handedFor?: HandedRun;
-  goalRun?: LiveGoalRun;
   /** Member runs this operation started, and whether each is still in its provider handshake. */
   runs?: Map<string, boolean>;
 };
@@ -3944,7 +3940,7 @@ function runRoomNode(node: HandoffView, group: GroupRecord, bot: BotRecord, sign
 }
 
 function runRoomRootTurn(node: HandoffView, group: GroupRecord, bot: BotRecord, signal: AbortSignal, composed: ComposedTurn): Promise<HostTurnResult> {
-  if (composed.turn === "rerun" && node.goalRunId && !goalRunLive(group.id, node.threadId, node.goalRunId)) {
+  if (composed.turn === "rerun" && node.goalRunId) {
     return Promise.resolve({ ok: false, text: "The goal run this step belonged to ended with the restart." });
   }
   if (composed.turn === "rerun") {
@@ -3954,7 +3950,7 @@ function runRoomRootTurn(node: HandoffView, group: GroupRecord, bot: BotRecord, 
   return runRoomNode(node, group, bot, signal, undefined, (operation, result, coordination) =>
     runGroupMemberTurn(group.id, node.threadId, bot.id, 0, new Set(), composed.text, error => { result.stopReason = error; }, () => operation.cancelled,
       () => groupProviderHandshakeStarted(operation), () => groupProviderHandshakeSettled(operation), undefined,
-      { roomHandoffId: node.id, systemInstructions: "", followMentions: true, result, coordination, ...(node.goalRunId ? { goalRunId: node.goalRunId } : {}) }, operation));
+      { roomHandoffId: node.id, systemInstructions: "", followMentions: true, result, coordination }, operation));
 }
 
 function runRootTurn(node: HandoffView, bot: BotRecord, signal: AbortSignal, composed: ComposedTurn): Promise<HostTurnResult> {
@@ -4309,9 +4305,6 @@ function beginGroupTurnOperation(
 function finishGroupTurnOperation(groupId: string, operation: GroupTurnOperation) {
   roomMemberLock.releaseThread(operation.threadId);
   roomTurnEnded(operation);
-  if (operation.goalRun && !operation.goalRun.finished) {
-    finishGroupGoalRun(groupId, operation, "failed", "The team run ended before the lead reported an outcome.");
-  }
   clearCancelledProviderHandshake(operation.threadId, `group:${operation.id}`);
   for (const run of operation.runs?.keys() ?? []) clearCancelledProviderHandshake(run, `group:${operation.id}`);
   const operations = groupTurnOperations.get(groupId);
@@ -4323,22 +4316,6 @@ function finishGroupTurnOperation(groupId: string, operation: GroupTurnOperation
   // Drain at the true end: no later event fires once the run settles, and this entry held 1:1 messages queued behind the room.
   drainQueuedSends();
   drainQueuedChannelSends();
-}
-
-function finishGroupGoalRun(
-  groupId: string,
-  operation: GroupTurnOperation,
-  status: Exclude<GroupGoalRunStatus, "working">,
-  detail: string,
-): void {
-  goalCards.finish(operation.threadId, operation.goalRun, status, detail, () => {
-    const group = store.group(groupId);
-    return group?.dm ? group.threadId === operation.threadId : Boolean(group && store.groupTaskByThread(group.id, operation.threadId));
-  });
-}
-
-function updateGroupGoalRunProgress(operation: GroupTurnOperation, detail: string): void {
-  goalCards.progress(operation.threadId, operation.goalRun, detail);
 }
 
 type GroupMemberBotAvailability = "ready" | "busy" | "unavailable" | "cancelled" | "timed_out";
@@ -4582,7 +4559,6 @@ function cancelGroupTurnOperations(
     if (operation.threadId !== threadId) continue;
     operation.cancelled = true;
     operation.cancellation.abort();
-    finishGroupGoalRun(groupId, operation, outcome.status, outcome.detail);
     if (operation.providerHandshakePending) {
       markCancelledProviderHandshake(operation.threadId, `group:${operation.id}`);
     }
@@ -9565,25 +9541,13 @@ function syncRoutineRunToSource(run: RoutineRun): string | null {
   return sourceThreadId;
 }
 
-async function interruptRoutineGroupGoal(
-  groupId: string | undefined,
+async function interruptRoutineGoal(
   threadId: string,
   outcome?: { status: "stopped" | "limit-reached"; detail: string },
 ): Promise<void> {
-  if (!groupId) {
-    oneOnOneGoals.stop(threadId, outcome);
-    const owner = store.botByThread(threadId);
-    if (owner) await interruptDirectThread(owner.id, threadId);
-    return;
-  }
-  const speaker = groupSpeakers.get(threadId);
-  const bot = speaker ? store.bot(speaker.botId) : undefined;
-  cancelGroupTurnOperations(groupId, threadId, outcome);
-  revokeInternalCapabilitiesForThread(threadId);
-  await (bot ? runningTurnInstance(bot, threadId) : null)
-    ?.adapter.interruptTurn(threadId)
-    .catch(() => {});
-  closeOpenApprovals(threadId);
+  oneOnOneGoals.stop(threadId, outcome);
+  const owner = store.botByThread(threadId);
+  if (owner) await interruptDirectThread(owner.id, threadId);
 }
 
 /** Cancellation flags flip synchronously; the awaited work only drains capabilities and interrupts started processes. */
@@ -9657,22 +9621,7 @@ const runHealth = startRunHealth({ dataDir: DATA_DIR, turns: () => liveTurnByThr
   hasPendingDelegations: runtimeWorkPending, refusedHandoff: refusedHandoffs.take, handedOffWorkLive: (threadId) => coordinator.outstandingFor(threadId).length > 0,
   routineTurn: (threadId) => directRequestOwners.get(threadId)?.automation !== undefined,
   botState: unattendedDispatchState,
-  goalState: (groupId, coordinatorBotId) => {
-    if (!groupId) return unattendedDispatchState(coordinatorBotId);
-    const group = store.group(groupId);
-    const coordinator = store.bot(coordinatorBotId);
-    if (
-      !group ||
-      group.dm ||
-      roomSetupPending(group) ||
-      !coordinator ||
-      coordinator.hidden ||
-      !group.memberIds.includes(coordinator.id)
-    ) {
-      return "missing";
-    }
-    return groupIsWorking(group) || coordinator.busy ? "busy" : "ready";
-  },
+  goalState: unattendedDispatchState,
   createTask: (botId, title, run) => {
     const task = store.createTask(botId, title, false, undefined, undefined, undefined, undefined, undefined, false, true);
     // On a Cloud home the routine's writer opens a run's conversation; a webhook run is the owner's, but its payload never counts as the owner's words.
@@ -9686,7 +9635,6 @@ const runHealth = startRunHealth({ dataDir: DATA_DIR, turns: () => liveTurnByThr
     if (limitResetRoutineOf(routines, run.routineId)) { const source = run.target === "bot" ? routineSourceOwner(run) : null; return source && !source.group && source.bot.id === run.botId ? source.threadId : null; }
     return automationDestinations.runChat(run) ?? null;
   }, chatBusy: (botId, threadId) => threadBusy(botId, threadId) || hasQueuedSteeredMessages(botId, threadId),
-  createGoalTask: (groupId, title) => store.createGroupTask(groupId, title, false),
   isResultsThread: (botId, threadId) => {
     const bot = store.bot(botId);
     const task = store.taskByThread(botId, threadId);
@@ -9705,16 +9653,8 @@ const runHealth = startRunHealth({ dataDir: DATA_DIR, turns: () => liveTurnByThr
   startTurn: async (botId, threadId, prompt, runOn, triggerSource, onDispatchError) => {
     const prefs = [proactive.prefs.block(), proactive.commitments.block()].filter(Boolean).join("\n\n"); if (!companyShutdown) await startTurn(botId, prefs ? `${prompt}\n\n${prefs}` : prompt, { threadId, runOn, automationSource: triggerSource, onDispatchError });
   }, postReply: (botId, threadId, text, run) => { const bot = store.bot(botId); if (!bot) throw new Error("The bot is gone"); const turnId = randomUUID(), reportThread = routineSourceThread(run); store.appendMessage(threadId, { role: "bot", kind: "text", text, turnId, turnTerminal: true, turnCompletedAt: Date.now(), turnSucceeded: true }); const quiet = reportThread === threadId && automationReports.quietInItsChat(run, turnId); if (!reportThread || (reportThread === threadId && !quiet)) store.patchTask(botId, threadId, { unread: true }); if (reportThread !== threadId) automationReports.runSettled(run, turnId); else if (!quiet && doneNotice.atTurnEnd({ botId, threadId, review: false, ok: true, routine: true }) === "notify" && !personWaits.atTurnEnd(threadId, text)) notify(buildNotification("done", bot, threadId, text, { avatarUrl: bot.avatarUrl }), { routine: true }); },
-  startGoal: async (groupId, threadId, prompt, coordinatorBotId, runId, _onDispatchError) => {
-    if (!groupId) {
-      oneOnOneGoals.start(coordinatorBotId, threadId, prompt, { runId });
-      return;
-    }
-    startGroupTurn(groupId, prompt, undefined, undefined, "goal", undefined, {
-      threadId,
-      goalCoordinatorBotId: coordinatorBotId,
-      goalRunId: runId,
-    });
+  startGoal: async (threadId, prompt, botId, runId) => {
+    oneOnOneGoals.start(botId, threadId, prompt, { runId });
   },
   interruptTurn: async (botId, threadId) => {
     const bot = botForThread(botId, threadId);
@@ -9728,7 +9668,7 @@ const runHealth = startRunHealth({ dataDir: DATA_DIR, turns: () => liveTurnByThr
       closeOpenApprovals(threadId);
     }
   },
-  interruptGoal: interruptRoutineGroupGoal,
+  interruptGoal: interruptRoutineGoal,
   onRunChanged: (run) => { trail("routine.run", { routine: run.routineId, run: run.id, bot: run.botId, thread: run.threadId, status: run.status, trigger: run.triggerSource }); const routine = routines?.listRoutines().find((one) => one.id === run.routineId); if (routineDone(run)) { const done = runOutcome(run); experience("routine_done", { outcome: done.outcome, trigger: runTrigger(run), ...(done.reason && done.outcome !== "ok" ? { reason: done.reason } : {}) }); } if (run.status === "completed" && usageSignals.enabled()) usageSignals.used("routine"); usageOutbox.run(run, { every: runEvery(routine?.schedule as Parameters<typeof runEvery>[0], run.triggerSource === "webhook"), routine: hashId(usageSignals.salt(), run.routineId) }); cloudHealth?.noteRoutineRun(run); if (!routineHost.limitSkipped(run.id)) syncRoutineRunToSource(run); routineGuard.changed(run); },
   onRunCut: (run) => run.groupId ? coordinator.cancelRoom(run.groupId, run.threadId!, ROUTINE_RESTARTED) : coordinator.cancelDirect(run.threadId!, ROUTINE_RESTARTED),
   onRunFailed: (run, alert) => {
@@ -10442,10 +10382,7 @@ type GroupTurnOrchestration = {
   turnRestartNote?: string;
   followMentions: boolean;
   result: { replyText?: string; outcome?: GroupMemberTurnOutcome; stopReason?: string | null };
-  onClaimed?: () => void;
-  onTurnStarted?: (turnId: string) => void;
   coordination?: { id: string; settle: (outcome: HostTurnResult) => void };
-  goalRunId?: string;
 };
 
 function teammateReportContext(requestId: string, readerBotId?: string): string {
@@ -10504,11 +10441,6 @@ function answeredSince(threadId: string, latestUser: Message | undefined, selfId
     if (message.role === "bot" && message.kind === "text" && message.text?.trim() && message.from && message.from.botId !== selfId && !narration.has(message.id)) names.add(message.from.name);
   }
   return [...names];
-}
-
-function goalRunLive(groupId: string, threadId: string, runId: string): boolean {
-  return [...(groupTurnOperations.get(groupId) ?? [])].some((operation) =>
-    !operation.cancelled && operation.threadId === threadId && operation.goalRun?.runId === runId && !operation.goalRun.finished);
 }
 
 async function runGroupMemberTurn(...args: Parameters<typeof runClaimedGroupMemberTurn>): Promise<boolean> {
@@ -10828,7 +10760,6 @@ async function runClaimedGroupMemberTurn(
   roomSpeaker = { botId: bot.id, name: bot.name, color: bot.color, since: Date.now() };
   groupSpeakers.set(threadId, roomSpeaker);
   store.patchGroup(readyGroup.id, { busyBotId: bot.id });
-  orchestration?.onClaimed?.();
   if (orchestration?.coordination) {
     directCoordinationSettlers.set(internalGeneration, { nodeId: orchestration.coordination.id, settle: orchestration.coordination.settle });
   } else {
@@ -10837,7 +10768,6 @@ async function runClaimedGroupMemberTurn(
       id: internalGeneration, address: { groupId: readyGroup.id, threadId, botId: bot.id },
       brief: roomTurnBrief(threadId, bot, hop > 0 && !orchestration ? hop : 0, latestUser),
       level: preparedApprovalMode, ...(opener ? { opener } : {}), origin: requestWorkOrigin({ line: latestUser }),
-      ...(orchestration?.goalRunId ? { goalRunId: orchestration.goalRunId } : {}),
     });
   }
   // Latch a stall during setup so dispatch completes the turn instead of launching one the person was told was stopped.
@@ -11240,7 +11170,6 @@ async function runClaimedGroupMemberTurn(
         providerTurnId = dispatch.value.turnId;
         roomSessions.bindTurn(threadId, internalGeneration, dispatch.value.turnId);
         bindInternalCapabilityToProviderTurn(threadId, internalGeneration, dispatch.value.turnId);
-        orchestration?.onTurnStarted?.(dispatch.value.turnId);
         if (abandoned) {
           retireProviderTurn(dispatch.value.turnId);
           clearCancelledProviderHandshake(threadId, retirementOwner);
@@ -11457,118 +11386,6 @@ async function runClaimedGroupMemberTurn(
   }
 }
 
-async function runGroupGoalStep(args: {
-  groupId: string;
-  threadId: string;
-  bot: BotRecord;
-  operation: GroupTurnOperation;
-  skillAuthoringClaim: { claimed: boolean };
-  coordinator: boolean;
-  instructions: string;
-}): Promise<{ ran: boolean; replyText: string; outcome?: GroupMemberTurnOutcome; stopReason?: string | null }> {
-  const run = args.operation.goalRun;
-  if (!run || args.operation.cancelled || run.turnCount >= run.maxTurns) {
-    return { ran: false, replyText: "" };
-  }
-  for (;;) {
-    const availability = await waitForGroupMemberBot(args.bot, args.operation, (detail) => {
-      updateGroupGoalRunProgress(args.operation, `${detail} This goal will continue when they are available.`);
-    });
-    if (availability === "cancelled") return { ran: false, replyText: "", outcome: "cancelled" };
-    if (availability === "unavailable") {
-      return { ran: false, replyText: "", outcome: "unavailable", stopReason: `${args.bot.name} is no longer available` };
-    }
-    if (availability === "timed_out") {
-      const minutes = Math.max(1, Math.round(GROUP_GOAL_WAIT_MAX_MS / 60_000));
-      return {
-        ran: false,
-        replyText: "",
-        outcome: "busy",
-        stopReason: `${args.bot.name} stayed busy in another conversation for ${minutes} minute${minutes === 1 ? "" : "s"}`,
-      };
-    }
-    if (run.turnCount >= run.maxTurns) return { ran: false, replyText: "" };
-
-    const result: GroupTurnOrchestration["result"] = {};
-    let claimed = false;
-    const coordinatorTurn = args.coordinator ? goalTurns.begin(args.threadId) : undefined;
-    try {
-      const ran = await runGroupMemberTurn(
-        args.groupId,
-        args.threadId,
-        args.bot.id,
-        run.turnCount === 0 ? 0 : 1,
-        new Set(),
-        undefined,
-        undefined,
-        () => args.operation.cancelled,
-        () => groupProviderHandshakeStarted(args.operation),
-        () => groupProviderHandshakeSettled(args.operation),
-        args.skillAuthoringClaim,
-        {
-          systemInstructions: args.instructions,
-          followMentions: false,
-          result,
-          goalRunId: run.runId,
-          onClaimed: () => {
-            if (claimed) return;
-            claimed = true;
-            run.turnCount += 1;
-            args.operation.botIds.add(args.bot.id);
-            updateGroupGoalRunProgress(
-              args.operation,
-              `${args.bot.name} is working on team turn ${run.turnCount} of ${run.maxTurns}.`,
-            );
-          },
-          onTurnStarted: (turnId) => {
-            if (coordinatorTurn && !coordinatorTurn.turnId) coordinatorTurn.turnId = turnId;
-          },
-        },
-      );
-      // Busy here is a lost claim race, so retry in-step; a parked member is deliberately not retried.
-      if (result.outcome === "busy") continue;
-      return {
-        ran,
-        replyText: result.replyText ?? "",
-        outcome: result.outcome,
-        stopReason: result.stopReason,
-      };
-    } finally {
-        // An idle waiter must never redirect the bot's Stop button away from unrelated direct work.
-      args.operation.botIds.delete(args.bot.id);
-      if (coordinatorTurn) goalTurns.end(args.threadId, coordinatorTurn, result.outcome);
-    }
-  }
-}
-
-async function runGroupGoalOperation(args: {
-  groupId: string;
-  threadId: string;
-  coordinator: BotRecord;
-  members: BotRecord[];
-  operation: GroupTurnOperation;
-}): Promise<void> {
-  const run = args.operation.goalRun;
-  if (!run) return;
-  const skillAuthoringClaim = { claimed: false };
-  await runGoalRun({
-    run,
-    coordinator: args.coordinator,
-    members: args.members,
-    cancelled: () => args.operation.cancelled,
-    current: (botId) => store.bot(botId) ?? undefined,
-    step: (bot, coordinator, instructions) => runGroupGoalStep({ ...args, bot, skillAuthoringClaim, coordinator, instructions }),
-    finish: (status, detail) => finishGroupGoalRun(args.groupId, args.operation, status, detail),
-    progress: (detail) => updateGroupGoalRunProgress(args.operation, detail),
-    note: (text) => store.appendMessage(args.threadId, {
-      role: "bot",
-      kind: "activity",
-      from: { botId: args.coordinator.id, name: args.coordinator.name, color: args.coordinator.color },
-      tool: { name: text, ok: false },
-    }),
-  });
-}
-
 /** A person's line in a room goes to every responder at once only where a run's policy is its conversation's: the
  * cloud and shared-workspace audiences, guest confinement and proactive fences key on the conversation itself. */
 function membersAnswerAtOnce(group: GroupRecord, threadId: string): boolean {
@@ -11614,8 +11431,7 @@ async function runMemberAtOnce(
 
 type StartGroupTurnOptions = {
   threadId?: string;
-  goalCoordinatorBotId?: string;
-  goalRunId?: string; mentions?: string[];
+  mentions?: string[];
   remoteParent?: string;
   via?: "api";
   sender?: ResolvedSender;
@@ -11628,7 +11444,6 @@ function startGroupTurn(
   text: string,
   replyTo?: ReplyTarget,
   sendId?: string,
-  channelMode: "chat" | "goal" = "chat",
   queueId?: string,
   options: StartGroupTurnOptions = {},
 ) {
@@ -11647,13 +11462,6 @@ function startGroupTurn(
     .filter((bot): bot is NonNullable<typeof bot> => Boolean(bot));
   const availableMembers = members.filter((member) => !member.hidden);
   const isHeld = (member: { id: string }) => roomHeld(group, member.id);
-  const routableMembers = availableMembers.filter((member) => !isHeld(member));
-  const requestedGoalCoordinator = options.goalCoordinatorBotId
-    ? availableMembers.find((member) => member.id === options.goalCoordinatorBotId)
-    : undefined;
-  if (options.goalCoordinatorBotId && (channelMode !== "goal" || !requestedGoalCoordinator)) {
-    throw Object.assign(new Error("the selected goal coordinator is not an active room member"), { status: 409 });
-  }
   const queuedGroup = options.queuedGroup;
   const message = queuedGroup && queuedGroup.length > 0
     ? (() => {
@@ -11665,7 +11473,6 @@ function startGroupTurn(
             replyToId: item.replyToId,
             reaction: item.reaction,
             sendId: item.sendId,
-            channelMode: item.mode,
             queueId: item.id,
             via: item.via,
             sender: item.sender, ...(item.refs ? { refs: item.refs } : {}),
@@ -11679,7 +11486,6 @@ function startGroupTurn(
           replyToId: replyTo?.id,
           reaction: last.reaction,
           sendId: last.sendId,
-          channelMode: last.mode,
           queueId: last.id,
           via: last.via,
           sender: last.sender, ...(last.refs ? { refs: last.refs } : {}),
@@ -11692,7 +11498,6 @@ function startGroupTurn(
         replyToId: replyTo?.id,
         reaction: replyTo?.reactedWith,
         sendId,
-        channelMode,
         queueId,
         via: options.via, ...(options.remoteParent ? { relayed: true } : {}),
         sender: options.sender, ...(options.refs?.length ? { refs: options.refs } : {}),
@@ -11719,10 +11524,6 @@ function startGroupTurn(
     for (const held of responders.filter(isHeld)) noteHeldSkip(group.id, threadId, held, addressed);
     responders = responders.filter((responder) => !isHeld(responder));
   }
-  const explicitlyMentionedLead = roomResponders(text, routableMembers, false, options.mentions)[0];
-  const goalCoordinator = channelMode === "goal"
-    ? requestedGoalCoordinator ?? explicitlyMentionedLead ?? selectGroupGoalCoordinator(routableMembers, group.defaultResponder)
-    : null;
   if (!responders.length && group.dm) {
     const lastSpeakerId = [...store.messagesFor(threadId)]
       .reverse()
@@ -11730,7 +11531,7 @@ function startGroupTurn(
     const last = availableMembers.find((b) => b.id === lastSpeakerId) ?? availableMembers[0];
     responders = last ? [last] : [];
   }
-  if (!responders.length && !goalCoordinator) {
+  if (!responders.length) {
     let unavailableMessage: string | undefined;
     if (!mentionedArchived && !availableMembers.length) {
       unavailableMessage = serverLine(threadLanguage(threadId), "server.rooms.noneActive");
@@ -11757,22 +11558,19 @@ function startGroupTurn(
         .catch(() => undefined);
     }
   };
-  startTitle(goalCoordinator ?? responders[0]!);
+  startTitle(responders[0]!);
 
   const operation = beginGroupTurnOperation(
     groupId,
     threadId,
-    goalCoordinator ? [] : responders.map((responder) => responder.id),
+    responders.map((responder) => responder.id),
   );
   // Only a person's own chat line; ownerTurnRefusal still proves it is the owner's.
-  if (!options.remoteParent && !goalCoordinator && message.role === "user" && !message.via && (!options.trigger || options.trigger.kind === "user" || options.trigger.kind === "owner")) {
+  if (!options.remoteParent && message.role === "user" && !message.via && (!options.trigger || options.trigger.kind === "user" || options.trigger.kind === "owner")) {
     operation.requestMessageId = message.id;
   }
   if (queuedGroup && queuedGroup.length > 0) {
     operation.queuedQueueIds = queuedGroup.map((item) => item.id);
-  }
-  if (goalCoordinator) {
-    operation.goalRun = goalCards.start(threadId, goalCoordinator, text, options.goalRunId?.trim() || `goal-${Date.now().toString(36)}-${randomUUID()}`);
   }
   const prev = groupQueues.get(threadId) ?? Promise.resolve();
   const next = prev.then(async () => {
@@ -11787,9 +11585,7 @@ function startGroupTurn(
       });
       return;
     }
-    if (goalCoordinator) {
-      await runGroupGoalOperation({ groupId, threadId, coordinator: goalCoordinator, members, operation });
-    } else {
+    {
       let round = responders;
       const spoken = new Set<string>();
       const skillAuthoringClaim = { claimed: false };
@@ -11858,7 +11654,7 @@ function drainQueuedChannelSendsNow(): void {
       const last = items[items.length - 1]!;
       const joined = items.map((item) => item.text).join("\n\n");
       try {
-        startGroupTurn(groupId, joined, resolveReplyTarget(threadId, last.replyToId), last.sendId, last.mode, last.id, {
+        startGroupTurn(groupId, joined, resolveReplyTarget(threadId, last.replyToId), last.sendId, last.id, {
           threadId,
           sender: head.sender,
           trigger: queuedTurnTrigger({ trigger: head.trigger, sender: head.sender }),
@@ -11867,7 +11663,7 @@ function drainQueuedChannelSendsNow(): void {
       } catch (error) {
         for (const item of items) {
           if (!store.messagesFor(threadId).some((message) => message.queueId === item.id && message.role === "user")) {
-            store.appendMessage(threadId, { role: "user", kind: "text", text: item.text, replyToId: item.replyToId, sendId: item.sendId, channelMode: item.mode, queueId: item.id, via: item.via, sender: item.sender });
+            store.appendMessage(threadId, { role: "user", kind: "text", text: item.text, replyToId: item.replyToId, sendId: item.sendId, queueId: item.id, via: item.via, sender: item.sender });
           }
         }
         store.appendMessage(threadId, {
@@ -12935,12 +12731,12 @@ const resultWakes = createResultWakes({ busy: threadBusy, steer: workerThreadHos
 const threadWorkUnder = (botId: string, threadId: string) => threadResults.owes(threadId) || resultWakes.waiting(threadId) || store.tasks(botId).some((task) => (task.parent?.threadId === threadId && task.subagent?.status === "running") || (task.openedBy?.threadId === threadId && ["running", "queued"].includes(workerThreadHost.workers.state(botId, task.threadId))));
 function openedThread(threadId: string): boolean { const owner = store.botByThread(threadId); const task = owner && store.taskByThread(owner.id, threadId); return Boolean(owner && task && openedOnItself(owner, task)) || remoteThreads.hostedDepth(threadId) !== undefined; }
 const deviceLink = startDeviceLink({ dataDir: DATA_DIR, id: ENVIRONMENT_ID, headless: !DESKTOP_MANAGED, onTailnetAddress: (address) => webhookIngress?.tailnet.follow(address) }); const deviceMoves = createDeviceMoves({ link: deviceLink, store, movedOut, routines: () => routines, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits, busy: (id) => botHasActiveTurn(id) || Boolean(routines?.activeRunForBot(id)), sessions, loopbackUrl: `http://127.0.0.1:${PORT}`, dataDir: DATA_DIR, autoChoice: (id) => computers.autoChoice(id), keepAutoChoice: (id, choice) => computers.keepAutoChoice(id, choice) }); ROUTES.push(deviceLink.routes, deviceMoves.routes); let home: ReturnType<typeof startHome> | undefined; const runsHere = botRunsHere(store, deviceLink.id); const botsHere = () => store.bots.filter((bot) => runsHere(bot.id)); const deviceBots = startDeviceBots({ link: deviceLink, port: PORT, ownerToken: () => desktopMutationToken, broadcast, here: runsHere, store, chosenHome: () => home?.home() ?? null,
-  hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; }, movedOut: (id) => movedOut.get(id) }); ROUTES.unshift(deviceBots.routes); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, movedOut, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, "chat", undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, workUnder: threadWorkUnder, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: { ...workerThreadHost.workers, openedOn: (botId, threadId) => handedAway(botId).find(({ node }) => node.threadId === threadId)?.away.owner }, results: resultWakes }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
+  hostedHere: { botOf: (threadId) => remoteThreads.hostedFor(threadId), hosts: (botId) => remoteThreads.hosts(botId), threads: () => remoteThreads.hostedBots().flatMap((bot) => (wireBot(bot).tasks ?? []).filter((task) => remoteThreads.hostedFor(task.threadId)).map((task) => ({ botId: bot.id, task }))) }, localBot: (id) => { const bot = store.bot(id); return bot ? wireBot(bot) : null; }, movedOut: (id) => movedOut.get(id) }); ROUTES.unshift(deviceBots.routes); shapeFrame = deviceBots.shapeFrame; const remoteThreads = createRemoteThreads({ dataDir: DATA_DIR, link: deviceLink, store, movedOut, indexedTitle: (threadId) => deviceBots.index.lastRead()?.threads.find((row) => row.id === threadId)?.title, skills: skillsHost, mcp: (bot) => signedInMcp(teamConnections.engineMcp(bot), mcpOAuth), sourceApprovalMode, roomReply: (groupId, threadId, remoteParent, text) => { const busy = groupThreadIsWorking(groupId, threadId); startGroupTurn(groupId, text, undefined, undefined, undefined, { threadId, remoteParent }); return busy; }, openThread: (botId, threadId, text, origin, asker) => startOrQueueOpenedThread(botId, threadId, text, true, origin, () => {}, asker), checkModel: (raw) => checkedModelSelection(raw, undefined, true), threadDepth: (threadId) => threadDepthHere(threadId), engines: deviceEngines, engineContext: selectionContext, threadBusy, workUnder: threadWorkUnder, awaitingAnswer: (threadId) => coordinator.awaitingAnswer(threadId), drainQueue: drainQueuedSends, workers: { ...workerThreadHost.workers, openedOn: (botId, threadId) => handedAway(botId).find(({ node }) => node.threadId === threadId)?.away.owner }, results: resultWakes }); ROUTES.push(remoteThreads.routes, deviceEngineRoutes({ engines: deviceEngines, context: selectionContext }));
 const threadDepthHere = (threadId: string) => threadDepth(threadId, (id) => { const owner = store.botByThread(id); const task = owner && store.taskByThread(owner.id, id); return task?.parent?.threadId ?? task?.openedBy?.threadId; }, remoteThreads.hostedDepth);
 const threadResults = createThreadResults({ store, busy: threadBusy, workUnder: threadWorkUnder, awaitsAnswerOrHandOff: (threadId) => coordinator.awaitingAnswer(threadId) || coordinator.awaitingTeammateThreads().has(threadId), deliver: (bot, task, parentThreadId, { ok, result }, origin) => {
   const text = `#${task.title} ${ok ? "finished" : "failed"} [thread id: ${task.threadId}]:\n\n${clippedReport(result)}`;
   const room = store.groupByThread(parentThreadId);
-  if (room) return void startGroupTurn(room.id, text, undefined, undefined, "chat", undefined, { threadId: parentThreadId, remoteParent: bot.id });
+  if (room) return void startGroupTurn(room.id, text, undefined, undefined, undefined, { threadId: parentThreadId, remoteParent: bot.id });
   resultWakes.deliver(bot.id, parentThreadId, { text, peerAsk: { botId: bot.id, name: bot.name }, ...(origin ? { origin } : {}), prompt: `${text}\n\n(This is the reply of a thread you opened, not the person's words.)` });
 } });
 const teammates = createTeammates({ dataDir: DATA_DIR, link: deviceLink, rows: deviceBots.botsElsewhere, store,
@@ -13077,7 +12873,6 @@ ROUTES.push(createChannelRoutes({
   groupFor: personRooms.groupForAuth,
   userName: userNameFor,
   desktopManaged: DESKTOP_MANAGED,
-  routines: () => routines,
   broadcast,
   actorKey,
   threadStarters,
@@ -16393,7 +16188,7 @@ for (const row of chatFollowups()) {
   const recovered = messages.find((message) => message.queueId === row.id && message.role === "user") ?? store.appendMessage(row.threadId, {
     role: "user", kind: "text", text: row.payload.text, replyToId: row.payload.replyToId,
     sendId: row.payload.sendId, queueId: row.id, sender: row.payload.sender,
-    ...(row.kind === "channel" ? { channelMode: row.payload.mode, via: row.payload.via } : {}),
+    ...(row.kind === "channel" ? { via: row.payload.via } : {}),
     ...(row.kind === "bot" ? spokenLineFields(row.payload.via, row.payload.callId) : {}),
   });
   const recoveredTask = row.kind !== "channel" ? store.taskByThread(row.ownerId, row.threadId) : undefined;

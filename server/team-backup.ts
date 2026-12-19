@@ -98,9 +98,8 @@ export function createTeamBackup(store: Store, routines: Routine[], name: string
     };
   });
   const validRoutines = routines.filter((routine) => {
-    const room = groups.find((group) => group.key === routine.groupId);
-    const valid = botIds.has(routine.botId) && (routine.target !== "room-goal" || !routine.groupId || (room && !room.dm && room.memberIds.includes(routine.botId)));
-    if (!valid) warnings.push(`Routine “${routine.name}” is not included because its bot, room or coordinator was deleted.`);
+    const valid = botIds.has(routine.botId);
+    if (!valid) warnings.push(`Routine “${routine.name}” is not included because its bot was deleted.`);
     return valid;
   });
   const document = parseTeamBackup({
@@ -124,7 +123,7 @@ export function createTeamBackup(store: Store, routines: Routine[], name: string
     groups,
     routines: validRoutines.map((routine) => ({
       name: routine.name, prompt: routine.prompt, target: routine.target, botId: routine.botId,
-      groupId: routine.groupId, runOn: routine.runOn, schedule: routine.schedule,
+      runOn: routine.runOn, schedule: routine.schedule,
       durationMinutes: routine.durationMinutes, timeoutMinutes: routine.timeoutMinutes, catchUpMinutes: routine.catchUpMinutes,
       ...(routine.checks ? { checks: routine.checks } : {}), ...(routine.access ? { access: routine.access } : {}), ...(routine.deliver ? { deliver: routine.deliver } : {}),
     })),
@@ -144,7 +143,6 @@ export function importTeamBackup(store: Store, routines: RoutineManager, input: 
   const existingBotIds = new Set(store.bots.map((bot) => bot.id));
   const existingGroupIds = new Set(store.groups.map((group) => group.id));
   const botIds = new Map<string, string>();
-  const groupIds = new Map<string, string>();
   const takenNames = new Set(store.bots.map((bot) => bot.name.trim().toLowerCase()));
   const takenGroups = new Set(store.groups.map((group) => group.name.trim().toLowerCase()));
   const takenSections = new Set([
@@ -216,18 +214,12 @@ export function importTeamBackup(store: Store, routines: RoutineManager, input: 
     for (const source of backup.groups) {
       const group = store.createGroup(takeImportName(source.name, takenGroups), source.memberIds.map((id) => botIds.get(id)!), source.dm, sectionFor(source.section));
       groups.push(group);
-      groupIds.set(source.key, group.id);
-      const responder = source.defaultResponder;
       store.patchGroup(group.id, {
         bulletin: source.bulletin,
         setupCompletedAt: Date.now(),
         ...(source.dm && source.tasks[0]?.turnTimeoutMinutes != null
           ? { turnTimeoutMinutes: source.tasks[0].turnTimeoutMinutes }
-          : {}),
-        defaultResponder:
-        responder.kind === "member" ? { kind: "member", botId: botIds.get(responder.botId)! }
-          : responder.kind === "auto" ? { kind: "auto", ...(responder.fallbackBotId ? { fallbackBotId: botIds.get(responder.fallbackBotId)! } : {}) }
-            : responder });
+          : {}) });
       const threads = source.tasks.map((task, i) => {
         if (i === 0) {
           if (!source.dm) store.patchGroupTask(group.id, group.threadId, { title: task.title });
@@ -248,8 +240,7 @@ export function importTeamBackup(store: Store, routines: RoutineManager, input: 
       }
     }
     for (const source of backup.routines) {
-      createdRoutines.push(routines.create({ ...source, botId: botIds.get(source.botId)!,
-        groupId: source.target === "room-goal" && source.groupId ? groupIds.get(source.groupId) : undefined, enabled: false }));
+      createdRoutines.push(routines.create({ ...source, botId: botIds.get(source.botId)!, enabled: false }));
     }
     return { name: backup.name, bots, groups, routines: createdRoutines };
   } catch (error) {

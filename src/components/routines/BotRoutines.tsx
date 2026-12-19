@@ -329,7 +329,6 @@ function AutomationDetail({ id, bot, automation, routine, actions, focusEdit, on
   const deliveries = useMemo(() => automation.kind === "webhook" ? recentDeliveries(state.webhookAttempts, automation.id) : null, [automation.kind, automation.id, state.webhookAttempts]);
   const roomGoal = routine?.target === "room-goal";
   const worksOn = routineRunsOn({ roomGoal, runOn: routine?.runOn ?? automation.appTrigger?.runOn, computer: bot.computer, cloudHome: state.config?.cloudHome === true });
-  const resultsTo = roomGoal ? state.groups.find((group) => group.id === routine?.groupId)?.name : undefined;
   const notes = [
     status.state === "needs-you" ? status.reason : null,
     routine?.warning,
@@ -356,7 +355,6 @@ function AutomationDetail({ id, bot, automation, routine, actions, focusEdit, on
         {hours && <Fact term={t("routines.hours.term")}><span data-routine-hours="">{hours}</span></Fact>}
         {automation.instructions.trim() && <Fact term={t("routines.inline.what")}><span className="whitespace-pre-wrap">{automation.instructions.trim()}</span></Fact>}
         {worksOn.label !== t("routines.runsOn.local") && <Fact term={t("routines.inline.worksOn")}>{upperFirst(worksOn.label)}</Fact>}
-        {resultsTo && <Fact term={t("routines.inline.resultsTo")}>{upperFirst(resultsTo)}</Fact>}
         {routine && forecast?.warnings && (
           <Fact term={t("routines.usage.term")}>
             {forecast.usage && (forecast.usage.month.runs > 0 || !forecast.warnings.length) ? (

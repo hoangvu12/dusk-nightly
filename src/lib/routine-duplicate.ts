@@ -11,7 +11,6 @@ export function duplicateRoutineInput(source: Routine): RoutineInput {
     prompt: source.prompt,
     target: source.target,
     botId: source.botId,
-    ...(source.groupId ? { groupId: source.groupId } : {}),
     runOn: source.runOn,
     ...(source.modelSelection ? { modelSelection: source.modelSelection } : {}),
     ...(source.fallback ? { fallback: source.fallback } : {}),

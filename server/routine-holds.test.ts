@@ -123,17 +123,6 @@ describe("routines pause while their owner has left, and come back by themselves
     expect(h.routine(offBefore.id).enabled).toBe(false);
   });
 
-  it("never turns back on a room's routine whose room was deleted while it waited", () => {
-    const h = harness();
-    const goal = h.manager.create({ name: "Weekly plan", prompt: "Plan the week", botId: "maus-1", target: "room-goal", groupId: "room-1",
-      schedule: { type: "interval", everyMinutes: 60, anchorAt: START + HOUR } });
-    h.manager.holdFor(["no_engine"]);
-    h.manager.disableForGroup("room-1");
-    expect(h.routine(goal.id).heldFor).toBeUndefined();
-    h.manager.holdFor([]);
-    expect(h.routine(goal.id).enabled).toBe(false);
-  });
-
   it("leaves a one-time run whose time passed while it waited over, never late", () => {
     const h = harness();
     const once = h.manager.create({ name: "Send the recap", prompt: "Send it", botId: "maus-1", schedule: { type: "once", at: START + HOUR } });

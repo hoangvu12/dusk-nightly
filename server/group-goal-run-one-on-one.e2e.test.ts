@@ -199,7 +199,7 @@ describe("one-on-one goal runs (a room of one)", () => {
     expect((await messagesIn(bot.threadId)).filter((message) => message.kind === "goal.run")).toHaveLength(1);
   });
 
-  it("stops at the same turn cap as a room goal", async () => {
+  it("stops at the turn cap", async () => {
     const bot = await newBot("Looper", "loop");
     expect((await sendGoal(bot, "Keep trying forever")).status).toBe(202);
     await expect.poll(() => cardIn(bot.threadId), { timeout: hostTimeout(30_000) })

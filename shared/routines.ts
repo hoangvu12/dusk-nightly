@@ -229,7 +229,7 @@ export interface Routine extends RoutineQuietFields {
   prompt: string;
   target: RoutineTarget;
   botId: string;
-  /** The room a "room-goal" runs in; none runs the goal in the bot's own one-on-one chat, a room of one. */
+  /** A room a routine file may still name; ignored, since every goal runs in its bot's own chat. */
   groupId?: string;
   runOn: RoutineRunOn;
   /** The AI its runs use. Absent: its bot's, or the conversation's own when a run continues one. */

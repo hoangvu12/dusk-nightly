@@ -28,7 +28,6 @@ function cleanInput(input: RoutineInput, after: number): CleanRoutine {
   if (!botId) throw new Error("Choose a bot");
   const target = input.target ?? "bot";
   if (target !== "bot" && target !== "room-goal") throw new Error("Choose a valid routine target");
-  const groupId = typeof input.groupId === "string" ? input.groupId.trim() : "";
   const runOn = input.runOn ?? "maus";
   if (runOn !== "maus" && runOn !== "cloud") throw new Error("Choose where this routine runs");
   const attachments = cleanAttachments(input.attachments);
@@ -77,7 +76,6 @@ function cleanInput(input: RoutineInput, after: number): CleanRoutine {
     prompt,
     target,
     botId,
-    groupId: target === "room-goal" && groupId ? groupId : undefined,
     runOn,
     ...(modelSelection ? { modelSelection } : {}),
     ...(backups?.ok ? { fallback: backups.backups } : {}),

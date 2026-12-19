@@ -58,7 +58,7 @@ describe("what a duplicated routine is created with", () => {
   });
 
   it("keeps a room goal in its room", () => {
-    expect(duplicateRoutineInput({ ...source, target: "room-goal", groupId: "group-1" })).toMatchObject({ target: "room-goal", groupId: "group-1" });
+    expect(duplicateRoutineInput({ ...source, target: "room-goal", groupId: "group-1" })).not.toHaveProperty("groupId");
   });
 
   it("keeps every kind of schedule as it is", () => {

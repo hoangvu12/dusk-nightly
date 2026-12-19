@@ -18,7 +18,7 @@ function fixture() {
   const store = new Store(selection);
   const routines = new RoutineManager({
     botState: (id) => store.bot(id) ? "ready" : "missing",
-    goalState: (id, botId) => store.group(id ?? "")?.memberIds.includes(botId) ? "ready" : "missing",
+    goalState: (botId) => store.bot(botId) ? "ready" : "missing",
     createTask: (id, title) => store.createTask(id, title),
     startTurn: async () => { throw new Error("Import must never run a bot"); },
   });
@@ -198,7 +198,7 @@ describe("additive portable team backups", () => {
     const roomMessage = store.messagesFor(result.groups[0].threadId)[0];
     expect(roomMessage).toMatchObject({ text: "Room answer", from: { botId: importedScout.id }, peerPost: { unattended: true } });
     expect(result.routines.every((routine) => !routine.enabled && routine.nextRunAt === null)).toBe(true);
-    expect(result.routines.find((routine) => routine.target === "room-goal")).toMatchObject({ botId: importedChief.id, groupId: result.groups[0].id });
+    expect(result.routines.find((routine) => routine.target === "room-goal")).toMatchObject({ botId: importedChief.id });
     expect(importedChief.tasks!.find((task) => task.title === "Second conversation")!.openedBy)
       .toEqual({ botId: importedScout.id, name: scout.name, kind: "pair", at: 99 });
     expect(importedChief.tasks!.find((task) => task.title === "Opened by a deleted bot")).not.toHaveProperty("openedBy");

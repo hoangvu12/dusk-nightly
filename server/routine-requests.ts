@@ -1146,7 +1146,7 @@ export class RoutineRequestService {
             name: before.name,
             prompt: before.instructions,
             botId: owner,
-            ...(before.target ? { target: before.target, groupId: before.groupId } : {}),
+            ...(before.target ? { target: before.target } : {}),
             runOn: before.runOn,
             enabled: before.enabled,
             schedule: asSchedule(before.schedule, now),

@@ -20,7 +20,7 @@ afterEach(() => {
 function manager(dataDir: string, now: () => number) {
   const options = {
     file: join(dataDir, "routines.json"), now, emit: () => {}, botState: () => "ready", goalState: () => "ready",
-    createTask: () => ({ threadId: "thread-1" }), createGoalTask: () => ({ threadId: "goal-1" }),
+    createTask: () => ({ threadId: "thread-1" }),
     startTurn: async () => {}, startGoal: async () => {}, interruptTurn: async () => {}, interruptGoal: async () => {},
   } as unknown as RoutineManagerOptions;
   return new RoutineManager(options);

@@ -202,11 +202,11 @@ export interface RoutineManagerOptions {
   /** Every payload must be `{ kind, … }`: the server numbers and replays frames by it. */
   emit?: (payload: Record<string, unknown>) => void;
   botState: (botId: string) => "ready" | "busy" | "missing";
-  goalState?: (groupId: string | undefined, coordinatorBotId: string) => "ready" | "busy" | "missing";
+  goalState?: (botId: string) => "ready" | "busy" | "missing";
   createTask: (botId: string, title: string, run?: RoutineRun) => { threadId: string } | null;
   /** The chat a run works in instead of a conversation of its own; its reports are its turns there. */
   joinConversation?: (run: RoutineRun) => string | null; /** A turn runs, settles or is queued in this chat. */ chatBusy?: (botId: string, threadId: string) => boolean; /** A chat's transcript for the run context of `routine`, or null where its runs may not read it. */ routineChat?: (routine: Routine, threadId: string) => readonly Message[] | null;
-  createGoalTask?: (groupId: string, title: string) => { threadId: string } | null; speaksBySend?: (event: Pick<RuntimeEvent, "threadId" | "providerInstanceId">) => boolean;
+  speaksBySend?: (event: Pick<RuntimeEvent, "threadId" | "providerInstanceId">) => boolean;
   isResultsThread?: (botId: string, threadId: string) => boolean;
   resolveResultsThread?: (routine: Routine, forceNew: boolean) => { threadId: string; main?: true } | undefined;
   /** The open room a routine made in a room reports to, so it reads that way from the moment it is made. */
@@ -224,16 +224,14 @@ export interface RoutineManagerOptions {
   ) => Promise<void>;
   /** Posts a completed run's reply as the bot's own message in `threadId`, in place of a turn. */ postReply?: (botId: string, threadId: string, text: string, run: RoutineRun) => void;
   startGoal?: (
-    groupId: string | undefined,
     threadId: string,
     prompt: string,
-    coordinatorBotId: string,
+    botId: string,
     runId: string,
     onDispatchError: (message: string) => void,
   ) => Promise<void>;
   interruptTurn?: (botId: string, threadId: string) => Promise<void>;
   interruptGoal?: (
-    groupId: string | undefined,
     threadId: string,
     outcome?: { status: "stopped" | "limit-reached"; detail: string },
   ) => Promise<void>;
@@ -565,7 +563,6 @@ export class RoutineManager {
       prompt: patch.prompt ?? routine.prompt,
       target: patch.target ?? routine.target,
       botId: patch.botId ?? routine.botId,
-      groupId: Object.hasOwn(patch, "groupId") ? patch.groupId : routine.groupId,
       runOn: patch.runOn ?? routine.runOn, ...ownModelsPatch(patch, routine),
       enabled: patch.enabled ?? routine.enabled,
       schedule: patch.schedule ? mergeScheduleUpdate(routine.schedule, patch.schedule) : routine.schedule,
@@ -677,42 +674,11 @@ export class RoutineManager {
       run.finishedAt = this.now();
       run.error = "The assigned bot was deleted";
       this.emitRun(run);
-      if (run.threadId && run.target === "room-goal") void this.options.interruptGoal?.(run.groupId, run.threadId).catch(() => {});
+      if (run.threadId && run.target === "room-goal") void this.options.interruptGoal?.(run.threadId).catch(() => {});
       else if (run.threadId) void this.options.interruptTurn?.(run.botId, run.threadId).catch(() => {});
     }
     const kept = this.runs.filter((run) => run.botId !== botId);
     if (kept.length !== this.runs.length) this.commitMutation(() => { this.runs = kept; });
-  }
-
-  disableForGroup(groupId: string) {
-    let changed = false;
-    for (const routine of this.routines) {
-      if (routine.target !== "room-goal" || routine.groupId !== groupId || (!routine.enabled && !routine.heldFor)) continue;
-      delete routine.heldFor;
-      routine.enabled = false;
-      routine.nextRunAt = null;
-      routine.updatedAt = Math.max(this.now(), routine.updatedAt + 1);
-      this.emitRoutine(routine);
-      changed = true;
-    }
-    for (const run of this.runs) {
-      if (
-        run.target !== "room-goal" ||
-        run.groupId !== groupId ||
-        !["queued", "running", "waiting"].includes(run.status)
-      ) continue;
-      run.status = "cancelled";
-      run.goalStatus = "stopped";
-      run.attention = undefined;
-      run.finishedAt = this.now();
-      run.error = "The assigned room was deleted";
-      this.emitRun(run);
-      if (run.threadId) {
-        void this.options.interruptGoal?.(groupId, run.threadId).catch(() => {});
-      }
-      changed = true;
-    }
-    if (changed) this.saveLater();
   }
 
   runNow(id: string, request?: RoutineRequestCommitFor<"run_now">, dryRun = false): RoutineRun | null {
@@ -842,7 +808,7 @@ export class RoutineManager {
     this.emitRun(run);
     if (run.threadId && started) {
       if (run.target === "room-goal") {
-        await this.options.interruptGoal?.(run.groupId, run.threadId).catch(() => {});
+        await this.options.interruptGoal?.(run.threadId).catch(() => {});
       } else {
         await this.options.interruptTurn?.(run.botId, run.threadId).catch(() => {});
       }
@@ -1125,17 +1091,9 @@ export class RoutineManager {
         const startedAt = this.now();
         const suffix = ` · ${new Date(startedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`;
         const title = `${run.routineName.slice(0, 80 - suffix.length).trimEnd()}${suffix}`;
-        const task = joined
-          ? { threadId: joined }
-          : run.target === "room-goal"
-          ? run.groupId
-            ? this.options.createGoalTask?.(run.groupId, title) ?? null
-            : this.options.createTask(run.botId, title, run)
-          : this.options.createTask(run.botId, title, run);
+        const task = joined ? { threadId: joined } : this.options.createTask(run.botId, title, run);
         if (!task) {
-          this.failRun(run, run.target === "room-goal"
-            ? "Could not create a room task for this goal"
-            : "Could not create a task for this run");
+          this.failRun(run, "Could not create a task for this run");
           continue;
         }
         Object.assign(run, { threadId: task.threadId, startedAt, status: "running", ...(joined && !run.threadId && run.target === "bot" ? { resultsThreadId: joined } : {}) } satisfies Partial<RoutineRun>);
@@ -1150,10 +1108,10 @@ export class RoutineManager {
           const triggerSource = run.triggerSource ?? (run.manual ? "manual" : "schedule");
           if (run.target === "room-goal") {
             if (!this.options.startGoal) {
-              this.failStarted(run.id, "Room goal routines are unavailable");
+              this.failStarted(run.id, "Goal routines are unavailable");
               continue;
             }
-            await this.options.startGoal(run.groupId, task.threadId, prompt, run.botId, run.id, (message) => this.failStarted(run.id, message, { cause: "refused" }));
+            await this.options.startGoal(task.threadId, prompt, run.botId, run.id, (message) => this.failStarted(run.id, message, { cause: "refused" }));
           } else if (run.scriptOnly) { this.postRun(run, task.threadId); } else {
             const execution = composeExecutionPrompt({ id: run.routineId, name: run.routineName, trigger: triggerSource, runOn: run.runOn ?? "maus", dryRun: run.dryRun }, prompt, run.attachments, continuityCarry(run, this.routines, this.runs), run.retried, routineMemory(run, this.routines, this.runs),
               triggerSource === "webhook" ? [] : chainReads(this.routines.find((routine) => routine.id === run.routineId), this.routines, this.runs), routineRunContext(run, this.routines.find((routine) => routine.id === run.routineId), this.runs, this.options.routineChat));
@@ -1228,7 +1186,7 @@ export class RoutineManager {
     const run = this.runs.find((r) => r.threadId === event.threadId && r.status === "running") ?? this.runs.find((r) => r.threadId === event.threadId && r.status === "waiting");
     if (!run || (run.target === "bot" && run.status === "waiting" && !run.asked && this.options.routineTurn?.(event.threadId) === false)) return null;
     if (event.type === "turn.started" || event.type === "turn.completed") settleAsk(run, undefined, this.now());
-    // A room goal's orchestrator owns its result (finishGoalRun); a member's completion is intermediate.
+    // A goal's run owns its result (finishGoalRun); one turn's completion is intermediate.
     if (
       run.target === "room-goal" &&
       (
@@ -1373,7 +1331,7 @@ export class RoutineManager {
     if (run.target === "room-goal") run.goalStatus = status;
     this.failRun(run, detail, "failed", undefined, status === "limit-reached" ? "run_limit" : "unanswered");
     if (!run.threadId) return;
-    if (run.target === "room-goal") await this.options.interruptGoal?.(run.groupId, run.threadId, { status, detail }).catch(() => {});
+    if (run.target === "room-goal") await this.options.interruptGoal?.(run.threadId, { status, detail }).catch(() => {});
     else await this.options.interruptTurn?.(run.botId, run.threadId).catch(() => {});
   }
 
@@ -1395,10 +1353,10 @@ export class RoutineManager {
     }
   }
 
-  private targetState(target: Pick<RoutineRun, "target" | "groupId" | "botId">): "ready" | "busy" | "missing" {
+  private targetState(target: Pick<RoutineRun, "target" | "botId">): "ready" | "busy" | "missing" {
     if (target.target === "room-goal") {
       if (!this.options.goalState) return "missing";
-      return this.options.goalState(target.groupId, target.botId);
+      return this.options.goalState(target.botId);
     }
     return this.options.botState(target.botId);
   }

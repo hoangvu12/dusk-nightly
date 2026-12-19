@@ -177,15 +177,11 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
     const request = { id: message.id, origin: options.runId ? OUTSIDE : workOrigin(message) };
     void runGoalRun({
       run: goal.run,
-      coordinator: bot,
-      members: [bot],
-      solo: true,
+      bot,
       cancelled: () => goal.cancelled,
-      current: (id) => store.bot(id) ?? undefined,
-      step: (member, _coordinator, instructions) => step(goal, threadId, request, member, instructions),
+      step: (instructions) => step(goal, threadId, request, bot, instructions),
       finish: (status, detail) => finish(threadId, goal, status, detail),
       progress: (detail) => deps.cards.progress(threadId, goal.run, detail),
-      note: (line) => store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: false } }),
     })
       .catch((error: unknown) => finish(threadId, goal, "failed", error instanceof Error ? error.message : String(error)))
       .finally(() => {

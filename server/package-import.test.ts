@@ -27,7 +27,7 @@ async function installation(options: { refuse?: (name: string) => string | undef
   const routines = new RoutineManager({
     file: join(home, "routines.json"),
     botState: (id) => (store.bot(id) && !store.bot(id)!.hidden ? "ready" : "missing"),
-    goalState: (groupId, botId) => (store.group(groupId ?? "")?.memberIds.includes(botId) ? "ready" : "missing"),
+    goalState: (botId) => (store.bot(botId) ? "ready" : "missing"),
     createTask: () => null,
     startTurn: async () => {},
   });
@@ -84,12 +84,12 @@ describe("importing a whole team", () => {
     expect(new Set(result.bots.map((bot) => bot.installedPackage?.installId)).size).toBe(1);
     expect(result.groups).toEqual([expect.objectContaining({
       name: "Deal desk", section: "Sales desk", bulletin: expect.stringContaining("Cite sources"),
-      defaultResponder: { kind: "member", botId: lead.id }, setupCompletedAt: expect.any(Number),
+      defaultResponder: { kind: "everyone" }, setupCompletedAt: expect.any(Number),
     })]);
     expect(result.groups[0]!.memberIds.sort()).toEqual(result.bots.map((bot) => bot.id).sort());
     expect(result.routines).toEqual([
       expect.objectContaining({ name: "Daily digest", botId: scout.id, enabled: false, nextRunAt: null, continuity: true, timeoutMinutes: 20 }),
-      expect.objectContaining({ name: "Weekly pipeline review", target: "room-goal", groupId: result.groups[0]!.id, botId: lead.id, enabled: false }),
+      expect.objectContaining({ name: "Weekly pipeline review", target: "room-goal", botId: lead.id, enabled: false }),
     ]);
     expect(app.skills.listSkills(scout.id)).toEqual([
       expect.objectContaining({ name: "pricing-policy", enabled: false, source: "package:sales-desk" }),

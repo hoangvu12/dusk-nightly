@@ -13,7 +13,7 @@ export const CHATS: readonly Action[] = [
   action("thread.export", "GET /api/threads/:id/export", "Export a conversation", { format: z.enum(["markdown", "json"]).optional() }, { risk: "everyday" }),
   action("thread.job", "GET /api/threads/:id/job", "Check how handed-off work is going", { scope: z.enum(["job", "turn"]).optional(), since: z.string().optional(), wait: z.unknown().optional(), version: z.unknown().optional(), full: z.unknown().optional() }, { risk: "everyday" }),
   action("thread.reference-files", "GET /api/threads/:id/reference-files", "Browse this computer's files to reference", { q: z.string().optional() }, { risk: "approval" }),
-  action("room.send", "POST /api/groups/:id/messages", "Send a message in a room", { text: z.string(), mode: z.enum(["chat", "goal"]).optional(), threadId: z.string().optional(), mentions: z.unknown().optional(), refs: z.unknown().optional(), replyToId: z.string().optional(), sendId: z.string().optional() }, { risk: "everyday" }),
+  action("room.send", "POST /api/groups/:id/messages", "Send a message in a room", { text: z.string(), threadId: z.string().optional(), mentions: z.unknown().optional(), refs: z.unknown().optional(), replyToId: z.string().optional(), sendId: z.string().optional() }, { risk: "everyday" }),
   action("room.queue-cancel", "DELETE /api/groups/:id/queue/:queueId", "Cancel a queued room message", {}, { risk: "everyday" }),
   action("room.queue-steer", "POST /api/groups/:id/queue/:queueId/steer", "Steer a queued room message into the running turn", { threadId: z.string().optional() }, { risk: "everyday" }),
   action("room.interrupt", "POST /api/groups/:id/interrupt", "Stop a room", { threadId: z.string().optional() }, { risk: "everyday" }),

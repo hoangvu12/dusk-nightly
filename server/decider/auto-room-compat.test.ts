@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { parsePackageDocument } from "../../shared/package-format.ts";
 import { parseTeamBackup } from "../../shared/team-backup.ts";
 import { DATA_DIR } from "../config.ts";
-import { selectGroupGoalCoordinator } from "../group-goal-run.ts";
 import { RoutineManager } from "../routines.ts";
 import { Store, roomDefaultResponder, roomResponders } from "../store.ts";
 import { createTeamBackup } from "../team-backup.ts";
@@ -31,10 +30,6 @@ describe("stored rooms", () => {
     expect(roomResponders("hi", archived, true).map((m) => m.id)).toEqual(["theo", "ravi"]);
   });
 
-  it("a team goal in an Auto room is led by its fallback", () => {
-    expect(selectGroupGoalCoordinator(MEMBERS, { kind: "auto", fallbackBotId: "ravi" })?.id).toBe("ravi");
-    expect(selectGroupGoalCoordinator(MEMBERS, { kind: "auto" })?.id).toBe("maya");
-  });
 });
 
 describe("packages", () => {

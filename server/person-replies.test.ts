@@ -29,7 +29,7 @@ function fixture(options: { busy?: boolean; roomWorking?: boolean } = {}) {
     groupThreadIsWorking: () => options.roomWorking === true,
     startGroupTurn: (...args) => {
       calls.room.push(args);
-      return store.appendMessage(args[6].threadId, { role: "user", kind: "text", text: args[1], replyToId: args[2].id, reaction: args[2].reactedWith, sendId: args[3] });
+      return store.appendMessage(args[5].threadId, { role: "user", kind: "text", text: args[1], replyToId: args[2].id, reaction: args[2].reactedWith, sendId: args[3] });
     },
     startOrQueueDirectMessage: async (...args) => {
       calls.direct.push(args);
@@ -65,7 +65,7 @@ describe("a person's one-tap reply", () => {
     const target = { ...asked(room.threadId, { botId: otter.id, name: otter.name, color: otter.color }), reactedWith: "👎" };
     const sendId = "reaction-fedcba9876543210";
     expect(await replies.deliver({ auth: OWNER, threadId: room.threadId, owner: otter, target, answer: "👎", sendId, about: "message" })).toEqual({ queued: true });
-    expect(queuedChannelMessage(room.id, room.threadId, sendId)).toMatchObject({ text: "@Otter: 👎", replyToId: target.id, mode: "chat", reaction: "👎" });
+    expect(queuedChannelMessage(room.id, room.threadId, sendId)).toMatchObject({ text: "@Otter: 👎", replyToId: target.id, reaction: "👎" });
     expect(calls.room).toEqual([]);
   });
 
@@ -73,7 +73,7 @@ describe("a person's one-tap reply", () => {
     const { store, otter, room, calls, replies, asked } = fixture();
     const target = { ...asked(room.threadId, { botId: otter.id, name: otter.name, color: otter.color }), reactedWith: "👍" };
     await replies.deliver({ auth: OWNER, threadId: room.threadId, owner: otter, target, answer: "👍", sendId: "reaction-00112233445566778899", about: "message" });
-    expect(calls.room[0]!.slice(1, 5)).toEqual(["@Otter: 👍", target, "reaction-00112233445566778899", "chat"]);
+    expect(calls.room[0]!.slice(1, 4)).toEqual(["@Otter: 👍", target, "reaction-00112233445566778899"]);
     expect(store.messagesFor(room.threadId).at(-1)).toMatchObject({ text: "@Otter: 👍", reaction: "👍" });
   });
 
@@ -88,7 +88,7 @@ describe("a person's one-tap reply", () => {
   it("takes back a reply that still waits in a queue, in a conversation and in a room", async () => {
     const { scout, otter, room, replies, asked } = fixture();
     queueSteeredMessage(scout.id, scout.threadId, "👍", { replyToId: asked(scout.threadId).id, sendId: "reaction-direct-0123456789" });
-    queueChannelMessage(room.id, room.threadId, "@Otter: 👍", { sendId: "reaction-room-0123456789", mode: "chat" });
+    queueChannelMessage(room.id, room.threadId, "@Otter: 👍", { sendId: "reaction-room-0123456789" });
     replies.withdraw(scout.threadId, scout, "reaction-direct-0123456789");
     replies.withdraw(room.threadId, otter, "reaction-room-0123456789");
     expect(queuedSteeredMessage(scout.id, scout.threadId, "reaction-direct-0123456789")).toBeNull();

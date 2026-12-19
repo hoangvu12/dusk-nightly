@@ -2327,12 +2327,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (action.type === "runRoutine") {
           const routine = stateRef.current.routines.find((candidate) => candidate.id === action.routineId);
           if (!routine) return [];
-          const ids = new Set([routine.botId]);
-          if (routine.target === "room-goal" && routine.groupId) {
-            const group = stateRef.current.groups.find((candidate) => candidate.id === routine.groupId);
-            for (const memberId of group?.memberIds ?? []) ids.add(memberId);
-          }
-          return stateRef.current.bots.filter((candidate) => ids.has(candidate.id));
+          return stateRef.current.bots.filter((candidate) => candidate.id === routine.botId);
         }
         return [];
       })();

@@ -18,15 +18,6 @@ let home = "";
 let base = "";
 let stderr = "";
 
-const envelope = (payload: Record<string, string>) => `<dusk-goal>${JSON.stringify(payload)}</dusk-goal>`;
-
-// turn 1 assigns the worker that never frees up; turn 2 (after the harness note) reassigns to the helper; turn 3 completes
-const reassignLeadReplies = [
-  `Hang should start.\n${envelope({ status: "continue", next: "Hang", instruction: "Draft the summary", detail: "Assigning" })}`,
-  `Reassigning to Helper.\n${envelope({ status: "continue", next: "Helper", instruction: "Draft the summary instead", detail: "Reassigned" })}`,
-  `Done.\n${envelope({ status: "completed", detail: "Helper drafted the summary." })}`,
-];
-
 const api = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> => {
   const response = await fetch(`${base}${path}`, {
     method,
@@ -44,27 +35,21 @@ const fixture = (displayName: string, environment: Record<string, string>) => ({
 });
 
 beforeAll(async () => {
-  home = mkdtempSync(join(tmpdir(), "dusk-goal-wait-cap-"));
+  home = mkdtempSync(join(tmpdir(), "dusk-room-wait-cap-"));
   const data = join(home, ".duskbot");
   const staticDir = join(home, "static");
   mkdirSync(data, { recursive: true });
   mkdirSync(join(staticDir, "assets"), { recursive: true });
-  writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>Goal wait cap test</title>");
+  writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>Room wait cap test</title>");
   writeFileSync(join(staticDir, "assets", "smoke.css"), "body{}");
   writeFileSync(join(data, "config.json"), JSON.stringify({
     instances: {
-      reassignLead: fixture("Reassigning lead", {
-        FAKE_CLAUDE_MODE: "happy",
-        FAKE_CLAUDE_REPLIES: JSON.stringify(reassignLeadReplies),
-        FAKE_CLAUDE_REPLY_STATE: join(home, "reassign-lead-replies.txt"),
-      }),
       hang: fixture("Hanging teammate", { FAKE_CLAUDE_MODE: "hang" }),
       helper: fixture("Helper", {
         FAKE_CLAUDE_MODE: "happy",
         FAKE_CLAUDE_REPLIES: JSON.stringify(["Here is the summary draft."]),
         FAKE_CLAUDE_REPLY_STATE: join(home, "helper-replies.txt"),
       }),
-      crash: fixture("Crashing lead", { FAKE_CLAUDE_MODE: "exit-early" }),
     },
   }));
   const port = await freePortBlock([0, 1]);
@@ -110,18 +95,10 @@ const createBot = async (name: string, instanceId: string) =>
     requireAvailableModel: true,
   })).body.bot;
 
-const createRoom = async (name: string, leadId: string, memberIds: string[]) =>
-  (await api("POST", "/api/groups", {
-    name,
-    memberIds,
-    setup: { bulletin: "" },
-  })).body.group;
-
 const roomState = async (roomId: string) => {
   const state = (await api("GET", "/api/bots?messages=40")).body;
   const room = state.groups.find((group: { id: string }) => group.id === roomId);
-  const cards = room?.messages.filter((message: { kind: string }) => message.kind === "goal.run") ?? [];
-  return { state, room, cards };
+  return { state, room };
 };
 
 const holdBusy = async (botId: string, text: string) => {
@@ -132,89 +109,8 @@ const holdBusy = async (botId: string, text: string) => {
   }).toBe(true);
 };
 
-describe("goal wait cap and transient retry", () => {
-  it("reassigns through the lead when a worker stays busy past the cap, and still completes", async () => {
-    const lead = await createBot("Lead", "reassignLead");
-    const hang = await createBot("Hang", "hang");
-    const helper = await createBot("Helper", "helper");
-    const room = await createRoom("Wait cap team", lead.id, [lead.id, hang.id, helper.id]);
-
-    // the worker is stuck in an unrelated direct turn that never settles
-    await holdBusy(hang.id, "Never finish this");
-
-    expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "Draft the summary", mode: "goal" })).status).toBe(202);
-
-    await expect.poll(async () => {
-      const { room: current, cards } = await roomState(room.id);
-      const spoke = (botId: string) =>
-        current?.messages.some((message: { kind: string; role?: string; from?: { botId?: string } }) =>
-          message.kind === "text" && message.role === "bot" && message.from?.botId === botId
-        );
-      return {
-        cards: cards.length,
-        status: cards[0]?.goalRun?.status,
-        detail: cards[0]?.goalRun?.detail,
-        reassignChip: current?.messages.some((message: { kind: string; tool?: { name?: string } }) =>
-          message.kind === "activity" && /stayed busy .* asking Lead to reassign/i.test(message.tool?.name ?? "")
-        ),
-        hangSpoke: spoke(hang.id),
-        helperSpoke: spoke(helper.id),
-      };
-    }, { timeout: 20_000 }).toEqual({
-      cards: 1,
-      status: "completed",
-      detail: "Helper drafted the summary.",
-      reassignChip: true,
-      hangSpoke: false,
-      helperSpoke: true,
-    });
-
-    const state = (await api("GET", "/api/bots?messages=0")).body;
-    expect(state.bots.find((bot: { id: string }) => bot.id === hang.id)?.busy).toBe(true);
-    expect((await api("POST", `/api/bots/${hang.id}/interrupt`)).status).toBe(200);
-  });
-
-  it("ends blocked, not failed, when the lead itself stays busy past the cap", async () => {
-    const lead = await createBot("Stuck lead", "hang");
-    const helper = await createBot("Idle helper", "helper");
-    const room = await createRoom("Stuck lead team", lead.id, [lead.id, helper.id]);
-
-    await holdBusy(lead.id, "Never finish this either");
-    expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "Plan the launch", mode: "goal" })).status).toBe(202);
-
-    await expect.poll(async () => {
-      const { cards } = await roomState(room.id);
-      return { cards: cards.length, status: cards[0]?.goalRun?.status, detail: cards[0]?.goalRun?.detail };
-    }, { timeout: 20_000 }).toEqual({
-      cards: 1,
-      status: "blocked",
-      detail: expect.stringMatching(/Stuck lead stayed busy .* send the goal again when they are free/i),
-    });
-
-    expect((await api("POST", `/api/bots/${lead.id}/interrupt`)).status).toBe(200);
-  });
-
-  it("retries a lead whose provider dies exactly once before the run fails", async () => {
-    const lead = await createBot("Crashing lead", "crash");
-    const helper = await createBot("Spare helper", "helper");
-    const room = await createRoom("Crash team", lead.id, [lead.id, helper.id]);
-
-    expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "Try anyway", mode: "goal" })).status).toBe(202);
-
-    await expect.poll(async () => {
-      const { cards } = await roomState(room.id);
-      return { cards: cards.length, status: cards[0]?.goalRun?.status };
-    }, { timeout: 20_000 }).toEqual({ cards: 1, status: "failed" });
-
-    const state = (await api("GET", `/api/groups/${room.id}/goal-runs`)).body;
-    void state;
-    const { room: current } = await roomState(room.id);
-    const activity = current?.messages.filter((message: { kind: string }) => message.kind === "activity") ?? [];
-    const failures = activity.filter((message: { tool?: { name?: string } }) => /error:/i.test(message.tool?.name ?? ""));
-    expect(failures.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it("chat: a responder that stays busy past the cap is skipped with the bounded truth, and the next responder still runs", async () => {
+describe("the room wait cap", () => {
+  it("skips a responder that stays busy past the cap is skipped with the bounded truth, and the next responder still runs", async () => {
     const stuck = await createBot("Stuck", "hang");
     const helper = await createBot("Chat helper", "helper");
     const room = (await api("POST", "/api/groups", {

@@ -71,7 +71,7 @@ export function ranApart(run: Pick<RoutineRun, "threadId" | "resultsThreadId" | 
 }
 
 export function missingTargetMessage(target: RoutineTarget): string {
-  return target === "room-goal" ? "The assigned room or coordinator no longer exists" : "The assigned bot no longer exists";
+  return target === "room-goal" ? "The goal's bot no longer exists" : "The assigned bot no longer exists";
 }
 
 /** An edit that points a routine at a bot or room, or turns it on, needs that target to exist; pausing or rewording one

@@ -7,20 +7,12 @@ import {
   groupGoalCompletionTurnId,
   groupGoalCoordinatorInstructions,
   parseGroupGoalDecision,
-  resolveGroupGoalMember,
   runGoalRun,
-  selectGroupGoalCoordinator,
   type GoalRunEnd,
   type GoalStepResult,
 } from "./group-goal-run.ts";
 
-const members = [
-  { id: "scout-id", name: "Scout" },
-  { id: "chief-id", name: "Miso", chiefOfStaff: true },
-  { id: "old-id", name: "Old", hidden: true },
-];
-
-describe("group goal runs", () => {
+describe("goal runs", () => {
   it("keeps the bound provider identity when a completion event omits its turn id", () => {
     expect(groupGoalCompletionTurnId(undefined, "bound-turn")).toBe("bound-turn");
     expect(groupGoalCompletionTurnId("event-turn", "bound-turn")).toBe("event-turn");
@@ -63,41 +55,15 @@ describe("group goal runs", () => {
     expect(parsed.decision).toEqual({ status: "completed", detail: "done" });
   });
 
-  it("honors an explicit active lead, then an in-room Chief", () => {
-    expect(selectGroupGoalCoordinator(members, { kind: "member", botId: "scout-id" })?.id).toBe("scout-id");
-    expect(selectGroupGoalCoordinator(members, { kind: "everyone" })?.id).toBe("chief-id");
-    expect(selectGroupGoalCoordinator(members, { kind: "member", botId: "old-id" })?.id).toBe("chief-id");
-  });
-
-  it("resolves only an exact active room member", () => {
-    expect(resolveGroupGoalMember("@SCOUT", members)?.id).toBe("scout-id");
-    expect(resolveGroupGoalMember("chief-id", members)?.name).toBe("Miso");
-    expect(resolveGroupGoalMember("Old", members)).toBeNull();
-    expect(resolveGroupGoalMember("Sco", members)).toBeNull();
-    expect(resolveGroupGoalMember("Scout", [
-      ...members,
-      { id: "other-scout", name: "Scout" },
-    ])).toBeNull();
-    expect(resolveGroupGoalMember("other-scout", [
-      ...members,
-      { id: "other-scout", name: "Scout" },
-    ])?.id).toBe("other-scout");
-  });
-
   it("normalizes repeated assignments for no-progress detection", () => {
-    expect(groupGoalAssignmentKey("scout-id", "  Verify   THE release "))
-      .toBe(groupGoalAssignmentKey("scout-id", "verify the release"));
-  });
-
-  it("reserves the final bounded turn for coordinator evaluation", () => {
-    expect(GROUP_GOAL_MAX_TURNS % 2).toBe(1);
+    expect(groupGoalAssignmentKey("  Verify   THE release ")).toBe(groupGoalAssignmentKey("verify the release"));
   });
 });
 
 describe("groupGoalCoordinatorInstructions harness note", () => {
   const base = {
     goal: "Ship the release notes",
-    members: [{ id: "lead", name: "Lead" }, { id: "scout", name: "Scout" }],
+    bot: { id: "lead", name: "Lead" },
     turn: 3,
     maxTurns: 13,
     remainingTurns: 10,
@@ -120,23 +86,20 @@ const envelope = (decision: Record<string, string>) =>
   `Update.\n${GROUP_GOAL_CONTROL_OPEN}${JSON.stringify(decision)}${GROUP_GOAL_CONTROL_CLOSE}`;
 const settled = (replyText: string): GoalStepResult => ({ ran: true, replyText, outcome: "settled" });
 
-/** Drives the real loop with scripted steps; a step that runs counts one turn, as a claimed member turn does. */
-function goalRun(options: { solo?: boolean; members?: Array<{ id: string; name: string }>; steps: Array<GoalStepResult | ((call: number) => GoalStepResult)>; cancelAfter?: number }) {
-  const members = options.members ?? [{ id: "solo-id", name: "Solo" }];
+/** Drives the real loop with scripted steps; a step that runs counts one turn, as a claimed turn does. */
+function goalRun(options: { steps: Array<GoalStepResult | ((call: number) => GoalStepResult)>; cancelAfter?: number }) {
+  const bot = { id: "solo-id", name: "Solo" };
   const run = { goal: "Get every test passing", turnCount: 0, maxTurns: GROUP_GOAL_MAX_TURNS, finished: false };
-  const calls: Array<{ bot: string; coordinator: boolean; instructions: string }> = [];
+  const calls: string[] = [];
   const finished: Array<{ status: GoalRunEnd; detail: string }> = [];
   const progress: string[] = [];
   let cancelled = false;
   const done = runGoalRun({
     run,
-    coordinator: members[0]!,
-    members,
-    solo: options.solo,
+    bot,
     cancelled: () => cancelled,
-    current: (id) => members.find((member) => member.id === id),
-    step: async (bot, coordinator, instructions) => {
-      calls.push({ bot: bot.id, coordinator, instructions });
+    step: async (instructions) => {
+      calls.push(instructions);
       const scripted = options.steps[Math.min(calls.length - 1, options.steps.length - 1)]!;
       const result = typeof scripted === "function" ? scripted(calls.length) : scripted;
       if (result.ran) run.turnCount += 1;
@@ -148,33 +111,29 @@ function goalRun(options: { solo?: boolean; members?: Array<{ id: string; name: 
       finished.push({ status, detail });
     },
     progress: (detail) => progress.push(detail),
-    note: () => {},
   });
   return { done, run, calls, finished, progress };
 }
 
-describe("one goal-run loop for a room and a one-on-one chat", () => {
-  it("in a room of one the bot works in its own turns and finishes on the done marker", async () => {
+describe("the goal-run loop", () => {
+  it("works in the bot's own turns and finishes on the done marker", async () => {
     const goal = goalRun({
-      solo: true,
       steps: [
         settled(envelope({ status: "continue", next: "solo-id", instruction: "Fix the failing parser test", detail: "Half done" })),
         settled(envelope({ status: "completed", detail: "Every test passes." })),
       ],
     });
     await goal.done;
-    expect(goal.calls.map((call) => [call.bot, call.coordinator])).toEqual([["solo-id", true], ["solo-id", true]]);
-    expect(goal.calls[0]!.instructions).toContain("You are working alone toward a bounded goal.");
-    expect(goal.calls[0]!.instructions).toContain(`"next":"solo-id"`);
-    expect(goal.calls[0]!.instructions).not.toContain("Available room members");
-    expect(goal.calls[1]!.instructions).toContain("Harness note: Your next step: Fix the failing parser test");
+    expect(goal.calls).toHaveLength(2);
+    expect(goal.calls[0]).toContain("You are working alone toward a bounded goal.");
+    expect(goal.calls[0]).toContain(`"next":"solo-id"`);
+    expect(goal.calls[1]).toContain("Harness note: Your next step: Fix the failing parser test");
     expect(goal.finished).toEqual([{ status: "completed", detail: "Every test passes." }]);
     expect(goal.run.turnCount).toBe(2);
   });
 
-  it("stops a room of one at the same turn cap as a room", async () => {
+  it("stops at the turn cap", async () => {
     const goal = goalRun({
-      solo: true,
       steps: [(call) => settled(envelope({ status: "continue", next: "Solo", instruction: `Try approach ${call}`, detail: "Still going" }))],
     });
     await goal.done;
@@ -183,7 +142,7 @@ describe("one goal-run loop for a room and a one-on-one chat", () => {
   });
 
   it("retries a turn that did not settle once, then fails the run", async () => {
-    const goal = goalRun({ solo: true, steps: [{ ran: true, replyText: "", outcome: "provider_failed", stopReason: "exit 1" }] });
+    const goal = goalRun({ steps: [{ ran: true, replyText: "", outcome: "provider_failed", stopReason: "exit 1" }] });
     await goal.done;
     expect(goal.calls).toHaveLength(2);
     expect(goal.progress).toContain("Solo's turn did not settle (provider failed): retrying once.");
@@ -191,14 +150,14 @@ describe("one goal-run loop for a room and a one-on-one chat", () => {
   });
 
   it("never takes a reply without a valid marker as done", async () => {
-    const goal = goalRun({ solo: true, steps: [settled("All done, trust me.")] });
+    const goal = goalRun({ steps: [settled("All done, trust me.")] });
     await goal.done;
     expect(goal.calls).toHaveLength(1);
     expect(goal.finished).toEqual([{ status: "blocked", detail: "Solo did not provide a valid next-step decision." }]);
   });
 
-  it("blocks a room of one that repeats the same next step", async () => {
-    const goal = goalRun({ solo: true, steps: [settled(envelope({ status: "continue", next: "solo-id", instruction: "Same thing", detail: "Again" }))] });
+  it("blocks a run that repeats the same next step", async () => {
+    const goal = goalRun({ steps: [settled(envelope({ status: "continue", next: "solo-id", instruction: "Same thing", detail: "Again" }))] });
     await goal.done;
     expect(goal.calls).toHaveLength(3);
     expect(goal.finished[0]?.status).toBe("blocked");
@@ -206,7 +165,6 @@ describe("one goal-run loop for a room and a one-on-one chat", () => {
 
   it("a stopped run ends without finishing again or starting another turn", async () => {
     const goal = goalRun({
-      solo: true,
       cancelAfter: 1,
       steps: [settled(envelope({ status: "continue", next: "solo-id", instruction: "Keep going", detail: "Working" }))],
     });
@@ -215,18 +173,10 @@ describe("one goal-run loop for a room and a one-on-one chat", () => {
     expect(goal.finished).toEqual([]);
   });
 
-  it("a room still hands each assignment to a worker turn", async () => {
-    const goal = goalRun({
-      members: [{ id: "lead-id", name: "Lead" }, { id: "scout-id", name: "Scout" }],
-      steps: [
-        settled(envelope({ status: "continue", next: "Scout", instruction: "Verify the draft", detail: "Drafted" })),
-        settled("Verified."),
-        settled(envelope({ status: "completed", detail: "Draft verified." })),
-      ],
-    });
+  it("blocks a run whose next step names somebody else", async () => {
+    const goal = goalRun({ steps: [settled(envelope({ status: "continue", next: "Scout", instruction: "Verify the draft", detail: "Drafted" }))] });
     await goal.done;
-    expect(goal.calls.map((call) => [call.bot, call.coordinator])).toEqual([["lead-id", true], ["scout-id", false], ["lead-id", true]]);
-    expect(goal.calls[0]!.instructions).toContain("Available room members: Lead (lead-id), Scout (scout-id).");
-    expect(goal.finished).toEqual([{ status: "completed", detail: "Draft verified." }]);
+    expect(goal.calls).toHaveLength(1);
+    expect(goal.finished[0]?.status).toBe("blocked");
   });
 });

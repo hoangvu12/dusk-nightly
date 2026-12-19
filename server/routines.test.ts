@@ -36,23 +36,19 @@ function harness(start = new Date(2026, 7, 17, 8, 0, 0).getTime()) {
   let bot: "ready" | "busy" | "missing" = "ready";
   let goal: "ready" | "busy" | "missing" = "ready";
   let task = 0;
-  let goalTask = 0;
   const started: Array<{ botId: string; threadId: string; prompt: string }> = [];
   const startedGoals: Array<{
-    groupId: string | undefined;
     threadId: string;
     prompt: string;
-    coordinatorBotId: string;
+    botId: string;
     runId: string;
     onDispatchError: (message: string) => void;
   }> = [];
   const runOns: string[] = [];
   const triggerSources: string[] = [];
   const taskTitles: string[] = [];
-  const goalTasks: Array<{ groupId: string; title: string }> = [];
   const interruptedTurns: Array<{ botId: string; threadId: string }> = [];
   const interruptedGoals: Array<{
-    groupId: string | undefined;
     threadId: string;
     outcome?: { status: "stopped" | "limit-reached"; detail: string };
   }> = [];
@@ -70,23 +66,19 @@ function harness(start = new Date(2026, 7, 17, 8, 0, 0).getTime()) {
       taskTitles.push(_title);
       return { threadId: `thread-${++task}` };
     },
-    createGoalTask: (groupId, title) => {
-      goalTasks.push({ groupId, title });
-      return { threadId: `goal-thread-${++goalTask}` };
-    },
     startTurn: async (botId, threadId, prompt, runOn, triggerSource) => {
       started.push({ botId, threadId, prompt });
       runOns.push(runOn);
       triggerSources.push(triggerSource);
     },
-    startGoal: async (groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError) => {
-      startedGoals.push({ groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError });
+    startGoal: async (threadId, prompt, botId, runId, onDispatchError) => {
+      startedGoals.push({ threadId, prompt, botId, runId, onDispatchError });
     },
     interruptTurn: async (botId, threadId) => {
       interruptedTurns.push({ botId, threadId });
     },
-    interruptGoal: async (groupId, threadId, outcome) => {
-      interruptedGoals.push({ groupId, threadId, ...(outcome ? { outcome } : {}) });
+    interruptGoal: async (threadId, outcome) => {
+      interruptedGoals.push({ threadId, ...(outcome ? { outcome } : {}) });
     },
     onRunChanged: (run) => changed.push(run),
     onRunFailed: (run) => failed.push(run),
@@ -102,7 +94,6 @@ function harness(start = new Date(2026, 7, 17, 8, 0, 0).getTime()) {
     runOns,
     triggerSources,
     taskTitles,
-    goalTasks,
     interruptedTurns,
     interruptedGoals,
     changed,
@@ -260,7 +251,7 @@ describe("bounded scheduled overlap and run health", () => {
 
   it.each(["bot", "room-goal"] as const)("keeps a %s run queued on its task when the write that starts it fails, and starts it there at the next tick", async (target) => {
     const h = harness(start);
-    h.manager.create(target === "bot" ? input() : { ...input(), target, botId: "chief-1", groupId: "room-1" });
+    h.manager.create(target === "bot" ? input() : { ...input(), target, botId: "chief-1" });
     const manager = h.manager as unknown as { save(): void };
     const write = manager.save.bind(h.manager);
     let saves = 0;
@@ -270,13 +261,13 @@ describe("bounded scheduled overlap and run health", () => {
     });
     h.setNow(start + 5 * 60_000);
     await expect(h.manager.tick()).rejects.toThrow("fixture disk full");
-    const thread = target === "bot" ? "thread-1" : "goal-thread-1";
+    const thread = "thread-1";
     expect(h.manager.listRuns()).toEqual([expect.objectContaining({ status: "queued", threadId: thread })]);
     expect(h.manager.listRuns()[0].startedAt).toBeUndefined();
     expect([...h.started, ...h.startedGoals]).toEqual([]);
 
     await h.manager.tick();
-    expect(h.taskTitles.length + h.goalTasks.length).toBe(1);
+    expect(h.taskTitles).toHaveLength(1);
     expect([...h.started, ...h.startedGoals].map((turn) => turn.threadId)).toEqual([thread]);
     expect(h.manager.listRuns()[0]).toMatchObject({ status: "running", threadId: thread });
   });
@@ -615,10 +606,10 @@ describe("a run left waiting for the person", () => {
     expect(h.manager.listRoutines()[0].skippedRuns).toBe(23);
   });
 
-  it("replaces a waiting run-now and a room goal that needs input through the same stop as the Stop button", async () => {
+  it("replaces a waiting run-now and a goal that needs input through the same stop as the Stop button", async () => {
     const h = harness(monday);
     const bot = h.manager.create(daily);
-    const room = h.manager.create({ ...daily, name: "Team check", target: "room-goal", botId: "chief-1", groupId: "room-1" });
+    const room = h.manager.create({ ...daily, name: "Team check", target: "room-goal", botId: "chief-1" });
     h.manager.runNow(bot.id); await h.manager.tick();
     h.setNow(bot.nextRunAt! - minutes(40)); ask(h, "thread-1");
     h.setNow(room.nextRunAt!); await h.manager.tick();
@@ -630,7 +621,7 @@ describe("a run left waiting for the person", () => {
     const day2 = h.manager.listRoutines().find((routine) => routine.id === room.id)!.nextRunAt!;
     h.setNow(day2); await h.manager.tick();
     expect(h.manager.listRuns().find((run) => run.id === goal.id)).toMatchObject({ status: "cancelled", goalStatus: "stopped", error: ROUTINE_SUPERSEDED });
-    expect(h.interruptedGoals).toEqual([{ groupId: "room-1", threadId: "goal-thread-1" }]);
+    expect(h.interruptedGoals).toEqual([{ threadId: goal.threadId }]);
     expect(h.startedGoals).toHaveLength(2);
   });
 
@@ -1354,10 +1345,10 @@ describe("persistent routine results destinations", () => {
     expect(runWorksInChat({ ...run, access: "read-and-draft" })).toBe(false);
   });
 
-  it("does not route webhook or room-goal executions through bot results tasks", async () => {
+  it("does not route webhook or goal executions through bot results tasks", async () => {
     const h = resultsHarness();
     h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "Hook", prompt: "Incoming", botId: "maus-1", runOn: "maus", deliveryId: "delivery", receivedAt: Date.now() });
-    const goal = h.manager.create({ ...input(), target: "room-goal", groupId: "room" });
+    const goal = h.manager.create({ ...input(), target: "room-goal" });
     h.manager.runNow(goal.id);
     await h.manager.tick();
     expect(h.created()).toBe(0);
@@ -2714,14 +2705,13 @@ describe("RoutineManager", () => {
     expect(h.interruptedTurns).toEqual([]);
   });
 
-  it("reports a timed-out room goal as limit-reached", async () => {
+  it("reports a timed-out goal as limit-reached", async () => {
     const h = harness();
     const routine = h.manager.create({
-      name: "Bounded team goal",
-      prompt: "Coordinate until the limit",
+      name: "Bounded goal",
+      prompt: "Work until the limit",
       target: "room-goal",
       botId: "chief-1",
-      groupId: "room-1",
       schedule: { type: "daily", time: "23:59", weekdays: [1] },
       timeoutMinutes: 5,
     });
@@ -2737,8 +2727,7 @@ describe("RoutineManager", () => {
       error: "Stopped after reaching the 5-minute run limit",
     });
     expect(h.interruptedGoals).toEqual([{
-      groupId: "room-1",
-      threadId: "goal-thread-1",
+      threadId: "thread-1",
       outcome: {
         status: "limit-reached",
         detail: "Stopped after reaching the 5-minute run limit",
@@ -2746,14 +2735,13 @@ describe("RoutineManager", () => {
     }]);
   });
 
-  it("distinguishes direct bot work from room goals coordinated by the same bot", async () => {
+  it("distinguishes direct bot work from goals worked by the same bot", async () => {
     const h = harness();
     const roomRoutine = h.manager.create({
       name: "Coordinate launch",
-      prompt: "Coordinate the room",
+      prompt: "Get the launch done",
       target: "room-goal",
       botId: "chief-1",
-      groupId: "room-1",
       schedule: { type: "daily", time: "09:00", weekdays: [1] },
     });
     const roomRun = h.manager.runNow(roomRoutine.id)!;
@@ -2776,7 +2764,7 @@ describe("RoutineManager", () => {
     expect(h.manager.activeBotRunForBot("another-bot")).toBeNull();
   });
 
-  it("queues behind a busy room goal, then dispatches it into a detached room task", async () => {
+  it("runs a goal routine that names a room in a new chat of its bot's, never in the room", async () => {
     vi.stubEnv("TZ", "UTC");
     const h = harness();
     h.setGoal("busy");
@@ -2788,32 +2776,18 @@ describe("RoutineManager", () => {
       groupId: "room-1",
       schedule: { type: "once", at: new Date(2026, 7, 17, 8, 1).getTime() },
     });
+    expect(routine.groupId).toBeUndefined();
     h.setNow(routine.nextRunAt!);
     await h.manager.tick();
-
-    expect(h.manager.listRuns()[0]).toMatchObject({
-      status: "queued",
-      target: "room-goal",
-      groupId: "room-1",
-      botId: "chief-1",
-    });
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "queued", target: "room-goal", botId: "chief-1" });
     expect(h.startedGoals).toHaveLength(0);
 
-    h.manager.update(routine.id, { target: "bot", groupId: null });
     h.setGoal("ready");
     await h.manager.tick();
     const run = h.manager.listRuns()[0]!;
-    expect(h.goalTasks).toEqual([{ groupId: "room-1", title: "Team launch · Aug 17, 8:01 AM" }]);
-    expect(h.startedGoals[0]).toMatchObject({
-      groupId: "room-1",
-      threadId: "goal-thread-1",
-      prompt: "Prepare and verify the launch",
-      coordinatorBotId: "chief-1",
-      runId: run.id,
-    });
-    expect(run).toMatchObject({ status: "running", threadId: "goal-thread-1" });
-    expect(h.manager.listRoutines()[0]).toMatchObject({ target: "bot", groupId: undefined });
-    expect(h.taskTitles).toEqual([]);
+    expect(h.taskTitles).toEqual(["Team launch · Aug 17, 8:01 AM"]);
+    expect(h.startedGoals[0]).toMatchObject({ threadId: "thread-1", prompt: "Prepare and verify the launch", botId: "chief-1", runId: run.id });
+    expect(run).toMatchObject({ status: "running", threadId: "thread-1" });
   });
 
   it("runs a goal with no room in a new chat of its lead's, and stops it as a goal", async () => {
@@ -2830,14 +2804,13 @@ describe("RoutineManager", () => {
     await h.manager.tick();
 
     const run = h.manager.listRuns()[0]!;
-    expect(h.goalTasks).toEqual([]);
     expect(h.taskTitles).toEqual(["Own goal · Aug 17, 8:01 AM"]);
     expect(h.started).toEqual([]);
-    expect(h.startedGoals[0]).toMatchObject({ groupId: undefined, threadId: "thread-1", prompt: "Get the tests passing", coordinatorBotId: "chief-1", runId: run.id });
+    expect(h.startedGoals[0]).toMatchObject({ threadId: "thread-1", prompt: "Get the tests passing", botId: "chief-1", runId: run.id });
     expect(run).toMatchObject({ status: "running", target: "room-goal", threadId: "thread-1" });
 
     await h.manager.cancelRun(run.id);
-    expect(h.interruptedGoals).toEqual([{ groupId: undefined, threadId: "thread-1" }]);
+    expect(h.interruptedGoals).toEqual([{ threadId: "thread-1" }]);
     expect(h.interruptedTurns).toEqual([]);
   });
 
@@ -2859,7 +2832,7 @@ describe("RoutineManager", () => {
     expect(h.manager.listRuns()[0]).toMatchObject({ status: "cancelled", error: "Stopped because its routine was deleted" });
   });
 
-  it("fails a queued room goal when its room or coordinator disappears", async () => {
+  it("fails a queued goal when its bot disappears", async () => {
     const h = harness();
     h.setGoal("busy");
     const routine = h.manager.create({
@@ -2877,7 +2850,7 @@ describe("RoutineManager", () => {
 
     expect(h.manager.listRuns()[0]).toMatchObject({
       status: "failed",
-      error: "The assigned room or coordinator no longer exists",
+      error: "The goal's bot no longer exists",
     });
     expect(h.startedGoals).toHaveLength(0);
   });
@@ -2900,99 +2873,6 @@ describe("RoutineManager", () => {
 
     expect(h.manager.listRuns()[0]).toMatchObject({ status: "cancelled" });
     expect(h.started).toHaveLength(0);
-  });
-
-  it("disables a deleted room's routines and cancels only that room's active run snapshots", async () => {
-    const h = harness();
-    const schedule = { type: "daily" as const, time: "23:59", weekdays: [1] };
-    const roomRoutine = h.manager.create({
-      name: "Room one goal",
-      prompt: "Work together",
-      target: "room-goal",
-      botId: "chief-1",
-      groupId: "room-1",
-      schedule,
-    });
-    const pausedRoomRoutine = h.manager.create({
-      name: "Already paused",
-      prompt: "Stay paused",
-      target: "room-goal",
-      botId: "chief-1",
-      groupId: "room-1",
-      enabled: false,
-      schedule,
-    });
-    const otherRoomRoutine = h.manager.create({
-      name: "Room two goal",
-      prompt: "Keep working elsewhere",
-      target: "room-goal",
-      botId: "chief-1",
-      groupId: "room-2",
-      schedule,
-    });
-    const botRoutine = h.manager.create({
-      name: "Chief's private task",
-      prompt: "Keep the direct task running",
-      botId: "chief-1",
-      schedule,
-    });
-
-    const waitingRun = h.manager.runNow(roomRoutine.id)!;
-    await h.manager.tick();
-    h.manager.handleRuntimeEvent({
-      eventId: "room-waiting",
-      provider: "fake",
-      threadId: "goal-thread-1",
-      createdAt: new Date().toISOString(),
-      type: "request.opened",
-      requestType: "question",
-      tool: "ask",
-      summary: "Choose an approach",
-    });
-    const runningRun = h.manager.runNow(roomRoutine.id)!;
-    await h.manager.tick();
-    const otherRoomRun = h.manager.runNow(otherRoomRoutine.id)!;
-    await h.manager.tick();
-    const botRun = h.manager.runNow(botRoutine.id)!;
-    await h.manager.tick();
-    h.setGoal("busy");
-    const queuedRun = h.manager.runNow(roomRoutine.id)!;
-    await h.manager.tick();
-
-    const pausedBefore = h.manager.listRoutines().find((routine) => routine.id === pausedRoomRoutine.id)!;
-    h.emitted.length = 0;
-    h.changed.length = 0;
-    h.interruptedGoals.length = 0;
-    h.manager.disableForGroup("room-1");
-
-    const routines = new Map(h.manager.listRoutines().map((routine) => [routine.id, routine]));
-    expect(routines.get(roomRoutine.id)).toMatchObject({ enabled: false, nextRunAt: null });
-    expect(routines.get(pausedRoomRoutine.id)).toEqual(pausedBefore);
-    expect(routines.get(otherRoomRoutine.id)).toMatchObject({ enabled: true, groupId: "room-2" });
-    expect(routines.get(botRoutine.id)).toMatchObject({ enabled: true, target: "bot" });
-
-    const runs = new Map(h.manager.listRuns().map((run) => [run.id, run]));
-    for (const id of [waitingRun.id, runningRun.id, queuedRun.id]) {
-      expect(runs.get(id)).toMatchObject({
-        status: "cancelled",
-        error: "The assigned room was deleted",
-        finishedAt: expect.any(Number),
-      });
-      expect(runs.get(id)?.attention).toBeUndefined();
-    }
-    expect(runs.get(otherRoomRun.id)).toMatchObject({ status: "running", groupId: "room-2" });
-    expect(runs.get(botRun.id)).toMatchObject({ status: "running", target: "bot" });
-
-    expect(h.interruptedGoals).toEqual([
-      { groupId: "room-1", threadId: "goal-thread-1" },
-      { groupId: "room-1", threadId: "goal-thread-2" },
-    ]);
-    expect(h.interruptedTurns).toEqual([]);
-    expect(h.changed.map((run) => run.id)).toEqual([waitingRun.id, runningRun.id, queuedRun.id]);
-    expect(h.emitted.filter((payload) => payload.kind === "routine").map((payload) => payload.routine.id))
-      .toEqual([roomRoutine.id]);
-    expect(h.emitted.filter((payload) => payload.kind === "routine.run").map((payload) => payload.run.id))
-      .toEqual([waitingRun.id, runningRun.id, queuedRun.id]);
   });
 
   it("snapshots queued instructions so later edits do not rewrite a receipt", async () => {
@@ -3311,7 +3191,7 @@ describe("RoutineManager", () => {
     expect(h.manager.handleRuntimeEvent({
       eventId: "private-coordinator-text",
       provider: "fake",
-      threadId: "goal-thread-1",
+      threadId: "thread-1",
       createdAt: new Date().toISOString(),
       type: "item.completed",
       itemType: "assistant_text",
@@ -3320,7 +3200,7 @@ describe("RoutineManager", () => {
     const folded = h.manager.handleRuntimeEvent({
       eventId: "coordinator-turn-1",
       provider: "fake",
-      threadId: "goal-thread-1",
+      threadId: "thread-1",
       createdAt: new Date().toISOString(),
       type: "turn.completed",
       ok: true,
@@ -3485,7 +3365,7 @@ describe("RoutineManager", () => {
     const run = h.manager.listRuns()[0]!;
 
     expect(await h.manager.cancelRun(run.id)).toMatchObject({ status: "cancelled", goalStatus: "stopped" });
-    expect(h.interruptedGoals).toEqual([{ groupId: "room-1", threadId: "goal-thread-1" }]);
+    expect(h.interruptedGoals).toEqual([{ groupId: "room-1", threadId: "thread-1" }]);
     expect(h.interruptedTurns).toEqual([]);
     expect(h.manager.finishGoalRun(run.id, "stopped", "Stopped by you.")).toBeNull();
   });

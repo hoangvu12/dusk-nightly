@@ -308,16 +308,16 @@ describe("an unattended run that fails for a passing reason", () => {
     expect(h.attempts).toHaveLength(1);
   });
 
-  it("never starts a room goal again by itself", async () => {
-    const h = harness({ goalState: () => "ready", createGoalTask: () => ({ threadId: "goal-1" }), startGoal: async () => {} });
-    const routine = h.manager.create({ name: "Team goal", prompt: "Ship it", botId: "maus-1", target: "room-goal", groupId: "group-1",
+  it("never starts a goal again by itself", async () => {
+    const h = harness({ goalState: () => "ready", startGoal: async () => {} });
+    const routine = h.manager.create({ name: "Team goal", prompt: "Ship it", botId: "maus-1", target: "room-goal",
       schedule: { type: "daily", time: "09:00", weekdays: [1] } });
     const run = await h.start(routine.id);
-    h.manager.failThread("goal-1", "Claude is overloaded right now (HTTP 529).");
+    h.manager.failThread(h.run(run.id).threadId!, "Claude is overloaded right now (HTTP 529).");
     expect(h.run(run.id)).toMatchObject({ status: "failed", error: "Claude is overloaded right now (HTTP 529)." });
     expect(h.run(run.id).retried).toBeUndefined();
     const signedOut = await h.start(routine.id);
-    h.manager.failThread("goal-1", "workspace routing discovery unauthorized (401)", { cause: "busy" });
+    h.manager.failThread(h.run(signedOut.id).threadId!, "workspace routing discovery unauthorized (401)", { cause: "busy" });
     expect(h.run(signedOut.id)).toMatchObject({ status: "failed", error: "workspace routing discovery unauthorized (401)" });
     expect(h.failed.map(({ alert }) => alert)).toEqual([undefined, undefined]);
   });
