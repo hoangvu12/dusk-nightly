@@ -93,7 +93,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlink
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-const SEND_ONLY_MARK = "Only send_message reaches the person";
+const SEND_ONLY_MARK = "Only send_message reaches";
 const toldSendOnly = (sessionId: unknown, prompt: unknown): boolean => {
   const marker = join(homedir(), ".fake-acp", "send-only", createHash("sha256").update(`${process.cwd()}\n${String(sessionId)}`).digest("hex"));
   if (!JSON.stringify(prompt ?? "").includes(SEND_ONLY_MARK)) return existsSync(marker);

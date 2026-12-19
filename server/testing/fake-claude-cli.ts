@@ -122,7 +122,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ownTurnText, runRoomHandoffAgent } from "./room-handoff-agent.ts";
 
-const SEND_ONLY_MARK = "Only send_message reaches the person";
+const SEND_ONLY_MARK = "Only send_message reaches";
 
 const mode = process.env.FAKE_CLAUDE_MODE ?? "happy";
 const streamCadence = (() => {

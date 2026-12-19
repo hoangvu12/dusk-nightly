@@ -72,7 +72,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 
-const SEND_ONLY_MARK = "Only send_message reaches the person";
+const SEND_ONLY_MARK = "Only send_message reaches";
 
 const mode = process.env.FAKE_CODEX_MODE ?? "happy";
 

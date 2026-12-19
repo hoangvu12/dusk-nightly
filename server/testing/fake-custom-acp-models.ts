@@ -88,7 +88,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       const session = get(params.sessionId);
       const marker = [...JSON.stringify(params.prompt).matchAll(/ACP_PICKER_[A-Z0-9_]+/g)].at(-1)?.[0] ?? "auxiliary";
       receipt({ method, sessionId: params.sessionId, marker, ...session });
-      session.speaksBySend ||= JSON.stringify(params.prompt).includes("Only send_message reaches the person");
+      session.speaksBySend ||= JSON.stringify(params.prompt).includes("Only send_message reaches");
       save(params.sessionId, session);
       const text = `fixture:${marker}:${session.model}:${session.variant}`;
       send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params.sessionId, update: session.speaksBySend
