@@ -17,13 +17,12 @@ private enum Palette {
     static let accent = Color(hex: 0x765683)
     static let accentText = Color(hex: 0xC49BD2)
     static let success = Color(hex: 0x6FAD83)
-    static let eyes = Color(hex: 0x121014)
 
     static func bot(_ name: String) -> Color {
         let colors: [String: UInt32] = [
             "green": 0x10A760, "blue": 0x286EF9, "red": 0xEF3A3F, "orange": 0xFB7C01, "purple": 0x894EF0, "cyan": 0x04A2ED,
             "pink": 0xF12B93, "yellow": 0xE5A915, "teal": 0x26CB96, "coral": 0xF75E51, "brown": 0xA8672F, "silver": 0xA3AAB3,
-            "chrome": 0xB3BAC4, "plum": 0x7A5E96, "lavender": 0x9078C0, "indigo": 0x5B58F0, "lime": 0x7AC70F, "grey": 0x786C90,
+            "chrome": 0xB3BAC4, "plum": 0x8A5AA6, "lavender": 0x9078C0, "indigo": 0x5B58F0, "lime": 0x7AC70F, "grey": 0x786C90,
         ]
         return Color(hex: colors[name] ?? 0x894EF0)
     }
@@ -35,24 +34,43 @@ private extension Color {
     }
 }
 
-/// The bot's own pixel body, drawn cell by cell from the app's still frame.
+/// The bot's tako at rest, in its colour with white eyes, drawn in the app's 80 unit box.
 struct MascotView: View {
-    let shape: String
     let color: String
     let size: CGFloat
 
+    private static let tako: Path = {
+        var path = Path()
+        path.move(to: CGPoint(x: 34, y: 22))
+        for (control, end) in [(25.5, 17.0), (8.5, 0.0), (-8.5, -17.0), (-25.5, -34.0)] {
+            path.addQuadCurve(to: CGPoint(x: end, y: 22), control: CGPoint(x: control, y: 34))
+        }
+        path.addCurve(to: CGPoint(x: 0, y: -31), control1: CGPoint(x: -41, y: -8), control2: CGPoint(x: -25, y: -31))
+        path.addCurve(to: CGPoint(x: 34, y: 22), control1: CGPoint(x: 25, y: -31), control2: CGPoint(x: 41, y: -8))
+        path.closeSubpath()
+        for side in [-1.0, 1.0] {
+            let ear = Path(ellipseIn: CGRect(x: -13.5, y: -8.5, width: 27, height: 17))
+                .applying(CGAffineTransform(rotationAngle: -side * 32 * .pi / 180))
+                .applying(CGAffineTransform(translationX: side * 25, y: -25))
+            path.addPath(ear)
+        }
+        return path
+    }()
+
+    private static let eyes: Path = {
+        var path = Path()
+        for side in [-1.0, 1.0] {
+            path.addRoundedRect(in: CGRect(x: side * 11.5 - 3.5, y: -10, width: 7, height: 16), cornerSize: CGSize(width: 3.5, height: 3.5))
+        }
+        return path
+    }()
+
     var body: some View {
-        let code = MascotBodies.codes[shape] ?? MascotBodies.codes["kit"] ?? ""
-        let parts = code.split(separator: ":", maxSplits: 1)
-        let grid = Int(parts.first ?? "") ?? 0
-        let cells = Array(parts.last ?? "")
         Canvas { context, canvas in
-            guard grid > 0, cells.count == grid * grid else { return }
-            let cell = min(canvas.width, canvas.height) / CGFloat(grid)
-            for index in cells.indices where cells[index] != "0" {
-                let rect = CGRect(x: CGFloat(index % grid) * cell, y: CGFloat(index / grid) * cell, width: cell + 0.3, height: cell + 0.3)
-                context.fill(Path(rect), with: .color(cells[index] == "2" ? Palette.eyes : Palette.bot(color)))
-            }
+            let scale = min(canvas.width, canvas.height) / 80
+            context.concatenate(CGAffineTransform(scaleX: scale, y: scale).translatedBy(x: 40, y: 43))
+            context.fill(Self.tako, with: .color(Palette.bot(color)))
+            context.fill(Self.eyes, with: .color(.white))
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -188,7 +206,7 @@ struct TurnLockScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                MascotView(shape: attributes.body, color: attributes.color, size: 40)
+                MascotView(color: attributes.color, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(attributes.botName).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
                     Text(detail).font(.system(size: 14)).foregroundStyle(state.needsYou ? Palette.accentText : Palette.secondary).lineLimit(2)
@@ -222,7 +240,7 @@ struct TurnActivityWidget: Widget {
             let state = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    MascotView(shape: context.attributes.body, color: context.attributes.color, size: 36).padding(.leading, 4)
+                    MascotView(color: context.attributes.color, size: 36).padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     HStack(spacing: 10) {
@@ -246,7 +264,7 @@ struct TurnActivityWidget: Widget {
                     }
                 }
             } compactLeading: {
-                MascotView(shape: context.attributes.body, color: context.attributes.color, size: 20)
+                MascotView(color: context.attributes.color, size: 20)
             } compactTrailing: {
                 Text(state.shortWord)
                     .font(.system(size: 13, weight: .medium))
@@ -254,7 +272,7 @@ struct TurnActivityWidget: Widget {
                     .lineLimit(1)
                     .frame(maxWidth: 76)
             } minimal: {
-                MascotView(shape: context.attributes.body, color: context.attributes.color, size: 18)
+                MascotView(color: context.attributes.color, size: 18)
             }
             .widgetURL(chatURL(context.attributes))
             .keylineTint(Palette.bot(context.attributes.color))

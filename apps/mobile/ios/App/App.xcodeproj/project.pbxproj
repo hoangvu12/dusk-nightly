@@ -47,7 +47,6 @@
 		E1A100122F00000100B07D05 /* TurnActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A100022F00000100B07D05 /* TurnActivity.swift */; };
 		E1A100132F00000100B07D05 /* TurnActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A100022F00000100B07D05 /* TurnActivity.swift */; };
 		E1A100142F00000100B07D05 /* TurnActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A100032F00000100B07D05 /* TurnActivityWidget.swift */; };
-		E1A100152F00000100B07D05 /* MascotBodies.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A100042F00000100B07D05 /* MascotBodies.swift */; };
 		E1A100162F00000100B07D05 /* TurnActivityWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E1A100072F00000100B07D05 /* TurnActivityWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		F3C100112F00000100B07D05 /* TurnLineKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C100012F00000100B07D05 /* TurnLineKey.swift */; };
 		F3C100122F00000100B07D05 /* TurnLineKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C100012F00000100B07D05 /* TurnLineKey.swift */; };
@@ -147,7 +146,6 @@
 		F2B100022F00000100B07D05 /* NotificationPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationPresentation.swift; sourceTree = "<group>"; };
 		E1A100022F00000100B07D05 /* TurnActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnActivity.swift; sourceTree = "<group>"; };
 		E1A100032F00000100B07D05 /* TurnActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnActivityWidget.swift; sourceTree = "<group>"; };
-		E1A100042F00000100B07D05 /* MascotBodies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MascotBodies.swift; sourceTree = "<group>"; };
 		E1A100052F00000100B07D05 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E1A100062F00000100B07D05 /* TurnActivityWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TurnActivityWidget.entitlements; sourceTree = "<group>"; };
 		E1A100072F00000100B07D05 /* TurnActivityWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TurnActivityWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -225,7 +223,6 @@
 			isa = PBXGroup;
 			children = (
 				E1A100032F00000100B07D05 /* TurnActivityWidget.swift */,
-				E1A100042F00000100B07D05 /* MascotBodies.swift */,
 				E1A100052F00000100B07D05 /* Info.plist */,
 				E1A100062F00000100B07D05 /* TurnActivityWidget.entitlements */,
 			);
@@ -547,7 +544,6 @@
 				E1A100132F00000100B07D05 /* TurnActivity.swift in Sources */,
 				F3C100122F00000100B07D05 /* TurnLineKey.swift in Sources */,
 				E1A100142F00000100B07D05 /* TurnActivityWidget.swift in Sources */,
-				E1A100152F00000100B07D05 /* MascotBodies.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
