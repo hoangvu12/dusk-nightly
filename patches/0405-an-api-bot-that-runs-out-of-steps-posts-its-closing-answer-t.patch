@@ -1,0 +1,24 @@
+From 6275933b5a599824f38e3d39cabff67dc1c4ad92 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 02:52:11 +0000
+Subject: [PATCH] An API bot that runs out of steps posts its closing answer to
+ the person and ends the turn: the step-limit answer, written when no tool can
+ run, counts as sent instead of private text
+
+---
+ server/drivers/openai-chat.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/server/drivers/openai-chat.ts b/server/drivers/openai-chat.ts
+index 5ea4a5614a4e26331f7cc3f806c8a081b85a6d7a..7077cca5aeeb81923078b0c34a143b2b4eaa2614 100644
+--- a/server/drivers/openai-chat.ts
++++ b/server/drivers/openai-chat.ts
+@@ -858,7 +858,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
+           if (why) console.warn(`${options.driverKind}: ${carrier?.model ?? model} wrote no answer at the step limit (${why}); sending the plain summary`);
+           answer ||= stepLimitSummary(steps);
+           messages.push({ role: "assistant", content: answer });
+-          emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "assistant_text", text: safeText(answer) });
++          emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "assistant_text", text: safeText(answer), sent: true, endTurn: true });
+           const handoffPath = writeTurnHandoff({ threadId: turn.threadId, turnId, model, usage, hasUsage, failure: `Stopped after ${spent} without a final answer`, toolCalls: seenCalls.size, messages });
+           if (handoffPath) emit({ ...base(turn.threadId, turnId), type: "cap.exhausted", handoffPath, reason: "cap" });
+           ok = true; stopReason = "max_turns";

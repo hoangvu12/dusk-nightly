@@ -1627,3 +1627,7 @@ file = "patches/0403-the-openai-tools-test-waits-for-a-bot-s-resumed-turn-to-end
 [[patch]]
 name = "the-teammate-work-status-test-waits-for-the-planner-s-wake-f"
 file = "patches/0404-the-teammate-work-status-test-waits-for-the-planner-s-wake-f.patch"
+
+[[patch]]
+name = "an-api-bot-that-runs-out-of-steps-posts-its-closing-answer-t"
+file = "patches/0405-an-api-bot-that-runs-out-of-steps-posts-its-closing-answer-t.patch"
