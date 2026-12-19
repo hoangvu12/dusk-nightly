@@ -249,7 +249,7 @@ it("a move run again changes nothing on My Cloud, and its check still finds ever
 
 it("a moved conversation is its owner's on My Cloud, so its bot saves to memory there", async () => {
   rmSync(release, { force: true });
-  const line = `Trip plan saved from the moved chat ${hex(4)}.`;
+  const line = `Trip plan saved from the moved chat ${hex(4).replace(/\d/g, (digit) => "ghijklmnop"[Number(digit)]!)}.`;
   let agents: McpConnection | undefined;
   try {
     const seen = new Set(readdirSync(join(scratch, "turns")));
