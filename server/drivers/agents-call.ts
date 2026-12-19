@@ -23,7 +23,7 @@ import { humanCheckAnswer, signInBefore } from "./sign-in-answers.ts";
 import { forgetText } from "./agents-call-forget.ts";
 import { memorySearchText } from "./memory-search-text.ts";
 import { savedAgentResult, TOOL_OUTPUT_PATH } from "./agents-result.ts";
-import { READ_FILE_TOOL } from "../tool-output-text.ts";
+import { READ_FILE_TOOL } from "../tool-output-file.ts";
 import { attachablePath } from "./box-attach.ts";
 import { outOfBounds } from "./agents-schema.ts";
 import { callResearchTool, RESEARCH_TOOL_NAMES } from "./agents-research-tools.ts";

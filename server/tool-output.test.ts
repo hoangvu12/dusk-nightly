@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 
 import { deleteThreadToolOutputs, readToolOutput, saveToolOutput } from "./tool-output.ts";
-import { FILE_MAX_BYTES, SPILL_BYTES } from "./tool-output-text.ts";
+import { FILE_MAX_BYTES, SPILL_BYTES } from "./tool-output-file.ts";
 import { ensureTaskWorkspace } from "./workspace.ts";
 
 const owner = { botId: "bot-out", threadId: "thread-out" };

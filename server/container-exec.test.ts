@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipExecOutput, containerExec, perBotLocalVmTarget } from "./container-computer.ts";
+import { containerExec, perBotLocalVmTarget } from "./container-computer.ts";
 
 const target = perBotLocalVmTarget("bot-under-test");
 
@@ -63,15 +63,5 @@ describe("containerExec", () => {
       await expect(containerExec(target, "true", { runtime: "podman", exec, timeoutSeconds })).rejects.toMatchObject({ status: 400 });
     }
     expect(calls).toHaveLength(2);
-  });
-
-  it("keeps the start and the end of a long output, where the error usually is", () => {
-    const long = `START${"x".repeat(50_000)}END`;
-    const clipped = clipExecOutput(long);
-    expect(clipped.length).toBeLessThan(20_400);
-    expect(clipped.startsWith("START")).toBe(true);
-    expect(clipped.endsWith("END")).toBe(true);
-    expect(clipped).toContain(`[… ${long.length - 20_000} characters omitted here. To read them, run the command again with its output saved to a file`);
-    expect(clipExecOutput("short")).toBe("short");
   });
 });

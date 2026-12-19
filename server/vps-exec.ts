@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, relative, sep } from "node:path";
 import { guestWorkspaceToHost } from "./bot-attachment.ts";
-import { clipExecOutput, VM_WORKSPACE_GUEST, type ContainerExecResult } from "./container-computer.ts";
+import { VM_WORKSPACE_GUEST, type ContainerExecResult } from "./container-computer.ts";
 import { EXEC_WRAPPER, execStop, parseExecMarker } from "./exec-outcome.ts";
 import { defaultRunner, vpsDockerArgs, type VpsCommandRunner } from "./vps-computer.ts";
 
@@ -63,7 +63,7 @@ export async function vpsContainerExec(
   const stderr = out.stderr.slice(0, at).replace(/\n$/, "");
   const stopped = execStop({ exitCode, seconds, ranMs: now() - started, memory });
   return {
-    exitCode, stdout: clipExecOutput(out.stdout), stderr: clipExecOutput(stderr), timedOut: stopped === "timeout",
+    exitCode, stdout: out.stdout, stderr, timedOut: stopped === "timeout",
     ...(stopped ? { stopped } : {}), ...(stopped && stopped !== "timeout" && memory.limitBytes ? { memoryLimitBytes: memory.limitBytes } : {}),
   };
 }

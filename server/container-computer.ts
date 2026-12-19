@@ -12,8 +12,7 @@ import { augmentedPath, resolveCliSpawn } from "./env-path.ts";
 import { workspacePreparationDockerfile } from "./container-workspace.ts";
 import { DATA_DIR } from "./config.ts";
 import { PIDS_LIMIT, raisePidsLimit } from "./container-limits.ts";
-import { clipExecOutput, execStop, type ExecStop } from "./exec-outcome.ts";
-export { clipExecOutput, execOmission } from "./exec-outcome.ts";
+import { execStop, type ExecStop } from "./exec-outcome.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 
 const run = promisify(execFile);
@@ -1149,7 +1148,7 @@ export async function containerExec(
     { timeout: (seconds + 20) * 1000 },
   );
   const stopped = execStop({ exitCode: result.code, seconds, ranMs: now() - started });
-  return { exitCode: result.code, stdout: clipExecOutput(result.stdout), stderr: clipExecOutput(result.stderr), timedOut: stopped === "timeout", ...(stopped ? { stopped } : {}) };
+  return { exitCode: result.code, stdout: result.stdout, stderr: result.stderr, timedOut: stopped === "timeout", ...(stopped ? { stopped } : {}) };
 }
 
 type ContainerMcpLaunch = {
