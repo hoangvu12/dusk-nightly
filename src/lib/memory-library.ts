@@ -25,7 +25,10 @@ export const saveFact = (botId: string, fact: NewFact) =>
   api<{ status: "saved" | "known" }>(`${library(botId)}/facts`, { ...post, body: JSON.stringify(fact) });
 
 export const forgetFact = (botId: string, id: string) =>
-  api<{ fact: LibraryFactView }>(`${library(botId)}/facts/${encodeURIComponent(id)}`, { method: "DELETE" });
+  api<{ fact: LibraryFactView; undo: string }>(`${library(botId)}/facts/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+export const undoForget = (botId: string, undo: string) =>
+  api<{ fact: LibraryFactView }>(`${library(botId)}/undo/${encodeURIComponent(undo)}`, post);
 
 export const keepFact = (botId: string, id: string) =>
   api<{ fact: LibraryFactView }>(`${library(botId)}/facts/${encodeURIComponent(id)}/keep`, post);
@@ -36,13 +39,6 @@ export const fetchDigests = (botId: string, period: DigestPeriod) =>
 export const rollBackLibrary = (botId: string) => api(`${library(botId)}/rollback`, post);
 
 export const importLibrary = (botId: string) => api(`${library(botId)}/import`, post);
-
-export function refiled(fact: LibraryFactView): NewFact {
-  const type = fact.type as WritableFactType;
-  if (type === "world") return { type, fact: fact.text, meta: { kind: fact.kind as WorldKind, name: fact.name ?? "" } };
-  if (type === "workstream") return { type, fact: fact.text, meta: { name: fact.name ?? "" } };
-  return { type, fact: fact.text };
-}
 
 export type LibraryGroupId = "rules" | "about" | "people" | "places" | "organizations" | "workstreams" | "earlier" | "journal";
 

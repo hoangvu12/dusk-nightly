@@ -62,7 +62,7 @@ describe("the notes card above the message box", () => {
     f.api.mockImplementation(async (path: string, init?: { body?: string }) => {
       if (path.startsWith("/api/setup-import/notes?")) return { files: [{ name: "dusk-bot-notes.md", modifiedAt: saved, text: NOTES }] };
       if (path === "/api/config") return { profile: JSON.parse(init!.body!).profile };
-      if (path.includes("/memory/file?")) return { text: "" };
+      if (path.endsWith("/library/notes")) return { added: 1 };
       return { ok: true };
     });
     await takeNotesFromDownloads({ bots: [maus as never], aboutMe: "", team: false, firstBotId: "maus", dispatch: vi.fn() });
@@ -76,7 +76,7 @@ describe("the notes card above the message box", () => {
     await act(async () => host.querySelector<HTMLElement>("[data-notes-bring]")!.click());
     await settle();
     expect(notesOffer()).toBeNull();
-    expect(f.api).toHaveBeenCalledWith("/api/bots/maus/memory/file", expect.objectContaining({ method: "PUT" }));
+    expect(f.api).toHaveBeenCalledWith("/api/bots/maus/library/notes", expect.objectContaining({ method: "POST" }));
   });
 
 
@@ -99,8 +99,8 @@ describe("the notes card above the message box", () => {
       expect(card()?.textContent).toBe(line);
     }
     let finish!: () => void;
-    f.api.mockImplementation((path: string, init?: { method?: string }) => (path.endsWith("/memory/file") && init?.method === "PUT"
-      ? new Promise((resolve) => { finish = () => resolve({ ok: true }); }) : Promise.resolve({ message: {} })));
+    f.api.mockImplementation((path: string, init?: { method?: string }) => (path.endsWith("/library/notes") && init?.method === "POST"
+      ? new Promise((resolve) => { finish = () => resolve({ added: 1 }); }) : Promise.resolve({ message: {} })));
     await act(async () => take!(NOTES, undefined, "paste"));
     await settle();
     expect(card()?.textContent).toBe("Got your pasted notes. Bringing everything in…");
@@ -119,19 +119,20 @@ describe("the notes card above the message box", () => {
   });
 
   it("notes pasted in another bot's chat: that bot says it got them, works through them and posts the summary; memory stays the first bot's", async () => {
-    f.api.mockImplementation(async (path: string) => (path.includes("/memory/file?") ? { text: "" } : { message: {} }));
+    f.api.mockResolvedValue({ message: {} });
     await show("atlas");
     let work: unknown = null;
     f.api.mockImplementation(async (path: string, init?: { method?: string }) => {
-      if (path.endsWith("/memory/file") && init?.method === "PUT") work = notesWork();
-      return path.includes("/memory/file?") ? { text: "" } : { message: {} };
+      if (!path.endsWith("/library/notes") || init?.method !== "POST") return { message: {} };
+      work = notesWork();
+      return { added: 1 };
     });
     await act(async () => take!(NOTES, undefined, "paste", "atlas"));
     await settle();
     const notes = f.api.mock.calls.filter(([path]) => String(path).endsWith("/import-note")).map(([path]) => path);
     expect(notes).toEqual(["/api/bots/atlas/import-note", "/api/bots/atlas/import-note"]);
     expect(work, "the working row is Atlas's").toMatchObject({ botId: "atlas" });
-    expect(f.api).toHaveBeenCalledWith("/api/bots/maus/memory/file", expect.objectContaining({ method: "PUT" }));
+    expect(f.api).toHaveBeenCalledWith("/api/bots/maus/library/notes", expect.objectContaining({ method: "POST" }));
     expect(card()?.dataset.notesArrived).toBe("paste");
   });
 

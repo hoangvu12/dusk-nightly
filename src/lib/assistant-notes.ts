@@ -277,33 +277,23 @@ async function saveAboutMe(notes: AssistantNotes, context: NotesContext): Promis
   return { added: about.added, text: await writeAboutMe(about.text, context) };
 }
 
-/** One memory topic of a bot, merged with what is there: `build` gets the text before and answers the text after, or
- * null when nothing is new. */
-async function mergeTopic(botId: string, path: string, build: (before: string) => string | null): Promise<boolean> {
-  const file = `/api/bots/${encodeURIComponent(botId)}/memory/file`;
-  const before = await api<{ text?: string }>(`${file}?path=${encodeURIComponent(path)}`).then((doc) => doc.text ?? "", () => "");
-  const text = build(before);
-  if (!text || text === before) return false;
-  await api(file, { method: "PUT", body: JSON.stringify({ path, text }) });
-  return true;
+const headingsAndFacts = (text: string | null) => (text ?? "").split("\n").filter((line) => line.startsWith("#") || line.startsWith("- ")).join("\n");
+
+async function addNotes(botId: string, path: string, text: string): Promise<number> {
+  if (!text.trim()) return 0;
+  const answer = await api<{ added: number }>(`/api/bots/${encodeURIComponent(botId)}/library/notes`, { method: "POST", body: JSON.stringify({ path, text }) });
+  return answer.added;
 }
 
-/** What About me can't take, word for word in a topic of the first bot's memory: answers how many weren't there yet. */
+/** What About me can't take, word for word in the first bot's memory: answers how many weren't there yet. */
 async function saveLongFacts(notes: AssistantNotes, facts: readonly string[], botId: string | null): Promise<number> {
   if (!botId || !facts.length) return 0;
-  const count = (text: string | null) => (text ?? "").split("\n").filter((line) => line.startsWith("- ")).length;
-  let added = 0;
-  await mergeTopic(botId, notesAboutFile(notes), (before) => {
-    const text = notesAboutText(notes, facts, before);
-    added = count(text) - count(before);
-    return text;
-  });
-  return added;
+  return addNotes(botId, notesAboutFile(notes), headingsAndFacts(notesAboutText(notes, facts)));
 }
 
 async function saveMemories(notes: AssistantNotes, botId: string | null): Promise<number> {
   if (!botId || !notes.memories.length) return 0;
-  return await mergeTopic(botId, notesMemoryFile(notes), (before) => notesMemoryText(notes, before)) ? notes.memories.length : 0;
+  return addNotes(botId, notesMemoryFile(notes), headingsAndFacts(notesMemoryText(notes)));
 }
 
 /** The person's own routines (not one of the bots'), as real routines of the first bot: paused, as any routine that
@@ -355,7 +345,7 @@ async function saveSkills(notes: AssistantNotes, botId: string | null): Promise<
 async function saveThreads(notes: AssistantNotes, botId: string | null): Promise<number> {
   const count = notes.openThreads.length + notes.recurring.length;
   if (!botId || !(count || notes.apps.length)) return 0;
-  return await mergeTopic(botId, notesThreadsFile(notes), (before) => notesThreadsText(notes, before)) ? count : 0;
+  return await addNotes(botId, notesThreadsFile(notes), headingsAndFacts(notesThreadsText(notes))) ? count : 0;
 }
 
 /** A later part naming a bot an earlier part already made: what it remembers joins that bot rather than making another. */
@@ -368,11 +358,9 @@ async function joinMovedBots(notes: AssistantNotes, bots: readonly Bot[], movedN
       const plan = grokMovePlan(bot, { from: notes.from });
       const here = bots.find((one) => one.installedPackage?.id === plan.packageId);
       if (!here) continue;
-      const memories = { from: notes.from, memories: [...bot.memories] };
-      const files = Object.entries(bot.memoryFiles ?? {});
-      let changed = await mergeTopic(here.id, notesMemoryFile(notes), (before) => notesMemoryText(memories, before));
-      for (const [path, text] of files) changed = await mergeTopic(here.id, path, (before) => (before.trim() ? null : text)) || changed;
-      if (changed) joined += 1;
+      let added = await addNotes(here.id, notesMemoryFile(notes), headingsAndFacts(notesMemoryText({ from: notes.from, memories: bot.memories })));
+      for (const [path, text] of Object.entries(bot.memoryFiles ?? {})) added += await addNotes(here.id, path, text);
+      if (added) joined += 1;
     } catch {}
   }
   return joined;
@@ -431,7 +419,7 @@ async function bringNotesIn(parsed: AssistantNotes, context: NotesContext, optio
   try { outcome.memories = await saveMemories(notes, context.firstBotId); } catch { outcome.lost!.push("memory"); }
   const later = distillChunks(memories.later.length ? [`What ${notes.from.name} remembered:\n${memories.later.map((line) => `- ${line}`).join("\n")}`] : []);
   if (later.length && context.firstBotId) {
-    await api(`/api/bots/${encodeURIComponent(context.firstBotId)}/memory/import-distill`, { method: "POST", body: JSON.stringify({ from: notes.from.name, chunks: later.slice(0, 10) }) }).catch(() => {});
+    await api(`/api/bots/${encodeURIComponent(context.firstBotId)}/library/held`, { method: "POST", body: JSON.stringify({ from: notes.from.name, chunks: later.slice(0, 10) }) }).catch(() => {});
   }
   let general = notes.recurring;
   if (notes.recurring.length || notes.skills.length) step(t("composer.notes.row.routines"));

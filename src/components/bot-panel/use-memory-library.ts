@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { t } from "@/lib/i18n";
 import {
-  fetchDigests, fetchLibrary, forgetFact, importLibrary, keepFact, libraryGroups, refiled, rollBackLibrary, saveFact, searchLibrary,
+  fetchDigests, fetchLibrary, forgetFact, importLibrary, keepFact, libraryGroups, rollBackLibrary, saveFact, searchLibrary, undoForget,
   type DigestPeriod, type DigestView, type LibraryFactView, type LibraryView, type NewFact,
 } from "@/lib/memory-library";
 import { friendlyError } from "@/lib/plain-error";
@@ -51,11 +51,11 @@ export function useMemoryLibrary(bot: Pick<Bot, "id" | "memoryEnabled" | "busy">
   };
 
   const forget = (fact: LibraryFactView) => act(async () => {
-    await forgetFact(bot.id, fact.id);
+    const { undo } = await forgetFact(bot.id, fact.id);
     setForgotten((last) => ({
       id: (last?.id ?? 0) + 1,
       restore: async () => {
-        await saveFact(bot.id, refiled(fact));
+        await undoForget(bot.id, undo);
         await reload();
       },
     }));

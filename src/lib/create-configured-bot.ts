@@ -60,9 +60,7 @@ export async function createConfiguredBot(
     }
     for (const [path, text] of Object.entries(template.memory)) {
       if (preset?.notes.includes(path)) continue;
-      await request(`/api/bots/${bot.id}/memory/file`, {
-        method: "PUT", body: JSON.stringify({ path, text }),
-      });
+      await request(`/api/bots/${bot.id}/library/notes`, { method: "POST", body: JSON.stringify({ path, text }) });
     }
     for (const skill of template.skills) {
       if (preset?.skills.includes(skill.name)) continue;

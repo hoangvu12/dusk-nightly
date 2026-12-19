@@ -124,10 +124,10 @@ export async function runGrokMove(preview: GrokPreview, dispatch: (action: Actio
       const from = plan.document.package.author.name;
       if (plan.facts.length && !(saveFacts && await saveFacts(plan.facts, from).catch(() => false))) {
         // About me couldn't take them: the bot keeps them, so nothing it knew is lost
-        await api(`/api/bots/${encodeURIComponent(bot.id)}/memory/file`, { method: "PUT", body: JSON.stringify({ path: "memory/about-you.md", text: factsTopic(plan.facts, { name: from, key: "" }) }) }).catch(() => {});
+        await api(`/api/bots/${encodeURIComponent(bot.id)}/library/notes`, { method: "POST", body: JSON.stringify({ path: "memory/about-you.md", text: factsTopic(plan.facts, { name: from, key: "" }) }) }).catch(() => {});
       }
       if (plan.distill.length) {
-        await api(`/api/bots/${encodeURIComponent(bot.id)}/memory/import-distill`, { method: "POST", body: JSON.stringify({ from, chunks: plan.distill.slice(0, 10) }) }).catch(() => {});
+        await api(`/api/bots/${encodeURIComponent(bot.id)}/library/held`, { method: "POST", body: JSON.stringify({ from, chunks: plan.distill.slice(0, 10) }) }).catch(() => {});
       }
       if (plan.channelRef) {
         await api("/api/setup-import/channels", { method: "POST", body: JSON.stringify({ ref: plan.channelRef, botId: bot.id }) }).catch(() => {});

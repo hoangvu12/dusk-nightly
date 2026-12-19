@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { libraryGroups, refiled, type LibraryFactView } from "./memory-library";
+import { libraryGroups, type LibraryFactView } from "./memory-library";
 
 let next = 0;
 const fact = (over: Partial<LibraryFactView>): LibraryFactView => ({
@@ -38,15 +38,5 @@ describe("libraryGroups", () => {
 
   it("leaves out empty groups and lines that are history or waiting for review", () => {
     expect(libraryGroups({ facts: [fact({ state: "history" }), fact({ state: "quarantine" })], shared: [] })).toEqual([]);
-  });
-});
-
-describe("refiled", () => {
-  it("saves a forgotten fact again into the same file", () => {
-    expect(refiled(fact({ type: "world", kind: "person", name: "Asha", text: "Asha moved to Lisbon" })))
-      .toEqual({ type: "world", fact: "Asha moved to Lisbon", meta: { kind: "person", name: "Asha" } });
-    expect(refiled(fact({ type: "workstream", name: "Tax return", text: "Tax return is filed" })))
-      .toEqual({ type: "workstream", fact: "Tax return is filed", meta: { name: "Tax return" } });
-    expect(refiled(fact({ type: "behavior", text: "Reply in short lines" }))).toEqual({ type: "behavior", fact: "Reply in short lines" });
   });
 });

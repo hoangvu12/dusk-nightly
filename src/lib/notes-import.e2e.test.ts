@@ -38,6 +38,7 @@ import { copyNotesPrompt, importNotes, notesOutcomeLine, takeNotesFromDownloads,
 import { lookForOtherBots, planBotMove } from "@/lib/bot-move";
 import { bringChosen, bringRunNow, localFinds } from "@/lib/first-run-import";
 import { setLocale } from "@/lib/i18n";
+import type { LibraryView } from "@/lib/memory-library";
 
 const EXPORTS = join(import.meta.dirname, "..", "..", "server", "testing", "notes-exports");
 const exported = (name: string) => readFileSync(join(EXPORTS, name), "utf8");
@@ -58,26 +59,19 @@ describe("bringing in what other AIs and agent apps hold, on a real server", () 
     expect(found, `a bot named ${name}`).toBeTruthy();
     return found!;
   };
-  const memory = async (botId: string, path: string) => (await get<{ text?: string }>(`/api/bots/${botId}/memory/file?path=${encodeURIComponent(path)}`)).text ?? "";
+  const library = (botId: string) => get<LibraryView>(`/api/bots/${botId}/library`);
+  const remembered = async (botId: string, name: string) => {
+    const view = await library(botId);
+    return [...view.facts, ...view.review].filter((fact) => fact.name === name).map((fact) => fact.text).join("\n");
+  };
   const aboutMe = async () => (await get<{ profile?: { aboutMe?: string } }>("/api/config")).profile?.aboutMe ?? "";
   const routines = async () => (await get<{ routines: ServerRoutine[] }>("/api/routines")).routines;
   const skills = async (botId: string) => (await get<{ skills: Array<{ name: string; enabled?: boolean }> }>(`/api/bots/${botId}/skills`)).skills;
-  /** What a bot runs on: its record (instructions included), its soul, and every memory topic it has, as one text. */
+  /** What a bot runs on: its record (instructions included), its soul, and everything in its memory, as one text. */
   const persona = async (botId: string) => {
     const record = (await get<{ bots: Array<Record<string, unknown>> }>("/api/bots")).bots.find((one) => one.id === botId);
     const soul = await get<unknown>(`/api/bots/${botId}/soul`).catch(() => null);
-    const overview = await get<unknown>(`/api/bots/${botId}/memory`);
-    const paths = new Set<string>();
-    const walk = (value: unknown): void => {
-      if (Array.isArray(value)) value.forEach(walk);
-      else if (value && typeof value === "object") for (const [key, child] of Object.entries(value)) {
-        if (key === "path" && typeof child === "string" && child.endsWith(".md")) paths.add(child);
-        else walk(child);
-      }
-    };
-    walk(overview);
-    const topics = await Promise.all([...paths].map((path) => memory(botId, path)));
-    return [JSON.stringify(record), JSON.stringify(soul), JSON.stringify(overview), ...topics].join("\n");
+    return [JSON.stringify(record), JSON.stringify(soul), JSON.stringify(await library(botId))].join("\n");
   };
   let first: ServerBot;
   const realFetch = globalThis.fetch;
@@ -119,8 +113,8 @@ describe("bringing in what other AIs and agent apps hold, on a real server", () 
     expect(about).toMatch(/Lumen Health/);
     expect(about).toMatch(/Daniel Reyes/);
     expect(about, "custom instructions, word for word").toContain("Never use the word 'delve'");
-    expect(await memory(first.id, "memory/notes-from-chatgpt.md")).toMatch(/cat named Biscoito/);
-    expect(await memory(first.id, "memory/open-threads-from-chatgpt.md")).toMatch(/Copenhagen/);
+    expect(await remembered(first.id, "Notes from ChatGPT")).toMatch(/cat named Biscoito/);
+    expect(await remembered(first.id, "Open threads from ChatGPT")).toMatch(/Copenhagen/);
 
     const digest = (await routines()).find((one) => one.name === "Weekly design digest");
     expect(digest).toMatchObject({ botId: first.id, enabled: false, prompt: expect.stringContaining("three notable product design articles"), schedule: { type: "cron", expression: "0 9 * * 1", timeZone: "Europe/Lisbon" } });
@@ -163,7 +157,7 @@ describe("bringing in what other AIs and agent apps hold, on a real server", () 
     ]);
     expect(String((notes[0]!.body.message as { text?: string }).text)).toBe("Got it. Setting up your bots, memories and routines now…");
     expect(String((notes[1]!.body.message as { text?: string }).text)).toMatch(/Gemini[\s\S]*Trip Planner/);
-    expect(await memory(first.id, "memory/notes-from-gemini.md"), "what Gemini remembered is still the first bot's").toMatch(/\S/);
+    expect(await remembered(first.id, "Notes from Gemini"), "what Gemini remembered is still the first bot's").toMatch(/\S/);
     expect(outcome.failed).toEqual([]);
     expect(outcome.botNames).toEqual(["Trip Planner", "Mug Copywriter"]);
     expect(await persona((await bot("Mug Copywriter")).id)).toMatch(/under 140 characters/);
