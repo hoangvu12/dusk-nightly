@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
-import { TAKO_VIEWBOX } from "@/tako/draw";
+import { TAKO_VIEWBOX, surfaceInk } from "@/tako/draw";
 import { createTako, stillTakoMarkup, takoReaction, type TakoBot } from "@/tako/engine";
 import { takoMotion } from "@/tako/poses";
 import { takoLookId } from "../../shared/tako-looks";
@@ -63,7 +63,7 @@ export const DuskMark = forwardRef<DuskMarkHandle, DuskMarkProps>(function DuskM
   const [held, setHeld] = useState<string | null>(null);
   const shown = held ?? (expression !== undefined ? expressionState(expression) : emphasized && state === "idle" ? "surprised" : state);
   const moving = animated && !usePrefersReducedMotion();
-  const paint = { ink: colour, face: eyes || "#fff", look: lookId };
+  const paint = { ink: surfaceInk(colour), face: eyes || "#fff", look: lookId };
   const still = stillTakoMarkup(shown, paint, gaze);
   const [firstFrame] = useState(still);
   const watching = useRef(false);

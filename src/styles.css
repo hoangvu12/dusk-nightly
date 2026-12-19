@@ -112,6 +112,10 @@ button.mention-chip:focus-visible {
 :root[data-scheme="dark"] {
   --link-pill-wash: 22%;
 }
+:root[data-scheme="dark"] {
+  --tako-plum: #8a5aa6;
+  --tako-indigo: #5b58f0;
+}
 .link-pill {
   --link-pill-bg: transparent;
   color: var(--color-accent-text);

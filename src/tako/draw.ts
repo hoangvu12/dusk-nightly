@@ -96,3 +96,10 @@ export function takoMarkup(p: TakoPose, paint: TakoPaint): string {
     + `${brim}<g style="fill:${face}">${eyes}</g></g>`;
   return out;
 }
+
+const DARK_SURFACE_INK: Record<string, string> = { "#604878": "--tako-plum", "#4744e2": "--tako-indigo" };
+
+export function surfaceInk(ink: string): string {
+  const variable = DARK_SURFACE_INK[ink.toLowerCase()];
+  return variable ? `var(${variable}, ${ink})` : ink;
+}

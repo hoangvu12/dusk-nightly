@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 import { Resvg } from "@resvg/resvg-js";
 
-import { KIT_GLYPH, KIT_ONLY, LOGO_SIZE, SCENE, glyphPath, logoTile, svg } from "../../../build/logo.mjs";
+import { INK, PLUM, logoTile, markPath, svg } from "../../../build/logo.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -72,22 +72,20 @@ writeFileSync(join(ios, "Splash.imageset/Contents.json"), `${JSON.stringify({
   info: { version: 1, author: "xcode" },
 }, null, 2)}\n`);
 
-/** android: the legacy square and round icons, and the adaptive layers: kit in front, inside the 66% safe zone, and
- * the sunrise behind */
+/** android: the legacy square and round icons, and the adaptive layers: the tako in front, inside the 66% safe zone, and
+ * plum behind */
 const android = join(root, "apps/mobile/android/app/src/main/res");
 const legacy = svg(1024, 1024, logoTile({ radius: 180 }));
 const round = svg(1024, 1024, logoTile({ radius: 512 }));
-const kitCell = (1024 * 0.46) / 21;
-const foreground = svg(1024, 1024, logoTile({ size: kitCell * LOGO_SIZE, x: 512 - kitCell * 16, y: 512 - kitCell * 16.5, grid: KIT_ONLY }));
-const background = svg(1024, 1024, logoTile({ grid: SCENE }));
+const foreground = svg(1024, 1024, `<path fill="${INK}" d="${markPath({ cx: 512, cy: 512, width: 1024 * 0.46 })}"/>`);
+const background = svg(1024, 1024, `<rect width="1024" height="1024" fill="${PLUM}"/>`);
 /** android's launch images come in each screen shape; the logo is a fifth of the short side */
 const launch = (width, height) => {
   const side = Math.min(width, height) / 5;
   return svg(width, height, `<rect width="${width}" height="${height}" fill="${LIGHT}"/>${logoTile({ size: side, x: (width - side) / 2, y: (height - side) / 2, radius: side * 0.225 })}`);
 };
 write(join(android, "drawable/splash.png"), png(launch(480, 320), 480));
-// Android masks notification small icons by alpha alone: use the white monochrome cat silhouette with cutout eyes,
-// centered inside a 24dp viewport with ~2.7dp horizontal / 3.3dp vertical padding.
+// Android masks notification small icons by alpha alone: the white tako with cutout eyes, centred in a 24dp viewport.
 const notificationIcon = [
   `<vector xmlns:android="http://schemas.android.com/apk/res/android"`,
   `    android:width="24dp"`,
@@ -96,8 +94,8 @@ const notificationIcon = [
   `    android:viewportHeight="18">`,
   `    <path`,
   `        android:fillColor="#FFFFFFFF"`,
-  `        android:fillType="evenOdd"`,
-  `        android:pathData="${glyphPath(KIT_GLYPH, { x: 1, y: 0.5 })}" />`,
+  `        android:fillType="nonZero"`,
+  `        android:pathData="${markPath({ cx: 9, cy: 9, width: 16 })}" />`,
   `</vector>`,
   "",
 ].join("\n");
@@ -110,8 +108,7 @@ for (const [density, size, short, long] of [["mdpi", 48, 320, 480], ["hdpi", 72,
   write(join(android, `drawable-port-${density}/splash.png`), png(launch(short, long), short));
   write(join(android, `drawable-land-${density}/splash.png`), png(launch(long, short), long));
 }
-// Android 13+ Material You themed launcher icon layer: 108dp adaptive canvas with the monochrome cat silhouette
-// centered inside the 66dp safe zone (49dp wide, matching the regular adaptive foreground).
+// Android 13+ Material You themed launcher icon layer: 108dp adaptive canvas with the tako inside the 66dp safe zone.
 const monochromeLauncher = [
   `<vector xmlns:android="http://schemas.android.com/apk/res/android"`,
   `    android:width="108dp"`,
@@ -120,8 +117,8 @@ const monochromeLauncher = [
   `    android:viewportHeight="108">`,
   `    <path`,
   `        android:fillColor="#FFFFFFFF"`,
-  `        android:fillType="evenOdd"`,
-  `        android:pathData="${glyphPath(KIT_GLYPH, { x: 26, y: 24.25, scale: 3.5 })}" />`,
+  `        android:fillType="nonZero"`,
+  `        android:pathData="${markPath({ cx: 54, cy: 54, width: 49 })}" />`,
   `</vector>`,
   "",
 ].join("\n");

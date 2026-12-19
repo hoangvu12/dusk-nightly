@@ -2,13 +2,13 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Resvg } from "@resvg/resvg-js";
 // @ts-expect-error plain Node ESM script with no .d.ts
-import { KIT_GLYPH, glyphPath, svg } from "../../build/logo.mjs";
+import { markPath, svg } from "../../build/logo.mjs";
 
 const ROOT = new URL("../../", import.meta.url);
 
 describe("Android Material You monochrome launcher icon", () => {
   it("keeps the monochrome adaptive layer centered inside Android's 66dp safe zone", () => {
-    const pathData = glyphPath(KIT_GLYPH, { x: 26, y: 24.25, scale: 3.5 });
+    const pathData = markPath({ cx: 54, cy: 54, width: 49 });
     const drawable = readFileSync(new URL("apps/mobile/android/app/src/main/res/drawable/ic_launcher_monochrome.xml", ROOT), "utf8");
     expect(drawable).toContain('android:width="108dp"');
     expect(drawable).toContain('android:height="108dp"');
@@ -17,7 +17,7 @@ describe("Android Material You monochrome launcher icon", () => {
     expect(drawable).toContain('android:fillColor="#FFFFFFFF"');
     expect(drawable).toContain(`android:pathData="${pathData}"`);
 
-    const rendered = new Resvg(svg(108, 108, `<path fill="#ffffff" fill-rule="evenodd" d="${pathData}"/>`)).render();
+    const rendered = new Resvg(svg(108, 108, `<path fill="#ffffff" d="${pathData}"/>`)).render();
     let minX = 108, maxX = -1, minY = 108, maxY = -1;
     for (let y = 0; y < 108; y++) {
       for (let x = 0; x < 108; x++) {
