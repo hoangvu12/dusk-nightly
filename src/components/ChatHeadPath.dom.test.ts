@@ -111,7 +111,7 @@ describe("the thread path in the header pill", () => {
   it("lists each thread under the conversation that started it in the switcher, with another bot's name, the one on screen and the one working, and opens one", () => {
     on(gigi, "grid");
     click(host.querySelector("[data-chathead-crumb]"));
-    expect(treeRows()).toEqual(["Main chat", "UI cards: implement-spec", "Review the grid", "Card grid", "Card hover states", "New conversation"]);
+    expect(treeRows()).toEqual(["Main chat", "UI cards: implement-spec", "Review the grid", "Card grid", "Card hover states", "Reset conversation…", "New conversation"]);
     expect([...host.querySelectorAll("[data-conversation-switcher] [data-conversation]")]).toHaveLength(1);
     const row = (threadId: string) => host.querySelector(`[data-conversation-switcher] [data-child-thread="${threadId}"]`)!;
     expect(row("cards").parentElement!.querySelector('[data-child-threads="cards"]')!.contains(row("grid"))).toBe(true);
@@ -136,7 +136,7 @@ describe("the thread path in the header pill", () => {
     expect(host.querySelector("[data-conversation-switcher]")).toBeNull();
     click(host.querySelector("[data-chathead-crumb]"));
     expect(onToggle).toHaveBeenCalledTimes(1);
-    expect(treeRows()).toEqual(["Main chat", "UI cards: implement-spec", "Review the grid", "Card grid", "Card hover states", "New conversation"]);
+    expect(treeRows()).toEqual(["Main chat", "UI cards: implement-spec", "Review the grid", "Card grid", "Card hover states", "Reset conversation…", "New conversation"]);
     click(host.querySelector('[data-child-thread="cards"]'));
     expect(switchedTo()).toEqual(["gigi/cards"]);
   });
