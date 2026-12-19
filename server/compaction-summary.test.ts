@@ -86,7 +86,10 @@ function helperWriter(write: NonNullable<SideJobInstance["generateText"]>, helpe
   const engines: Record<string, SideJobInstance> = {
     codex: {
       instanceId: "codex", driverKind: "codex", enabled: true, models: { default: "", options: [] }, adapter: { capabilities: { agentsMcp: true } },
-      generateMemoryText: async () => "Codex's own one-off call wrote this",
+      generateMemoryText: async (_prompt, options) => {
+        options?.onUsage?.({ model: "gpt-6-luna", input: 300, output: 40 });
+        return "Codex's own one-off call wrote this";
+      },
     },
     helper: { instanceId: "helper", driverKind: "claudeAgent", enabled: true, models: { default: "", options: [] }, adapter: { capabilities: { agentsMcp: true } }, generateText: write },
   };
