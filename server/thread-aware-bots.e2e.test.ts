@@ -73,7 +73,7 @@ const heldTurn = async (bot: { id: string; threadId: string }, text: string): Pr
 /** A held turn in a room the bot is alone in (made for it unless given); the room's thread is the gate key. */
 const heldRoomTurn = async (bot: { id: string; name: string }, text: string, room?: { id: string; name: string; threadId: string }) => {
   await expect.poll(async () => Boolean((await botState(bot.id))?.busy), { timeout: 15_000 }).toBe(false);
-  room ??= (await api("POST", "/api/groups", { name: `${bot.name}'s room`, memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } } })).body.group as { id: string; name: string; threadId: string };
+  room ??= (await api("POST", "/api/groups", { name: `${bot.name}'s room`, memberIds: [bot.id], setup: { bulletin: "" } })).body.group as { id: string; name: string; threadId: string };
   rmSync(join(gates, `${room.threadId}.gate`), { force: true });
   rmSync(join(gates, `${room.threadId}.json`), { force: true });
   const sent = await api("POST", `/api/groups/${room.id}/messages`, { text, threadId: room.threadId });

@@ -319,7 +319,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     expect((await api("PATCH", `/api/bots/${peer.id}`, { approvalMode: "ask" })).status).toBe(200);
     const created = await api("POST", "/api/groups", {
       name: "Release room", memberIds: [chief.id, peer.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: chief.id } },
+      setup: { bulletin: "" },
     });
     expect(created.status).toBe(201);
     const room = created.body.group;
@@ -614,7 +614,7 @@ describe("independent bot tasks through the isolated control surface", () => {
     const threadId = created.bot.activeTaskId;
     const group = (await api("POST", "/api/groups", { name: "Captured Group provider", memberIds: [botId] })).body.group;
     expect((await api("PATCH", `/api/groups/${group.id}/setup`, {
-      action: "complete", cwd: null, bulletin: "", defaultResponder: { kind: "member", botId },
+      action: "complete", cwd: null, bulletin: "",
     })).status).toBe(200);
     expect((await api("POST", `/api/groups/${group.id}/messages`, { text: "GROUP_MODEL_OWNER" })).status).toBe(202);
     await dump(models[0]);

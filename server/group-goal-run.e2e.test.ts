@@ -245,7 +245,7 @@ describe("goal-driven channel runs", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Launch team",
       memberIds: [lead.id, scout.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } },
+      setup: { bulletin: "" },
     })).body.group;
 
     const sent = await api("POST", `/api/groups/${room.id}/messages`, {
@@ -286,7 +286,7 @@ describe("goal-driven channel runs", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Patient goal team",
       memberIds: [lead.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } },
+      setup: { bulletin: "" },
     })).body.group;
 
     try {
@@ -369,7 +369,7 @@ describe("goal-driven channel runs", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Busy specialist team",
       memberIds: [lead.id, worker.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } },
+      setup: { bulletin: "" },
     })).body.group;
 
     try {
@@ -459,7 +459,7 @@ describe("goal-driven channel runs", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Scoped stop team",
       memberIds: [lead.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } },
+      setup: { bulletin: "" },
     })).body.group;
     const chips = (messages: Array<{ kind: string; role?: string; tool?: { name?: string; ok?: boolean } }>) => ({
       waiting: messages.some((message) =>
@@ -560,7 +560,7 @@ describe("goal-driven channel runs", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Detached stop team",
       memberIds: [lead.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } },
+      setup: { bulletin: "" },
     })).body.group;
     const originalThreadId = room.threadId;
 
@@ -653,7 +653,7 @@ describe("goal-driven channel runs", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Detached bot-stop team",
       memberIds: [lead.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } },
+      setup: { bulletin: "" },
     })).body.group;
     const originalThreadId = room.threadId;
 
@@ -747,7 +747,7 @@ describe("goal-driven channel runs", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Coordinator stop scope team",
       memberIds: [lead.id, worker.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } },
+      setup: { bulletin: "" },
     })).body.group;
 
     try {
@@ -885,7 +885,7 @@ describe("goal-driven channel runs", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Scheduled review team",
       memberIds: [lead.id],
-      setup: { bulletin: "Review carefully.", defaultResponder: { kind: "member", botId: lead.id } },
+      setup: { bulletin: "Review carefully." },
     })).body.group;
     const originalThreadId = room.threadId;
 
@@ -996,7 +996,7 @@ describe("goal-driven channel runs", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Bounded team",
       memberIds: [looper.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: looper.id } },
+      setup: { bulletin: "" },
     })).body.group;
     const started = await api("POST", `/api/groups/${room.id}/messages`, {
       text: "Keep trying forever",
@@ -1023,7 +1023,7 @@ describe("goal-driven channel runs", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Failure checks",
       memberIds: [lead.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } },
+      setup: { bulletin: "" },
     })).body.group;
 
     expect((await api("POST", `/api/groups/${room.id}/messages`, {
@@ -1044,7 +1044,7 @@ describe("goal-driven channel runs", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Mode checks",
       memberIds: [bot.id],
-      setup: { bulletin: "", defaultResponder: { kind: "mentions" } },
+      setup: { bulletin: "" },
     })).body.group;
     expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "hello", mode: "forever" })).status).toBe(400);
     const body = { text: "quiet note", mode: "chat", sendId: "mode_send_1234567890" };
@@ -1064,7 +1064,7 @@ describe("goal-driven channel runs", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Queue checks",
       memberIds: [bot.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },
+      setup: { bulletin: "" },
     })).body.group;
     const firstSendId = "channel_queue_first_1234";
     const secondSendId = "channel_queue_second_123";

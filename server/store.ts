@@ -783,7 +783,6 @@ export class Store {
     section?: string,
     setup?: {
       bulletin?: string;
-      defaultResponder?: GroupDefaultResponder;
       completed?: boolean; id?: string; threadId?: string;
     },
   ): GroupRecord {
@@ -822,7 +821,7 @@ export class Store {
     );
   }
 
-  patchGroup(id: string, patch: Partial<Pick<GroupRecord, "name" | "memberIds" | "defaultResponder" | "bulletin" | "description" | "unread" | "lastReadMessageId" | "busyBotId" | "cwd" | "pinnedMessageId" | "section" | "setupCompletedAt" | "setupSkippedAt" | "audienceFloor" | "installedPackage" | "turnTimeoutMinutes" | "holds" | "heldMessages" | "queuedChange">>): GroupRecord | null {
+  patchGroup(id: string, patch: Partial<Pick<GroupRecord, "name" | "memberIds" | "bulletin" | "description" | "unread" | "lastReadMessageId" | "busyBotId" | "cwd" | "pinnedMessageId" | "section" | "setupCompletedAt" | "setupSkippedAt" | "audienceFloor" | "installedPackage" | "turnTimeoutMinutes" | "holds" | "heldMessages" | "queuedChange">>): GroupRecord | null {
     const group = this.group(id);
     if (!group) return null;
     if (Object.prototype.hasOwnProperty.call(patch, "section")) {
@@ -834,7 +833,7 @@ export class Store {
         const team = this.teamBotFor(id);
         return team && team.id !== id ? [[id, team.id] as const] : [];
       }));
-      const next = { memberIds: stored.memberIds, defaultResponder: stored.defaultResponder ?? group.defaultResponder, holds: stored.holds ?? group.holds, heldMessages: stored.heldMessages ?? group.heldMessages };
+      const next = { memberIds: stored.memberIds, holds: stored.holds ?? group.holds, heldMessages: stored.heldMessages ?? group.heldMessages };
       swapRoomMembers(next, swap);
       Object.assign(stored, next);
     }

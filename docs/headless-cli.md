@@ -289,7 +289,6 @@ rooms:
     team: Launch Room
     members: [Room Lead, Priya]             # bot names
     brief: TEXT | { file: PATH }
-    responder: everyone | mentions | BOT NAME
 ```
 
 Paths are relative to the team file. Apply refuses (exit 2), naming where:

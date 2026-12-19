@@ -25,12 +25,9 @@ export function teamBotProfile(source: Source) {
   };
 }
 
-export function swapRoomMembers(group: Pick<GroupRecord, "memberIds" | "defaultResponder" | "holds" | "heldMessages">, swap: ReadonlyMap<string, string>): void {
+export function swapRoomMembers(group: Pick<GroupRecord, "memberIds" | "holds" | "heldMessages">, swap: ReadonlyMap<string, string>): void {
   const to = (id: string) => swap.get(id) ?? id;
   group.memberIds = [...new Set(group.memberIds.map(to))];
-  const responder = group.defaultResponder;
-  if (responder.kind === "member") group.defaultResponder = { ...responder, botId: to(responder.botId) };
-  if (responder.kind === "auto" && responder.fallbackBotId) group.defaultResponder = { ...responder, fallbackBotId: to(responder.fallbackBotId) };
   for (const key of ["holds", "heldMessages"] as const) {
     const map = group[key];
     if (map) (group as Record<typeof key, unknown>)[key] = Object.fromEntries(Object.entries(map).map(([botId, value]) => [to(botId), value]));

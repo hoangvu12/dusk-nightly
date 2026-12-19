@@ -62,7 +62,7 @@ it("keeps ordinary work out of setup and carries explicit bot defaults and file 
     expect((await direct("Tell me your responsibility in one sentence.")).model).toBe(b);
     const { group } = await api("POST", "/api/groups", {
       name: "Garden room", memberIds: [bot.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },
+      setup: { bulletin: "" },
     });
     const room = async (text: string) => {
       await control(["send-channel", "--channel", group.id, "--text", text]);

@@ -115,7 +115,7 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
     const worker = (await api("POST", "/api/bots", { name: "Channel worker" }, 201)).bot;
     const channel = (await api("POST", "/api/groups", {
       name: "Durable channel", memberIds: [worker.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: worker.id } },
+      setup: { bulletin: "" },
     }, 201)).group;
 
     await api("POST", `/api/bots/${bot.id}/messages`, { text: "Working before restart", threadId: bot.threadId }, 202);
@@ -179,7 +179,7 @@ it("survives a real server crash: queued sends keep receipts, cancellation and u
     const lostWorker = (await api("POST", "/api/bots", { name: "Lost reply worker" }, 201)).bot;
     const lost = (await api("POST", "/api/groups", {
       name: "Lost reply channel", memberIds: [lostWorker.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: lostWorker.id } },
+      setup: { bulletin: "" },
     }, 201)).group;
     const lostTarget = await api("POST", `/api/groups/${lost.id}/messages`, { text: "Working before the reply target is lost" }, 202);
     const lostQueued = await asPairedPerson(`/api/groups/${lost.id}/messages`, {

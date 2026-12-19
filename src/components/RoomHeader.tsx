@@ -3,12 +3,10 @@ import { Pause, Plus, Search } from "../icons";
 
 import { cn } from "@/lib/cn";
 import { roomContextWarnings } from "@/lib/context-warning";
-import { effectiveDefaultResponder, jevRoomRoutingOn } from "@/lib/group-routing";
 import { t } from "@/lib/i18n";
 import { normalizeState } from "@/lib/mascot";
 import { effectivePlace, placeLabelKey } from "@/lib/place";
 import { closeRoomPanel, openRoomPanel, useRoomPanel } from "@/lib/room-panel";
-import { chosenResponder, responderChoice, responderTitle } from "@/lib/room-responder";
 import { roomSpeakerIds } from "@/lib/room-threads";
 import { useStore, type Bot, type Group } from "@/state/store";
 import { BotAvatar } from "./Avatar";
@@ -22,43 +20,6 @@ import { roomMemberQueueTitle } from "./RoomQueueList";
 import { RoomWorkingFolderChip } from "./RoomWorkingFolder";
 import { ChatHeadPill } from "./ChatHeadPill";
 import { GroupAvatar, useGroupYou } from "./GroupAvatar";
-import { Select } from "./Select";
-
-export function DefaultResponderSelect({ group, members }: { group: Group; members: Bot[] }) {
-  const { state, dispatch } = useStore();
-  const jevOn = jevRoomRoutingOn(state.config);
-  const responder = effectiveDefaultResponder(group, members);
-
-  const change = (nextValue: string) => {
-    dispatch({ type: "patchGroup", groupId: group.id, patch: { defaultResponder: chosenResponder(nextValue, responder) } });
-  };
-
-  return (
-    <Select
-      variant="pill"
-      size="sm"
-      className="shrink-0 max-w-[190px]"
-      title={responderTitle(group, members, jevOn)}
-      aria-label={t("room.responder.aria")}
-      value={responderChoice(responder)}
-      onChange={(event) => change(event.target.value)}
-    >
-      <optgroup label={t("room.responder.groupLead")}>
-        {members.map((member) => (
-          <option key={member.id} value={responder.kind === "member" && !responder.leader && responder.botId === member.id ? `member:${member.id}` : `leader:${member.id}`}>
-            {t("room.responder.leaderOption", { name: member.name })}
-          </option>
-        ))}
-      </optgroup>
-      <optgroup label={t("room.responder.groupBehavior")}>
-        <option value="dusk">{t("room.panel.responder.dusk")}</option>
-        <option value="auto">{jevOn ? t("room.responder.autoOption") : t("room.responder.autoOptionOff")}</option>
-        <option value="everyone">{t("room.responder.everyoneOption")}</option>
-        <option value="mentions">{t("room.responder.mentionsOption")}</option>
-      </optgroup>
-    </Select>
-  );
-}
 
 function memberMauses(group: Group, members: Bot[]) {
   const contextWarnings = roomContextWarnings(group, members);
@@ -231,7 +192,6 @@ export function RoomHeader({
           {!setupPending && <ConversationTurnLimit group={group} />}
           <GroupUsageChip usage={group.usage} />
           {!remoteClient && !setupPending && !group.dm && <RoomWorkingFolderChip group={group} onToggle={onToggleFolder} />}
-          {!remoteClient && !setupPending && !group.dm && <DefaultResponderSelect group={group} members={members} />}
           {group.dm || remoteClient ? (
             faces
           ) : (

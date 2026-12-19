@@ -34,7 +34,7 @@ it("keeps live room questions fenced but allows task changes after their turn se
     expect(created.status).toBe(201);
     const roomReply = await api<{ group: WireGroup }>("POST", "/api/groups", {
       name: "Question room", memberIds: [created.body.bot.id],
-      setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
+      setup: { bulletin: "" },
     });
     expect(roomReply.status).toBe(201);
     const room = roomReply.body.group;

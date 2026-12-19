@@ -7,7 +7,7 @@ import { splitReplyBlocks } from "@/lib/formatted-reply";
 import { activeLocale, t } from "@/lib/i18n";
 import { useReactor } from "@/lib/cloud-guest";
 import { otherSpeaker } from "@/lib/own-profile";
-import { Check, ChevronDown, FolderOpen, Loader2, Pin, X } from "../icons";
+import { FolderOpen, Loader2, Pin, X } from "../icons";
 import {
   api,
   useStore,
@@ -17,7 +17,6 @@ import {
   shownTranscript,
   type Bot,
   type Group,
-  type GroupDefaultResponder,
   type Message,
 } from "@/state/store";
 import { BotAvatar } from "./Avatar";
@@ -34,8 +33,6 @@ import { artifactsEnabled, showToolCallsEnabled } from "@/lib/feature-flags";
 import { DigestChip } from "./DigestChip";
 import { roomActivityVisible } from "@/lib/room-activity";
 import { StatusActivityRow } from "@/components/StatusActivityRow"; import { BugReportNote } from "@/components/BugReportNote";
-import { normalizeState } from "@/lib/mascot";
-import { groupResponseHint, jevRoomRoutingOn } from "@/lib/group-routing";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { FailedTurnRow, MessageBoundary, SIMPLE_STATUS_SLOT, SIMPLE_TRAILING_GAP } from "./ChatView";
 import { statusMarkFor } from "./status-mark";
@@ -81,7 +78,6 @@ import { ManageMembersPanel } from "./ManageMembersPanel";
 import { groupActivityRuns, isStatusActivity } from "@/lib/activity-runs";
 import { ActivityRun } from "./ActivityRun";
 import { cn } from "@/lib/cn";
-import { useMenuMotion } from "./MenuMotion";
 import { useLiveToolIds } from "@/hooks/use-live-tool-ids";
 import { roomNeedsSetup } from "@/lib/room-setup";
 import { useComposerDockPad } from "@/lib/composer-dock";
@@ -543,96 +539,13 @@ export const Transcript = memo(function Transcript({
   );
 });
 
-export type RoomResponderMode = "lead" | "everyone" | "mentions" | "auto";
-
-function setupResponderMode(responder: GroupDefaultResponder): RoomResponderMode {
-  return responder.kind === "member" ? "lead" : responder.kind;
-}
-
-/** One Default responder choice: a ring on every row, filled on the chosen one, its title over one plain line. */
-export function SetupResponderRow({ choice, checked, title, hint, disabled, onClick, className }: {
-  choice: RoomResponderMode;
-  checked: boolean;
-  title: string;
-  hint: string;
-  disabled?: boolean;
-  onClick: () => void;
-  className?: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={checked}
-      data-setup-choice={choice}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        "flex w-full cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 text-left outline-none transition-[background-color] duration-[120ms] ease-[ease] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50",
-        checked ? "bg-ink/[0.045]" : "enabled:hover:bg-ink/[0.035]",
-        className,
-      )}
-    >
-      <span
-        aria-hidden="true"
-        data-radio={checked ? "on" : "off"}
-        className={cn("flex size-4 shrink-0 items-center justify-center rounded-full", checked ? "bg-ink" : "border-[1.5px] border-ink/24")}
-      >
-        {checked && <span className="size-1.5 rounded-full bg-app" />}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] leading-[18px] tracking-[0.015em] text-ink">{title}</span>
-        <span className="block text-[12px] leading-4 text-ink/56">{hint}</span>
-      </span>
-    </button>
-  );
-}
-
-function RoomSetup({ group, members }: { group: Group; members: Bot[] }) {
-  const { state, dispatch } = useStore();
-  const jevOn = jevRoomRoutingOn(state.config);
+function RoomSetup({ group }: { group: Group }) {
+  const { dispatch } = useStore();
   const [folder, setFolder] = useState(group.cwd ?? "");
-  const [behavior, setBehavior] = useState<RoomResponderMode>(setupResponderMode(group.defaultResponder));
-  const [leadId, setLeadId] = useState(
-    group.defaultResponder.kind === "member" ? group.defaultResponder.botId
-      : group.defaultResponder.kind === "auto" && group.defaultResponder.fallbackBotId ? group.defaultResponder.fallbackBotId
-        : members[0]?.id ?? "",
-  );
   const [instructions, setInstructions] = useState(group.bulletin);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [leadPickerOpen, setLeadPickerOpen] = useState(false);
-  const leadMotion = useMenuMotion(behavior === "lead" && leadPickerOpen);
-  const leadPickerRef = useRef<HTMLDivElement>(null);
-  const selectedLead = members.find((member) => member.id === leadId) ?? members[0];
-
-  useEffect(() => {
-    if (!leadPickerOpen) return;
-    const closeOnOutsideClick = (event: PointerEvent) => {
-      if (!leadPickerRef.current?.contains(event.target as Node)) setLeadPickerOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setLeadPickerOpen(false);
-    };
-    document.addEventListener("pointerdown", closeOnOutsideClick);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOnOutsideClick);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [leadPickerOpen]);
-
-  const responder = (): GroupDefaultResponder => {
-    if (behavior === "everyone") return { kind: "everyone" };
-    if (behavior === "mentions") return { kind: "mentions" };
-    if (behavior === "auto") return members.some((member) => member.id === leadId) ? { kind: "auto", fallbackBotId: leadId } : { kind: "auto" };
-    return members.some((member) => member.id === leadId)
-      ? { kind: "member", botId: leadId, leader: true }
-      : group.defaultResponder;
-  };
-
   const finish = async (action: "complete" | "skip") => {
-    setLeadPickerOpen(false);
     setSaving(true);
     setError(null);
     try {
@@ -642,7 +555,6 @@ function RoomSetup({ group, members }: { group: Group; members: Bot[] }) {
           : {
               action,
               cwd: folder.trim() || null,
-              defaultResponder: responder(),
               bulletin: instructions,
             };
       const result = await api(`/api/groups/${group.id}/setup`, {
@@ -708,130 +620,6 @@ function RoomSetup({ group, members }: { group: Group; members: Bot[] }) {
             )}
           </div>
         </label>
-
-        <fieldset className="block">
-          <legend className="text-[13px] font-medium leading-[18px] text-ink">{t("room.responder.aria")}</legend>
-          <p className="mt-0.5 text-[12px] leading-4 text-ink/56">{t("room.setup.responderDetail")}</p>
-          <div role="radiogroup" aria-label={t("room.responder.aria")} data-setup-responder="" className="mt-2 flex flex-col rounded-[12px] border-[0.5px] border-edge bg-composer p-1">
-            <SetupResponderRow
-              choice="auto"
-              checked={behavior === "auto"}
-              title={t("room.responder.autoOptionOff")}
-              hint={jevOn ? t("room.setup.autoDetail") : t("room.setup.autoDetailOff")}
-              disabled={saving}
-              onClick={() => {
-                setBehavior("auto");
-                setLeadPickerOpen(false);
-              }}
-            />
-
-            <div ref={leadPickerRef} className={cn("relative flex min-w-0 items-center rounded-lg pe-2 transition-[background-color] duration-[120ms] ease-[ease]", behavior === "lead" ? "bg-ink/[0.045]" : "hover:bg-ink/[0.035]")}>
-              <SetupResponderRow
-                choice="lead"
-                checked={behavior === "lead"}
-                title={t("room.behavior.lead")}
-                hint={t("room.setup.leadDetail")}
-                disabled={saving}
-                onClick={() => {
-                  setBehavior("lead");
-                  setLeadPickerOpen((open) => !open);
-                }}
-                className="min-w-0 flex-1 bg-transparent enabled:hover:bg-transparent"
-              />
-              <button
-                type="button"
-                data-setup-lead-picker=""
-                aria-haspopup="listbox"
-                aria-expanded={behavior === "lead" && leadPickerOpen}
-                disabled={saving || members.length === 0}
-                onClick={() => {
-                  setBehavior("lead");
-                  setLeadPickerOpen((open) => !open);
-                }}
-                className="inline-flex h-8 max-w-[160px] shrink-0 items-center gap-1.5 rounded-full bg-ink/[0.06] ps-1 pe-2 text-[13px] font-medium leading-[18px] text-ink outline-none transition-[background-color] duration-[120ms] ease-[ease] enabled:hover:bg-ink/[0.09] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {selectedLead && (
-                  <BotAvatar bot={selectedLead} state={normalizeState(selectedLead.mascotExpression) ?? "happy"} size={22} animated={false} />
-                )}
-                <span className={cn("min-w-0 truncate", !selectedLead && "ps-1.5")}>{selectedLead?.name ?? t("room.behavior.chooseTeammate")}</span>
-                <ChevronDown
-                  size={14}
-                  aria-hidden="true"
-                  className={cn("shrink-0 text-ink-secondary transition-transform duration-[120ms] ease-[ease] motion-reduce:transition-none", leadPickerOpen && "rotate-180")}
-                />
-              </button>
-              {leadMotion.shown && (
-                <div
-                  role="listbox"
-                  aria-label={t("room.behavior.chooseLead")}
-                  className={cn("absolute right-2 top-full z-30 mt-1 w-72 max-w-[calc(100vw-3rem)] origin-top-right overflow-hidden rounded-[12px] border border-transparent bg-menu shadow-[0_8px_24px_rgb(0_0_0/0.12)]", leadMotion.className)} {...leadMotion.exitProps}
-                >
-                  <div className="border-b border-transparent px-3 py-2.5">
-                    <div className="text-[13px] font-semibold text-ink">{t("room.behavior.chooseLead")}</div>
-                    <div className="mt-0.5 text-[12px] text-ink-secondary">{t("room.behavior.chooseLeadDetail")}</div>
-                  </div>
-                  <div className="max-h-48 overflow-y-auto p-1.5">
-                    {members.map((member) => {
-                      const selected = member.id === leadId;
-                      return (
-                        <button
-                          key={member.id}
-                          type="button"
-                          role="option"
-                          aria-selected={selected}
-                          onClick={() => {
-                            setLeadId(member.id);
-                            setLeadPickerOpen(false);
-                          }}
-                          className={cn(
-                            "flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition",
-                            selected ? "bg-ink/6" : "hover:bg-ink/5",
-                          )}
-                        >
-                          <BotAvatar
-                            bot={member}
-                            state={normalizeState(member.mascotExpression) ?? "happy"}
-                            size={24}
-                            animated={false}
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[13px] font-medium text-ink">{member.name}</span>
-                            <span className="block truncate text-[11px] text-ink-secondary">{member.title}</span>
-                          </span>
-                          {selected && <Check size={14} className="shrink-0 text-ink" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <SetupResponderRow
-              choice="everyone"
-              checked={behavior === "everyone"}
-              title={t("room.responder.everyoneOption")}
-              hint={t("room.setup.allMembers")}
-              disabled={saving}
-              onClick={() => {
-                setBehavior("everyone");
-                setLeadPickerOpen(false);
-              }}
-            />
-
-            <SetupResponderRow
-              choice="mentions"
-              checked={behavior === "mentions"}
-              title={t("room.responder.mentionsOption")}
-              hint={t("room.setup.onlyMentioned")}
-              disabled={saving}
-              onClick={() => {
-                setBehavior("mentions");
-                setLeadPickerOpen(false);
-              }}
-            />
-          </div>
-        </fieldset>
 
         <label className="block">
           <span className="text-[13px] font-medium leading-[18px] text-ink">{t("room.setup.instructions")}</span>
@@ -1072,7 +860,7 @@ export function GroupView({ group: room }: { group: Group }) {
       >
         {setupPending ? (
           <div className="flex min-h-full w-full items-center pb-8" style={{ paddingTop: "calc(var(--glass-top, 0px) + 2rem)" }}>
-            <RoomSetup group={group} members={members} />
+            <RoomSetup group={group} />
           </div>
         ) : (
         <div ref={clipRef}>
@@ -1104,7 +892,7 @@ export function GroupView({ group: room }: { group: Group }) {
               </div>
               <div className="text-[17px] font-semibold text-ink">{group.name}</div>
               <div className="max-w-[380px] text-[14px] text-ink-secondary">
-                {groupResponseHint(group, members, { jevOn: jevRoomRoutingOn(state.config) })}
+                {t(group.dm ? "room.hint.dm" : "room.hint.everyone")}
               </div>
             </div>
           )}

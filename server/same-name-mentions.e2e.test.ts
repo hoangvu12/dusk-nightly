@@ -64,11 +64,11 @@ beforeAll(async () => {
   expect((await team.as(olive, "PATCH", `/api/bots/${chief.id}`, { name: "Marlowe", chiefOfStaff: true })).status).toBe(200);
   chief = { ...chief, name: "Marlowe" };
   const made = await team.as(olive, "POST", "/api/groups", { name: "Launch", memberIds: [lead.id, analyst.id, chief.id],
-    setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } } });
+    setup: { bulletin: "" } });
   expect(made.status, JSON.stringify(made.body)).toBe(201);
   room = made.body.group;
   const opened = await team.as(olive, "POST", "/api/groups", { name: "Ops", memberIds: [lead.id],
-    setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } } });
+    setup: { bulletin: "" } });
   expect(opened.status, JSON.stringify(opened.body)).toBe(201);
   ops = opened.body.group;
   const post = (extra: Record<string, unknown>) => ({ tool: "post_to_room", arguments: { group_id: room.id, message: UPDATE, ...extra } });
@@ -199,7 +199,7 @@ it("refuses a program on the machine with each bot's id, and takes the line agai
   await local("PATCH", `/api/bots/${made.id}`, { name: "Marlowe" });
   const two = { ...made, name: "Marlowe" };
   const desk = (await local("POST", "/api/groups", { name: "Desk", memberIds: [one.id, two.id],
-    setup: { bulletin: "", defaultResponder: { kind: "mentions" } } })).group as { id: string; threadId: string };
+    setup: { bulletin: "" } })).group as { id: string; threadId: string };
   const refused = await fx.local("POST", `/api/groups/${desk.id}/messages`, { text: "@Marlowe status?" });
   expect(refused.status).toBe(409);
   expect(refused.body.error).toBe(`2 bots in the room "Desk" are named "Marlowe", so nothing was sent: Marlowe, Analyst (id ${one.id}); `

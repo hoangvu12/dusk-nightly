@@ -53,7 +53,7 @@ beforeAll(async () => {
   const added = await team.as(owner, "POST", "/api/mcp/servers", { name: "mail", type: "http", url: mail.url, headers: { Authorization: `Bearer ${TEAM_KEY}` } });
   expect(added.status, JSON.stringify(added.body)).toBeLessThan(300);
   expect((await team.as(owner, "PATCH", "/api/mcp/servers/mail", { enabled: true })).status).toBe(200);
-  const room = await team.as(owner, "POST", "/api/groups", { name: "Launch", memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+  const room = await team.as(owner, "POST", "/api/groups", { name: "Launch", memberIds: [bot.id], setup: { bulletin: "" } });
   expect(room.status, JSON.stringify(room.body)).toBe(201);
   roomId = room.body.group.id; roomThread = room.body.group.threadId;
   adaThread = await newThread(ada, "Ada and Scout");

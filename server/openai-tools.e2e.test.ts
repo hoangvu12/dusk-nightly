@@ -242,7 +242,7 @@ it.each(["openaiCompat", "groq", "meta"] as const)("%s runs structured MCP calls
         expect(previewText).not.toContain("update it with your file tools");
         const { group } = await api("POST", "/api/groups", {
           name: "API memory room", memberIds: [bot.id],
-          setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },
+          setup: { bulletin: "" },
         });
         await control(["send-channel", "--channel", group.id, "--text", "Greet this room."]);
         expect((await control(["wait", "--channel", group.id, "--timeout", "20"])).status).toBe("settled");

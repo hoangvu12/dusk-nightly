@@ -114,7 +114,7 @@ const createRoom = async (name: string, leadId: string, memberIds: string[]) =>
   (await api("POST", "/api/groups", {
     name,
     memberIds,
-    setup: { bulletin: "", defaultResponder: { kind: "member", botId: leadId } },
+    setup: { bulletin: "" },
   })).body.group;
 
 const roomState = async (roomId: string) => {
@@ -220,7 +220,7 @@ describe("goal wait cap and transient retry", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Wait cap chat",
       memberIds: [stuck.id, helper.id],
-      setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
+      setup: { bulletin: "" },
     })).body.group;
 
     await holdBusy(stuck.id, "Never finish this chat");

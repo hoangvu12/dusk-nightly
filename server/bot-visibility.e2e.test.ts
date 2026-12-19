@@ -160,7 +160,7 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     Object.assign(ids, { pub: pub.id, pubThread: pub.threadId, hr: hr.id, hrThread: hr.threadId, board: board.id });
     const roomPub = await api("POST", "/api/groups", { memberIds: [pub.id], name: "Front desk" }, BOSS);
     const roomMixed = await api("POST", "/api/groups", { memberIds: [pub.id, hr.id], name: "Pay questions",
-      setup: { bulletin: "", defaultResponder: { kind: "everyone" } } }, BOSS);
+      setup: { bulletin: "" } }, BOSS);
     expect(roomPub.status).toBe(201);
     expect(roomMixed.status).toBe(201);
     ids.roomPub = roomPub.body.group.id;

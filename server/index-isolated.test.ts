@@ -408,7 +408,7 @@ describe("harness HTTP API", () => {
       roomBotId = roomBot.id;
       const room = (await isolatedApi("POST", "/api/groups", {
         name: "Park room", memberIds: [roomBot.id],
-        setup: { bulletin: "", defaultResponder: { kind: "member", botId: roomBot.id } },
+        setup: { bulletin: "" },
       })).body.group;
       roomId = room.id;
 
@@ -614,7 +614,7 @@ describe("harness HTTP API", () => {
       workerId = worker.id;
       const room = (await isolatedApi("POST", "/api/groups", {
         name: "Goal park room", memberIds: [leadId, workerId], section,
-        setup: { bulletin: "", defaultResponder: { kind: "member", botId: leadId } },
+        setup: { bulletin: "" },
       })).body.group;
       roomId = room.id;
       expect((await isolatedApi("POST", `/api/groups/${roomId}/messages`, {
@@ -982,7 +982,7 @@ describe("harness HTTP API", () => {
       const group = (await isolatedApi("POST", "/api/groups", {
         name: "Credential ownership",
         memberIds: [channelOwner.id, channelPeer.id],
-        setup: { bulletin: "", defaultResponder: { kind: "member", botId: channelOwner.id } },
+        setup: { bulletin: "" },
       })).body.group;
       const groupOriginalThread = group.threadId as string;
       const groupAlternate = await isolatedApi("POST", `/api/groups/${group.id}/tasks`, { title: "Alternate" });

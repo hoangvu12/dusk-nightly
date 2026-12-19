@@ -203,7 +203,7 @@ describe("a room turn belongs to the room", () => {
       const room = (await api("POST", "/api/groups", {
         name: "Standup",
         memberIds: [bot.id],
-        setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
+        setup: { bulletin: "" },
       })).body.group;
       roomId = room.id;
       expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "status?" })).status).toBe(202);
@@ -234,7 +234,7 @@ describe("a room turn belongs to the room", () => {
       const room = (await api("POST", "/api/groups", {
         name: "War Room",
         memberIds: [bot.id],
-        setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
+        setup: { bulletin: "" },
       })).body.group;
       roomId = room.id;
       expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "take the wheel" })).status).toBe(202);
@@ -282,7 +282,7 @@ describe("a reply that tags the person", () => {
       const room = (await api("POST", "/api/groups", {
         name: "Spec Review",
         memberIds: [bot.id],
-        setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
+        setup: { bulletin: "" },
       })).body.group;
       roomId = room.id;
       expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "where are we?" })).status).toBe(202);

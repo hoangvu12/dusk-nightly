@@ -329,7 +329,7 @@ describe("the composer after Set me up", () => {
 });
 
 describe("the Simple composer in a group chat", () => {
-  it("keeps a typed /goal in a room as plain text in the accent colour, with no chip", () => {
+  it("names the room, sends in the accent colour, and keeps the + to attaching files", () => {
     render({ group: room, members: [bot, peer] });
     expect(container.querySelector("[data-goal-chip]")).toBeNull();
     expect(container.querySelector("textarea")!.getAttribute("placeholder")).toBe("Message Launch planning");
@@ -342,20 +342,6 @@ describe("the Simple composer in a group chat", () => {
     restoreComposerDraft(`group:${room.id}:${room.threadId}`, { text: "", attachments: [] });
     render({ group: room, members: [bot, peer] });
     expect(plus()?.getAttribute("aria-label")).toBe("Attach files");
-    const field = container.querySelector("textarea")!;
-    flushSync(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "/goal ");
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    expect(container.querySelector("[data-goal-chip]")).toBeNull();
-    expect(container.querySelector("textarea")!.value).toBe("/goal ");
-    expect((container.querySelector(".slash-command") as HTMLElement).style.getPropertyValue("--slash-color")).toBe("var(--color-accent)");
-    expect(container.querySelector(".slash-hint")?.textContent?.trim()).toBe("Describe what the team should finish");
-  });
-
-  it("keeps the room's @ hint only when the room answers to mentions", () => {
-    render({ group: { ...room, defaultResponder: { kind: "mentions" } }, members: [bot, peer] });
-    expect(container.querySelector("textarea")!.getAttribute("placeholder")).toBe("Message Launch planning (@ to bring a bot in)");
   });
 });
 

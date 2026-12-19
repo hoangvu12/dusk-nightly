@@ -50,7 +50,7 @@ const room = (patch: Partial<Group> = {}): Group => ({
   unread: false, createdAt: 1, setupCompletedAt: 1, messages: [],
   ...patch,
 });
-const jev = (enabled: boolean) => ({ rooms: { turnTimeoutMinutes: 5 }, decider: { provider: "jev", configured: enabled, enabled, jobs: { roomRouting: true } } } as ConfigStatus);
+const ROOM_CONFIG = { rooms: { turnTimeoutMinutes: 5 } } as ConfigStatus;
 
 let host: HTMLDivElement;
 let root: Root;
@@ -88,7 +88,7 @@ const patches = () => fixture.dispatch.mock.calls.map(([action]) => action).filt
 
 beforeEach(() => {
   fixture.dispatch.mockReset();
-  fixture.config = jev(true);
+  fixture.config = ROOM_CONFIG;
   document.documentElement.dataset.reducedMotion = "true";
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
   opener = document.createElement("button");
@@ -134,11 +134,10 @@ describe("the Room panel's card", () => {
     expect($("[data-room-panel] [data-panel-rename-input]")).toBeNull();
   });
 
-  it("shows the room's faces and name, then who responds, the folder, the instructions and the members as plain rows", () => {
+  it("shows the room's faces and name, then the folder, the instructions and the members as plain rows", () => {
     render(room());
     expect($("#room-panel-title")?.textContent).toBe("Desk HQ");
     expect($("[data-room-panel]")?.textContent).toContain("The recruiting desk");
-    expect(rowValue('[data-panel-page="responder"]')).toBe("Desk Manager");
     expect(rowValue('[data-panel-page="folder"]')).toBe("Its own folder");
     expect(rowValue('[data-panel-page="instructions"]')).toBeNull();
     expect(rowValue('[data-panel-row="members"]')).toBe("4");
@@ -146,18 +145,9 @@ describe("the Room panel's card", () => {
     expect($('[data-testid="room-more"]')).toBeNull();
   });
 
-  it("names each way a room can answer, and the folder by its last part", () => {
-    render(room({ defaultResponder: { kind: "auto", fallbackBotId: "lead" }, cwd: "/Users/ada/code/recruiting/" }));
-    expect(rowValue('[data-panel-page="responder"]')).toBe("Jev decides");
+  it("names the folder by its last part, and no instructions as None", () => {
+    render(room({ cwd: "/Users/ada/code/recruiting/", bulletin: "" }));
     expect(rowValue('[data-panel-page="folder"]')).toBe("recruiting");
-    render(room({ defaultResponder: { kind: "auto", fallbackBotId: "lead", by: "dusk" } }));
-    expect(rowValue('[data-panel-page="responder"]')).toBe("Let dusk decide");
-    render(room({ defaultResponder: { kind: "member", botId: "lead", leader: true } }));
-    expect(rowValue('[data-panel-page="responder"]')).toBe("Desk Manager leads");
-    render(room({ defaultResponder: { kind: "everyone" } }));
-    expect(rowValue('[data-panel-page="responder"]')).toBe("Everyone at once");
-    render(room({ defaultResponder: { kind: "mentions" }, bulletin: "" }));
-    expect(rowValue('[data-panel-page="responder"]')).toBe("Only who I @mention");
     expect(rowValue('[data-panel-page="instructions"]')).toBe("None");
   });
 });
@@ -197,7 +187,6 @@ describe("the tabs", () => {
     render(room());
     click($('[data-panel-tab="advanced"]'));
     expect($('[data-panel-row="turn-limit"]')).not.toBeNull();
-    expect($('[data-panel-page="responder"]')).not.toBeNull();
     click($('[data-panel-row="find"]'));
     expect(fixture.find).toHaveBeenCalledWith("desk-thread");
     click($('[data-panel-row="delete"]'));
@@ -208,7 +197,7 @@ describe("the tabs", () => {
   });
 });
 
-const { RoomAboutModal, RoomFolderModal, RoomInstructionsModal, RoomResponderModal } = await import("./RoomModals");
+const { RoomAboutModal, RoomFolderModal, RoomInstructionsModal } = await import("./RoomModals");
 const { useBotTarget } = await import("@/lib/open-settings");
 const target = { current: null as ReturnType<typeof useBotTarget> };
 function TargetProbe() {
@@ -222,7 +211,7 @@ describe("the room's settings pages", () => {
   it("open Settings' Bots pane on this group chat, at the row's page", async () => {
     render(room());
     flushSync(() => root.render([createElement(RoomPanel, { key: "panel", group: room() }), createElement(TargetProbe, { key: "target" })]));
-    for (const row of ["responder", "folder", "instructions"] as const) {
+    for (const row of ["folder", "instructions"] as const) {
       fixture.dispatch.mockClear();
       click($(`[data-panel-page="${row}"]`));
       await settle();
@@ -251,155 +240,6 @@ describe("Name and description", () => {
     expect(patches()).toEqual([{ type: "patchGroup", groupId: "desk", patch: { name: "Desk Two", description: "The recruiting desk" } }]);
     expect(modal("room-about-form")).toBeNull();
     expect(modal("about")).not.toBeNull();
-  });
-});
-
-describe("who responds", () => {
-  it("offers a leader, everyone, Dusk deciding and Jev deciding, and who leads under the leader", () => {
-    renderPage(createElement(RoomResponderModal, { group: room(), members: fixtureBots, onClose: vi.fn() }));
-    expect(modal("responder")).not.toBeNull();
-    const choices = [...modal("responder")!.querySelectorAll("[data-panel-choice]")].map((row) => [row.getAttribute("data-panel-choice"), words(row), row.getAttribute("aria-checked")]);
-    expect(choices).toEqual([
-      ["leader", "LeaderDesk Manager gets your message and hands out the work", "true"],
-      ["everyone", "Everyone at onceEvery bot answers, side by side", "false"],
-      ["dusk", "Let dusk decideA quick model of your AI picks who answers", "false"],
-      ["auto", "Jev decidesPicks the right bot for each message", "false"],
-      ["leader:lead", "Desk Manager", "true"],
-      ["leader:bench", "Vendor Bench", "false"],
-      ["leader:paper", "Paperwork", "false"],
-      ["leader:match", "Matcher", "false"],
-    ]);
-    // one tab stop per group: the chosen row of each
-    expect([...document.querySelectorAll('[role="radio"]')].map((row) => row.getAttribute("tabindex"))).toEqual(["0", "-1", "-1", "-1", "0", "-1", "-1", "-1"]);
-    expect($('[data-sheet-group="jev"]')).toBeNull();
-    // the fixture's room is from before leaders: picking its bot again makes it the leader
-    click($('[data-panel-choice="leader"]'));
-    click($('[data-panel-choice="dusk"]'));
-    click($('[data-panel-choice="auto"]'));
-    click($('[data-panel-choice="everyone"]'));
-    click($('[data-panel-choice="leader:bench"]'));
-    expect(patches()).toEqual([
-      { type: "patchGroup", groupId: "desk", patch: { defaultResponder: { kind: "member", botId: "lead", leader: true } } },
-      { type: "patchGroup", groupId: "desk", patch: { defaultResponder: { kind: "auto", fallbackBotId: "lead", by: "dusk" } } },
-      { type: "patchGroup", groupId: "desk", patch: { defaultResponder: { kind: "auto", fallbackBotId: "lead" } } },
-      { type: "patchGroup", groupId: "desk", patch: { defaultResponder: { kind: "everyone" } } },
-      { type: "patchGroup", groupId: "desk", patch: { defaultResponder: { kind: "member", botId: "bench", leader: true } } },
-    ]);
-  });
-
-  it("keeps Only who I @mention for a room already set that way, and hides who leads", () => {
-    renderPage(createElement(RoomResponderModal, { group: room({ defaultResponder: { kind: "mentions" } }), members: fixtureBots, onClose: vi.fn() }));
-    expect([...modal("responder")!.querySelectorAll("[data-panel-choice]")].map((row) => row.getAttribute("data-panel-choice")))
-      .toEqual(["leader", "everyone", "dusk", "auto", "mentions"]);
-  });
-
-  it("moves and picks with the arrow keys, wrapping at the ends", () => {
-    renderPage(createElement(RoomResponderModal, { group: room({ defaultResponder: { kind: "member", botId: "lead", leader: true } }), members: fixtureBots, onClose: vi.fn() }));
-    const first = $('[data-panel-choice="leader:lead"]')!;
-    first.focus();
-    press(first, "ArrowDown");
-    expect(document.activeElement?.getAttribute("data-panel-choice")).toBe("leader:bench");
-    press(document.activeElement, "ArrowUp");
-    press(document.activeElement, "ArrowUp");
-    expect(document.activeElement?.getAttribute("data-panel-choice")).toBe("leader:match");
-    expect(patches().map((action) => action.patch.defaultResponder)).toEqual([
-      // landing back on the leader changes nothing
-      { kind: "member", botId: "bench", leader: true }, { kind: "member", botId: "match", leader: true },
-    ]);
-  });
-
-  it("shows one quiet Jev row with Change once it is set up", () => {
-    fixture.config = { ...jev(true), decider: { provider: "gateway", model: "typesafe-ai/jev", api: "decisions", configured: true, enabled: true, jobs: { roomRouting: true } } } as ConfigStatus;
-    fixture.api.mockResolvedValue({ source: "gateway", models: [{ id: "typesafe-ai/jev", name: "Jev", group: "recommended", api: "decisions" }] });
-    renderPage(createElement(RoomResponderModal, { group: room({ defaultResponder: { kind: "auto", fallbackBotId: "paper" } }), members: fixtureBots, onClose: vi.fn() }));
-    expect(words($('[data-sheet-row="jev-ready"]'))).toBe("Jev: typesafe-ai/jev via Vercel AI GatewayChange");
-    expect($('[data-sheet-row="jev-key"]')).toBeNull();
-    click($('[data-jev-action="change"]'));
-    expect($('[data-sheet-row="jev-key"]')).not.toBeNull();
-    expect($('[data-jev-provider="gateway"]')?.getAttribute("aria-pressed")).toBe("true");
-  });
-});
-
-describe("Jev setup in Who responds", () => {
-  const setInput = (field: HTMLInputElement, value: string) => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
-    flushSync(() => field.dispatchEvent(new Event("input", { bubbles: true })));
-  };
-  const GATEWAY_MODELS = { source: "gateway", models: [
-    { id: "typesafe-ai/jev", name: "Jev", group: "recommended", api: "decisions" },
-    { id: "openai/gpt-5-nano", name: "GPT-5 nano", group: "more", api: "chat" },
-  ] };
-
-  beforeEach(() => {
-    fixture.config = { rooms: { turnTimeoutMinutes: 5 }, decider: { provider: "jev", configured: false, enabled: false, jobs: { roomRouting: true } }, helpers: { own: { jev: false, workersAi: false, openrouter: false }, extraction: { ready: false } } } as unknown as ConfigStatus;
-    fixture.api.mockReset();
-    fixture.api.mockImplementation(async (path: string, init?: { body?: string }) => {
-      if (path === "/api/decider/models?provider=gateway") return GATEWAY_MODELS;
-      if (path === "/api/decider/models") return { source: "builtin", models: [{ id: "typesafe/jev-1.13", name: "TypeSafe: Jev 1.13", group: "recommended", api: "decisions" }] };
-      if (path === "/api/decider/test") return JSON.parse(init!.body!).key === "bad" ? { ok: false, reason: "rejected", status: 401 } : { ok: true, latencyMs: 210 };
-      if (path === "/api/config") return { ...fixture.config, decider: { provider: "gateway", model: "openai/gpt-5-nano", configured: true, enabled: true, jobs: { roomRouting: true } } };
-      throw new Error(`unexpected ${path}`);
-    });
-  });
-
-  const openAuto = () => renderPage(createElement(RoomResponderModal, { group: room({ defaultResponder: { kind: "auto", fallbackBotId: "lead" } }), members: fixtureBots, onClose: vi.fn() }));
-
-  it("offers the three providers as pills, Vercel AI Gateway first, with a key field and Test", () => {
-    openAuto();
-    expect([...document.querySelectorAll("[data-jev-provider]")].map((pill) => [pill.textContent, pill.getAttribute("aria-pressed")]))
-      .toEqual([["Vercel AI Gateway", "true"], ["OpenRouter", "false"], ["Jev", "false"]]);
-    const field = $<HTMLInputElement>('[data-sheet-row="jev-key"] input')!;
-    expect(field.type).toBe("password");
-    expect(field.getAttribute("aria-label")).toBe("Vercel AI Gateway key");
-    expect($<HTMLButtonElement>('[data-jev-action="test"]')!.disabled).toBe(true);
-    expect($('[data-sheet-row="jev-model"]')).toBeNull();
-    click($('[data-jev-provider="jev"]'));
-    expect($('[data-sheet-row="jev-key"] input')?.getAttribute("aria-label")).toBe("Jev key");
-  });
-
-  it("says plainly when a key is refused, and shows no model picker", async () => {
-    openAuto();
-    setInput($<HTMLInputElement>('[data-sheet-row="jev-key"] input')!, "bad");
-    click($('[data-jev-action="test"]'));
-    await settle();
-    expect(fixture.api).toHaveBeenCalledWith("/api/decider/test", { method: "POST", body: JSON.stringify({ provider: "gateway", key: "bad" }) });
-    expect(words($('[data-sheet-group="jev"] [role="status"]'))).toBe("That key was refused. Check it and paste it again.");
-    expect($('[data-sheet-row="jev-model"]')).toBeNull();
-  });
-
-  it("tests the key, lists the gateway's models with Custom model, and saves the key with the model picked", async () => {
-    openAuto();
-    setInput($<HTMLInputElement>('[data-sheet-row="jev-key"] input')!, "vck_unit_key");
-    click($('[data-jev-action="test"]'));
-    await settle();
-    expect(words($('[data-sheet-group="jev"] [role="status"]'))).toBe("Works · 210 ms");
-    const select = $('[data-settings-select="jev-model"]')!;
-    expect(words(select)).toContain("Jev");
-    click(select);
-    const options = [...document.querySelectorAll('[role="option"]')].map((option) => words(option));
-    expect(options).toEqual(["Jev", "GPT-5 nano", "Custom model"]);
-    click([...document.querySelectorAll('[role="option"]')][1]!);
-    click($('[data-jev-action="save"]'));
-    await settle();
-    expect(fixture.api).toHaveBeenLastCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { provider: "gateway", gatewayModel: "openai/gpt-5-nano", gatewayApi: "chat", gatewayKey: "vck_unit_key" } }) });
-    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "configStatus" }));
-  });
-
-  it("saves a custom OpenRouter model as a chat model, and only once it looks like vendor/model", async () => {
-    openAuto();
-    click($('[data-jev-provider="openrouter"]'));
-    setInput($<HTMLInputElement>('[data-sheet-row="jev-key"] input')!, "sk-or-unit");
-    click($('[data-jev-action="test"]'));
-    await settle();
-    click($('[data-settings-select="jev-model"]'));
-    click([...document.querySelectorAll('[role="option"]')].at(-1)!);
-    const custom = $<HTMLInputElement>('[data-sheet-row="jev-custom"] input')!;
-    setInput(custom, "not a model");
-    expect($<HTMLButtonElement>('[data-jev-action="save"]')!.disabled).toBe(true);
-    setInput(custom, "mistral/ministral-3b");
-    click($('[data-jev-action="save"]'));
-    await settle();
-    expect(fixture.api).toHaveBeenLastCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { provider: "openrouter", openrouterModel: "mistral/ministral-3b", openrouterApi: "chat", openrouterKey: "sk-or-unit" } }) });
   });
 });
 
@@ -484,7 +324,7 @@ describe("on the phone", () => {
     document.body.append(shell);
     try {
       render(room());
-      for (const row of ["responder", "folder", "instructions"] as const) {
+      for (const row of ["folder", "instructions"] as const) {
         fixture.dispatch.mockClear();
         click($(`[data-panel-page="${row}"]`));
         await settle();

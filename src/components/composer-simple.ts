@@ -1,6 +1,5 @@
 import type { Bot, Group, Message } from "@/state/store";
 import { isQuestionCard } from "@/lib/question-card";
-import { effectiveDefaultResponder } from "@/lib/group-routing";
 import { t } from "@/lib/i18n";
 import { followUpKeyGlyphs } from "@/lib/follow-up";
 import type { SendKey } from "@/lib/send-key";
@@ -32,7 +31,7 @@ export function slotColors(color: Bot["color"] | undefined, room: boolean): { fi
   return { fill: grok ? `var(--grok-cta, ${tone.fill})` : tone.fill, ink: tone.ink, button: { className: cn(BOT_BUTTON, grok && "grok-cta"), style: { ...botButtonStyle(own), ...vars } }, vars };
 }
 
-export function composerPlaceholder({ locked, approval, attaching, attached = false, listening, replying, busy, group, members, goal, botName, setupHint, question = false, narrow = false }: {
+export function composerPlaceholder({ locked, approval, attaching, attached = false, listening, replying, busy, group, goal, botName, setupHint, question = false, narrow = false }: {
   /** A question card waits for the person's answer: grok says the field answers it, or talks past it. */
   question?: boolean;
   /** A phone's field: too narrow for the longer hints, so it keeps to the short ones. */
@@ -45,7 +44,6 @@ export function composerPlaceholder({ locked, approval, attaching, attached = fa
   replying: boolean;
   busy: boolean;
   group?: Group;
-  members: Bot[];
   goal: boolean;
   botName: string;
   setupHint: string | null | undefined;
@@ -57,11 +55,8 @@ export function composerPlaceholder({ locked, approval, attaching, attached = fa
   if (replying && !busy) return t("composer.placeholder.reply");
   if (question) return t(narrow ? "question.answerPlaceholder" : "composer.placeholder.question");
   if (attached && !narrow) return t("composer.placeholder.attached");
-  if (!busy && goal) return group ? t("composer.placeholder.goal", { name: group.name }) : t("composer.placeholder.goalSolo", { name: botName });
+  if (!busy && goal) return t("composer.placeholder.goalSolo", { name: botName });
   if (!busy && !group && setupHint) return setupHint;
-  if (group && !group.dm && effectiveDefaultResponder(group, members).kind === "mentions") {
-    return t("composer.placeholder.group", { name: group.name, hint: t("composer.hint.mentions") });
-  }
   return t("composer.placeholder.bot", { name: group ? group.name : botName });
 }
 

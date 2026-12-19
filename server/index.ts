@@ -323,7 +323,7 @@ import {
   toWireTask,
 } from "./store.ts";
 import * as tts from "./tts/index.ts";
-import { createDecider, deciderReady, describeDecider } from "./decider/index.ts"; import { createExtractor, describeHelpers } from "./extractor/index.ts";
+import { createDecider, describeDecider } from "./decider/index.ts"; import { createExtractor, describeHelpers } from "./extractor/index.ts";
 import { createStopLineRoutes } from "./routes/stop-line.ts";
 import { createLiveSession, liveAttachUrl, liveHistoryFrom, LiveSessionError, type LiveBot } from "./live-call.ts";
 import { LiveCallController, LiveCallSignedOutError, openLiveSocket } from "./live-call-controller.ts";
@@ -612,7 +612,7 @@ import { createBrowserEvidenceRoutes } from "./routes/browser-evidence.ts";
 import { createSignInCardRoutes } from "./routes/sign-in-cards.ts";
 import { createInternalChiefTeamRoutes } from "./routes/internal-chief-team.ts";
 import { createRoomHoldRoutes } from "./routes/room-holds.ts";
-import { checkedGroupResponder, createGroupRoutes } from "./routes/groups.ts";
+import { createGroupRoutes } from "./routes/groups.ts";
 import { createChannelRoutes } from "./routes/channels.ts";
 import { createTaskRoutes } from "./routes/tasks.ts";
 import { createTeamRoutes } from "./routes/teams.ts";
@@ -3738,7 +3738,7 @@ function changeChannel(groupId: string, value: unknown, caller?: { botId: string
   if (body.memberIds !== undefined && phoneSecretSubmissions.hasGroup(existing.id)) {
     throw Object.assign(new Error("this channel is securely saving a credential: try again when it finishes"), { status: 409 });
   }
-  const busy = body.memberIds !== undefined || body.defaultResponder !== undefined || body.bulletin !== undefined
+  const busy = body.memberIds !== undefined || body.bulletin !== undefined
     ? roomBusyFor(existing, caller) : null;
   const patch: Record<string, unknown> = {};
   if (body.name !== undefined) {
@@ -3791,12 +3791,6 @@ function changeChannel(groupId: string, value: unknown, caller?: { botId: string
       throw Object.assign(new Error("pause or reassign this room's team-goal routine before removing its lead"), { status: 409 });
     }
     patch.memberIds = roster.memberIds;
-  }
-  if (body.defaultResponder !== undefined) {
-    const memberIds = (patch.memberIds as string[] | undefined) ?? existing.memberIds;
-    const responder = checkedGroupResponder(body.defaultResponder, memberIds);
-    if (!responder) throw Object.assign(new Error("invalid default responder"), { status: 400 });
-    patch.defaultResponder = responder;
   }
   if (Object.prototype.hasOwnProperty.call(body, "turnTimeoutMinutes")) {
     if (!existing.dm) {
@@ -11382,7 +11376,7 @@ async function runClaimedGroupMemberTurn(
     }
     const chain = mentionChainFor(spoken);
     const speakerClosing = chain.closing(bot.id) && hop > 0;
-    for (const next of roomResponders(replyText, members, { kind: "mentions" })) {
+    for (const next of roomResponders(replyText, members, false)) {
       if (isCancelled?.()) return false;
       const turn = chain.decide(bot, next.id, hop, spoken, speakerClosing, asksFor(replyText, next.name));
       if (!turn) continue;
@@ -11719,13 +11713,13 @@ function startGroupTurn(
       },
     });
   }
-  let responders = options.remoteParent ? availableMembers.filter((member) => member.id === options.remoteParent) : roomResponders(text, members, group.defaultResponder, options.mentions);
+  let responders = options.remoteParent ? availableMembers.filter((member) => member.id === options.remoteParent) : roomResponders(text, members, !group.dm, options.mentions);
   if (!group.dm) {
     const addressed = stopWordPlacement(text) === "adjacent" ? undefined : message.id;
     for (const held of responders.filter(isHeld)) noteHeldSkip(group.id, threadId, held, addressed);
     responders = responders.filter((responder) => !isHeld(responder));
   }
-  const explicitlyMentionedLead = roomResponders(text, routableMembers, { kind: "mentions" }, options.mentions)[0];
+  const explicitlyMentionedLead = roomResponders(text, routableMembers, false, options.mentions)[0];
   const goalCoordinator = channelMode === "goal"
     ? requestedGoalCoordinator ?? explicitlyMentionedLead ?? selectGroupGoalCoordinator(routableMembers, group.defaultResponder)
     : null;
@@ -11737,13 +11731,9 @@ function startGroupTurn(
     responders = last ? [last] : [];
   }
   if (!responders.length && !goalCoordinator) {
-    const defaultArchivedId = group.defaultResponder.kind === "member" ? group.defaultResponder.botId : undefined;
-    const defaultArchived = archived.find((member) => member.id === defaultArchivedId);
     let unavailableMessage: string | undefined;
     if (!mentionedArchived && !availableMembers.length) {
       unavailableMessage = serverLine(threadLanguage(threadId), "server.rooms.noneActive");
-    } else if (!mentionedArchived && defaultArchived) {
-      unavailableMessage = serverLine(threadLanguage(threadId), "server.rooms.archived", { bot: defaultArchived.name });
     }
     if (unavailableMessage) {
       store.appendMessage(threadId, {
@@ -15323,10 +15313,10 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         }
         const parsed = z.object({
           fromBotId: z.string().optional(), fromThreadId: z.string().optional(),
-          roomId: z.string(), action: z.enum(["add_members", "remove_members", "set_members", "rename", "set_bulletin", "set_responder", "set_description", "new_thread", "move_section"]),
+          roomId: z.string(), action: z.enum(["add_members", "remove_members", "set_members", "rename", "set_bulletin", "set_description", "new_thread", "move_section"]),
           memberIds: z.array(z.string()).min(1).max(100).optional(),
           name: z.string().trim().min(1).max(100).optional(), bulletin: z.string().max(12_000).optional(),
-          responder: z.string().trim().min(1).max(128).optional(), description: z.string().max(120).optional(),
+          description: z.string().max(120).optional(),
           section: z.string().max(60).optional(),
         }).strict().safeParse(body);
         if (!parsed.success) return json(res, 400, { error: "provide roomId and a supported room action" });
@@ -15344,11 +15334,10 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
           const opened = openRoomThread({ store, turn: internalCapability, room, name: parsed.data.name, savingCredential: phoneSecretSubmissions.hasGroup(room.id) });
           return json(res, opened.status, opened.body);
         }
-        const asked = chiefRoomPatch({ ...parsed.data, action }, room, { chiefId: chief.id, reachable: (id) => allowedIds.has(id), sections: store.sections,
-          auto: { decider: deciderReady(cfg, "roomRouting"), quickModel: sideJobs.text("room-routing", chief.id) !== null, fallbackBotId: chief.id } });
+        const asked = chiefRoomPatch({ ...parsed.data, action }, room, { chiefId: chief.id, reachable: (id) => allowedIds.has(id), sections: store.sections });
         if (!("patch" in asked)) return json(res, asked.status, asked.body);
         const { group: updated, queued } = changeChannel(room.id, asked.patch, { botId: chief.id, threadId: internalCapability.threadId });
-        const answer = chiefRoomAnswer(action, updated, queued, (id) => store.bot(id)?.name ?? id);
+        const answer = chiefRoomAnswer(action, updated, queued);
         return json(res, answer.status, answer.body);
       }
       if (await dispatchRoutes([createInternalMcpRoutes({

@@ -38,7 +38,7 @@ it("gives a room turn the memory_update guidance, not the file-tools one", async
     // SAFETY: the groups route returns the created room under `group`
     const { group } = await api("POST", "/api/groups", {
       name: "Garden room", memberIds: [lead.id, helper.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } },
+      setup: { bulletin: "" },
     }) as { group: { id: string } };
     await api("POST", `/api/groups/${group.id}/messages`, { text: "Lead, what day is the garden watered?" });
     await expect.poll(() => {

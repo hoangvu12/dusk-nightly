@@ -164,7 +164,7 @@ it("a move carries everything, apps and keys first, and its check finds every ro
     await expect.poll(() => idle(local), { timeout: 30_000, interval: 100 }).toBe(true);
   }
   const ro = await newBot("Ro");
-  room = (await local("POST", "/api/groups", { name: "Launch", memberIds: [ro.id], setup: { bulletin: "Ship on Friday.", defaultResponder: { kind: "mentions" } } })).body.group;
+  room = (await local("POST", "/api/groups", { name: "Launch", memberIds: [ro.id], setup: { bulletin: "Ship on Friday." } })).body.group;
   for (let i = 0; i < 610; i++) expect((await local("POST", `/api/groups/${room.id}/messages`, { text: `Note ${i} for the launch.`, threadId: room.threadId })).status).toBeLessThan(300);
   cleo = await newBot("Cleo");
   await turn(local, cleo, "Read the report.");

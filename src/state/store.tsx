@@ -136,7 +136,7 @@ export type SecretRequestCardData = Omit<import("../../shared/wire").SecretReque
 
 export type ComputerControlState = { held: boolean; helpReason: string | null; help?: import("../../shared/wire").ComputerHelpRef | null };
 
-export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "ui" | "app" | "fromApp" | "pointed" | "refs" | "routedBy" | "quickModel" | "automation" | "routineStart" | "publishedPage" | "products" | "document" | "artifact" | "sender" | "setupSuggestion" | "offer" | "helperIntro" | "helperFollowup" | "setupOffer" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "bugReport" | "media" | "peerResume" | "autoSummary"> {
+export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "ui" | "app" | "fromApp" | "pointed" | "refs" | "quickModel" | "automation" | "routineStart" | "publishedPage" | "products" | "document" | "artifact" | "sender" | "setupSuggestion" | "offer" | "helperIntro" | "helperFollowup" | "setupOffer" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "bugReport" | "media" | "peerResume" | "autoSummary"> {
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "digest" | "compaction" | "call" | "widget" | "app" | "ui";
@@ -681,7 +681,7 @@ export type Action =
       sendId?: string;
       replyToId?: string;
       threadId?: string;
-      mode?: "chat" | "goal"; mentions?: string[]; refs?: import("../../shared/references").MessageRefInput[];
+      mentions?: string[]; refs?: import("../../shared/references").MessageRefInput[];
       onError?: () => void;
       /** The server answered the send, or it failed: the composer lets go of its Send button. */
       onSettled?: () => void;
@@ -689,7 +689,7 @@ export type Action =
   | {
       type: "patchGroup";
       groupId: string;
-      patch: Partial<Pick<Group, "name" | "bulletin" | "description" | "memberIds" | "defaultResponder" | "pinnedMessageId" | "section">>;
+      patch: Partial<Pick<Group, "name" | "bulletin" | "description" | "memberIds" | "pinnedMessageId" | "section">>;
     }
   | { type: "deleteGroup"; groupId: string }
   | { type: "newGroupTask"; groupId: string }
@@ -1835,7 +1835,6 @@ export function reducer(state: AppState, action: Action): AppState {
         action.sendId,
         action.replyToId,
         null,
-        action.mode ?? "chat",
       );
       message.optimisticThreadOrderAt = group.tasks?.find((task) => task.threadId === threadId)?.lastThreadOrderAt;
       const stamped = bumpThreadUpdatedAt(state, threadId, message.at, threadId === group.threadId);
@@ -2710,8 +2709,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               name: action.name,
               section: action.section,
               ...(window.duskDesktop?.remoteClient?.active
-                ? { setup: { bulletin: "", defaultResponder: { kind: "mentions" } } }
-                : action.memberIds.length > 1 ? { defaultResponder: { kind: "member", botId: action.memberIds[0], leader: true } } : {}),
+                ? { setup: { bulletin: "" } }
+                : {}),
             }),
           })
             .then(({ group }) => {
@@ -2728,7 +2727,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           noteMessageSent(sendId); if (threadId) noteSentHere(threadId);
           const arrived = () => sendArrived(stateRef.current.groups.find((group) => group.id === action.groupId && group.threadId === threadId)?.messages, sendId);
           const outbox = threadId && !action.refs?.length ? sendOutbox() : null;
-          if (threadId) outbox?.hold({ kind: "group", ownerId: action.groupId, threadId, sendId, text: action.text, at: Date.now(), ...(action.replyToId ? { replyToId: action.replyToId } : {}), ...(action.mode ? { mode: action.mode } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}) });
+          if (threadId) outbox?.hold({ kind: "group", ownerId: action.groupId, threadId, sendId, text: action.text, at: Date.now(), ...(action.replyToId ? { replyToId: action.replyToId } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}) });
           void inThreadOrder(threadId, () => outbox?.waitBehind(sendId) ? Promise.reject(new QueuedBehindError()) : waitForExecutionSettings(executionBotsBeforeAction)
             .then(() => sendReconciled((signal) => api(`/api/groups/${action.groupId}/messages`, {
               method: "POST", signal,
@@ -2737,9 +2736,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 replyToId: action.replyToId,
                 threadId,
                 sendId,
-                mode: action.mode ?? "chat", ...(action.mentions?.length ? { mentions: action.mentions } : {}), ...(action.refs?.length ? { refs: action.refs } : {}),
+                ...(action.mentions?.length ? { mentions: action.mentions } : {}), ...(action.refs?.length ? { refs: action.refs } : {}),
               }),
-            }), arrived, undefined, threadId ? { threadId, sendId, text: action.text, replyToId: action.replyToId, channelMode: action.mode } : undefined)))
+            }), arrived, undefined, threadId ? { threadId, sendId, text: action.text, replyToId: action.replyToId } : undefined)))
             .then((sent) => { outbox?.release(sendId); applySendReceipt(sent, sendId, action.text, rawDispatch); action.onSettled?.(); })
             .catch((error) => {
               action.onSettled?.();

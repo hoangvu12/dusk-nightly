@@ -13,32 +13,22 @@ export function mentionedBots<T extends { id?: string; name: string; hidden?: bo
 export function roomResponders<T extends { id: string; name: string; hidden?: boolean }>(
   text: string,
   members: T[],
-  defaultResponder: GroupDefaultResponder,
+  everyone: boolean,
   picked: readonly string[] = [],
 ): T[] {
   const available = members.filter((member) => !member.hidden);
-  const everyone = "everyone";
+  const tag = "everyone";
   for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
-    const candidate = text.slice(at + 1, at + 1 + everyone.length);
+    const candidate = text.slice(at + 1, at + 1 + tag.length);
     if (
       isMentionBoundary(text, at) &&
-      candidate.toLocaleLowerCase() === everyone &&
-      !isMentionNameContinuation(text.slice(at + 1 + everyone.length))
+      candidate.toLocaleLowerCase() === tag &&
+      !isMentionNameContinuation(text.slice(at + 1 + tag.length))
     ) {
       return available;
     }
   }
   const { bots, ambiguous } = resolveMentions(text, available, picked);
   const mentioned = bots.filter((bot) => !ambiguous.some((sharing) => sharing.includes(bot)));
-  if (defaultResponder.kind === "everyone") return [...mentioned, ...available.filter((member) => !mentioned.includes(member))];
-  if (mentioned.length) return mentioned;
-  if (defaultResponder.kind === "member") {
-    const lead = available.find((member) => member.id === defaultResponder.botId);
-    return lead ? [lead] : [];
-  }
-  if (defaultResponder.kind === "auto") {
-    const fallback = available.find((member) => member.id === defaultResponder.fallbackBotId) ?? available[0];
-    return fallback ? [fallback] : [];
-  }
-  return [];
+  return everyone ? [...mentioned, ...available.filter((member) => !mentioned.includes(member))] : mentioned;
 }

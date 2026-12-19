@@ -147,7 +147,7 @@ it("a member's private chat with a team bot reads her notes and the team's, neve
 }, hostTimeout(120_000));
 
 it("a room's turn reads the room's layer and the team's, never a member's notes, and both members see its answer", async () => {
-  const created = await team.as(owner, "POST", "/api/groups", { name: "Launch", memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+  const created = await team.as(owner, "POST", "/api/groups", { name: "Launch", memberIds: [bot.id], setup: { bulletin: "" } });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   roomId = created.body.group.id; roomThread = created.body.group.threadId;
   scriptToolCalls([{ name: "memory_update", server: "agents", input: { action: "append", text: "Room decision: launch on Tuesday" } }]);

@@ -27,7 +27,7 @@ it("work handed into a room whose folder was deleted still runs, in the member's
     mkdirSync(site);
     const { group: room } = await api("POST", "/api/groups", {
       name: "Launch room", memberIds: [lead.id, cliff.id],
-      setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
+      setup: { bulletin: "" },
     });
     [lead.id, cliff.id] = room.memberIds;
     const own = join(dataDir, "cliff-own");

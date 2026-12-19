@@ -150,7 +150,7 @@ posixOnly("bulk delete tasks e2e", () => {
   });
 
   const newRoom = async (name: string, bot: any) => (await api("POST", "/api/groups", {
-    name, memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },
+    name, memberIds: [bot.id], setup: { bulletin: "" },
   })).body.group;
   const roomTaskIds = async (groupId: string): Promise<string[]> =>
     (await api("GET", "/api/bots")).body.groups.find((g: any) => g.id === groupId).tasks.map((t: any) => t.threadId);

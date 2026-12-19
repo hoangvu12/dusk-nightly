@@ -206,10 +206,9 @@ conversation.
 
 ### A person's message goes to everyone at once
 
-A room's default responder is **Everyone at once** (`defaultResponder:
-{ kind: "everyone" }`). A person's own line in the room (sent from the app,
-not a bare loopback `api` call) with two or more responders, the room's
-default or several @mentions, starts every responder's turn together. Each
+Every member of a room answers a person's line, @mentioned members first. A
+person's own line in the room (sent from the app, not a bare loopback `api`
+call) with two or more responders starts every responder's turn together. Each
 member runs in a member run (`server/room-member-runs.ts`): the engine, its
 events and every per-turn map key on `<thread>--member--<bot>`, while the
 store files its messages, cards and room records in the room's one
@@ -362,16 +361,14 @@ one line saying a change was not made, and the reason goes to the log
 
 `manage_room` also takes `move_section` with `section`: an existing sidebar
 section by name (any case) or General. It never creates a section; that stays
-`propose_team_setup`'s. `set_responder` `auto` works without a configured
-room-routing decider: it routes on the Chief's own engine's quick model, with
-the Chief as fallback, and is refused only where neither exists.
+`propose_team_setup`'s.
 
 One bot turn may call `post_to_room` 8 times by default; `rooms.postsPerTurn`
 in `config.json` (or `PATCH /api/config`) sets 1 to 30. The per-room limits
 (10 posts a minute per sender, rings, two unanswered posts) are unchanged.
 
 ```sh
-pnpm exec vitest run server/room-change-queue.test.ts server/room-responder-tool.test.ts server/room-busy.test.ts
+pnpm exec vitest run server/room-change-queue.test.ts server/room-section-tool.test.ts server/room-busy.test.ts
 pnpm exec vitest run server/chief-rooms.e2e.test.ts server/post-to-room.test.ts
 pnpm exec vitest run server/index.test.ts -t "scopes Chief room management|keeps Chief room changes behind an approval|answers a room approval whose turn is already over"
 ```

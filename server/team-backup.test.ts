@@ -193,7 +193,7 @@ describe("additive portable team backups", () => {
     expect(store.bot(archived.id)?.hidden).toBe(true);
     expect(importedScout.mascotBody).toBe(scout.mascotBody);
     expect(importedScout.mascotFaceColor).toBe("black");
-    expect(result.groups[0]).toMatchObject({ name: "Project room 2", section: "Engineering 2", memberIds: [importedChief.id, importedScout.id], defaultResponder: { kind: "member", botId: importedChief.id } });
+    expect(result.groups[0]).toMatchObject({ name: "Project room 2", section: "Engineering 2", memberIds: [importedChief.id, importedScout.id] });
     expect(result.groups[0].tasks?.map((task) => [task.title, task.createdAt])).toEqual(group.tasks?.map((task) => [task.title, task.createdAt]));
     const roomMessage = store.messagesFor(result.groups[0].threadId)[0];
     expect(roomMessage).toMatchObject({ text: "Room answer", from: { botId: importedScout.id }, peerPost: { unattended: true } });
@@ -412,11 +412,11 @@ describe("additive portable team backups", () => {
     store.appendMessage(dm.threadId, { role: "bot", kind: "text", text: "Keep this old reply", from: { botId: chief.id, name: chief.name, color: chief.color } });
     store.deleteBot(chief.id);
     // Recreate the pre-repair records this legacy-export regression covers.
-    Object.assign(group, { memberIds: [chief.id, scout.id], defaultResponder: { kind: "member", botId: chief.id } });
+    Object.assign(group, { memberIds: [chief.id, scout.id] });
     const backup = createTeamBackup(store, routines.listRoutines(), "My team");
     expect(backup.warnings).toHaveLength(4);
     expect(backup.routines).toEqual([]);
-    expect(backup.groups.find((room) => room.key === group.id)).toMatchObject({ memberIds: [scout.id], defaultResponder: { kind: "mentions" } });
+    expect(backup.groups.find((room) => room.key === group.id)).toMatchObject({ memberIds: [scout.id] });
     expect(backup.groups.find((room) => room.key === dm.id)?.dm).toBe(false);
     const restored = importTeamBackup(store, routines, backup, selection());
     const restoredDm = restored.groups.find((room) => room.name === "Old direct message 2")!;

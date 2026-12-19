@@ -116,7 +116,7 @@ rooms:
     expect(lead).toMatchObject({ section: "Launch Room", chiefOfStaff: true, modelSelection: { instanceId: "claude", model } });
     expect([priya, marcus].every((bot) => bot.section === "Launch Room")).toBe(true);
     const room = json(await cli(["channels", "--json"])).channels.find((channel: any) => channel.name === "Debrief");
-    expect(room).toMatchObject({ section: "Launch Room", bulletin: "Talk over what each visitor saw.", defaultResponder: { kind: "member", botId: lead.id } });
+    expect(room).toMatchObject({ section: "Launch Room", bulletin: "Talk over what each visitor saw." });
     expect(new Set(room.memberIds)).toEqual(new Set([lead.id, priya.id, marcus.id]));
 
     const priyaRead = join(dir, "priya-read");

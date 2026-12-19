@@ -460,17 +460,16 @@ const TOOL_DEFINITIONS = [
   {
     name: "manage_room",
     description:
-      "Chiefs only. create a room when the user asks for one (at most four per turn), with active bots from list_bots; you are included automatically as the default responder, and it creates no turns or messages. For a room from list_rooms: rename it, change its bulletin (the rules and instructions pinned for everyone in it), description, who answers (set_responder; auto lets dusk bot pick the member for each message), add, remove or set members, with any bots you can reach (keep yourself as a member), move it to another existing sidebar section (move_section), or open a new thread in it (new_thread, at most four per turn), which becomes the room's current thread. Your own turn never blocks it; a member, responder or bulletin change asked while others work there is queued and made when they finish, so never retry it. coordinate_bots reaches bots outside a room directly. Follow the tool result under the effective access level; if the change is refused, report the blocker, or ask the user to make the room change, without trying another route.",
+      "Chiefs only. create a room when the user asks for one (at most four per turn), with active bots from list_bots; you are included automatically, and it creates no turns or messages. For a room from list_rooms: rename it, change its bulletin (the rules and instructions pinned for everyone in it), description, add, remove or set members, with any bots you can reach (keep yourself as a member), move it to another existing sidebar section (move_section), or open a new thread in it (new_thread, at most four per turn), which becomes the room's current thread. Your own turn never blocks it; a member or bulletin change asked while others work there is queued and made when they finish, so never retry it. coordinate_bots reaches bots outside a room directly. Follow the tool result under the effective access level; if the change is refused, report the blocker, or ask the user to make the room change, without trying another route.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         action: {
           type: "string",
-          enum: ["create", "add_members", "remove_members", "set_members", "rename", "set_bulletin", "set_description", "set_responder", "move_section", "new_thread"],
+          enum: ["create", "add_members", "remove_members", "set_members", "rename", "set_bulletin", "set_description", "move_section", "new_thread"],
           description: "The change to make.",
         },
-        responder: { type: "string", description: "set_responder: everyone, mentions, auto, or a member's bot id." },
         description: { type: "string", maxLength: 120, description: "set_description: one line; empty clears." }, section: { type: "string", maxLength: 60, description: "move_section: an existing sidebar section's name from list_team_setup, or General." },
         room_id: { type: "string", description: "Every action but create: the room's id from list_rooms." },
         name: { type: "string", minLength: 1, maxLength: 100, description: "create and rename: the room's display name (e.g. \"Nalamdesk Team\"). new_thread: the thread's title (optional)." },

@@ -128,7 +128,7 @@ const pick = <T extends object>(source: T, keys: readonly string[]) => Object.fr
 const sentRoomTask = (task: GroupTaskRecord) => pick(task, ["threadId", "title", "createdAt", "titleFromFirstMessage", "pinned", "pinnedMessageId", "turnTimeoutMinutes"]) as unknown as GroupTaskRecord;
 /** As My Cloud takes a room (sentSchema): a calendar call's room keeps the call's name, which may be longer, and one room it
  * refuses refuses every conversation sent beside it. */
-const sentRoom = (room: GroupRecord) => ({ ...pick(room, ["defaultResponder", "section", "setupCompletedAt", "setupSkippedAt", "audienceFloor"]),
+const sentRoom = (room: GroupRecord) => ({ ...pick(room, ["section", "setupCompletedAt", "setupSkippedAt", "audienceFloor"]),
   name: room.name.slice(0, ROOM_NAME_MAX) || "Room", memberIds: room.memberIds.slice(0, ROOM_MEMBERS_MAX), bulletin: (room.bulletin ?? "").slice(0, ROOM_BULLETIN_MAX) }) as unknown as SentRoom;
 
 /** A conversation's own settings a move carries: its model, approval, snooze and project; a room conversation's time

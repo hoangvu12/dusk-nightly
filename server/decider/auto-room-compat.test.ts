@@ -8,7 +8,7 @@ import { parseTeamBackup } from "../../shared/team-backup.ts";
 import { DATA_DIR } from "../config.ts";
 import { selectGroupGoalCoordinator } from "../group-goal-run.ts";
 import { RoutineManager } from "../routines.ts";
-import { Store, roomDefaultResponder, roomResponders, type GroupRecord } from "../store.ts";
+import { Store, roomDefaultResponder, roomResponders } from "../store.ts";
 import { createTeamBackup } from "../team-backup.ts";
 import { parseTeamManifest } from "../team-manifest.ts";
 
@@ -25,10 +25,10 @@ describe("stored rooms", () => {
   it("every room gives each member a turn, mentioned bots first; a bot pair answers its mentions", () => {
     expect(roomDefaultResponder(false)).toEqual({ kind: "everyone" });
     expect(roomDefaultResponder(true)).toEqual({ kind: "mentions" });
-    expect(roomResponders("the navbar is broken", MEMBERS, roomDefaultResponder(false)).map((m) => m.id)).toEqual(IDS);
-    expect(roomResponders("@Ravi the navbar", MEMBERS, roomDefaultResponder(false)).map((m) => m.id)).toEqual(["ravi", "maya", "theo"]);
+    expect(roomResponders("the navbar is broken", MEMBERS, true).map((m) => m.id)).toEqual(IDS);
+    expect(roomResponders("@Ravi the navbar", MEMBERS, true).map((m) => m.id)).toEqual(["ravi", "maya", "theo"]);
     const archived = [{ ...MEMBERS[0]!, hidden: true }, ...MEMBERS.slice(1)];
-    expect(roomResponders("hi", archived, roomDefaultResponder(false)).map((m) => m.id)).toEqual(["theo", "ravi"]);
+    expect(roomResponders("hi", archived, true).map((m) => m.id)).toEqual(["theo", "ravi"]);
   });
 
   it("a team goal in an Auto room is led by its fallback", () => {
@@ -63,7 +63,7 @@ describe("packages", () => {
 describe("team backups", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
-  const setup = (defaultResponder: GroupRecord["defaultResponder"]) => {
+  const setup = () => {
     const store = new Store(() => ({ instanceId: "fixture", model: "fixture-model" }));
     const routines = new RoutineManager({
       botState: (id) => store.bot(id) ? "ready" : "missing",
@@ -73,12 +73,12 @@ describe("team backups", () => {
     });
     const ada = store.createBot({ name: "Ada" }, { seedMessages: false });
     const bea = store.createBot({ name: "Bea" }, { seedMessages: false });
-    const group = store.createGroup("Room", [ada.id, bea.id], false, undefined, { bulletin: "", defaultResponder, completed: true });
+    const group = store.createGroup("Room", [ada.id, bea.id], false, undefined, { bulletin: "", completed: true });
     return { store, routines, ada, bea, group };
   };
 
   it("restores an unknown kind as everyone at once", () => {
-    const { store, routines } = setup({ kind: "mentions" });
+    const { store, routines } = setup();
     const backup = JSON.parse(JSON.stringify(createTeamBackup(store, routines.listRoutines(), "Team")));
     backup.groups[0].defaultResponder = { kind: "round-robin" };
     expect(parseTeamBackup(backup).groups[0]!.defaultResponder).toEqual({ kind: "everyone" });

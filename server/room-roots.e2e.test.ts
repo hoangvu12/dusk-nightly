@@ -91,7 +91,7 @@ async function scenario(test: (f: any) => Promise<void>, options: { fake?: Recor
     writeFileSync(planPath, JSON.stringify(plan));
 
     const room = async (name: string, members: Array<{ id: string }>) => {
-      const created = await api("POST", "/api/groups", { name, memberIds: members.map((member) => member.id), setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+      const created = await api("POST", "/api/groups", { name, memberIds: members.map((member) => member.id), setup: { bulletin: "" } });
       expect(created.status, JSON.stringify(created.body)).toBeLessThan(300);
       members.forEach((member, index) => { member.id = created.body.group.memberIds[index]; });
       roomThread = created.body.group.threadId;
@@ -304,7 +304,7 @@ itHost("R5 queues a member's root on the computer seat at the wait ceiling, FIFO
     const { bot: member } = await apiOk("POST", "/api/bots", { name: "Seat Member" });
     // A room turn reaches a desktop only through the member's own setting (no Auto fallback in a room).
     await apiOk("PATCH", `/api/bots/${member.id}`, { computer: "local" });
-    const { group: room } = await apiOk("POST", "/api/groups", { name: "Screen room", memberIds: [member.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: member.id } } });
+    const { group: room } = await apiOk("POST", "/api/groups", { name: "Screen room", memberIds: [member.id], setup: { bulletin: "" } });
     await apiOk("POST", `/api/groups/${room.id}/messages`, { text: "R5-ROOM: use the screen in the room.", threadId: room.threadId });
     await until(() => botOf(member.id), (bot) => bot?.busy === true);
     const memberLaunch = await dumpFor(member.id).catch(async (error) => {

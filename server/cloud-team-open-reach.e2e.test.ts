@@ -57,7 +57,7 @@ beforeAll(async () => {
   chief = await create({ name: "Bob's Chief", reportsTo: BOB.email });
   expect((await team.as(olive, "PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true })).status).toBe(200);
   const made = await team.as(olive, "POST", "/api/groups", { name: "Launch", memberIds: [scout.id, bolt.id], section: "Support",
-    setup: { bulletin: "", defaultResponder: { kind: "member", botId: scout.id } } });
+    setup: { bulletin: "" } });
   expect(made.status, JSON.stringify(made.body)).toBe(201);
   room = made.body.group;
   writeFileSync(planPath(), JSON.stringify({

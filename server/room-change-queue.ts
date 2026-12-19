@@ -1,15 +1,12 @@
-import type { GroupDefaultResponder } from "../shared/wire.ts";
-
-/** The room-shaping part of a change (who is in it, who answers, its bulletin) that waits for the room's turns to end. */
+/** The room-shaping part of a change (who is in it and its bulletin) that waits for the room's turns to end. */
 export interface QueuedRoomChange {
   memberIds?: string[];
-  defaultResponder?: GroupDefaultResponder;
   bulletin?: string;
   at: number;
   byBotId?: string;
 }
 
-export const ROOM_SHAPING_KEYS = ["memberIds", "defaultResponder", "bulletin"] as const;
+export const ROOM_SHAPING_KEYS = ["memberIds", "bulletin"] as const;
 export type RoomShapingPatch = Partial<Pick<QueuedRoomChange, (typeof ROOM_SHAPING_KEYS)[number]>>;
 export const ROOM_CHANGE_DRAIN_MS = 3_000;
 export const ROOM_CHANGE_DROPPED_LINE = "A room change asked while the room was busy was not made: it no longer fits the room";

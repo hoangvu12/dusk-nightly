@@ -150,7 +150,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   expect((await api("GET", "/api/bots", { token: before.device })).body.bots.find((bot: any) => bot.id === before.roomBot.id).threadId).toBe(before.theirs);
   before.lead = await newBot("Lead");
   before.member = await newBot("Member");
-  before.room = (await api("POST", "/api/groups", { token: before.device, body: { memberIds: [before.lead.id, before.member.id], name: "Team", setup: { bulletin: "", defaultResponder: { kind: "everyone" } } } })).body.group.id;
+  before.room = (await api("POST", "/api/groups", { token: before.device, body: { memberIds: [before.lead.id, before.member.id], name: "Team", setup: { bulletin: "" } } })).body.group.id;
   await turn(() => api("POST", `/api/groups/${before.room}/messages`, { token: before.device, body: { text: "Plan the launch." } }));
   // Each member answers in turn: stop the room until both have settled.
   await until(async () => {
@@ -162,7 +162,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   // The owner's old phone only ever wrote the latest line in another room.
   const phone = await pair(["admin", "client"]);
   const phoneId = (await api("GET", "/api/auth/session", { token: phone })).body.id;
-  before.launch = (await api("POST", "/api/groups", { token: before.device, body: { memberIds: [before.lead.id, before.member.id], name: "Launch", setup: { bulletin: "", defaultResponder: { kind: "everyone" } } } })).body.group.id;
+  before.launch = (await api("POST", "/api/groups", { token: before.device, body: { memberIds: [before.lead.id, before.member.id], name: "Launch", setup: { bulletin: "" } } })).body.group.id;
   for (const [token, text] of [[before.device, "Plan the launch post."], [phone, "Also the newsletter."]] as const) {
     await turn(() => api("POST", `/api/groups/${before.launch}/messages`, { token, body: { text } }));
     await until(async () => {
@@ -308,7 +308,7 @@ it("a conversation the owner's device opened before stays the owner's after that
 
 it("the owner's room turn runs at the bot's own level, whichever of its conversations is active; the chat-only device's stays nobody's", async () => {
   const owner = await adminPairing();
-  const room = (await api("POST", "/api/groups", { token: owner, body: { memberIds: [before.roomBot.id], name: "Owner's room", setup: { bulletin: "", defaultResponder: { kind: "everyone" } } } })).body.group;
+  const room = (await api("POST", "/api/groups", { token: owner, body: { memberIds: [before.roomBot.id], name: "Owner's room", setup: { bulletin: "" } } })).body.group;
   const inRoom = await turn(async () => expect((await api("POST", `/api/groups/${room.id}/messages`, { token: owner, body: { text: "Run the setup script." } })).status).toBeLessThan(300));
   expect(inRoom.mode).toBe("auto");
   expect((await api("POST", `/api/groups/${room.id}/interrupt`, { token: owner, body: {} })).status).toBe(200);

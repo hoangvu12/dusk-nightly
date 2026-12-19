@@ -268,7 +268,7 @@ describe("MCP tool execution", () => {
           name: "Launch",
           memberIds: ["bot-1", "bot-2"],
           section: "Work",
-          setup: { bulletin: "Ship safely", defaultResponder: { kind: "everyone" } },
+          setup: { bulletin: "Ship safely" },
         });
         return { group: { id: "channel-1", name: "Launch", memberIds: ["bot-1", "bot-2"], threadId: "task-1", tasks: [] } };
       }
@@ -276,7 +276,6 @@ describe("MCP tool execution", () => {
     });
     const result: any = await handleToolCall("create_channel", {
       name: "Launch", member_ids: ["bot-1", "bot-2"], section: "Work", bulletin: "Ship safely",
-      default_responder: { kind: "everyone" },
     }, fetcher);
     expect(result.channel.id).toBe("channel-1");
   });

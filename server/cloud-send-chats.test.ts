@@ -360,7 +360,7 @@ describe("a room's chats", () => {
     const here = fresh();
     const ava = here.createBot({ name: "Ava" }, { seedMessages: false });
     const bo = here.createBot({ name: "Bo" }, { seedMessages: false });
-    const room = here.createGroup("Launch", [ava.id, bo.id], false, "Work", { bulletin: "Ship on Friday.", defaultResponder: { kind: "mentions" }, completed: true });
+    const room = here.createGroup("Launch", [ava.id, bo.id], false, "Work", { bulletin: "Ship on Friday.", completed: true });
     here.patchGroupTask(room.id, room.threadId, { title: "Plan", pinned: true });
     const pricing = here.createGroupTask(room.id, "Pricing", false)!;
     for (let i = 0; i < 2 * CHAT_ROWS_PAGE + 5; i++) (i % 2 ? answer : say)(here, room.threadId, `plan ${i}`, 10 + i);
@@ -373,7 +373,7 @@ describe("a room's chats", () => {
     cloud.deleteBot(bo.id);
     for (const page of [...plan.pages, ...prices.pages]) expect(take(cloud, [page]).accepted).toEqual([page.threadId]);
     const made = cloud.group(room.id)!;
-    expect(made).toMatchObject({ name: "Launch", memberIds: [ava.id], bulletin: "Ship on Friday.", section: "Work", defaultResponder: { kind: "mentions" } });
+    expect(made).toMatchObject({ name: "Launch", memberIds: [ava.id], bulletin: "Ship on Friday.", section: "Work" });
     expect(made.tasks!.map((task) => [task.threadId, task.title, Boolean(task.pinned)]).sort()).toEqual([[pricing.threadId, "Pricing", false], [room.threadId, "Plan", true]].sort());
     expect(shown(cloud, room.threadId)).toEqual(want.plan);
     expect(shown(cloud, pricing.threadId)).toEqual(want.prices);
@@ -425,7 +425,7 @@ describe("a room nobody wrote in yet", () => {
   it("is made on My Cloud from its thread sent with no rows, under this computer's ids, and taken", () => {
     const here = fresh();
     const ava = here.createBot({ name: "Ava" }, { seedMessages: false });
-    const quiet = here.createGroup("Quiet", [ava.id], false, "Work", { bulletin: "Weekly.", defaultResponder: { kind: "mentions" }, completed: true });
+    const quiet = here.createGroup("Quiet", [ava.id], false, "Work", { bulletin: "Weekly.", completed: true });
     const page = chatPage({ store: here, dataDir: DATA_DIR }, quiet.threadId, 0, null)!;
     expect(page).toMatchObject({ rows: [], lastId: null, more: false });
     const cloud = cloudOf([]);

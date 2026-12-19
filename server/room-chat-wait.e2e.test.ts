@@ -118,7 +118,7 @@ const createRoom = async (name: string, members: Array<{ id: string }>) => {
   const group = (await api("POST", "/api/groups", {
     name,
     memberIds: members.map((member) => member.id),
-    setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
+    setup: { bulletin: "" },
   })).body.group;
   members.forEach((member, index) => { member.id = group.memberIds[index]; });
   return group;

@@ -165,7 +165,7 @@ it("names Bob, not the owner, in his private chat's system prompt, with his Abou
 }, hostTimeout(120_000));
 
 it("puts each speaker's own name on a group chat's lines, for the people and for the bot", async () => {
-  const created = await team.as(ada, "POST", "/api/groups", { name: "Launch", memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+  const created = await team.as(ada, "POST", "/api/groups", { name: "Launch", memberIds: [bot.id], setup: { bulletin: "" } });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   const room = created.body.group.id as string, roomThread = created.body.group.threadId as string;
   await turn(ada, roomThread, "@Scout the launch is on Tuesday.", room);

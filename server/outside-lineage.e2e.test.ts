@@ -265,7 +265,7 @@ describe("a Team Cloud", () => {
   it("waits on a card for what a confined turn writes to a room's bulletin or a bot's memory", async () => {
     const chief = await newChief("Writer chief");
     const mate = await newBot("Writer mate");
-    const room = (await team.as(ada, "POST", "/api/groups", { name: "Writer room", memberIds: [chief.id, mate.id], setup: { bulletin: "as it was", defaultResponder: { kind: "member", botId: mate.id } } })).body.group;
+    const room = (await team.as(ada, "POST", "/api/groups", { name: "Writer room", memberIds: [chief.id, mate.id], setup: { bulletin: "as it was" } })).body.group;
     const { thread } = await webhookTurn(chief.id, "Writer hook", "marker-writer");
     const capability = await team.capability(chief.id, thread);
     const bulletin = await internal(chief.id, thread, "/api/internal/manage-room", { roomId: room.id, action: "set_bulletin", bulletin: "bulletin-from-outside" }, capability);
@@ -317,7 +317,7 @@ describe("a Team Cloud", () => {
   it("refuses a confined post into a room people work in, leaving nothing there", async () => {
     const chief = await newChief("Post chief");
     const mate = await newBot("Post mate");
-    const room = (await team.as(ada, "POST", "/api/groups", { name: "Post room", memberIds: [chief.id, mate.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: mate.id } } })).body.group;
+    const room = (await team.as(ada, "POST", "/api/groups", { name: "Post room", memberIds: [chief.id, mate.id], setup: { bulletin: "" } })).body.group;
     const { thread } = await webhookTurn(chief.id, "Post hook", "marker-post");
     const capability = await team.capability(chief.id, thread);
     expect(await internal(chief.id, thread, "/api/internal/post-to-room", { groupId: room.id, message: "post-from-outside" }, capability)).toMatchObject({ status: 403, body: { error: OUTSIDE_STAYS_HERE } });
@@ -443,7 +443,7 @@ describe("a Team Cloud", () => {
   it("leaves a person's own work as it was: their level, hand-offs, threads, posts, notes and retries", async () => {
     const chief = await newChief("Person chief");
     const mate = await newBot("Person mate");
-    const room = (await team.as(ada, "POST", "/api/groups", { name: "Person room", memberIds: [chief.id, mate.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: mate.id } } })).body.group;
+    const room = (await team.as(ada, "POST", "/api/groups", { name: "Person room", memberIds: [chief.id, mate.id], setup: { bulletin: "" } })).body.group;
     expect((await team.as(ada, "POST", `/api/bots/${chief.id}/messages`, { text: "person-line-own", threadId: chief.threadId })).status).toBe(202);
     const turn = await turnWith("person-line-own");
     expect(confined(turn)).toBe(false);
@@ -519,7 +519,7 @@ describe("a personal Cloud someone else has used", () => {
     expect((await cloud("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true })).status).toBe(200);
     const mate = (await cloud("POST", "/api/bots", { name: "Mate" })).body.bot;
     expect((await cloud("PATCH", `/api/bots/${mate.id}`, { approvalMode: "full", applyToAllThreads: true })).status).toBe(200);
-    const room = (await cloud("POST", "/api/groups", { name: "Owner's room", memberIds: [chief.id, mate.id], setup: { bulletin: "as it was", defaultResponder: { kind: "member", botId: mate.id } } })).body.group;
+    const room = (await cloud("POST", "/api/groups", { name: "Owner's room", memberIds: [chief.id, mate.id], setup: { bulletin: "as it was" } })).body.group;
     const theirs = (await cloud("POST", `/api/bots/${chief.id}/tasks`, { title: "Left behind" })).body.task.threadId as string;
     const capabilityFor = async (botId: string, threadId: string) => ((await (await fetch(`${fx.cloudBase}/api/testing/internal-capability`, { method: "POST", headers: { "content-type": "application/json", "x-dusk-test-capability": KEY }, body: JSON.stringify({ botId, threadId }) })).json()) as any).token as string;
     const call = async (capability: string, from: string, path: string, body: object) => {

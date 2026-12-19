@@ -92,7 +92,7 @@ it("a bot asking for a teammate on the person's other place hears where it lives
   const idle = async () => ((await garage.as("GET", "/api/bots")).body.bots as Array<{ activity?: string; busy?: boolean }>).every((bot) => bot.activity !== "working" && !bot.busy);
   await expect.poll(idle, { timeout: 60_000, interval: 200 }).toBe(true);
   const room = (await garage.as("POST", "/api/groups", { memberIds: [ledger.id], name: "Books",
-    setup: { bulletin: "", defaultResponder: { kind: "member", botId: ledger.id } } })).body.group as { id: string; threadId: string };
+    setup: { bulletin: "" } })).body.group as { id: string; threadId: string };
   const posted = await garage.as("POST", `/api/groups/${room.id}/messages`, { text: "@Scout and @Ledger, check the numbers", threadId: room.threadId });
   expect(posted.status, JSON.stringify(posted.body)).toBe(202);
   const said = async () => ((await garage.as("GET", `/api/threads/${room.threadId}/messages?limit=200`)).body?.messages ?? [])

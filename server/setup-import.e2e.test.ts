@@ -171,7 +171,7 @@ describe("bringing in another AI tool's setup through the desktop app's own serv
     const bots = (JSON.parse((await api("GET", "/api/bots")).text) as { bots: Array<{ id: string; name: string }> }).bots;
     const later = bots.find((bot) => bot.name === "Later Bot")!;
     const room = JSON.parse((await api("POST", "/api/groups", {
-      name: "Release room", memberIds: [later.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: later.id } },
+      name: "Release room", memberIds: [later.id], setup: { bulletin: "" },
     })).text).group as { id: string };
     expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "Room marker 7c1: review the release" })).status).toBe(202);
     const dumped = () => JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")) as { prompt?: unknown; systemPrompt?: string };

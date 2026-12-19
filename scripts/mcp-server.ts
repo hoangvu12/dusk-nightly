@@ -293,13 +293,6 @@ export const TOOLS: McpToolDefinition[] = [
         member_ids: { type: "array", items: { type: "string" }, minItems: 1, uniqueItems: true },
         section: { type: "string", description: "Optional sidebar section." },
         bulletin: { type: "string", description: "Optional shared instructions for channel members." },
-        default_responder: {
-          oneOf: [
-            { type: "object", properties: { kind: { const: "everyone" } }, required: ["kind"], additionalProperties: false },
-            { type: "object", properties: { kind: { const: "mentions" } }, required: ["kind"], additionalProperties: false },
-            { type: "object", properties: { kind: { const: "member" }, bot_id: { type: "string" } }, required: ["kind", "bot_id"], additionalProperties: false },
-          ],
-        },
       },
       required: ["name", "member_ids"],
       additionalProperties: false,
@@ -308,7 +301,7 @@ export const TOOLS: McpToolDefinition[] = [
   },
   {
     name: "update_channel",
-    description: "Update a channel's name, members, section, bulletin, or default responder.",
+    description: "Update a channel's name, members, section, or bulletin.",
     inputSchema: {
       type: "object",
       properties: {
@@ -317,13 +310,6 @@ export const TOOLS: McpToolDefinition[] = [
         member_ids: { type: "array", items: { type: "string" }, minItems: 1, uniqueItems: true },
         section: { type: ["string", "null"], description: "Null clears the section." },
         bulletin: { type: "string" },
-        default_responder: {
-          oneOf: [
-            { type: "object", properties: { kind: { const: "everyone" } }, required: ["kind"], additionalProperties: false },
-            { type: "object", properties: { kind: { const: "mentions" } }, required: ["kind"], additionalProperties: false },
-            { type: "object", properties: { kind: { const: "member" }, bot_id: { type: "string" } }, required: ["kind", "bot_id"], additionalProperties: false },
-          ],
-        },
       },
       required: ["channel_id"],
       additionalProperties: false,
@@ -703,16 +689,6 @@ async function conversationTail(
   };
 }
 
-function normalizeResponder(value: unknown): Record<string, string> | undefined {
-  if (value === undefined) return undefined;
-  if (!isRecord(value)) throw new ToolInputError("default_responder must be an object");
-  if (value.kind === "everyone" || value.kind === "mentions") return { kind: value.kind };
-  if (value.kind === "member" && typeof value.bot_id === "string" && value.bot_id.trim()) {
-    return { kind: "member", botId: value.bot_id.trim() };
-  }
-  throw new ToolInputError("default_responder is invalid");
-}
-
 async function checkedModelSelection(
   args: Record<string, unknown>,
   fetcher: (path: string, options?: RequestInit) => Promise<any>,
@@ -957,18 +933,13 @@ export async function handleToolCall(
       const memberIds = stringArrayArg(args, "member_ids");
       const section = optionalStringArg(args, "section", { max: 60 });
       const bulletin = optionalStringArg(args, "bulletin", { trim: false, allowEmpty: true, max: 12_000 }) ?? "";
-      const requestedResponder = normalizeResponder(args.default_responder);
-      if (requestedResponder?.kind === "member" && !memberIds.includes(requestedResponder.botId)) {
-        throw new ToolInputError("default_responder bot must be a channel member");
-      }
-      const responder = requestedResponder ?? { kind: "member", botId: memberIds[0] };
       const created = await fetcher("/api/groups", {
         method: "POST",
         body: JSON.stringify({
           name,
           memberIds,
           ...(section ? { section } : {}),
-          setup: { bulletin, defaultResponder: responder },
+          setup: { bulletin },
         }),
       });
       if (!isRecord(created?.group) || typeof created.group.id !== "string") {
@@ -984,13 +955,7 @@ export async function handleToolCall(
       if (args.member_ids !== undefined) patch.memberIds = stringArrayArg(args, "member_ids");
       if (args.section !== undefined) patch.section = args.section === null ? null : stringArg(args, "section", { max: 60 });
       if (args.bulletin !== undefined) patch.bulletin = stringArg(args, "bulletin", { trim: false, allowEmpty: true, max: 12_000 });
-      if (args.default_responder !== undefined) patch.defaultResponder = normalizeResponder(args.default_responder);
       if (Object.keys(patch).length === 0) throw new ToolInputError("provide at least one channel field to update");
-      const memberIds = patch.memberIds as string[] | undefined;
-      const responder = patch.defaultResponder as Record<string, string> | undefined;
-      if (memberIds && responder?.kind === "member" && !memberIds.includes(responder.botId)) {
-        throw new ToolInputError("default_responder bot must be a channel member");
-      }
       const result = await fetcher(`/api/groups/${encodeURIComponent(channelId)}`, {
         method: "PATCH",
         body: JSON.stringify(patch),

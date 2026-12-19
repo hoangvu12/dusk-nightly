@@ -105,7 +105,7 @@ it("says in words that a turn nobody stopped was cut off, and retries the room r
 
     const { group } = await api("POST", "/api/groups", {
       name: "Stop room", memberIds: [bot.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },
+      setup: { bulletin: "" },
     });
     await control(["send-channel", "--channel", group.id, "--text", "Say hello first."]);
     expect((await control(["wait", "--channel", group.id, "--timeout", "30"])).status).toBe("settled");

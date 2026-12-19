@@ -574,7 +574,7 @@ posixOnly("mid-turn steering e2e", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Burst image room",
       memberIds: [created.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: created.id } },
+      setup: { bulletin: "" },
     })).body.group;
     const getGroup = async () =>
       (await api("GET", "/api/bots?messages=30")).body.groups.find((g: any) => g.id === room.id);
@@ -1097,7 +1097,7 @@ posixOnly("mid-turn steering e2e", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Steer room",
       memberIds: [created.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: created.id } },
+      setup: { bulletin: "" },
     })).body.group;
     const getGroup = async () =>
       (await api("GET", "/api/bots?messages=30")).body.groups.find((g: any) => g.id === room.id);
@@ -1139,7 +1139,7 @@ posixOnly("mid-turn steering e2e", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Queue room",
       memberIds: [created.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: created.id } },
+      setup: { bulletin: "" },
     })).body.group;
     const getGroup = async () =>
       (await api("GET", "/api/bots?messages=30")).body.groups.find((g: any) => g.id === room.id);
@@ -1177,7 +1177,7 @@ posixOnly("mid-turn steering e2e", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Reply burst room",
       memberIds: [created.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: created.id } },
+      setup: { bulletin: "" },
     })).body.group;
     const getGroup = async () =>
       (await api("GET", "/api/bots?messages=30")).body.groups.find((g: any) => g.id === room.id);
@@ -1227,7 +1227,7 @@ posixOnly("mid-turn steering e2e", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Attachment steer room",
       memberIds: [created.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: created.id } },
+      setup: { bulletin: "" },
     })).body.group;
     const getGroup = async () =>
       (await api("GET", "/api/bots?messages=30")).body.groups.find((g: any) => g.id === room.id);
@@ -1275,7 +1275,7 @@ posixOnly("mid-turn steering e2e", () => {
     const room = (await api("POST", "/api/groups", {
       name: "Image steer room",
       memberIds: [created.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: created.id } },
+      setup: { bulletin: "" },
     })).body.group;
     const getGroup = async () =>
       (await api("GET", "/api/bots?messages=30")).body.groups.find((g: any) => g.id === room.id);

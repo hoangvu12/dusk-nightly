@@ -140,7 +140,7 @@ async function room() {
   vmState(); rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
   const { bot: personal } = await api("POST", "/api/bots", { name: "VM lead" });
   const { group } = await api("POST", "/api/groups", { name: "Fixture VM room", memberIds: [personal.id],
-    setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+    setup: { bulletin: "" } });
   const bots = [(await api("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.id === group.memberIds[0])];
   rooms.set(group.id, [bots[0].id, personal.id]);
   return { bots, group };

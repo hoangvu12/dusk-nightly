@@ -187,7 +187,7 @@ const makeRoom = async (
     memberIds: members.map((member) => member.id),
     section,
     // An unfinished room setup is not open for posting; finishing it keeps these cases about posting rules.
-    setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
+    setup: { bulletin: "" },
   });
   expect(created.status).toBe(201);
   const seated = field(created.body, "group", "memberIds") as string[];

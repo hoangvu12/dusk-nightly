@@ -71,7 +71,7 @@ it("stamps every direct and room turn with the time it was sent", async () => {
     const room = (await api<{ group: { id: string } }>("/api/groups", "POST", {
       name: "Clock room",
       memberIds: [bot.id, mate.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: mate.id } },
+      setup: { bulletin: "" },
     }, 201)).group;
     const from = Date.now();
     await api(`/api/groups/${room.id}/messages`, "POST", { text: "Room message about the launch date" }, 202);

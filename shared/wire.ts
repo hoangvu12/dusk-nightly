@@ -629,10 +629,6 @@ export interface WireMessage extends HelperIntroField, SetupCardFields, WaitLine
   from?: { botId: string; name: string; color: string };
   /** Set on a room message a bot pushed in with post_to_room. */
   peerPost?: { unattended?: boolean };
-  /** A room reply whose speaker the decision model picked (an Auto room),
-   * with how sure it was. Absent on every other message; clients that do
-   * not know it ignore it. */
-  routedBy?: { provider: "jev" | "workersai" | "openrouter" | "gateway" | "dusk"; probability: number };
   /** On a conversational bot's user line: the picker label of the quick model its reply ran on. */
   quickModel?: string;
   /** On a "Sent to" hand-off row: the done_when the sender set, redacted, so the chip can show what counts as finished. */

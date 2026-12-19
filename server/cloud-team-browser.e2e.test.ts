@@ -60,7 +60,7 @@ beforeAll(async () => {
   };
   adaThread = await opened(ada, "Ada and Scout");
   cleoThread = await opened(cleo, "Cleo and Scout");
-  const room = await team.as(owner, "POST", "/api/groups", { name: "Launch", memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+  const room = await team.as(owner, "POST", "/api/groups", { name: "Launch", memberIds: [bot.id], setup: { bulletin: "" } });
   expect(room.status, JSON.stringify(room.body)).toBe(201);
   roomId = room.body.group.id; roomThread = room.body.group.threadId;
 }, hostTimeout(120_000));

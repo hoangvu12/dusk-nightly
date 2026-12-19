@@ -48,7 +48,7 @@ it("posts text, a voice note and an image into a room as one bot message, with n
     const herald = (await cli("new-bot", "--name", "Herald")).bot;
     const scout = (await cli("new-bot", "--name", "Scout")).bot;
     const { group: room } = await api("POST", "/api/groups", {
-      name: "Morning room", memberIds: [herald.id, scout.id], setup: { bulletin: "", defaultResponder: { kind: "everyone" } },
+      name: "Morning room", memberIds: [herald.id, scout.id], setup: { bulletin: "" },
     }, 201);
     [herald.id, scout.id] = room.memberIds;
     const created = await api("POST", "/api/webhooks", { name: "Daily brief", botId: herald.id, delivery: "post", groupId: room.id, prompt: "" }, 201);

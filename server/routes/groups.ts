@@ -1,9 +1,8 @@
-import { LEGACY } from "../../electron/legacy-names.mjs";
 import type { WireGroup } from "../../shared/wire.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import type { GroupDefaultResponder, GroupRecord, Store } from "../store.ts";
+import type { GroupRecord, Store } from "../store.ts";
 import type { ThreadStarters } from "../thread-starters.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -18,31 +17,6 @@ export interface GroupRouteDeps {
   publicGroupState(record: GroupRecord): WireGroup;
   /** A room as this person has read it (a Team Cloud); the room itself anywhere else. */
   groupFor?(auth: RequestAuth, group: WireGroup): WireGroup;
-}
-
-/** A room's default responder from a request body; null when it is not one, or names a bot outside the room. */
-export function checkedGroupResponder(value: unknown, memberIds: string[]): GroupDefaultResponder | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const responder = value as { kind?: unknown; botId?: unknown; fallbackBotId?: unknown; leader?: unknown; by?: unknown };
-  if (responder.kind === "everyone") return { kind: "everyone" };
-  if (responder.kind === "mentions") return { kind: "mentions" };
-  if (responder.kind === "auto") {
-    if (responder.by !== undefined && responder.by !== "dusk" && responder.by !== LEGACY.short) return null;
-    const by = responder.by !== undefined ? { by: "dusk" as const } : {};
-    if (responder.fallbackBotId === undefined || responder.fallbackBotId === null) return { kind: "auto", ...by };
-    return typeof responder.fallbackBotId === "string" && memberIds.includes(responder.fallbackBotId)
-      ? { kind: "auto", fallbackBotId: responder.fallbackBotId, ...by }
-      : null;
-  }
-  if (
-    responder.kind === "member" &&
-    typeof responder.botId === "string" &&
-    memberIds.includes(responder.botId) &&
-    (responder.leader === undefined || typeof responder.leader === "boolean")
-  ) {
-    return { kind: "member", botId: responder.botId, ...(responder.leader === true ? { leader: true as const } : {}) };
-  }
-  return null;
 }
 
 export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
@@ -77,16 +51,13 @@ export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
         return json(res, 409, { error: "room setup must be finished before the first message" });
       }
 
-      const patch: Partial<Pick<GroupRecord, "cwd" | "defaultResponder" | "bulletin" | "setupCompletedAt" | "setupSkippedAt">> = {};
+      const patch: Partial<Pick<GroupRecord, "cwd" | "bulletin" | "setupCompletedAt" | "setupSkippedAt">> = {};
       if (body.action === "complete") {
         const checked = validateBotCwd(body.cwd ?? null);
         if (!checked.ok) return json(res, 400, { error: checked.error });
         if (typeof body.bulletin !== "string") return json(res, 400, { error: "bulletin must be a string" });
         if (body.bulletin.length > 12_000) return json(res, 400, { error: "bulletin must be at most 12000 characters" });
-        const responder = checkedGroupResponder(body.defaultResponder, group.memberIds);
-        if (!responder) return json(res, 400, { error: "invalid default responder" });
         patch.cwd = checked.cwd ?? undefined;
-        patch.defaultResponder = responder;
         patch.bulletin = body.bulletin;
         patch.setupCompletedAt = Date.now();
       } else {

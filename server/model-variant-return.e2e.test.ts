@@ -29,7 +29,7 @@ it("blocks direct and group turns when an offline engine returns without support
     expect(peer.status).toBe(201);
     const createdGroup = await api("POST", "/api/groups", {
       name: "Returning engine group", memberIds: [bot.id, peer.body.bot.id],
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },
+      setup: { bulletin: "" },
     });
     expect(createdGroup.status).toBe(201);
     const group = createdGroup.body.group;

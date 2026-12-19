@@ -113,7 +113,7 @@ describe("a long conversation, carried in pages by the move", () => {
   it("a room goes with its chats: My Cloud makes it under the same ids, and a thread of three pages and more arrives whole", async () => {
     // Ro has nothing but its greeting: a bot in a room still goes, since the room's chats need it.
     const ro = await newBot("Ro");
-    const room = (await heavy.local("POST", "/api/groups", { name: "Launch", memberIds: [ro.id], setup: { bulletin: "Ship on Friday.", defaultResponder: { kind: "mentions" } } })).body.group as { id: string; threadId: string };
+    const room = (await heavy.local("POST", "/api/groups", { name: "Launch", memberIds: [ro.id], setup: { bulletin: "Ship on Friday." } })).body.group as { id: string; threadId: string };
     for (let i = 0; i < 2 * 300 + 10; i++) {
       expect((await heavy.local("POST", `/api/groups/${room.id}/messages`, { text: `Note ${i} for the launch.`, threadId: room.threadId })).status).toBeLessThan(300);
     }

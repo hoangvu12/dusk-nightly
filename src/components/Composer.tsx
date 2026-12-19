@@ -70,7 +70,7 @@ import {
 import { attachNotice, imagesAsFilesNotice, imagesThatFit, intakeFiles, uploadFailure, type AttachNotice } from "@/lib/intake-files";
 import { retryPlacedUpload, sendPlacedUpload } from "@/lib/placed-upload";
 import { cancelUpload } from "@/lib/upload-progress";
-import { goalCoordinatorForComposer, openTaskWorking, roomRouteForComposer } from "@/lib/group-routing";
+import { openTaskWorking, roomRouteForComposer } from "@/lib/group-routing";
 import { composerPlaceholder, pendingQuestion, sendLabels, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSendButton, ComposerStopButton, FollowUpKeyHint } from "./ComposerSendButton"; import { Icon } from "./Icon";
 import { ComposerResizeEdge } from "./ComposerResizeEdge"; import { fieldHeightStyle, useComposerFieldHeight } from "@/lib/composer-dock";
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
@@ -338,18 +338,15 @@ export const Composer = memo(function Composer({
       candidate &&
         state.instances.find((i) => i.instanceId === candidate.modelSelection.instanceId)?.capabilities?.images,
     );
-  const imageTargetsSupport = (message: string, mode: "chat" | "goal") => {
+  const imageTargetsSupport = (message: string) => {
     if (!group) return botSupportsImages(bot);
-    if (mode === "goal") {
-      return botSupportsImages(goalCoordinatorForComposer(message, members ?? [], group, picks.ids(message)) ?? undefined);
-    }
-    const route = roomRouteForComposer(message, members ?? [], group, picks.ids(message));
+    const route = roomRouteForComposer(message, members ?? [], Boolean(group.dm), picks.ids(message));
     return route.ambiguous || (route.responders.length > 0 && route.responders.every(botSupportsImages));
   };
-  const typedGoalText = !group?.dm ? goalTextFromComposer(text) : null;
+  const typedGoalText = !group ? goalTextFromComposer(text) : null;
   const effectiveText = typedGoalText ?? text;
-  const effectiveChannelMode = typedGoalText !== null ? "goal" : channelMode;
-  const engineSupportsImages = imageTargetsSupport(effectiveText, effectiveChannelMode);
+  const effectiveChannelMode = group ? "chat" : typedGoalText !== null ? "goal" : channelMode;
+  const engineSupportsImages = imageTargetsSupport(effectiveText);
 
   const slash = composerSlashTrigger(text, caret);
   const locale = activeLocale();
@@ -361,11 +358,11 @@ export const Composer = memo(function Composer({
   const slashMoreOpen = slash !== null && slashMoreAt === slash.start;
   const builtInCommands = useMemo(() => {
     const available: ComposerSlashCommand[] = [];
-    if (!group?.dm) available.push({
+    if (!group) available.push({
       kind: "command",
       id: "goal",
       label: "/goal",
-      description: t(group ? "composer.command.goalDesc" : "composer.command.goalBotDesc"),
+      description: t("composer.command.goalBotDesc"),
     });
     if (canLearn) {
       available.push({
@@ -396,7 +393,7 @@ export const Composer = memo(function Composer({
   const inlineCommand = useMemo(() => {
     const found = inlineSlashCommand(text, builtInCommands.flatMap((command) => command.kind === "command" ? [command.id] : []));
     if (!found) return undefined;
-    const hintKey = found.id === "new" ? null : found.id === "goal" && group ? "composer.commandHint.goalRoom" : `composer.commandHint.${found.id}` as const;
+    const hintKey = found.id === "new" ? null : `composer.commandHint.${found.id}` as const;
     return { end: found.end, color: group ? "var(--color-accent)" : botCommandText(bot?.color ?? "green"), hint: found.hint && hintKey ? t(hintKey) : null };
   }, [text, builtInCommands, group, bot?.color, locale]);
 
@@ -660,7 +657,7 @@ export const Composer = memo(function Composer({
   const ghostGlyph = glyphs.swapped && glyphs.from && slotGlyph && glyphs.from !== slotGlyph ? glyphs.from : null;
   const retryFailedSend = (failed: FailedComposerSend) => {
     const failedMode = failed.channelMode ?? "chat";
-    if (failed.requestText.includes("<attached-image ") && !imageTargetsSupport(failed.requestText, failedMode)) {
+    if (failed.requestText.includes("<attached-image ") && !imageTargetsSupport(failed.requestText)) {
       dispatch({ type: "error", message: t("composer.error.noImages") });
       return;
     }
@@ -682,7 +679,7 @@ export const Composer = memo(function Composer({
       },
     };
     if (group) {
-      dispatch({ type: "sendGroup", groupId: group.id, mode: failedMode, ...retry });
+      dispatch({ type: "sendGroup", groupId: group.id, ...retry });
     } else if (bot) {
       dispatch({ type: "send", botId: bot.id, mode: failedMode, ...retry });
     }
@@ -738,7 +735,7 @@ export const Composer = memo(function Composer({
         sendId: sentDraft.sendId,
         replyToId: replyTo?.id,
         threadId,
-        mode: effectiveChannelMode, mentions: sentDraft.mentions, refs: refsForSend(sentDraft.refs),
+        mentions: sentDraft.mentions, refs: refsForSend(sentDraft.refs),
         onError: () => restoreDraft(sentDraft), onSettled,
       });
       roomMessageSent(effectiveChannelMode, busy);
@@ -910,7 +907,7 @@ export const Composer = memo(function Composer({
     }
     setChannelMode((current) => current === "goal" ? "chat" : "goal");
   };
-  const goal = !group?.dm ? { on: effectiveChannelMode === "goal", onToggle: toggleGoal, solo: !group } : undefined;
+  const goal = !group ? { on: effectiveChannelMode === "goal", onToggle: toggleGoal } : undefined;
 
   return (
     <div className={cn("pointer-events-none relative px-5", simpleDock ? "pb-4" : "pb-3")}>
@@ -1117,7 +1114,7 @@ export const Composer = memo(function Composer({
           aria-busy={bot?.awaitingThreadSnapshot || undefined}
           placeholder={composerPlaceholder({
             locked: setupLocked, approval: blocking, attaching: attachmentPending, attached: attachments.length > 0, listening: recording,
-            replying: Boolean(replyTo), busy, group, members: members ?? [], goal: channelMode === "goal", botName: bot?.name ?? "",
+            replying: Boolean(replyTo), busy, group, goal: !group && channelMode === "goal", botName: bot?.name ?? "",
             setupHint: group ? null : setupRequestPlaceholder(bot, threadId),
             question: !group && pendingQuestion(bot?.messages), narrow: phoneApp(),
           })}

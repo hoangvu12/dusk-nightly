@@ -119,7 +119,7 @@ const createBot = async (name: string, instanceId: string) =>
 const personalIds: string[] = [];
 
 const createRoom = async (name: string, members: Array<{ id: string }>) => {
-  const group = (await api("POST", "/api/groups", { name, memberIds: members.map((member) => member.id), setup: { bulletin: "", defaultResponder: { kind: "everyone" } } })).body.group;
+  const group = (await api("POST", "/api/groups", { name, memberIds: members.map((member) => member.id), setup: { bulletin: "" } })).body.group;
   members.forEach((member, index) => {
     personalIds.push(member.id);
     member.id = group.memberIds[index];

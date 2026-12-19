@@ -101,7 +101,7 @@ export interface DesiredBot {
   tools?: ToolScope | null;
   skills: DesiredSkill[];
 }
-export interface DesiredRoom { name: string; team?: string; members: string[]; brief?: string; responder?: string }
+export interface DesiredRoom { name: string; team?: string; members: string[]; brief?: string }
 export interface DesiredTeam { name: string; brief?: string; prune: boolean }
 export interface DesiredEngine { kind: string; key: Secret; baseUrl?: string | Secret; everyClaudeBot?: boolean; install?: boolean }
 
@@ -252,12 +252,9 @@ export function checkTeamFile(input: TeamFileInput, file: string, dir: string): 
     if (roomSeen.has(key(room.name))) throw usageError(`rooms: "${room.name}" is listed twice`);
     roomSeen.add(key(room.name));
     if (new Set(room.members.map(key)).size !== room.members.length) throw usageError(`${where}: a member is listed twice`);
-    if (room.responder && !["everyone", "mentions"].includes(room.responder) && !room.members.some((member) => key(member) === key(room.responder!))) {
-      throw usageError(`${where}: responder must be everyone, mentions, or one of its members`);
-    }
     const brief = kept(text(dir, room.brief, `${where} brief`), `${where}: its brief`);
     if (brief !== undefined && brief.trimEnd().length > ROOM_BRIEF_MAX_CHARS) throw usageError(`${where}: brief is over ${ROOM_BRIEF_MAX_CHARS} characters`);
-    return { name: room.name, ...(room.team ? { team: room.team } : {}), members: room.members, ...(brief !== undefined ? { brief } : {}), ...(room.responder ? { responder: room.responder } : {}) };
+    return { name: room.name, ...(room.team ? { team: room.team } : {}), members: room.members, ...(brief !== undefined ? { brief } : {}) };
   });
   const engines: DesiredEngine[] = Object.entries(input.engines ?? {}).flatMap(([name, value]) => {
     if (!value) return [];

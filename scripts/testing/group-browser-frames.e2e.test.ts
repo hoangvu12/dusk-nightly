@@ -59,7 +59,7 @@ run("a group member's browser reaches the group's thread as live frames while it
     }
     const [lead] = members;
     const made = await api("POST", "/api/groups", { name: "Launch", memberIds: members.map((bot) => bot.id),
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } } });
+      setup: { bulletin: "" } });
     expect(made.status).toBe(201);
     const group = made.body.group;
     expect(group.threadId).toEqual(expect.any(String));

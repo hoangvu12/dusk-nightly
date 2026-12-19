@@ -35,7 +35,6 @@ export function helperSelection(cfg: HelperConfig, env: Record<string, string | 
 }
 
 /** "representative": a person's assistant answering a teammate's question for them, which must never get tools. */
-/** "room-routing": Dusk deciding who answers a group message, on the engine's quick model. */
 /** "turn-beat": the short ack and progress lines sent while a turn works (turn-beats.ts), on the engine's quick model. */
 /** "frustration-summary": an abstract line about a chat that went badly, for usage-signals.ts; scrubbed before it leaves. */
 /** "side-reply": the quick reply to the person's message sent while a turn works (host/side-replies.ts), on the engine's
@@ -43,7 +42,7 @@ export function helperSelection(cfg: HelperConfig, env: Record<string, string | 
 /** "deliverable-check": one fresh look at a finished document, page or file against the person's ask (host/deliverable-check.ts). */
 /** "new-chat-greeting": the bot's first line in a chat the person opened (new-chat-greeting.ts), on the engine's quick model. */
 /** "thread-title": a conversation's title from its first message, on the engine's quick model. */
-export type SideJob = "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "room-routing" | "turn-beat" | "frustration-summary" | "side-reply" | "suggestions" | "deliverable-check" | "new-chat-greeting" | "thread-title" | "import-schedule";
+export type SideJob = "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "turn-beat" | "frustration-summary" | "side-reply" | "suggestions" | "deliverable-check" | "new-chat-greeting" | "thread-title" | "import-schedule";
 
 export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "models" | "quickModelsUsable"> & {
   adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp" | "readsFilesInText"> };
@@ -88,7 +87,7 @@ type TextCall = (prompt: string, options?: TextGenerationOptions) => Promise<str
 
 /** Jobs someone is waiting on, and the representative, which must never get tools, run only on a one-off text call:
  * generateMemoryText starts a whole agent process. */
-const ONE_OFF_ONLY: ReadonlySet<SideJob> = new Set(["compaction", "setup-suggestions", "representative", "status-reply", "room-routing", "frustration-summary", "new-chat-greeting", "thread-title", "import-schedule"]);
+const ONE_OFF_ONLY: ReadonlySet<SideJob> = new Set(["compaction", "setup-suggestions", "representative", "status-reply", "frustration-summary", "new-chat-greeting", "thread-title", "import-schedule"]);
 
 function ownCall(job: SideJob, instance: SideJobInstance): TextCall | undefined {
   const call = ONE_OFF_ONLY.has(job) ? instance.generateText : instance.generateText ?? instance.generateMemoryText;
@@ -212,7 +211,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
           const same = model && (!deps.modelAllowed || deps.modelAllowed({ instanceId: own.instanceId, model })) ? { model } : {};
           return { via: "engine", generateText: booked(job, bot, own, call, { kind: "upkeep", botId: bot.id, job }, () => ({ fallback: ownFallback(bot, own), ...same })) };
         }
-        if (job === "setup-suggestions" || job === "room-routing" || job === "turn-beat" || job === "frustration-summary" || job === "side-reply" || job === "new-chat-greeting" || job === "thread-title" || job === "import-schedule") {
+        if (job === "setup-suggestions" || job === "turn-beat" || job === "frustration-summary" || job === "side-reply" || job === "new-chat-greeting" || job === "thread-title" || job === "import-schedule") {
           const quick = quickModel(bot, own);
           const write = booked(job, bot, own, call, { kind: "upkeep", botId: bot.id, job }, () => ({ fallback: ownFallback(bot, own), ...quick }));
           const readsFiles = job === "side-reply" && own.adapter.capabilities.readsFilesInText === true ? { readsFiles: true as const } : {};

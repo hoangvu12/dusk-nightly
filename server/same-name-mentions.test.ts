@@ -32,20 +32,19 @@ describe("a person's room line that tags a name two bots share", () => {
 
 describe("room routing with picks", () => {
   it("sends a picked line to the picked bot alone, not the older one", () => {
-    expect(roomResponders("@Quill take this", room, { kind: "member", botId: scout.id }, [chief.id])).toEqual([chief]);
+    expect(roomResponders("@Quill take this", room, false, [chief.id])).toEqual([chief]);
     expect(mentionedBots("@Quill take this", room, [analyst.id])).toEqual([analyst]);
   });
 
   it("wakes none of the bots of a shared name a bot tagged with no pick, and still the others it named", () => {
-    expect(roomResponders("@Quill take this", room, { kind: "mentions" })).toEqual([]);
-    expect(roomResponders("@Quill and @Scout take this", room, { kind: "mentions" })).toEqual([scout]);
+    expect(roomResponders("@Quill take this", room, false)).toEqual([]);
+    expect(roomResponders("@Quill and @Scout take this", room, false)).toEqual([scout]);
     expect(mentionedBots("@Quill take this", room)).toEqual([analyst, chief]);
   });
 
   it("keeps @everyone and a unique name as they were", () => {
-    expect(roomResponders("@everyone standup", room, { kind: "mentions" }, [chief.id])).toEqual(room);
-    expect(roomResponders("@Scout look", room, { kind: "member", botId: analyst.id })).toEqual([scout]);
-    expect(roomResponders("hello", room, { kind: "member", botId: analyst.id }, [chief.id])).toEqual([analyst]);
+    expect(roomResponders("@everyone standup", room, false, [chief.id])).toEqual(room);
+    expect(roomResponders("@Scout look", room, false)).toEqual([scout]);
   });
 });
 

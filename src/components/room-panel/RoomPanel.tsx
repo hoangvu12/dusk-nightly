@@ -31,7 +31,7 @@ import { RoomAdvancedTab } from "./RoomAdvancedTab";
 import { RoomComputerTab } from "./RoomComputerTab";
 import { TabBoundary } from "../bot-panel/TabBoundary";
 import { PerBotModels, RoomDetailsTab, type RoomPage, type RoomTarget } from "./RoomDetailsTab";
-import { RoomAboutModal, RoomFolderModal, RoomInstructionsModal, RoomResponderModal, type RoomDialog } from "./RoomModals";
+import { RoomAboutModal, RoomFolderModal, RoomInstructionsModal, type RoomDialog } from "./RoomModals";
 import { RoomSheet } from "./RoomSheet";
 
 const PAGES: Record<RoomPage, { title: LocaleKey }> = {
@@ -39,7 +39,6 @@ const PAGES: Record<RoomPage, { title: LocaleKey }> = {
 };
 
 const DIALOG_TITLE: Record<RoomDialog, LocaleKey> = {
-  responder: "room.panel.whoResponds",
   folder: "room.folder.title",
   instructions: "room.panel.instructions",
   about: "room.panel.about",
@@ -347,7 +346,6 @@ export function RoomPanel({ group, overlay = false, initialTab = "details" }: { 
                   flush
                   bodyClassName="pt-0! pb-0"
                 >
-                  {shownRoomDialog === "responder" && <RoomResponderModal group={group} members={members} onClose={closeDialog} />}
                   {shownRoomDialog === "folder" && <RoomFolderModal group={group} onClose={closeDialog} />}
                   {shownRoomDialog === "instructions" && <RoomInstructionsModal group={group} onClose={closeDialog} />}
                   {shownRoomDialog === "about" && <RoomAboutModal group={group} onClose={closeDialog} />}

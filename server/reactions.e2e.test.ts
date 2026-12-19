@@ -211,7 +211,7 @@ it("in a room, gives the 👍 to the member that asked, by name", async () => {
     const scout = (await api("POST", "/api/bots", { name: "Scout" }, 201)).bot;
     const otter = (await api("POST", "/api/bots", { name: "Otter" }, 201)).bot;
     const room = (await api("POST", "/api/groups", {
-      name: "Launch", memberIds: [scout.id, otter.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: otter.id } },
+      name: "Launch", memberIds: [scout.id, otter.id], setup: { bulletin: "" },
     }, 201)).group;
     const transcript = async (): Promise<any[]> => (await api("GET", `/api/threads/${room.threadId}/messages`)).messages;
     const settled = (reply: string) => expect.poll(async () => {

@@ -222,7 +222,7 @@ describe("the thinking timer stays anchored across a thread switch", () => {
     const group = (await api("POST", "/api/groups", {
       memberIds: [info.botId],
       name: "Timer group",
-      setup: { bulletin: "", defaultResponder: { kind: "member", botId: info.botId } },
+      setup: { bulletin: "" },
     })).group;
     const groupId = group.id;
 

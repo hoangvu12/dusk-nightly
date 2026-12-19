@@ -39,6 +39,7 @@ async function api(path: string, body?: unknown, method = body === undefined ? "
 }
 type Evidence = { id: string; computerArgs: string[]; target: string; status: string };
 const ids: string[] = [];
+const names = new Map<string, string>();
 const evidence: Evidence[] = [];
 let groupId: string | undefined;
 let receipt: Record<string, unknown> | undefined;
@@ -49,31 +50,31 @@ try {
   for (const name of ["Fixture GUI A", "Fixture GUI B"]) {
     const { bot } = await api("/api/bots", { name });
     ids.push(bot.id);
+    names.set(bot.id, name);
     await api(`/api/bots/${bot.id}`, { computer: "vm" }, "PATCH");
     await api(`/api/bots/${bot.id}/local-computer/run`, {});
     console.log(JSON.stringify({ stage: "fixture-desktop", id: bot.id }));
   }
-  const { group } = await api("/api/groups", { name: "Isolated Goal GUI routing", memberIds: ids,
-    setup: { bulletin: "Fixture only", defaultResponder: { kind: "member", botId: ids[0] } } });
+  const { group } = await api("/api/groups", { name: "Isolated GUI routing", memberIds: ids,
+    setup: { bulletin: "Fixture only" } });
   groupId = group.id;
   async function turn(id: string) {
-    await api(`/api/groups/${group.id}`, { defaultResponder: { kind: "member", botId: id } }, "PATCH");
     // A stale dump must never count as proof of this dispatch.
     rmSync(fixture.fixtureDumpPath, { force: true });
-    await api(`/api/groups/${group.id}/messages`, { mode: "goal", text: "Reply once for isolated GUI routing verification." });
+    await api(`/api/groups/${group.id}/messages`, { text: `@${names.get(id)} Reply once for isolated GUI routing verification.`, mentions: [id] });
     const wait = await runControlDusk(["wait", "--channel", group.id, "--timeout", "60", "--url", fixture.info.url]) as { status: string };
     controller.signal.throwIfAborted();
-    assert.equal(wait.status, "settled", "Goal turn must settle");
+    assert.equal(wait.status, "settled", "The turn must settle");
     return { wait, dump: JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")) };
   }
   for (const id of ids) {
     const { wait, dump } = await turn(id);
     const computer = dump.mcpConfig?.mcpServers?.computer;
-    assert(computer, "Goal speaker must receive computer MCP");
+    assert(computer, "The speaker must receive computer MCP");
     const target = (await api(`/api/bots/${id}/local-computer`)).container_name;
     assert.equal(typeof target, "string");
     assert(computer.args.includes(target), "MCP must target exactly the speaking bot GUI container");
-    assert(String(dump.systemPrompt).includes("computer"), "Goal must include computer instructions");
+    assert(String(dump.systemPrompt).includes("computer"), "The turn must include computer instructions");
     // Settled capabilities must already be revoked, including the final speaker.
     const gate = await fetch(computer.env.DUSK_CONTROL_URL, {
       headers: { authorization: `Bearer ${computer.env.DUSK_CONTROL_TOKEN}` }, signal: AbortSignal.timeout(5_000),

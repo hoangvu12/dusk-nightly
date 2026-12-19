@@ -123,7 +123,7 @@ it("shows a UI card in a bot's own conversation, refuses it in a room, and a tap
     expect(stored).not.toHaveProperty("from");
 
     unlinkSync(gate);
-    const { group } = await api("POST", "/api/groups", { name: "Dinner room", memberIds: [bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } } }, 201);
+    const { group } = await api("POST", "/api/groups", { name: "Dinner room", memberIds: [bot.id], setup: { bulletin: "" } }, 201);
     await control("send-channel", "--channel", group.id, "--text", "Find us a table");
     const roomThread: string = group.threadId;
     token = await turnToken(roomThread);

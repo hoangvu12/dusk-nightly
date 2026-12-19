@@ -181,7 +181,7 @@ it("shows each report's status on the message that sent it, and once the team fi
 }, hostTimeout(120_000));
 
 it("sends a room's @devs report with the answering bot's report_bug summary, and the room sees where it went", async () => {
-  const created = await api("POST", "/api/groups", { name: "Engineering Room", memberIds: [scout.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: scout.id } } });
+  const created = await api("POST", "/api/groups", { name: "Engineering Room", memberIds: [scout.id], setup: { bulletin: "" } });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   const room = created.body.group as { id: string; threadId: string };
   const roomRows = async () => (await api("GET", `/api/threads/${room.threadId}/messages?limit=200`)).body.messages as Row[];

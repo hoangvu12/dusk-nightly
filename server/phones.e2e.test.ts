@@ -279,7 +279,7 @@ const openThread = (agentsToken: string, fromThreadId: string, message: string) 
 
 it("a webhook's run has no phone and can't open a thread; the owner's turn in a room has the phone and can", async () => {
   await settle();
-  const room = await api("POST", "/api/groups", { name: "Planning", memberIds: [chief.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: chief.id } } });
+  const room = await api("POST", "/api/groups", { name: "Planning", memberIds: [chief.id], setup: { bulletin: "" } });
   expect(room.status, JSON.stringify(room.body)).toBe(201);
   const planning = await launched("Plan my afternoon around my calendar.", async () => {
     expect((await api("POST", `/api/groups/${room.body.group.id}/messages`, { text: "Plan my afternoon around my calendar." })).status).toBeLessThan(300);

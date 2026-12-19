@@ -59,7 +59,7 @@ it("keeps admin spend alerts unread when a Team Cloud member opens a shared conv
     expect(created.status).toBe(201);
     const bot = created.body.bot;
     const channel = await team.as(owner.token!, "POST", "/api/groups", { name: "Updates", memberIds: [bot.id],
-      setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+      setup: { bulletin: "" } });
     expect(channel.status).toBe(201);
     const group = channel.body.group;
     const unread = async () => {

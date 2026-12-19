@@ -20,7 +20,7 @@ type Side = CloudSendFixture["local"];
 type Room = { id: string; threadId: string };
 const newBot = async (name: string) => (await fx.local("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as { id: string; threadId: string };
 const newRoom = async (name: string, memberIds: string[]) =>
-  (await fx.local("POST", "/api/groups", { name, memberIds, setup: { bulletin: `${name} notes.`, defaultResponder: { kind: "mentions" } } })).body.group as Room;
+  (await fx.local("POST", "/api/groups", { name, memberIds, setup: { bulletin: `${name} notes.` } })).body.group as Room;
 const note = async (room: Room, text: string) => expect((await fx.local("POST", `/api/groups/${room.id}/messages`, { text, threadId: room.threadId })).status).toBeLessThan(300);
 const rooms = async (side: Side) => ((await side("GET", "/api/bots?messages=0")).body.groups as Array<{ id: string; name: string; memberIds: string[]; bulletin: string; dm?: boolean }>)
   .filter((room) => !room.dm);

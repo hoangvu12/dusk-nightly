@@ -93,7 +93,7 @@ it("a room member's turn is told that a hand-off brief stands alone", async () =
   const room = (await api<{ group: { id: string; threadId: string } }>("/api/groups", "POST", {
     name: "Brief room",
     memberIds: [lead.id, mate.id],
-    setup: { bulletin: "", defaultResponder: { kind: "member", botId: lead.id } },
+    setup: { bulletin: "" },
   })).body.group;
   expect((await api(`/api/groups/${room.id}/messages`, "POST", { text: "Plan the launch email" })).status).toBe(202);
   await expect.poll(() => promptWith("Plan the launch email") !== undefined, { timeout: 20_000 }).toBe(true);

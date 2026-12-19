@@ -747,7 +747,7 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
     | boolean
     | string[]
     | { instanceId: string; model: string }
-    | { bulletin: string; defaultResponder: { kind: string; botId: string } }
+    | { bulletin: string }
   >;
 
   const api = async (method: string, path: string, body?: ApiBody): Promise<{ status: number; body: any }> => {
@@ -1078,7 +1078,7 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
       const room = (await api("POST", "/api/groups", {
         name: "Ops Room",
         memberIds: [bot.id],
-        setup: { bulletin: "", defaultResponder: { kind: "member", botId: bot.id } },
+        setup: { bulletin: "" },
       })).body.group;
       expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "room work" })).status).toBe(202);
       await until(async () => (await groupById(room.id))?.working === true, "the room turn to start");

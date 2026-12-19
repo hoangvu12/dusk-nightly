@@ -219,7 +219,7 @@ it("reports a routine made in a room to that room, as the bot's member line, and
     const { bot } = await cli("new-bot", "--name", "Room routine fixture");
     const { bot: other } = await cli("new-bot", "--name", "Quiet teammate");
     const main = bot.activeTaskId as string;
-    const { group } = await api("POST", "/api/groups", { name: "Planning room", memberIds: [bot.id, other.id], defaultResponder: { kind: "mentions" } }, 201);
+    const { group } = await api("POST", "/api/groups", { name: "Planning room", memberIds: [bot.id, other.id] }, 201);
     await api("PATCH", `/api/groups/${group.id}/setup`, { action: "skip" });
     writeFileSync(planPath, JSON.stringify({ [bot.id]: { script: [
       { key: "create", match: ["Report the fixture state monthly."], steps: [{ tool: "create_trigger", arguments: { when: "schedule",

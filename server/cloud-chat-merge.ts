@@ -9,7 +9,7 @@ import { splitTranscriptAttachments } from "../src/lib/composer-attachments.ts";
 import { movesThreadToTop } from "../shared/wire.ts";
 import { cleanupStaleAttachmentPartials } from "./attachments.ts";
 import { stampOwner, type CloudOwner } from "./cloud-owner-lines.ts";
-import type { BotRecord, GroupDefaultResponder, GroupRecord, GroupTaskRecord, Message, Store, TaskRecord } from "./store.ts";
+import type { BotRecord, GroupRecord, GroupTaskRecord, Message, Store, TaskRecord } from "./store.ts";
 import { restorePaths } from "./workspace-backup-paths.ts";
 
 export interface ThreadRows { rows: Message[]; leaf: string | null }
@@ -292,7 +292,6 @@ export interface SentConversation {
 export interface SentRoom {
   name: string;
   memberIds: string[];
-  defaultResponder?: GroupDefaultResponder;
   bulletin: string;
   section?: string;
   setupCompletedAt?: number | null;
@@ -345,7 +344,7 @@ function openRoom(store: ChatStore, conversation: SentConversation): GroupRecord
   const members = (info?.memberIds ?? []).filter((id) => store.bot(id));
   if (!info || !members.length || [...conversations(liveChats(store))].some((entry) => entry.threadId === conversation.threadId)) return undefined;
   const room = store.createGroup(info.name, members, false, typeof info.section === "string" ? info.section.slice(0, 60) || undefined : undefined,
-    { bulletin: info.bulletin, defaultResponder: info.defaultResponder, completed: info.setupCompletedAt != null, id: conversation.room, threadId: conversation.threadId });
+    { bulletin: info.bulletin, completed: info.setupCompletedAt != null, id: conversation.room, threadId: conversation.threadId });
   const first = room.tasks?.find((task) => task.threadId === conversation.threadId);
   if (first && conversation.task) Object.assign(first, Object.fromEntries(GROUP_TASK_KEYS.filter((key) => (conversation.task as GroupTaskRecord)[key] !== undefined)
     .map((key) => [key, structuredClone((conversation.task as GroupTaskRecord)[key])])));

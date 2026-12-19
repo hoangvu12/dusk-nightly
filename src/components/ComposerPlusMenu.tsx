@@ -18,14 +18,14 @@ import type { AttachChoices } from "./ComposerFilePickers";
 import { SIMPLE_CONTROL } from "./composer-simple";
 import { Icon } from "./Icon";
 
-/** Finish together: the room (or, `solo`, the one bot) keeps working until the goal is done. A quiet neutral pill, like
+/** Finish together: the bot keeps working until the goal is done. A quiet neutral pill, like
  * the approval chip beside it. `compact` is Simple mode's chip, shown only while the mode is on: its name and a × that
  * turns it off. */
 const GOAL_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
 
-export function GoalToggle({ on, onToggle, solo = false, compact = false }: { on: boolean; onToggle: () => void; solo?: boolean; compact?: boolean }) {
+export function GoalToggle({ on, onToggle, compact = false }: { on: boolean; onToggle: () => void; compact?: boolean }) {
   if (compact) {
-    const off = t(solo ? "composer.goal.offSolo" : "composer.goal.off");
+    const off = t("composer.goal.offSolo");
     return (
       <button
         type="button"
@@ -36,7 +36,7 @@ export function GoalToggle({ on, onToggle, solo = false, compact = false }: { on
         className={cn("group/goal flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full bg-ink/[0.06] ps-2.5 pe-2 text-[13px] text-ink-secondary transition-colors hover:bg-ink/[0.11] hover:text-ink", GOAL_FOCUS)}
       >
         <Target size={14} aria-hidden="true" />
-        {t(solo ? "composer.goal.soloAria" : "composer.goal.aria")}
+        {t("composer.goal.soloAria")}
         <X size={12} aria-hidden="true" className="text-ink-tertiary group-hover/goal:text-ink" />
       </button>
     );
@@ -45,8 +45,8 @@ export function GoalToggle({ on, onToggle, solo = false, compact = false }: { on
     <button
       type="button"
       aria-pressed={on}
-      aria-label={t(solo ? "composer.goal.soloAria" : "composer.goal.aria")}
-      title={t(solo ? "composer.goal.soloTitle" : "composer.goal.title")}
+      aria-label={t("composer.goal.soloAria")}
+      title={t("composer.goal.soloTitle")}
       onClick={onToggle}
       className={cn(
         "flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[13px] transition-colors",

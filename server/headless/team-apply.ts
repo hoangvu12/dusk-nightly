@@ -281,14 +281,12 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
     const missing = room.members.filter((_name, index) => !memberIds[index]);
     if (missing.length) throw new HeadlessError(`room "${room.name}": no bot named ${missing.map((name) => `"${name}"`).join(", ")}`, EXIT.failed);
     const ids = memberIds as string[];
-    const responder = room.responder === undefined ? undefined : room.responder === "everyone" || room.responder === "mentions" ? { kind: room.responder }
-      : { kind: "member", bot_id: ids[room.members.findIndex((member) => key(member) === key(room.responder))]! };
     const team = room.team ? sectionNamed(room.team) ?? room.team : undefined;
     const existing = rooms.find((group) => key(group.name) === key(room.name));
     if (!existing) {
       note(`room "${room.name}": create (${room.members.length} member${room.members.length === 1 ? "" : "s"}${team ? `, team ${team}` : ""})`, "created");
       if (options.apply) await tool("create_channel", { name: room.name, member_ids: ids, ...(team ? { section: team } : {}),
-        ...(room.brief !== undefined ? { bulletin: room.brief.trimEnd() } : {}), ...(responder ? { default_responder: responder } : {}) });
+        ...(room.brief !== undefined ? { bulletin: room.brief.trimEnd() } : {}) });
       continue;
     }
     const change: Rec = {};
@@ -296,11 +294,6 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
     if (!sameSet(existing.memberIds ?? [], ids)) { change.member_ids = ids; words.push(`members → ${room.members.join(", ")}`); }
     if (team !== undefined && key(existing.section) !== key(team)) { change.section = team; words.push(`team → ${team}`); }
     if (room.brief !== undefined && String(existing.bulletin ?? "").trimEnd() !== room.brief.trimEnd()) { change.bulletin = room.brief.trimEnd(); words.push("brief changed"); }
-    const echo: Rec = existing.defaultResponder ?? {};
-    if (responder && (echo.kind !== responder.kind || (responder.kind === "member" && echo.botId !== (responder as Rec).bot_id))) {
-      change.default_responder = responder;
-      words.push(`answered by ${room.responder}`);
-    }
     if (!words.length) { note("", "unchanged"); continue; }
     note(`room "${room.name}": update ${words.join("; ")}`, "changed");
     if (options.apply) await tool("update_channel", { channel_id: existing.id, ...change });
@@ -449,12 +442,9 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
   }
   const byId = new Map((fleet.bots ?? []).map((bot: Rec) => [bot.id, bot.name]));
   const roomEntries = (fleet.groups ?? []).filter((group: Rec) => !group.dm && inScope(group.section)).map((group: Rec) => {
-    const responder: Rec = group.defaultResponder ?? {};
     return {
       name: group.name, ...(group.section ? { team: group.section } : {}), members: (group.memberIds ?? []).map((id: string) => byId.get(id) ?? id),
       ...(String(group.bulletin ?? "").trim() ? { brief: clean(String(group.bulletin), `room "${group.name}" brief`) } : {}),
-      ...(responder.kind === "everyone" || responder.kind === "mentions" ? { responder: responder.kind }
-        : responder.kind === "member" && byId.has(responder.botId) ? { responder: byId.get(responder.botId) } : {}),
     };
   });
   const config = await client.json<Rec>("/api/config");

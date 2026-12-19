@@ -58,7 +58,6 @@ const CONTROLS = {
   turnLimit: 'data-testid="conversation-turn-limit"',
   usage: 'data-testid="group-usage-chip"',
   folder: 'title="group working folder"',
-  responder: 'aria-label="Default responder"',
   members: 'aria-label="Manage members: 9 bots in this group"',
 };
 const shown = (markup: string) => Object.entries(CONTROLS).filter(([, mark]) => markup.includes(mark)).map(([name]) => name);
@@ -94,7 +93,7 @@ describe("the room header", () => {
 
   it("keeps today's header on a remote client, which cannot open the Room panel", () => {
     const markup = view(room(), { remoteClient: { active: true } });
-    // A remote client never had the folder chip, the responder picker or Manage members.
+    // A remote client never had the folder chip or Manage members.
     expect(shown(header(markup))).toEqual(["find", "export", "turnLimit", "usage"]);
     expect(header(markup)).not.toContain("data-room-name");
     expect(markup).toContain(BULLETIN);
