@@ -1,0 +1,42 @@
+From cb3219630ad0682ae401414c461b7e35d52a8c69 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 03:02:39 +0000
+Subject: [PATCH] The goal-run tests wait as long for a bot to turn busy as for
+ its other states, not Vitest's default second, which a fake Claude start can
+ outlast on a loaded runner
+
+---
+ server/group-goal-run.e2e.test.ts | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/server/group-goal-run.e2e.test.ts b/server/group-goal-run.e2e.test.ts
+index 797f9c1cc073e17843b4b3612e406aa8299896d5..1e8f7cea08a2aa37ea25e23fab513679534435fb 100644
+--- a/server/group-goal-run.e2e.test.ts
++++ b/server/group-goal-run.e2e.test.ts
+@@ -295,7 +295,7 @@ describe("goal-driven channel runs", () => {
+       await expect.poll(async () => {
+         const state = (await api("GET", "/api/bots?messages=0")).body;
+         return state.bots.find((bot: { id: string }) => bot.id === lead.id)?.busy;
+-      }).toBe(true);
++      }, { timeout: hostTimeout(10_000) }).toBe(true);
+ 
+       expect((await api("POST", `/api/groups/${room.id}/messages`, {
+         text: "Complete this goal after your current work",
+@@ -379,7 +379,7 @@ describe("goal-driven channel runs", () => {
+       await expect.poll(async () => {
+         const state = (await api("GET", "/api/bots?messages=0")).body;
+         return state.bots.find((bot: { id: string }) => bot.id === worker.id)?.busy;
+-      }).toBe(true);
++      }, { timeout: hostTimeout(10_000) }).toBe(true);
+ 
+       expect((await api("POST", `/api/groups/${room.id}/messages`, {
+         text: "Research and resolve the team question",
+@@ -477,7 +477,7 @@ describe("goal-driven channel runs", () => {
+       await expect.poll(async () => {
+         const state = (await api("GET", "/api/bots?messages=0")).body;
+         return state.bots.find((bot: { id: string }) => bot.id === lead.id)?.busy;
+-      }).toBe(true);
++      }, { timeout: hostTimeout(10_000) }).toBe(true);
+ 
+       expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "Ordinary room chat" })).status).toBe(202);
+       await expect.poll(async () => {

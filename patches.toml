@@ -1631,3 +1631,7 @@ file = "patches/0404-the-teammate-work-status-test-waits-for-the-planner-s-wake-
 [[patch]]
 name = "an-api-bot-that-runs-out-of-steps-posts-its-closing-answer-t"
 file = "patches/0405-an-api-bot-that-runs-out-of-steps-posts-its-closing-answer-t.patch"
+
+[[patch]]
+name = "the-goal-run-tests-wait-as-long-for-a-bot-to-turn-busy-as-fo"
+file = "patches/0406-the-goal-run-tests-wait-as-long-for-a-bot-to-turn-busy-as-fo.patch"
