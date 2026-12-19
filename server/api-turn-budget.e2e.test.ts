@@ -146,7 +146,7 @@ it("keeps an API engine's prefix stable, sends every earlier turn without a summ
     const lastQuestion = questionRequests.at(-1)!.request.messages;
     const questionAt = lastQuestion.findLastIndex((message) => text(message.content).includes("ur done with doing more orders"));
     const questionToolCalls = lastQuestion.slice(questionAt).filter((message) => message.role === "tool").length;
-    const summaries = other.filter((request) => !/one short chat message/.test(text(request.messages[0]?.content))).length;
+    const summaries = other.filter((request) => JSON.stringify(request.messages).includes("Write a context checkpoint of this conversation")).length;
     const replayed = JSON.stringify(lastQuestion);
     const report = { rows, prefixes, questionRequests: questionRequests.length, questionToolCalls, summaries,
       summarized: replayed.includes("Earlier conversation summary"), firstAsk: replayed.includes("Run order batch 1 and post"),
