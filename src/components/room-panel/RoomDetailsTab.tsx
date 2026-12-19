@@ -8,6 +8,7 @@ import { namedFolder } from "../RoomWorkingFolder";
 import { ModelSelectRow } from "../native/ModelSelectRow";
 import { UsageMeterRow } from "../native/UsageMeter";
 import { Card, ItemRow, NavRow, PanelSections } from "../bot-panel/rows";
+import { ContinueWithBotRow } from "./ContinueWithBot";
 import { RoomConversations } from "./RoomConversations";
 import type { RoomDialog } from "./RoomModals";
 
@@ -99,6 +100,7 @@ export function RoomDetailsTab(props: RoomRowsProps) {
     <PanelSections data-panel-tabpanel="details">
       <Card>
         <RoomRows {...props} />
+        {!props.group.dm && <ContinueWithBotRow group={props.group} members={props.members} />}
       </Card>
       <RoomConversations group={props.group} />
       {props.members.length > 0 && <ModelsCard group={props.group} members={props.members} onOpen={props.onOpen} />}
