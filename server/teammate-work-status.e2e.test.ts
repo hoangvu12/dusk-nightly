@@ -9,7 +9,7 @@ const POLL = { timeout: 30_000, interval: 250 };
 const ISO = "\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ";
 const AGE = "(just now|\\d+ min ago)";
 
-type Turn = { botId: string; threadId: string; planKey?: string; evidence: Array<{ step?: unknown; response?: { result?: { content: Array<{ text: string }> } } }> };
+type Turn = { botId: string; threadId: string; planKey?: string; prompt?: unknown; evidence: Array<{ step?: unknown; response?: { result?: { content: Array<{ text: string }> } } }> };
 type Bot = { id: string; threadId: string; name: string };
 type Entry = { key: string; match: string[]; repeat?: boolean; steps?: unknown[]; reply?: string; gateFile?: string; streamTools?: boolean };
 type Row = { id: string; role: string; kind: string; tool?: { name: string } };
@@ -51,6 +51,11 @@ async function plannerSays(key: string, steps: unknown[]): Promise<Turn> {
   expect((await api(serverA, "POST", `/api/bots/${planner.id}/messages`, { text })).status).toBeLessThan(300);
   await vi.waitFor(() => { if (!turn(serverA, key)) throw new Error(`the Planner has not taken the ${key} turn`); }, POLL);
   return turn(serverA, key)!;
+}
+async function plannerWokenFor(requestId: string): Promise<void> {
+  await vi.waitFor(() => {
+    if (!turns(serverA).some((one) => one.botId === planner.id && JSON.stringify(one.prompt).includes(` assignment ${requestId}. Read it with assignment_status`))) throw new Error(`the Planner has not been woken for ${requestId}`);
+  }, POLL);
 }
 const said = (one: Turn) => one.evidence.flatMap((entry) => entry.step && entry.response?.result ? [entry.response.result.content.map((part) => part.text).join("\n")] : []);
 const firstLine = async (key: string, steps: unknown[]) => said(await plannerSays(key, steps))[0]!.split("\n")[0]!;
@@ -94,6 +99,7 @@ describe("work handed to a bot on another Device", () => {
 
     writeFileSync(gate("shelves"), "");
     await startedThere(handed["hand-boxes"]!.threadId);
+    await plannerWokenFor(shelves.requestId);
     expect(await firstLine("status-running", [status])).toMatch(new RegExp(`^Assignment ${requestId} → @Archivist: running \\(sent ${AGE}; started ${AGE}; last step: .+, ${AGE}\\)$`));
 
     writeFileSync(gate("boxes"), "");
@@ -101,6 +107,7 @@ describe("work handed to a bot on another Device", () => {
       const rows = (await api(serverA, "GET", `/api/threads/${planner.threadId}/messages?limit=300`)).messages as Array<{ roomRequest?: { id: string; phase: string } }>;
       if (!rows.some((row) => row.roomRequest?.id === requestId && row.roomRequest.phase === "result")) throw new Error("the result is not back on server-a yet");
     }, POLL);
+    await plannerWokenFor(requestId);
     expect(await firstLine("status-done", [status])).toMatch(new RegExp(`^Assignment ${requestId} → @Archivist: completed \\(sent ${AGE}; started ${AGE}; ended just now\\)$`));
   }, 240_000);
 
