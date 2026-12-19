@@ -44,7 +44,7 @@ import type {
   SteerOutcome,
   TextGenerationOptions,
 } from "../contracts.ts";
-import { appMountFor, customServerGate, gateQueryTools, gateServer } from "../mcp-gate-config.ts";
+import { appMountFor, customServerGate, gateServer } from "../mcp-gate-config.ts";
 import { botBox } from "../bot-box/box.ts";
 import { claudeDenyRules, engineReadScope } from "./engine-read-scope.ts";
 import { allowsTool, canUseMcpServer } from "../../shared/tool-scope.ts";
@@ -999,7 +999,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       }
       for (const name of turn.toolScope === undefined ? botOwned : Object.keys(mcpServers)) {
         if (!canUseMcpServer(turn.toolScope, name)) { delete mcpServers[name]; continue; }
-        const gated = gateServer({ name, server: mcpServers[name], threadId, nodeEnv: NODE_ENV_FLAG, toolScope: turn.toolScope, ...customServerGate(name, botOwned.has(name), turn.integrations?.customResultBudgets, turnEnvironment), apps: appMountFor(name, turn) });
+        const gated = gateServer({ name, server: mcpServers[name], botId: turn.botId, threadId, nodeEnv: NODE_ENV_FLAG, toolScope: turn.toolScope, ...customServerGate(name, botOwned.has(name), turn.integrations?.customResultBudgets, turnEnvironment), apps: appMountFor(name, turn) });
         if (gated) mcpServers[name] = { ...gated, ...((mcpServers[name] as { alwaysLoad?: unknown })?.alwaysLoad === true ? { alwaysLoad: true } : {}) };
       }
       allowed.splice(0, allowed.length, ...allowed.filter((name) => Object.hasOwn(mcpServers, name.slice("mcp__".length).split("__")[0]!)));
@@ -1015,7 +1015,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const allowQuestion = allowsTool(turn.toolScope, { kind: "mcp", server: "dusk", name: ASK_USER_TOOL });
       mcpServers.dusk = { type: "http", url: `http://127.0.0.1:${harnessPort()}${OWN_MCP_HTTP_PATH}${SESSION_MCP_SERVER}`,
         headers: { authorization: "Bearer " }, timeout: QUESTION_WAIT_MS, alwaysLoad: true };
-      allowed.push("mcp__dusk", ...gateQueryTools(mcpServers));
+      allowed.push("mcp__dusk");
       // A guest pre-allows only harness tools; anything else (the browser can open file:) asks.
       if (turn.guestConfined) allowed.splice(0, allowed.length, ...allowed.filter((name) => name === "mcp__dusk" || name === "mcp__agents"));
       // The MCP config carries credentials and argv is readable via `ps`: a 0600 file, removed at settle.

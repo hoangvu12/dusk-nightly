@@ -202,8 +202,6 @@ export interface SendTurnInput {
     customResultBudgets?: Record<string, number>;
   };
   cwd?: string;
-  /** Engines with no working folder (the chat drivers): where an MCP result too big for the model is saved whole; a folder attach_file can deliver from. */
-  toolResultFolder?: string;
   /** The person's Claude Code MCP servers switched on for this bot, by name, as ~/.claude.json writes them. */
   claudeCodeMcp?: Record<string, Record<string, unknown>>;
   /** Claude Code loads the person's own `~/.claude/skills` from this folder's `.claude/skills` (`--add-dir`). */

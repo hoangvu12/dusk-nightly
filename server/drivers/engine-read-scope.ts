@@ -6,7 +6,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
 import { boxUploadsDir, taskWorkspaceIds, under } from "../bot-box/plan.ts";
-import { spillDir } from "../mcp-gate-config.ts";
+import { AGENT_TOOLS_DIR } from "../tool-output-file.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -59,9 +59,9 @@ export function engineReadScope(input: ReadScopeInput): EngineReadScope {
   const uploads = ids ? boxUploadsDir(dataDir, ids.botId, ids.threadId) : null;
   // a chat working in a project folder still reads its own folder: compaction saves the folded tool results there
   const chat = botId && ID.test(input.threadId) ? join(dataDir, "task-workspaces", botId, input.threadId) : null;
-  const spill = resolve(spillDir(input.threadId));
+  const outputs = chat ? join(chat, AGENT_TOOLS_DIR) : null;
   const shared = ["skills-library", "imported-skills"].map((name) => join(dataDir, name));
-  const unboxedOnly = input.boxed ? [] : [join(dataDir, "attachments"), spill, ...shared.filter((dir) => existsSync(dir))];
+  const unboxedOnly = input.boxed ? [] : [join(dataDir, "attachments"), ...(outputs ? [outputs] : []), ...shared.filter((dir) => existsSync(dir))];
   const granted = [...new Set([
     ...(own ? [own] : []),
     ...(chat && existsSync(chat) ? [chat] : []),
@@ -81,7 +81,7 @@ export function engineReadScope(input: ReadScopeInput): EngineReadScope {
     ...[...DATA_DIR_NAMES.map((name) => [home, name]), [home, ".opengrokbot"], ...INSTALL_FAMILIES].flatMap(([parent, prefix]) =>
       children(parent!).filter((path) => basename(path).startsWith(prefix!))),
   ];
-  const missing = (input.boxed ? [uploads] : [spill]).filter((dir): dir is string => dir !== null && readable.includes(dir) && !existsSync(dir));
+  const missing = (input.boxed ? [uploads] : [outputs]).filter((dir): dir is string => dir !== null && readable.includes(dir) && !existsSync(dir));
   return { hidden: [...new Set(roots.flatMap((root) => around(root, keep)))], readable, readOnly, missing };
 }
 

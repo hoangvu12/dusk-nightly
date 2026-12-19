@@ -1,8 +1,6 @@
 // Per-turn MCP transport for the Chat Completions runtime: approval is the caller's, and only
 // registered, schema-validated calls arrive here.
-import { createHash, randomBytes } from "node:crypto";
-import { lstat, mkdir, readdir, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
 import type { ValidateFunction } from "ajv";
 import { stripControlPlaneEnv } from "../config.ts";
 import type { SendTurnInput } from "../contracts.ts";
@@ -25,6 +23,8 @@ import { harnessMcpRequest, parseHarnessMcpKind } from "../harness-mcp-request.t
 import { harnessMcpTokenEnv } from "../harness-mcp-token.ts";
 import { HOST_SHELL_SERVER } from "../host-shell-mcp.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts";
+import { saveToolOutput, type Owner } from "../tool-output.ts";
+import { SPILL_BYTES, unsavedOutput } from "../tool-output-file.ts";
 import { agentsMcp } from "./agents-mcp.ts";
 import { TEAM_TOOLS_FAILED } from "./team-tools.ts";
 import type { Json } from "./agents-client.ts";
@@ -78,7 +78,6 @@ function chatToolName(server: string, tool: string): string {
 const STARTUP_MS = 8_000;
 const DEFAULT_CALL_MS = 10 * 60_000;
 const FRAME_BYTES = 2 * 1024 * 1024;
-const OUTPUT_BYTES = 50 * 1024;
 const TOOL_COUNT = CHAT_TOOL_LIMIT;
 /** ask_user, which the runtime lists after the MCP tools. */
 const RUNTIME_TOOLS = 1;
@@ -416,54 +415,6 @@ export function chatToolNotices(session: Pick<ChatToolSession, "skipped" | "trim
   ].filter((line): line is string => line !== undefined);
 }
 
-function preview(bytes: Buffer): string {
-  let end = OUTPUT_BYTES;
-  while ((bytes[end] & 0xc0) === 0x80) end -= 1;
-  return bytes.subarray(0, end).toString();
-}
-
-function boundedText(value: string, bytes = Buffer.from(value)): string {
-  if (bytes.length <= OUTPUT_BYTES) return value;
-  return `${preview(bytes)}\n[MCP result truncated at 50KB; request less output.]`;
-}
-
-/** Folder, inside the bot's working folder, that keeps tool results too big to show the model whole. */
-export const SAVED_RESULTS_FOLDER = "mcp-results";
-/** Only the newest saved results are kept, so repeated big results cannot fill the disk. */
-export const SAVED_RESULTS_KEPT = 20;
-const SAVED_RESULT_NAME = /^result-.+-(\d+)-[0-9a-f]{6}\.txt$/;
-
-/** The file just written (`keep`) is never removed, even if the clock went back. */
-async function pruneSavedResults(dir: string, keep: string): Promise<void> {
-  const saved = (await readdir(dir)).flatMap((name) => {
-    const match = name === keep ? null : SAVED_RESULT_NAME.exec(name);
-    return match ? [{ name, at: Number(match[1]) }] : [];
-  }).sort((a, b) => b.at - a.at);
-  await Promise.all(saved.slice(SAVED_RESULTS_KEPT - 1).map(({ name }) => unlink(join(dir, name))));
-}
-
-/** A result over the limit is kept whole (secrets masked by `scrub`) in `folder`/mcp-results and the model reads its start and the file's path.
- * Without a folder, or when the file cannot be written, it is cut as before. */
-async function savedOrBounded(value: string, tool: string, folder: string | undefined, scrub: (text: string) => string): Promise<string> {
-  const bytes = Buffer.from(value);
-  if (bytes.length <= OUTPUT_BYTES || !folder) return boundedText(value, bytes);
-  try {
-    const dir = join(folder, SAVED_RESULTS_FOLDER);
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    // Security: never follow a link the folder's contents put here to write outside the working folder.
-    if (!(await lstat(dir)).isDirectory()) throw new Error("not a folder");
-    const name = `result-${tool}-${Date.now()}-${randomBytes(3).toString("hex")}.txt`, file = join(dir, name);
-    // Key-shaped values are masked before the result reaches disk, as for every other kept tool result.
-    const kept = scrub(value);
-    await writeFile(file, kept, { flag: "wx", mode: 0o600 });
-    await pruneSavedResults(dir, name).catch(() => {});
-    const kb = Math.ceil(bytes.length / 1024), masked = kept === value ? "" : " (secret-looking values in it are masked)";
-    return `${preview(bytes)}\n[MCP result is ${kb}KB; only the first 50KB is shown above. The full result is saved in ${file}${masked}]`;
-  } catch {
-    return boundedText(value, bytes);
-  }
-}
-
 /** Smaller models fill optional fields with "" instead of omitting them; for these a blank means omitted. */
 const BUILT_IN_BROWSER_BLANK_MEANS_OMITTED: Record<string, readonly string[]> = {
   agent_browser_read: ["url"],
@@ -542,9 +493,10 @@ export function builtInShareRank(origin: { server: string; agents?: boolean }): 
 }
 
 /** Under `schemaProfile` the model reads each tool's schema fitted to its provider; calls are still checked against the full one.
- * A tool result over 50KB is saved whole in `resultFolder`, the bot's working folder, after `scrub` masks secrets (see savedOrBounded). */
+ * A big tool result is saved whole in `outputs`' chat folder after `scrub` masks secrets; without one the model sees its start. */
 export async function mountChatTools(integrations: SendTurnInput["integrations"], signal: AbortSignal, computerUse = false, toolScope?: ToolScope, callTimeoutMs: number = DEFAULT_CALL_MS,
-  schemaProfile?: ToolSchemaProfile, resultFolder?: string, scrub: (text: string) => string = redactSecretsInText): Promise<ChatToolSession> {
+  schemaProfile?: ToolSchemaProfile, outputs?: Owner, scrub: (text: string) => string = redactSecretsInText): Promise<ChatToolSession> {
+  const shown = (text: string) => outputs ? saveToolOutput(outputs, text, { redact: scrub }).text : Buffer.byteLength(text) <= SPILL_BYTES ? text : unsavedOutput(scrub(text));
   const parsed = parseToolScope(toolScope);
   if (!parsed.ok) throw new ChatToolMountError(parsed.error, "tool_scope_invalid");
   const scope = parsed.scope;
@@ -827,7 +779,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       }
       if (result.structuredContent !== undefined) parts.push(JSON.stringify(result.structuredContent));
       if (unsupported) parts.unshift(`[${unsupported} unsupported MCP content item(s) omitted. The operation may have taken effect, but its full result cannot be represented; inspect its state before retrying.]`);
-      return { text: await savedOrBounded(parts.join("\n") || (images.length ? "Screenshot captured." : "(empty result)"), chatToolName(tool.server, tool.name), resultFolder, scrub), ok: result.isError !== true && unsupported === 0,
+      return { text: shown(parts.join("\n") || (images.length ? "Screenshot captured." : "(empty result)")), ok: result.isError !== true && unsupported === 0,
         ...(images.length ? { images } : {}) };
     } catch (error) {
       if (callSignal.aborted && !signal.aborted && !closed) throw aborted();
@@ -842,7 +794,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       return { ok: false, text: serverStoppedNow(tool.server, error instanceof Error ? error.message : "MCP transport failed; execution outcome may be uncertain") };
     }
   };
-  const answer = (result: DirectoryResult): ChatToolResult => ({ text: boundedText(result.content.map((part) => part.text).join("\n")), ok: result.isError !== true });
+  const answer = (result: DirectoryResult): ChatToolResult => ({ text: shown(result.content.map((part) => part.text).join("\n")), ok: result.isError !== true });
   return {
     definitions, skipped, trimmed, budget, validate, view, close,
     parallel(calledName, calledArgs) {

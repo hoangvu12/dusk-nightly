@@ -608,7 +608,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           // Codex starts MCP children with only a few env names.
           const proxy = turn.toolScope === undefined && "url" in server
             ? mcpStdioServer(server, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(directory ? { directory: { name } } : {}), configEnvName: `DUSK_REMOTE_MCP_CONFIG_${hash}`, sourceEnv: env, apps })
-            : gateServer({ name, server, threadId, budget: 0, toolScope: turn.toolScope, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, configEnvName: `DUSK_GATE_CONFIG_${hash}`, directory, sourceEnv: env, apps });
+            : gateServer({ name, server, botId: turn.botId, threadId, budget: 0, toolScope: turn.toolScope, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, configEnvName: `DUSK_GATE_CONFIG_${hash}`, directory, sourceEnv: env, apps });
           if (proxy && directory) directoryMounts.add(mountName);
           if (!proxy) return null;
           const shared = { ...proxy.env };

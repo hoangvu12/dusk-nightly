@@ -69,6 +69,8 @@ export interface SaveOptions {
   /** what an upstream step already left out before dusk saw the output */
   sourceCut?: string;
   redact?: (text: string) => string;
+  /** a server's own lower result limit: the most shown inline, whether whole or as a preview */
+  inline?: number;
 }
 
 export interface SavedOutput { path: string; bytes: number; lines: number; truncated: boolean }
@@ -78,7 +80,8 @@ export interface ToolOutput { text: string; saved?: SavedOutput }
  * its path, size and opening bytes. */
 export function saveOutputIn(folder: () => string, text: string, options: SaveOptions = {}): ToolOutput {
   const redact = options.redact ?? redactSecretsInText;
-  if (!options.force && Buffer.byteLength(text) <= SPILL_BYTES) {
+  const [spill, preview] = [Math.min(SPILL_BYTES, options.inline ?? SPILL_BYTES), Math.min(PREVIEW_BYTES, options.inline ?? PREVIEW_BYTES)];
+  if (!options.force && Buffer.byteLength(text) <= spill) {
     return { text: options.sourceCut ? `${text}\n[Before dusk saw it, ${options.sourceCut}]` : text };
   }
   const whole = readable(redact(text));
@@ -88,7 +91,7 @@ export function saveOutputIn(folder: () => string, text: string, options: SaveOp
     ...(options.sourceCut ? [`Before dusk saw it, ${options.sourceCut}`] : []),
     ...(cut ? [`The output passed ${formatted(FILE_MAX_BYTES)} bytes, so the file stops there.`] : []),
   ].join(" ");
-  const shown = Buffer.byteLength(body) <= SPILL_BYTES ? body : utf8Prefix(body, PREVIEW_BYTES);
+  const shown = Buffer.byteLength(body) <= spill ? body : utf8Prefix(body, preview);
   try {
     const path = publish(folder(), body);
     const saved = { path, bytes: Buffer.byteLength(body), lines: lineCount(body), truncated: cut || Boolean(options.sourceCut) };
