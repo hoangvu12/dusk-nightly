@@ -126,6 +126,7 @@ describe("removing E2B from Computers", () => {
       const added = await api(laptopC, "/api/computers", { method: "POST", body: { name: "Studio box", address, secret: BOX_KEY } });
       expect(added.status, JSON.stringify(added.body)).toBe(201);
       await moveTo(desktopD, laptopC, bot.id);
+      expect(await within(async () => sandbox!.state, (state) => state === "paused")).toBe("paused");
       expect(await botOn(laptopC, bot.id), "still on Auto").not.toHaveProperty("computer");
       await api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
       expect(sandboxesOf(bot.id), "the same sandbox").toEqual([sandbox]);
