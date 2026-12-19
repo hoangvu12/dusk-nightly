@@ -21,7 +21,6 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 /** Longer than the relay's own 30 s with treg (dusk-cloud X_TIMEOUT_MS): the relay's answer, counted or given
  * back, arrives before this side gives up and falls back to a second, also counted, call. */
 export const X_CLIENT_TIMEOUT_MS = 35_000;
-const RESULT_BUDGET = 22_000;
 
 /** treg catalog ids: the cheapest scraper for each job, then treg's routed
  * endpoint for the same job (identity fields only, one page). The relay serves
@@ -283,14 +282,6 @@ function cursorOf(answer: Row): string | undefined {
 }
 
 /** How many leading posts fit in `budget` characters of JSON. */
-function fitting(posts: XPost[], budget: number): number {
-  let used = 0;
-  for (let i = 0; i < posts.length; i++) {
-    used += JSON.stringify(posts[i]).length + 1;
-    if (used > budget) return i;
-  }
-  return posts.length;
-}
 
 function newestOf(posts: XPost[]): string | undefined {
   let newest: bigint | undefined;
@@ -322,7 +313,7 @@ export function errorFor(status: number, body: unknown): XResearchError {
 const unavailable = () => new XResearchError("unavailable", X_MESSAGES.unavailable);
 
 /** Posts read from one page, newest first or in the source's order, as one answer: only those newer than `sinceId`,
- * at most `limit`, within the result budget; `more` once anything was cut. */
+ * at most `limit`; `more` once any were left out. */
 export function postList(posts: readonly XPost[], options: { limit: number; sinceId?: string; more?: boolean; freshness?: "days"; note?: string }): XPostList {
   const since = options.sinceId === undefined ? undefined : BigInt(options.sinceId);
   const seen = new Set<string>();
@@ -330,11 +321,6 @@ export function postList(posts: readonly XPost[], options: { limit: number; sinc
   let more = options.more ?? false;
   if (kept.length > options.limit) {
     kept.length = options.limit;
-    more = true;
-  }
-  const fit = fitting(kept, RESULT_BUDGET);
-  if (fit < kept.length) {
-    kept.length = fit;
     more = true;
   }
   return {
@@ -346,11 +332,10 @@ export function postList(posts: readonly XPost[], options: { limit: number; sinc
   };
 }
 
-/** A post and the replies that fit beside it. */
+/** A post and its replies. */
 export function withReplies(post: XPost, replies: readonly XPost[] | undefined, more = false): XPostWithReplies {
   if (!replies) return { post };
-  const fit = fitting([...replies], RESULT_BUDGET - JSON.stringify(post).length);
-  return { post, replies: replies.slice(0, fit), moreReplies: more || fit < replies.length };
+  return { post, replies: [...replies], moreReplies: more };
 }
 
 /** What treg's own refusal says, from its JSON `detail` (a sentence, or `{error, message}`) or `message`. */
@@ -516,11 +501,6 @@ export function createXRelayClient(options: { url: string; token: string; own?: 
       posts.length = opts.limit;
       more = true;
     }
-    const fit = fitting(posts, RESULT_BUDGET);
-    if (fit < posts.length) {
-      posts.length = fit;
-      more = true;
-    }
     return { newestId: newestOf(posts), more, posts };
   }
 
@@ -549,8 +529,7 @@ export function createXRelayClient(options: { url: string; token: string; own?: 
         () => list(TREG_X_ENDPOINTS.replies, { url }, { limit: REPLIES_PAGE, newestFirst: false, keepReplies: true, paged: true, pages: 1 }),
         () => list(TREG_X_ENDPOINTS.repliesRouted, { tweet_id: id }, { limit: REPLIES_PAGE, newestFirst: false, keepReplies: true, paged: false, pages: 1 }),
       );
-      const fit = fitting(page.posts, RESULT_BUDGET - JSON.stringify(post).length);
-      return { post, replies: page.posts.slice(0, fit), moreReplies: page.more || fit < page.posts.length };
+      return { post, replies: page.posts, moreReplies: page.more };
     },
     async profile(handle) {
       // Routed already: treg tries each scraper and answers one normalized

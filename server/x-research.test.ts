@@ -280,28 +280,25 @@ describe("search", () => {
 });
 
 describe("result size", () => {
-  it("keeps a big answer under the agents result cap, newest id and more first", async () => {
+  it("keeps every post of a big answer, newest id and more first", async () => {
     const rows = Array.from({ length: 50 }, (_, i) => searchRow(String(1000 - i), { text: "x".repeat(900) }));
     const { fetcher } = fakeFetch({ body: anyapi({ items: rows, nextCursor: "" }) });
     const result = await clientWith(fetcher).search({ query: "maus", sort: "latest", limit: 50 });
-    expect(JSON.stringify(result).length).toBeLessThanOrEqual(22_000);
     expect(Object.keys(result).slice(0, 2)).toEqual(["newestId", "more"]);
-    expect(result.posts.length).toBeLessThan(50);
-    expect(result.posts[0]!.id).toBe("1000");
+    expect(result.posts.map((post) => post.id)).toEqual(rows.map((_, i) => String(1000 - i)));
     expect(result.newestId).toBe("1000");
-    expect(result.more).toBe(true);
+    expect(result.more).toBe(false);
   });
 
-  it("trims a post's replies the same way", async () => {
+  it("keeps every reply of a post", async () => {
     const replies = Array.from({ length: 20 }, (_, i) => ({ authorHandle: "r", id: String(500 + i), text: "y".repeat(1_400) }));
     const { fetcher } = fakeFetch(
       { body: { output: { found: true, data: { id: "42", text: "hello" } } } },
       { body: anyapi({ items: replies, nextCursor: "" }) },
     );
     const result = await clientWith(fetcher).post({ id: "42", replies: true });
-    expect(JSON.stringify(result).length).toBeLessThanOrEqual(22_000);
-    expect(result.replies!.length).toBeLessThan(20);
-    expect(result.moreReplies).toBe(true);
+    expect(result.replies!.map((reply) => reply.id)).toEqual(replies.map((reply) => reply.id));
+    expect(result.moreReplies).toBe(false);
   });
 });
 

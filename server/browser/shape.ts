@@ -79,11 +79,12 @@ export function snapshotText(parts: SnapshotParts): string {
 }
 
 /** Every text part fits the result budget, with a hint to narrow the next read. */
-export function shapeResult(result: ToolResult, toolName: string, budget = DEFAULT_BROWSER_RESULT_BUDGET): ToolResult {
+export function shapeResult(result: ToolResult, toolName: string, save?: (text: string) => string, budget = DEFAULT_BROWSER_RESULT_BUDGET): ToolResult {
   return {
     ...result,
     content: result.content.map((part) => {
       if (part.type !== "text") return part;
+      if (save) return { ...part, text: save(asPageRecords(part, part.text)) };
       const outcome = trimResultText({ text: part.text, budget, toolName });
       const text = asPageRecords(part, outcome.text);
       return { ...part, text: outcome.trimmed ? text + NARROWING_HINT : text };
