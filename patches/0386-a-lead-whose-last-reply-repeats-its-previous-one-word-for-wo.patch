@@ -1,0 +1,27 @@
+From 599b96982c739c8cd36ab46992151031cb60ede0 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 01:29:09 +0000
+Subject: [PATCH] A lead whose last reply repeats its previous one word for
+ word reports that reply to its requester again: a send the chat drops as
+ already shown still counts as the turn's reply
+
+---
+ server/index.ts | 5 ++---
+ 1 file changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/server/index.ts b/server/index.ts
+index ecef73db31eaa43fb65188da0750ea8d39068613..83c4e064c9c5d9e2ae7deeccd205cd3104887b44 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -6982,9 +6982,8 @@ bus.subscribe((event: RuntimeEvent) => {
+     const owner = bot ? directRequestOwners.get(event.threadId) : undefined; const shown = withoutStaleGreetingIn(store.activePath(event.threadId), owner?.automation ? undefined : owner?.messageId, pendingCheckCard(store.activePath(event.threadId), speaker?.botId ?? bot?.id) ? withoutCheckAsk(voiced.text) : voiced.text);
+     const repeated = !shown.trim() || repeatedBubble(store.activePath(event.threadId), shown, Date.now(), speaker?.botId ?? bot?.id, turnId);
+     if (sent) turnSends.landed(event.threadId, sent, repeated ? "repeated" : "posted");
+-    if (repeated) return;
+-    pushMessage({ role: "bot", kind: "text", text: shown, turnId });
+-    lastReply.set(event.threadId, shown);
++    if (!repeated) pushMessage({ role: "bot", kind: "text", text: shown, turnId });
++    if (shown.trim()) lastReply.set(event.threadId, shown);
+   };
+   const landParkedFiles = (stopped: boolean) => {
+     const key = turnAttachmentKey(event.threadId, event.turnId);

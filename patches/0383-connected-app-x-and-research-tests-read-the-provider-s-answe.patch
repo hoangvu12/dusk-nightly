@@ -1,0 +1,125 @@
+From 89471f0130a848a37d39181087c1617e21fb9485 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 01:15:45 +0000
+Subject: [PATCH] Connected-app, X and research tests read the provider's
+ answer inside its records block, with dusk bot's own fields outside it
+
+---
+ server/connected-app-tools.e2e.test.ts |  5 +++--
+ server/trust-controls.e2e.test.ts      |  3 ++-
+ server/x-research.e2e.test.ts          | 18 ++++++++++++------
+ 3 files changed, 17 insertions(+), 9 deletions(-)
+
+diff --git a/server/connected-app-tools.e2e.test.ts b/server/connected-app-tools.e2e.test.ts
+index b8b04b7e75f82b33f2f37f274af07868682ad3f7..b03b707dee752d10f1464da1c8f2bac724e6404c 100644
+--- a/server/connected-app-tools.e2e.test.ts
++++ b/server/connected-app-tools.e2e.test.ts
+@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
+ import { expect, it } from "vitest";
+ 
+ import { launchVerificationServer } from "../scripts/control-dusk.ts";
++import { recordsBody } from "./records-block.ts";
+ import { startFakeConnectedApps } from "./testing/fake-connected-apps.ts";
+ 
+ type Bridge = { command: string; args: string[]; env: Record<string, string> };
+@@ -70,7 +71,7 @@ it("a bot given Gmail by its app switch reaches gmail.search_emails by name on C
+     const onClaude = await ask(claudeDump.mcpConfig.mcpServers.composio, { name: "gmail.search_emails", arguments: { query: "from:ada@example.test" } });
+     expect(onClaude.names).toEqual(expect.arrayContaining(["gmail.search_emails", "gmail.read_email", "gmail.read_email_thread", "googlecalendar.list_events"]));
+     expect(onClaude.names, "a read-only app offers no tool that writes").not.toContain("gmail.send_email");
+-    expect(JSON.parse(onClaude.answer.result.content[0].text).messages[0]).toMatchObject({ messageId: "m-ada", subject: "Q3 numbers" });
++    expect(JSON.parse(recordsBody(onClaude.answer.result.content[0].text)).messages[0]).toMatchObject({ messageId: "m-ada", subject: "Q3 numbers" });
+     expect(apps.calls.at(-1)).toMatchObject({ tool: "GMAIL_FETCH_EMAILS", arguments: { user_id: "me", query: "from:ada@example.test" } });
+     writeFileSync(gate, "");
+     await expect.poll(async () => (await api("GET", `/api/threads/${bot.threadId}/messages`)).messages
+@@ -97,7 +98,7 @@ it("a bot given Gmail by its app switch reaches gmail.search_emails by name on C
+     const plain = (names: string[]) => names.filter((name) => /^(gmail|googlecalendar)[._]/.test(name)).map((name) => name.replace(".", "_")).sort();
+     expect(plain(onAcp.names), "the same tools under the same names").toEqual(plain(onClaude.names));
+     expect(onAcp.names).toContain("gmail_search_emails");
+-    expect(JSON.parse(onAcp.answer.result.content[0].text).messages[0]).toMatchObject({ messageId: "m-ada" });
++    expect(JSON.parse(recordsBody(onAcp.answer.result.content[0].text)).messages[0]).toMatchObject({ messageId: "m-ada" });
+   } finally {
+     await fixture.close();
+     await apps.close();
+diff --git a/server/trust-controls.e2e.test.ts b/server/trust-controls.e2e.test.ts
+index 1f8bbef68d2a569696a5b74a82f11e39c006daff..5df5240fdc227c6d2189d2bc984e6c98dfcbc2a4 100644
+--- a/server/trust-controls.e2e.test.ts
++++ b/server/trust-controls.e2e.test.ts
+@@ -5,6 +5,7 @@ import { join } from "node:path";
+ import { fileURLToPath } from "node:url";
+ import { afterAll, beforeAll, expect, it } from "vitest";
+ import { launchVerificationServer, verificationServerEnvironment, type VerificationServer } from "../scripts/control-dusk.ts";
++import { recordsText } from "./records-block.ts";
+ import { SessionRegistry } from "./sessions.ts";
+ import { waitForExit } from "./testing/cleanup.ts";
+ 
+@@ -566,7 +567,7 @@ it("tells a scoped bot its multi-execute arguments were unreadable, not that it
+   expect(text).toContain("tools: [{ tool_slug, arguments }]");
+   expect(relayed).toHaveLength(before);
+   const resent = await relay(token, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: {} }] });
+-  expect(resent.body.result.content[0].text).toBe("relay-ok");
++  expect(resent.body.result.content[0].text).toBe(recordsText("a connected app", "relay-ok"));
+   expect(relayed).toHaveLength(before + 1);
+ });
+ 
+diff --git a/server/x-research.e2e.test.ts b/server/x-research.e2e.test.ts
+index f790e2e4aed36d4138a420d71d4fbe87d2ac35cb..ab174b06deadb3668cde53c92afa012d3897c068 100644
+--- a/server/x-research.e2e.test.ts
++++ b/server/x-research.e2e.test.ts
+@@ -8,6 +8,7 @@ import { join } from "node:path";
+ import { expect, it } from "vitest";
+ import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
+ import { request } from "../scripts/mcp-server.ts";
++import { recordsBody } from "./records-block.ts";
+ 
+ interface Seen { method: string; path: string; authorization: string | undefined; tregToken: string | undefined; idempotencyKey: string | undefined; body: unknown; startedAt: number; finishedAt?: number }
+ const RELAY_PATH = "/api/cloud/services/x", PLAN_TOKEN = "dusk_x_e2e_fixture", OWN_KEY = "treg_e2e_own_key";
+@@ -27,6 +28,11 @@ const PEOPLE_ROW = { id: "apollo.people.search", name: "Find people", method: "G
+ const PROBE = `${RELAY_PATH}/research/search`;
+ const isProbe = (seen: Seen) => seen.method === "GET" && seen.path === PROBE;
+ 
++const ownFieldsAndRecords = (text: string) => {
++  const start = text.indexOf("[Records from ");
++  return { own: start > 0 ? JSON.parse(text.slice(0, start)) : {}, records: JSON.parse(recordsBody(text.slice(start))) };
++};
++
+ /** treg at the root (own key, X-Treg-Token) and the relay under RELAY_PATH (plan token, bearer). Anything else is a 404. */
+ async function serveStub(seen: Seen[], options: { researchOff?: boolean } = {}): Promise<{ server: Server; url: string }> {
+   const server = createServer((req, res) => {
+@@ -106,7 +112,7 @@ async function withFixture(test: (f: any) => Promise<void>, options: { plan: boo
+           results: evidence.filter((entry: any) => entry.step).map((entry: any) => {
+             if (options.failing) return entry.response.result.content[0].text;
+             expect(entry.response.result.isError, entry.response.result.content?.[0]?.text).toBeFalsy();
+-            return JSON.parse(entry.response.result.content[0].text);
++            return ownFieldsAndRecords(entry.response.result.content[0].text);
+           }),
+         };
+       },
+@@ -151,8 +157,8 @@ it("with the person's own treg key, every bot has the tools by default and calls
+   expect(bot.xResearch).toBeUndefined();
+   const { tools, results } = await f.turn(bot, [SEARCH, PEOPLE]);
+   expect(tools).toEqual(expect.arrayContaining(MOUNTED_RESEARCH_TOOLS));
+-  expect(results[0].posts).toEqual([expect.objectContaining({ id: "2107987482155561188", author: "@maus", text: "Dusk searched X" })]);
+-  expect(results[1]).toEqual({ result: { people: [{ name: "Maus" }] }, cost: "$0.0020", callId: "call-e2e" });
++  expect(results[0].records.posts).toEqual([expect.objectContaining({ id: "2107987482155561188", author: "@maus", text: "Dusk searched X" })]);
++  expect(results[1]).toEqual({ own: { cost: "$0.0020", callId: "call-e2e" }, records: { result: { people: [{ name: "Maus" }] } } });
+   const calls = f.seen.filter((seen: Seen) => !seen.path.startsWith("/auth/") && !seen.path.startsWith("/orgs/"));
+   expect(calls.map((seen: Seen) => [seen.method, seen.path, seen.tregToken, seen.authorization])).toEqual([
+     ["POST", "/call/anyapi.x.search.posts", OWN_KEY, undefined],
+@@ -172,8 +178,8 @@ it("with only a Cloud plan, calls go through the relay with the plan's token, an
+   expect((await f.turn(off, [])).tools).not.toContain("x_search");
+   const { tools, results } = await f.turn(on, [SEARCH, PEOPLE]);
+   expect(tools).toEqual(expect.arrayContaining(MOUNTED_RESEARCH_TOOLS));
+-  expect(results[0].newestId).toBe("2107987482155561188");
+-  expect(results[1]).toEqual({ result: { people: [{ name: "Maus" }] }, cost: "$0.0020" });
++  expect(results[0].own.newestId).toBe("2107987482155561188");
++  expect(results[1]).toEqual({ own: { cost: "$0.0020" }, records: { result: { people: [{ name: "Maus" }] } } });
+   // The server asked once, at start, whether research is on, with a request that spends nothing.
+   expect(f.seen.filter(isProbe).map((seen: Seen) => seen.authorization)).toEqual([`Bearer ${PLAN_TOKEN}`]);
+   const calls = f.seen.filter((seen: Seen) => !isProbe(seen));
+@@ -214,5 +220,5 @@ it("with a Cloud plan whose relay has research off, bots get x_search and not th
+   const { tools, results } = await f.turn(bot, [SEARCH]);
+   expect(tools).toContain("x_search");
+   for (const tool of ["web_search_many", "research_search", "research_endpoint", "research_call"]) expect(tools).not.toContain(tool);
+-  expect(results[0].newestId).toBe("2107987482155561188");
++  expect(results[0].own.newestId).toBe("2107987482155561188");
+ }, { plan: true, ownKey: false, researchOff: true }), 90_000);

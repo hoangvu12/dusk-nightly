@@ -1,0 +1,24 @@
+From b3fa22fde817852dc41352463ba580c6e9257eb8 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 01:15:45 +0000
+Subject: [PATCH] The Action catalog lists the app's background model-list
+ refresh and the desktop app's artifacts server link as routes that are not
+ Actions
+
+---
+ server/action-catalog/index.ts | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/server/action-catalog/index.ts b/server/action-catalog/index.ts
+index 1bad814d0a12b98b2ca75bd4d87231f029e04fc3..4588f4235aa90c0d4e2a3ff00ca4823e9dcdf6a6 100644
+--- a/server/action-catalog/index.ts
++++ b/server/action-catalog/index.ts
+@@ -141,6 +141,8 @@ export const NOT_ACTIONS: readonly ({ route: string; reason: string } | { prefix
+   { route: "/api/webhooks/public-origin", reason: "set by the desktop app" },
+   { route: "/api/dashboard/experience", reason: "sent by the app on its own" },
+   { route: "/api/dashboard/usage-notes", reason: "sent by the app on its own" },
++  { route: "/api/instances/refresh-models", reason: "sent by the app on its own when a model picker opens or it comes back" },
++  { route: "/api/artifacts/link", reason: "the desktop app linking a self-hosted server to its owner's account" },
+   { route: "/api/team-map", reason: "no screen calls it" },
+   { route: "/api/app-tokens/callback", reason: "an OAuth callback" },
+   { route: "/api/app-tokens", reason: "a prefix check; its routes are entries" },

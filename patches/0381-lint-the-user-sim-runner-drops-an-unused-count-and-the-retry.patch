@@ -1,0 +1,46 @@
+From 948a48e74864d978884119e50aacb8e6c9af55c2 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 00:59:08 +0000
+Subject: [PATCH] Lint: the user-sim runner drops an unused count, and the
+ retry-candidate script strips terminal colours with Node's
+ stripVTControlCharacters instead of a control-character regex
+
+---
+ scripts/testing/ci-retry-candidates.mjs | 4 ++--
+ scripts/user-sim/run.ts                 | 1 -
+ 2 files changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/scripts/testing/ci-retry-candidates.mjs b/scripts/testing/ci-retry-candidates.mjs
+index d3be57520efbfb26b5d8e8eac3e18008db0bff33..006913a254c4d28531c1c2c58cf5c2db82095f77 100644
+--- a/scripts/testing/ci-retry-candidates.mjs
++++ b/scripts/testing/ci-retry-candidates.mjs
+@@ -1,7 +1,7 @@
+ import { execFile } from "node:child_process";
+ import { resolve } from "node:path";
+ import { fileURLToPath } from "node:url";
+-import { parseArgs, promisify } from "node:util";
++import { parseArgs, promisify, stripVTControlCharacters } from "node:util";
+ import { findRetryEntry, loadRetryList } from "./ci-retry-list.mjs";
+ 
+ export const EXPIRES_AFTER_DAYS = 60;
+@@ -12,7 +12,7 @@ const FAILED = new Set(["failure", "timed_out"]);
+ /** @param {string} log */
+ function failedTests(log) {
+   return log.split("\n").flatMap((raw) => {
+-    const line = raw.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").replace(/\u001b\[[0-9;]*m/g, "");
++    const line = stripVTControlCharacters(raw.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, ""));
+     const match = /^\s*FAIL\s+(\S+) > (.+?)\s*$/.exec(line);
+     return match ? [{ file: match[1], test: match[2] }] : [];
+   });
+diff --git a/scripts/user-sim/run.ts b/scripts/user-sim/run.ts
+index 0f2ac20412cce376c330e406eb1e05c7a3e556e9..9cff31742f46f009f058f5d5012479b0ee3ff99d 100644
+--- a/scripts/user-sim/run.ts
++++ b/scripts/user-sim/run.ts
+@@ -228,7 +228,6 @@ async function runScenario(s: Scenario, run: number): Promise<Record<string, unk
+       while (Date.now() < deadline && await busy()) await sleep(4_000);
+     };
+ 
+-    const chatSteps = s.steps.filter((st) => "chat" in st).length;
+     let chatIndex = 0;
+     let advancedFrom: number | null = null;
+     for (const step of s.steps as Step[]) {

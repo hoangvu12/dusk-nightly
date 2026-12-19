@@ -1,0 +1,182 @@
+From 19517d3860317c8d433d536ba44ba59def5863c4 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 02:14:54 +0000
+Subject: [PATCH] The turn tests' fake providers answer through send_message
+ with end_turn: true, since a bot's plain text no longer reaches the chat
+
+---
+ server/api-turn-budget.e2e.test.ts        |  9 +++++++--
+ server/live-approval.e2e.test.ts          | 10 +++++++---
+ server/rate-limit-wait.e2e.test.ts        |  4 +++-
+ server/routine-midrun-message.e2e.test.ts | 11 ++++++++---
+ server/routine-shared-chat.e2e.test.ts    |  9 +++++++--
+ server/runtime-roots.e2e.test.ts          |  7 +++++--
+ server/testing/fake-custom-acp-models.ts  | 10 +++++++---
+ 7 files changed, 44 insertions(+), 16 deletions(-)
+
+diff --git a/server/api-turn-budget.e2e.test.ts b/server/api-turn-budget.e2e.test.ts
+index 3e82cea751da079ade6459b3b537920c0e787511..1ceec6d99516f3da58f8ab4a499164f238a77bb8 100644
+--- a/server/api-turn-budget.e2e.test.ts
++++ b/server/api-turn-budget.e2e.test.ts
+@@ -85,9 +85,14 @@ it("keeps an API engine's per-request prompt bounded, its prefix stable, its ear
+       const call = { index: 0, id: `call-${main.length}`, type: "function", function: { name: tool, arguments: JSON.stringify({ batch: batch * 10 + n }) } };
+       res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
+     };
++    const send = (words: string) => {
++      res.writeHead(200, { "content-type": "text/event-stream" });
++      const call = { index: 0, id: `send-${main.length}`, type: "function", function: { name: "agents_send_message", arguments: JSON.stringify({ text: words, end_turn: true }) } };
++      res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
++    };
+     if (/batch \d+/.test(asked) && resultsSince < ROUNDS) return callTool(resultsSince);
+-    if (/batch \d+/.test(text(person?.content))) return say(`Batch ${batch} is through: ${"orders ORD-1 to ORD-160 were checked and the posted ones match the shop's list. ".repeat(8)}`);
+-    return say("Yes, all the orders are posted and there are none left to do.");
++    if (/batch \d+/.test(text(person?.content))) return send(`Batch ${batch} is through: ${"orders ORD-1 to ORD-160 were checked and the posted ones match the shop's list. ".repeat(8)}`);
++    return send("Yes, all the orders are posted and there are none left to do.");
+   });
+   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+   const address = upstream.address();
+diff --git a/server/live-approval.e2e.test.ts b/server/live-approval.e2e.test.ts
+index bca85128e35e50dd35ce006ea5d95089d2f1c822..25161c6b9d5f9e0d23a75c210ab9ab63022b56d6 100644
+--- a/server/live-approval.e2e.test.ts
++++ b/server/live-approval.e2e.test.ts
+@@ -46,9 +46,13 @@ it("applies a level picked while the bot is working to its next tool call, and l
+     // a side call without the fixture's tool (a quick ack, a title) is answered at once and never held
+     const first = Boolean(name) && !body.messages.some((message) => message.role === "tool");
+     if (first) await new Promise<void>((resolve) => { release = resolve; held = true; });
+-    const delta = first ? { tool_calls: [{ index: 0, id: "write-1", type: "function", function: { name, arguments: "{}" } }] } : { content: "Fixture finished." };
+-    res.setHeader("content-type", "text/event-stream");
+-    res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: first ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`);
++    const reply = (delta: unknown, finish: string) => {
++      res.setHeader("content-type", "text/event-stream");
++      res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\ndata: [DONE]\n\n`);
++    };
++    if (first) return reply({ tool_calls: [{ index: 0, id: "write-1", type: "function", function: { name, arguments: "{}" } }] }, "tool_calls");
++    if (!body.tools?.length) return reply({ content: "Fixture finished." }, "stop");
++    reply({ tool_calls: [{ index: 0, id: "send-1", type: "function", function: { name: "agents_send_message", arguments: JSON.stringify({ text: "Fixture finished.", end_turn: true }) } }] }, "tool_calls");
+   });
+   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+   const address = upstream.address();
+diff --git a/server/rate-limit-wait.e2e.test.ts b/server/rate-limit-wait.e2e.test.ts
+index b0637c9c0f17c6af215a283e9bed2ddf81e4e668..0832486158e98d4df2730aa691111a00b71463b0 100644
+--- a/server/rate-limit-wait.e2e.test.ts
++++ b/server/rate-limit-wait.e2e.test.ts
+@@ -39,8 +39,10 @@ async function startProvider(): Promise<Provider> {
+         res.writeHead(402, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "Insufficient balance" } }));
+         return;
+       }
++      const send = { index: 0, id: `send-${provider.requests.length}`, type: "function", function: { name: "agents_send_message", arguments: JSON.stringify({ text: "fixture reply", end_turn: true }) } };
++      const choice = (JSON.parse(raw) as { tools?: unknown[] }).tools?.length ? { delta: { tool_calls: [send] }, finish_reason: "tool_calls" } : { delta: { content: "fixture reply" }, finish_reason: "stop" };
+       res.writeHead(200, { "content-type": "text/event-stream" });
+-      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "fixture reply" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
++      res.end(`data: ${JSON.stringify({ choices: [choice] })}\n\ndata: [DONE]\n\n`);
+     });
+   });
+   await new Promise<void>((resolve) => provider.server.listen(0, "127.0.0.1", resolve));
+diff --git a/server/routine-midrun-message.e2e.test.ts b/server/routine-midrun-message.e2e.test.ts
+index cd986aad6ad83bf4c027d15fa0b8c9d34c90b2a0..38b27c0a98b86c49b6720202e52f1f0039b957e3 100644
+--- a/server/routine-midrun-message.e2e.test.ts
++++ b/server/routine-midrun-message.e2e.test.ts
+@@ -36,18 +36,23 @@ it("keeps a routine's turn its own when the person writes in the starred chat mi
+     const request = JSON.parse(raw) as ChatRequest;
+     const frame = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+     const say = (words: string) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.end(frame({ content: words }, "stop") + "data: [DONE]\n\n"); };
++    const send = (words: string) => {
++      res.writeHead(200, { "content-type": "text/event-stream" });
++      const call = { index: 0, id: `send-${request.messages.length}`, type: "function", function: { name: "agents_send_message", arguments: JSON.stringify({ text: words, end_turn: true }) } };
++      res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
++    };
+     if (request.messages[0]?.role !== "system" || !request.tools?.length) return say("Summary: the bot posts fruit lines.");
+     const lastUser = request.messages.findLastIndex((message) => message.role === "user");
+     const asked = text(request.messages[lastUser]?.content);
+-    if (asked.includes("2+2")) return say("4");
+-    if (!asked.includes("DURIAN")) return say("Done.");
++    if (asked.includes("2+2")) return send("4");
++    if (!asked.includes("DURIAN")) return send("Done.");
+     if (!request.messages.slice(lastUser).some((message) => message.role === "tool")) {
+       const tool = request.tools.find((entry) => entry.function.name.endsWith("count_letters"))!.function.name;
+       res.writeHead(200, { "content-type": "text/event-stream" });
+       const call = { index: 0, id: "call-durian", type: "function", function: { name: tool, arguments: JSON.stringify({ word: "durian" }) } };
+       return res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
+     }
+-    return say("DURIAN 6");
++    return send("DURIAN 6");
+   });
+   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+   const address = upstream.address();
+diff --git a/server/routine-shared-chat.e2e.test.ts b/server/routine-shared-chat.e2e.test.ts
+index cd3e7b622c94cd4dc4552557a463c06c3859eb1b..9727f7fc47af2a48fbd59db6dc3a965d0a0a5b7e 100644
+--- a/server/routine-shared-chat.e2e.test.ts
++++ b/server/routine-shared-chat.e2e.test.ts
+@@ -37,11 +37,16 @@ it("runs several routines of one bot through its starred chat one at a time, eac
+     const request = JSON.parse(raw) as ChatRequest;
+     const frame = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+     const say = (words: string) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.end(frame({ content: words }, "stop") + "data: [DONE]\n\n"); };
++    const send = (words: string) => {
++      res.writeHead(200, { "content-type": "text/event-stream" });
++      const call = { index: 0, id: `send-${request.messages.length}`, type: "function", function: { name: "agents_send_message", arguments: JSON.stringify({ text: words, end_turn: true }) } };
++      res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
++    };
+     await new Promise((resolve) => setTimeout(resolve, Math.round(Buffer.byteLength(raw) / 400)));
+     if (request.messages[0]?.role !== "system" || !request.tools?.length) return say("Summary: the bot runs order batch jobs.");
+     const lastUser = request.messages.findLastIndex((message) => message.role === "user");
+     const job = Number(/Batch job (\d+):/.exec(text(request.messages[lastUser]?.content))?.[1] ?? 0);
+-    if (!job) return say("Done.");
++    if (!job) return send("Done.");
+     const steps = request.messages.slice(lastUser).filter((message) => message.role === "tool").length;
+     if (steps === 0) started.push(job);
+     if (steps < STEPS) {
+@@ -50,7 +55,7 @@ it("runs several routines of one bot through its starred chat one at a time, eac
+       const call = { index: 0, id: `call-${job}-${steps}`, type: "function", function: { name: tool, arguments: JSON.stringify({ batch: job * 10 + steps }) } };
+       return res.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
+     }
+-    return say(`Batch job ${job} is through: its reports show 400 orders.`);
++    return send(`Batch job ${job} is through: its reports show 400 orders.`);
+   });
+   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+   const address = upstream.address();
+diff --git a/server/runtime-roots.e2e.test.ts b/server/runtime-roots.e2e.test.ts
+index 2a46235cddcafe38c26a62f237f25dbd7f6eeb38..e55d7794971ca7f870544f8c5e19e6e6e9e167ea 100644
+--- a/server/runtime-roots.e2e.test.ts
++++ b/server/runtime-roots.e2e.test.ts
+@@ -77,8 +77,11 @@ async function loopbackModel() {
+     const frame = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+     const reply = (out: ServerResponse, given: ModelAnswer) => {
+       out.writeHead(200, { "content-type": "text/event-stream" });
+-      out.end("say" in given ? frame({ content: given.say }, "stop") + "data: [DONE]\n\n"
+-        : frame({ tool_calls: [{ index: 0, id: `call_${++callSerial}`, type: "function", function: { name: tool, arguments: JSON.stringify({ query: `list bots, round ${callSerial}` }) } }] }, "tool_calls") + "data: [DONE]\n\n");
++      if ("say" in given && !sent.tools?.length) return out.end(frame({ content: given.say }, "stop") + "data: [DONE]\n\n");
++      const call = "say" in given
++        ? { index: 0, id: `send-${++callSerial}`, type: "function", function: { name: "agents_send_message", arguments: JSON.stringify({ text: given.say, end_turn: true }) } }
++        : { index: 0, id: `call_${++callSerial}`, type: "function", function: { name: tool, arguments: JSON.stringify({ query: `list bots, round ${callSerial}` }) } };
++      out.end(frame({ tool_calls: [call] }, "tool_calls") + "data: [DONE]\n\n");
+     };
+     reply(res, answer(request));
+   });
+diff --git a/server/testing/fake-custom-acp-models.ts b/server/testing/fake-custom-acp-models.ts
+index 789f30440104be5fe6fadd2d53b0d7cd033635a5..d7a01f9e55ae92ab271d28e6b665ec3d61f0a50a 100644
+--- a/server/testing/fake-custom-acp-models.ts
++++ b/server/testing/fake-custom-acp-models.ts
+@@ -13,7 +13,7 @@ const directory = process.env.FAKE_CUSTOM_ACP_DIRECTORY;
+ if (!directory) throw new Error("FAKE_CUSTOM_ACP_DIRECTORY is required");
+ mkdirSync(directory, { recursive: true });
+ const receiptPath = join(directory, "receipts.jsonl");
+-type Session = { model: string; variant: string };
++type Session = { model: string; variant: string; speaksBySend?: boolean };
+ const models = [
+   { id: "glm-5.3", label: "GLM-5.3", variants: ["low", "max"] },
+   { id: "glm-5.3-flash", label: "GLM-5.3-Flash", variants: ["medium", "high"] },
+@@ -88,8 +88,12 @@ for await (const line of createInterface({ input: process.stdin })) {
+       const session = get(params.sessionId);
+       const marker = [...JSON.stringify(params.prompt).matchAll(/ACP_PICKER_[A-Z0-9_]+/g)].at(-1)?.[0] ?? "auxiliary";
+       receipt({ method, sessionId: params.sessionId, marker, ...session });
+-      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params.sessionId,
+-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `fixture:${marker}:${session.model}:${session.variant}` } } } });
++      session.speaksBySend ||= JSON.stringify(params.prompt).includes("Only send_message reaches the person");
++      save(params.sessionId, session);
++      const text = `fixture:${marker}:${session.model}:${session.variant}`;
++      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params.sessionId, update: session.speaksBySend
++        ? { sessionUpdate: "tool_call", toolCallId: randomUUID(), title: "send_message", status: "completed", rawInput: { text, end_turn: true } }
++        : { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
+       respond({ stopReason: "end_turn" });
+     } else if (method === "session/close" || method === "authenticate") {
+       respond({});

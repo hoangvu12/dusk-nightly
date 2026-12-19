@@ -1,0 +1,22 @@
+From 4296d3fd4b3b5abb53a3f4215099b2185b1667d6 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 02:14:54 +0000
+Subject: [PATCH] The Auto E2B move test waits for the old Device to pause the
+ sandbox before the new Device provisions it
+
+---
+ server/e2b-removal.e2e.test.ts | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/server/e2b-removal.e2e.test.ts b/server/e2b-removal.e2e.test.ts
+index 0dadc6a0f43175436d733fa698ab6bb7e1763244..5eab5ce0fc884c96ae37f381a75b8ff39c9518a7 100644
+--- a/server/e2b-removal.e2e.test.ts
++++ b/server/e2b-removal.e2e.test.ts
+@@ -126,6 +126,7 @@ describe("removing E2B from Computers", () => {
+       const added = await api(laptopC, "/api/computers", { method: "POST", body: { name: "Studio box", address, secret: BOX_KEY } });
+       expect(added.status, JSON.stringify(added.body)).toBe(201);
+       await moveTo(desktopD, laptopC, bot.id);
++      expect(await within(async () => sandbox!.state, (state) => state === "paused")).toBe("paused");
+       expect(await botOn(laptopC, bot.id), "still on Auto").not.toHaveProperty("computer");
+       await api(laptopC, `/api/bots/${bot.id}/computer/provision`, { method: "POST", body: {} });
+       expect(sandboxesOf(bot.id), "the same sandbox").toEqual([sandbox]);

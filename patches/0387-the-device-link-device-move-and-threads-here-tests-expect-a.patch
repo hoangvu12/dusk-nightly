@@ -1,0 +1,106 @@
+From f41eca5872daec98c84c206932cf70eebe6e2fd1 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 01:29:09 +0000
+Subject: [PATCH] The device-link, device-move and threads-here tests expect a
+ Device's last-seen time, offline errors that say when it was last seen, the
+ receipt naming desktop-f, and a nested thread's result being its final reply
+ after the thread it opened came back
+
+---
+ server/device-link.e2e.test.ts  | 11 ++++++-----
+ server/device-move.e2e.test.ts  |  2 +-
+ server/threads-here.e2e.test.ts |  6 +++---
+ 3 files changed, 10 insertions(+), 9 deletions(-)
+
+diff --git a/server/device-link.e2e.test.ts b/server/device-link.e2e.test.ts
+index dca3607c8f0d4f6bd8e2089b12b6a7e2fafe5f7a..1cda1981d9e33ad828968381ce11befb1a87879a 100644
+--- a/server/device-link.e2e.test.ts
++++ b/server/device-link.e2e.test.ts
+@@ -4,12 +4,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
+ 
+ import type { DevicesView, WireDevice } from "../shared/device-link.ts";
+ import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
+-import { launchLinkedServers, OFF_TAILNET_ADDRESS, STRANGER_ADDRESS, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { launchLinkedServers, OFF_TAILNET_ADDRESS, recentlyOfflineError, STRANGER_ADDRESS, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ 
+ let linked: LinkedServers;
+ let desktopD: LinkedServer;
+ let serverA: LinkedServer;
+ const { platform } = process;
++const lastSeenAt = expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+ 
+ function linkCall(to: string, from: string, path: string, method = "POST"): Promise<{ status: number; body: any }> {
+   return new Promise((resolve, reject) => {
+@@ -52,9 +53,9 @@ describe("device link", () => {
+   it("each server lists the other, named after its Tailscale host and Always on as a headless server", async () => {
+     expect(await view(desktopD)).toEqual({ tailnet: true, devices: [
+       { id: desktopD.id, name: "desktop-d", platform, online: true, alwaysOn: true, self: true },
+-      { id: serverA.id, name: "server-a", platform, online: true, alwaysOn: true, self: false },
++      { id: serverA.id, name: "server-a", platform, online: true, alwaysOn: true, lastSeenAt, self: false },
+     ] });
+-    expect(await other(serverA)).toEqual({ id: desktopD.id, name: "desktop-d", platform, online: true, alwaysOn: true, self: false });
++    expect(await other(serverA)).toEqual({ id: desktopD.id, name: "desktop-d", platform, online: true, alwaysOn: true, lastSeenAt, self: false });
+   });
+ 
+   it("answers a link call only from the owner's own tailnet identity, and serves no app API on the tailnet", async () => {
+@@ -68,7 +69,7 @@ describe("device link", () => {
+   it("shows a rename and an Always on change, made on either Device, on both", async () => {
+     const serverAId = serverA.id, desktopDId = desktopD.id;
+     const changed = await patch(desktopD, serverAId, { name: "Server A", alwaysOn: false });
+-    expect(changed).toEqual({ status: 200, body: { id: serverAId, name: "Server A", platform, online: true, alwaysOn: false, self: false } });
++    expect(changed).toEqual({ status: 200, body: { id: serverAId, name: "Server A", platform, online: true, alwaysOn: false, lastSeenAt, self: false } });
+     expect(await self(serverA)).toMatchObject({ name: "Server A", alwaysOn: false });
+ 
+     expect((await patch(desktopD, desktopDId, { name: "Desktop D" })).body).toMatchObject({ name: "Desktop D", self: true });
+@@ -97,7 +98,7 @@ describe("device link", () => {
+     expect(gone).not.toHaveProperty("unreachablePort");
+     const refused = await patch(desktopD, gone!.id, { name: "Asleep" });
+     expect(refused.status).toBe(502);
+-    expect(refused.body.error).toBe("Server A did not answer.");
++    expect(refused.body.error).toMatch(recentlyOfflineError("Server A", "."));
+ 
+     await serverA.start();
+     expect(await within(OFFLINE_WITHIN_MS, () => other(desktopD), (device) => device?.online === true)).toMatchObject({ id: gone!.id, name: "Server A", online: true });
+diff --git a/server/device-move.e2e.test.ts b/server/device-move.e2e.test.ts
+index ec769ebcf71fdee8bb617a7a859462cda15a58a6..1ca8a6e5ad36823af7abca98a8b150839ce53e28 100644
+--- a/server/device-move.e2e.test.ts
++++ b/server/device-move.e2e.test.ts
+@@ -152,7 +152,7 @@ describe("moving a bot to another device", () => {
+ 
+     const handed = await api(laptopC, "POST", "/api/internal/coordinate-bots", { botIds: [bot.id], message: "Count the shelves 3b8e." }, asLead);
+     expect(handed.status, JSON.stringify(handed.body)).toBe(200);
+-    expect(handed.body.receipts).toEqual([expect.objectContaining({ botId: bot.id, outcome: "started", detail: expect.stringContaining("on desktopF; Heron starts it there now") })]);
++    expect(handed.body.receipts).toEqual([expect.objectContaining({ botId: bot.id, outcome: "started", detail: expect.stringContaining("on desktop-f; Heron starts it there now") })]);
+   }, 120_000);
+ 
+   it("leaves the bot working where it was, with everything it had, when the other device stops mid-move", async () => {
+diff --git a/server/threads-here.e2e.test.ts b/server/threads-here.e2e.test.ts
+index 729c67b0c3dc48560b8efaf7d0dbb579a1e7494f..9febddc350696a14335d1aae19bf3c7c7f75d940 100644
+--- a/server/threads-here.e2e.test.ts
++++ b/server/threads-here.e2e.test.ts
+@@ -7,7 +7,7 @@ import type { DevicesView } from "../shared/device-link.ts";
+ import { runControlDusk } from "../scripts/control-dusk.ts";
+ import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
+ import { THREAD_DEPTH_REFUSAL } from "./host/self-threads.ts";
+-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
++import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+ 
+ const TESTING = join(dirname(fileURLToPath(import.meta.url)), "testing");
+ const PI_MODELS = "iroha/gpt-6.3-astra,iroha/gpt-6.3-mini,openai/gpt-4o";
+@@ -135,7 +135,7 @@ describe("start_thread from a bot's own chat", () => {
+       expect(refused.error).toBe(true);
+       expect(refused.text).toContain(THREAD_DEPTH_REFUSAL);
+     }
+-    await expect.poll(async () => (await lines(bot.threadId)).some((line) => line.role === "user" && line.text === `#Hop 1 finished [thread id: ${hop1.threadId}]:\n\nHop 1 done.`), { timeout: 60_000 }).toBe(true);
++    await expect.poll(async () => (await lines(bot.threadId)).some((line) => line.role === "user" && line.text === `#Hop 1 finished [thread id: ${hop1.threadId}]:\n\nRead a thread's result.`), { timeout: 60_000 }).toBe(true);
+     await runControlDusk(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "60", "--url", desktopD.url]);
+   }, 180_000);
+ 
+@@ -153,6 +153,6 @@ describe("start_thread from a bot's own chat", () => {
+       { key: "away", match: ["AWAY"], steps: [open("While away", { device: "server-a" }, true)], reply: "It is offline." },
+     ]);
+     await expect.poll(() => toolText("away", "While away").text, { timeout: 30_000 }).not.toBe("");
+-    expect(toolText("away", "While away").text).toBe("Couldn't start that thread: server-a is offline. Online now: desktop-d (this device).");
++    expect(toolText("away", "While away").text).toMatch(recentlyOfflineError("Couldn't start that thread: server-a", ". Online now: desktop-d (this device)."));
+   }, 120_000);
+ });

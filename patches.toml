@@ -1531,3 +1531,87 @@ file = "patches/0379-a-run-with-sequence-shuffle-files-shuffles-its-files-vitest
 [[patch]]
 name = "a-quick-reply-sent-while-the-bot-works-can-read-and-search-t"
 file = "patches/0380-a-quick-reply-sent-while-the-bot-works-can-read-and-search-t.patch"
+
+[[patch]]
+name = "lint-the-user-sim-runner-drops-an-unused-count-and-the-retry"
+file = "patches/0381-lint-the-user-sim-runner-drops-an-unused-count-and-the-retry.patch"
+
+[[patch]]
+name = "the-action-catalog-lists-the-app-s-background-model-list-ref"
+file = "patches/0382-the-action-catalog-lists-the-app-s-background-model-list-ref.patch"
+
+[[patch]]
+name = "connected-app-x-and-research-tests-read-the-provider-s-answe"
+file = "patches/0383-connected-app-x-and-research-tests-read-the-provider-s-answe.patch"
+
+[[patch]]
+name = "the-key-flow-fake-providers-answer-the-person-through-send-m"
+file = "patches/0384-the-key-flow-fake-providers-answer-the-person-through-send-m.patch"
+
+[[patch]]
+name = "the-tool-result-test-bounds-a-long-skill-read-by-read-skill"
+file = "patches/0385-the-tool-result-test-bounds-a-long-skill-read-by-read-skill.patch"
+
+[[patch]]
+name = "a-lead-whose-last-reply-repeats-its-previous-one-word-for-wo"
+file = "patches/0386-a-lead-whose-last-reply-repeats-its-previous-one-word-for-wo.patch"
+
+[[patch]]
+name = "the-device-link-device-move-and-threads-here-tests-expect-a"
+file = "patches/0387-the-device-link-device-move-and-threads-here-tests-expect-a.patch"
+
+[[patch]]
+name = "the-hand-off-brief-test-and-the-task-fidelity-probes-read-th"
+file = "patches/0388-the-hand-off-brief-test-and-the-task-fidelity-probes-read-th.patch"
+
+[[patch]]
+name = "the-bot-deletion-memory-test-fills-the-memory-index-with-a-s"
+file = "patches/0389-the-bot-deletion-memory-test-fills-the-memory-index-with-a-s.patch"
+
+[[patch]]
+name = "the-visibility-tests-read-teammates-through-list-bots-now-th"
+file = "patches/0390-the-visibility-tests-read-teammates-through-list-bots-now-th.patch"
+
+[[patch]]
+name = "the-team-setup-test-waits-for-the-turn-s-own-prompt-in-the-e"
+file = "patches/0391-the-team-setup-test-waits-for-the-turn-s-own-prompt-in-the-e.patch"
+
+[[patch]]
+name = "the-slack-offline-poll-test-counts-reads-up-to-just-before-t"
+file = "patches/0392-the-slack-offline-poll-test-counts-reads-up-to-just-before-t.patch"
+
+[[patch]]
+name = "an-api-bot-s-turn-ends-on-a-send-with-end-turn-true-the-engi"
+file = "patches/0393-an-api-bot-s-turn-ends-on-a-send-with-end-turn-true-the-engi.patch"
+
+[[patch]]
+name = "the-fake-acp-engine-posts-its-echo-through-the-send-route-of"
+file = "patches/0394-the-fake-acp-engine-posts-its-echo-through-the-send-route-of.patch"
+
+[[patch]]
+name = "the-turn-tests-fake-providers-answer-through-send-message-wi"
+file = "patches/0395-the-turn-tests-fake-providers-answer-through-send-message-wi.patch"
+
+[[patch]]
+name = "the-run-command-test-expects-an-offline-device-s-refusal-to"
+file = "patches/0396-the-run-command-test-expects-an-offline-device-s-refusal-to.patch"
+
+[[patch]]
+name = "the-compaction-test-no-longer-waits-for-after-chat-memory-ca"
+file = "patches/0397-the-compaction-test-no-longer-waits-for-after-chat-memory-ca.patch"
+
+[[patch]]
+name = "the-acp-shutdown-test-waits-for-the-sent-bubble-not-a-stream"
+file = "patches/0398-the-acp-shutdown-test-waits-for-the-sent-bubble-not-a-stream.patch"
+
+[[patch]]
+name = "the-set-me-up-recovery-test-counts-only-the-primary-s-failed"
+file = "patches/0399-the-set-me-up-recovery-test-counts-only-the-primary-s-failed.patch"
+
+[[patch]]
+name = "the-move-test-s-row-over-1-mb-is-an-older-reply-saved-straig"
+file = "patches/0400-the-move-test-s-row-over-1-mb-is-an-older-reply-saved-straig.patch"
+
+[[patch]]
+name = "the-auto-e2b-move-test-waits-for-the-old-device-to-pause-the"
+file = "patches/0401-the-auto-e2b-move-test-waits-for-the-old-device-to-pause-the.patch"

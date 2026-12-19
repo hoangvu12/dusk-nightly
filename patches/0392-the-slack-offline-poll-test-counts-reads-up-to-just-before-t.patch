@@ -1,0 +1,28 @@
+From 0fd8893010c0892f24eab5329461c3a20ffa9955 Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 01:15:45 +0000
+Subject: [PATCH] The Slack offline-poll test counts reads up to just before
+ ten minutes, not the tick that ties with the stop, whose order Vitest 5's
+ fake timers changed
+
+---
+ src/components/slack/SlackBotPage.dom.test.ts | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/components/slack/SlackBotPage.dom.test.ts b/src/components/slack/SlackBotPage.dom.test.ts
+index 5f529ce7eddb8b71d1cc0f35fe109a45b7845536..fda1bcf6884d7c0fd26c18d073d97abf67ab71b2 100644
+--- a/src/components/slack/SlackBotPage.dom.test.ts
++++ b/src/components/slack/SlackBotPage.dom.test.ts
+@@ -207,9 +207,10 @@ describe("a bot's Slack setup", () => {
+     flushSync(() => root.render(createElement(SlackBotPage, { bot })));
+     await microtasks();
+     const before = reads();
+-    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
++    await vi.advanceTimersByTimeAsync(10 * 60 * 1000 - 1);
+     await microtasks();
+-    expect(reads() - before).toBe(150);
++    expect(reads() - before).toBe(149);
++    await vi.advanceTimersByTimeAsync(1);
+     const stopped = reads();
+     await vi.advanceTimersByTimeAsync(12000);
+     expect(reads()).toBe(stopped);

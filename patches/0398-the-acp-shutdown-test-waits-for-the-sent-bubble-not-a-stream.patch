@@ -1,0 +1,29 @@
+From 91e1aacfa79fbfecced1d861910a72888706c86e Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 02:14:54 +0000
+Subject: [PATCH] The ACP shutdown test waits for the sent bubble, not a
+ streamed delta, before it stops the server
+
+---
+ server/acp-shutdown.e2e.test.ts | 8 ++------
+ 1 file changed, 2 insertions(+), 6 deletions(-)
+
+diff --git a/server/acp-shutdown.e2e.test.ts b/server/acp-shutdown.e2e.test.ts
+index 2d703c01592ca6d7c413321e5caf4279610a95a7..48702ccc70650721fa07c3cd3ec28ff6711fd430 100644
+--- a/server/acp-shutdown.e2e.test.ts
++++ b/server/acp-shutdown.e2e.test.ts
+@@ -47,12 +47,8 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
+     const { bot } = await cli("new-bot", "--name", "Shutdown probe");
+     await cli("set-model", "--bot", bot.id, "--instance", "cline", "--model", "cline-default");
+     await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "hello");
+-    await expect.poll(() => {
+-      try {
+-        return readFileSync(join(dataDir, "events", `${bot.activeTaskId}.ndjson`), "utf8")
+-          .includes('"delta":"half an answer, then silence"');
+-      } catch { return false; }
+-    }, { timeout: 15_000 }).toBe(true);
++    await expect.poll(async () => JSON.stringify(await cli("messages", "--bot", bot.id, "--task", bot.activeTaskId, "--limit", "20")),
++      { timeout: 15_000 }).toContain("half an answer, then silence");
+ 
+     await stop();
+     expect(server.exitCode).toBe(0);

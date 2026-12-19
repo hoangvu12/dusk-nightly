@@ -1,0 +1,96 @@
+From d3e36448ea66dc8b6cc304ffea9594e12cffbeec Mon Sep 17 00:00:00 2001
+From: hoangvu12 <hggaming91@gmail.com>
+Date: Sat, 19 Dec 2026 01:15:45 +0000
+Subject: [PATCH] The key-flow fake providers answer the person through
+ send_message, as an API bot's reply now reaches the chat only by a send
+
+---
+ server/mistral-key-flow.test.ts  | 13 ++++++++++---
+ server/provider-key-flow.test.ts | 15 +++++++++++----
+ 2 files changed, 21 insertions(+), 7 deletions(-)
+
+diff --git a/server/mistral-key-flow.test.ts b/server/mistral-key-flow.test.ts
+index 60b9db8055d2e48447f85cd324f1ebd4289ee377..559f3a8145ed1d7b613065626a51fef7edad3cce 100644
+--- a/server/mistral-key-flow.test.ts
++++ b/server/mistral-key-flow.test.ts
+@@ -6,6 +6,10 @@ import { launchVerificationServer } from "../scripts/control-dusk.ts";
+ import { fixtureApi } from "../scripts/testing/preview-fixture.ts";
+ import { openSse } from "./testing/sse.ts";
+ 
++let sends = 0;
++const sendReply = (text: string) => `data: ${JSON.stringify({ choices: [{ index: 0, finish_reason: "tool_calls", delta: { tool_calls: [{ index: 0, id: `send-${++sends}`, type: "function",
++  function: { name: "agents_send_message", arguments: JSON.stringify({ text, end_turn: true }) } }] } }] })}\n\ndata: [DONE]\n\n`;
++
+ it("Mistral keys persist, rotate, clear and reach real HTTP turns without leaking into public state", async () => {
+   const received: string[] = [];
+   let reply = 0;
+@@ -21,8 +25,11 @@ it("Mistral keys persist, rotate, clear and reach real HTTP turns without leakin
+     let raw = "";
+     for await (const chunk of req) raw += chunk;
+     // the turn streams; the short acknowledgement written beside it does not, and gets SKIP
+-    const turn = (JSON.parse(raw) as { stream?: boolean }).stream !== false;
+-    if (turn) received.push(key);
++    const request = JSON.parse(raw) as { stream?: boolean; messages: Array<{ role: string; content?: unknown }> };
++    const turn = request.stream !== false;
++    const last = request.messages.at(-1);
++    const asked = last?.role === "user" && String(last.content).includes("Reply briefly for the credential test.");
++    if (turn && asked) received.push(key);
+     if (!["Bearer fixture-first-key", "Bearer fixture-replacement-key"].includes(key)) {
+       res.writeHead(401, { "content-type": "application/json" });
+       res.end(JSON.stringify({ error: { message: "Invalid fixture credential" } }));
+@@ -34,7 +41,7 @@ it("Mistral keys persist, rotate, clear and reach real HTTP turns without leakin
+       return;
+     }
+     res.writeHead(200, { "content-type": "text/event-stream" });
+-    res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: `fixture reply ${++reply}` } }] })}\n\ndata: [DONE]\n\n`);
++    res.end(asked ? sendReply(`fixture reply ${++reply}`) : `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Done." }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+   });
+   await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+   const address = provider.address();
+diff --git a/server/provider-key-flow.test.ts b/server/provider-key-flow.test.ts
+index 7f0f77540168aeef2ad5c5122e08907c0cfeb244..518eade61a77919fed10878d53e0172c2582c093 100644
+--- a/server/provider-key-flow.test.ts
++++ b/server/provider-key-flow.test.ts
+@@ -6,6 +6,10 @@ import { launchVerificationServer } from "../scripts/control-dusk.ts";
+ import { fixtureApi } from "../scripts/testing/preview-fixture.ts";
+ import { openSse } from "./testing/sse.ts";
+ 
++let sends = 0;
++const sendReply = (text: string) => `data: ${JSON.stringify({ choices: [{ index: 0, finish_reason: "tool_calls", delta: { tool_calls: [{ index: 0, id: `send-${++sends}`, type: "function",
++  function: { name: "agents_send_message", arguments: JSON.stringify({ text, end_turn: true }) } }] } }] })}\n\ndata: [DONE]\n\n`;
++
+ it("saving and replacing a workspace key reaches an existing bot's next request without leaking keys", async () => {
+   const received: string[] = [];
+   let reply = 0;
+@@ -21,8 +25,11 @@ it("saving and replacing a workspace key reaches an existing bot's next request
+     let raw = "";
+     for await (const chunk of req) raw += chunk;
+     // the turn streams; the short acknowledgement written beside it does not, and gets SKIP
+-    const turn = (JSON.parse(raw) as { stream?: boolean }).stream !== false;
+-    if (turn) received.push(key);
++    const request = JSON.parse(raw) as { stream?: boolean; messages: Array<{ role: string; content?: unknown }> };
++    const turn = request.stream !== false;
++    const last = request.messages.at(-1);
++    const asked = last?.role === "user" && String(last.content).includes("Reply briefly for the credential test.");
++    if (turn && asked) received.push(key);
+     if (!["Bearer fixture-first-key", "Bearer fixture-replacement-key"].includes(key)) {
+       res.writeHead(401, { "content-type": "application/json" });
+       res.end(JSON.stringify({ error: { message: "Invalid fixture credential" } }));
+@@ -34,7 +41,7 @@ it("saving and replacing a workspace key reaches an existing bot's next request
+       return;
+     }
+     res.writeHead(200, { "content-type": "text/event-stream" });
+-    res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: `fixture reply ${++reply}` } }] })}\n\ndata: [DONE]\n\n`);
++    res.end(asked ? sendReply(`fixture reply ${++reply}`) : `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Done." }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+   });
+   await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+   const address = provider.address();
+@@ -120,7 +127,7 @@ it("switching the workspace endpoint moves discovery and existing chats without
+     }
+     if (req.url !== "/v1/chat/completions") { res.writeHead(404).end(); return; }
+     res.writeHead(200, { "content-type": "text/event-stream" });
+-    res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: `${name} provider reply` } }] })}\n\ndata: [DONE]\n\n`);
++    res.end(sendReply(`${name} provider reply`));
+   }));
+   const urls = await Promise.all(providers.map(async (provider) => {
+     await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
