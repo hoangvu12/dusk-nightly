@@ -1,0 +1,57 @@
+name: check
+
+# Runs one command on a branch of this repo, for work in progress that must not
+# be tested on the owner's own machines. Started by hand only: it never runs on
+# a push and never publishes. Anything the command writes to src/check-out/ is
+# kept as the run's "check-out" artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or commit to test
+        required: true
+      command:
+        description: Shell command run in the checkout after pnpm install
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: ${{ inputs.ref }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          filter: blob:none
+      - name: version
+        id: version
+        working-directory: src
+        run: |
+          git fetch --quiet --no-tags --filter=blob:none https://github.com/DuskBotAI/duskbot.git main
+          echo "upstream-commit=$(git merge-base HEAD FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=$(python3 .github/nightly/version.py --next 000000000000)" >> "$GITHUB_OUTPUT"
+      - uses: ./src/.github/actions/nightly-tree
+        with:
+          version: ${{ steps.version.outputs.version }}
+          upstream-commit: ${{ steps.version.outputs.upstream-commit }}
+      - name: command
+        working-directory: src
+        env:
+          COMMAND: ${{ inputs.command }}
+        run: |
+          mkdir -p check-out
+          bash -c "$COMMAND"
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: check-out
+          path: src/check-out/
+          if-no-files-found: ignore
+          retention-days: 7
