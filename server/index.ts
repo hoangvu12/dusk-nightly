@@ -11,7 +11,7 @@ import { existsSync, realpathSync, rmSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { rm as removeDirectory } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { agentToolsDir, deleteThreadToolOutputs, readToolOutput, savedOutputText, saveToolOutput } from "./tool-output.ts";
+import { agentToolsDir, deleteThreadToolOutputs, finishChatDeletions, readToolOutput, savedOutputText, saveToolOutput } from "./tool-output.ts";
 import { FILE_MAX_BYTES } from "./tool-output-file.ts";
 import { basename, join } from "node:path";
 import { aboutYouPrompt } from "./about-you.ts";
@@ -5498,6 +5498,8 @@ function clearTurnDigestState(threadId: string): void {
   liveTurnByThread.delete(threadId);
   memoryRowsByThread.delete(threadId);
 }
+
+finishChatDeletions();
 
 const DIGESTS_AFTER_COMPACTION = 2;
 function ingestEngineHook(capability: InternalCapability, body: unknown): { ok: boolean; ignored?: string; context?: string; hookSpecificOutput?: unknown; continue?: false } {

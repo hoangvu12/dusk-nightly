@@ -1,8 +1,8 @@
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 
-import { deleteThreadToolOutputs, readToolOutput, saveToolOutput } from "./tool-output.ts";
+import { agentToolsDir, deleteThreadToolOutputs, finishChatDeletions, readToolOutput, saveToolOutput } from "./tool-output.ts";
 import { FILE_MAX_BYTES, SPILL_BYTES } from "./tool-output-file.ts";
 import { ensureTaskWorkspace } from "./workspace.ts";
 
@@ -101,4 +101,22 @@ it("deletes every bot's saved outputs in a deleted chat and nothing else", () =>
   deleteThreadToolOutputs(room);
   expect([existsSync(one), existsSync(two), existsSync(kept), existsSync(note)]).toEqual([false, false, true, true]);
   expect(readdirSync(dirname(one))).toEqual(["notes.md"]);
+});
+
+it("saves nothing in a deleted chat, even for a bot that never saved there", () => {
+  deleteThreadToolOutputs("thread-gone");
+  const late = saveToolOutput({ botId: "bot-late", threadId: "thread-gone" }, "d".repeat(30_000));
+  expect(late.saved).toBeUndefined();
+  expect(late.text).toContain("could not be saved");
+  expect(existsSync(dirname(agentToolsDir({ botId: "bot-late", threadId: "thread-gone" })))).toBe(false);
+});
+
+it("finishes a deletion that could not remove a file when the server starts again", () => {
+  const path = saveToolOutput({ botId: "bot-a", threadId: "thread-stuck" }, "e".repeat(30_000)).saved!.path;
+  chmodSync(dirname(path), 0o500);
+  deleteThreadToolOutputs("thread-stuck");
+  chmodSync(dirname(path), 0o700);
+  expect(existsSync(path)).toBe(true);
+  finishChatDeletions();
+  expect(existsSync(path)).toBe(false);
 });

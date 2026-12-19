@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, lstatSync, mkdirSync, openSync, renameSync, unlinkSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 import { redactSecretsInText } from "../shared/redact.ts";
 
@@ -9,6 +9,13 @@ export const PREVIEW_BYTES = 16_000;
 export const FILE_MAX_BYTES = 49 * 1024 * 1024;
 export const AGENT_TOOLS_DIR = "agent-tools";
 export const READ_FILE_TOOL = "read_file";
+export const DELETED_CHATS_DIR = ".deleted-chats";
+
+/** The marker a deleted chat leaves beside the bots' folders; `folder` is `<task-workspaces>/<bot>/<chat>/agent-tools`. */
+export function deletedChatMarker(folder: string): string {
+  const chat = dirname(folder);
+  return join(dirname(dirname(chat)), DELETED_CHATS_DIR, basename(chat));
+}
 
 export const formatted = (n: number) => n.toLocaleString("en-US");
 
@@ -44,6 +51,8 @@ export function plainDir(dir: string): string {
 }
 
 function publish(folder: string, text: string): string {
+  const deleted = deletedChatMarker(folder);
+  if (existsSync(deleted)) throw new Error("The chat was deleted.");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const dir = plainDir(folder);
   const id = randomUUID();
@@ -54,6 +63,10 @@ function publish(folder: string, text: string): string {
     writeSync(fd, text);
     closeSync(fd);
     renameSync(temp, path);
+    if (existsSync(deleted)) {
+      unlinkSync(path);
+      throw new Error("The chat was deleted.");
+    }
   } catch (error) {
     try { closeSync(fd); } catch {}
     try { unlinkSync(temp); } catch {}

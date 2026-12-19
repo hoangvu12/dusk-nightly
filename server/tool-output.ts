@@ -1,16 +1,18 @@
-import { lstatSync, readdirSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { AGENT_TOOLS_DIR, formatted, plainDir, PREVIEW_BYTES, READ_FILE_TOOL, saveOutputIn, type SaveOptions, type ToolOutput, utf8Prefix } from "./tool-output-file.ts";
-import { ensureTaskWorkspace, TASK_WORKSPACES_DIR } from "./workspace.ts";
+import { AGENT_TOOLS_DIR, DELETED_CHATS_DIR, formatted, plainDir, PREVIEW_BYTES, READ_FILE_TOOL, saveOutputIn, type SaveOptions, type ToolOutput, utf8Prefix } from "./tool-output-file.ts";
+import { TASK_WORKSPACES_DIR } from "./workspace.ts";
 
 export interface Owner { botId: string; threadId: string }
 
+const OWNER_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const FILE_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.txt$/;
 const MANAGED_PATH = /(?:^|[\\/])agent-tools[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.txt)$/;
 
 export function agentToolsDir(owner: Owner): string {
-  return join(ensureTaskWorkspace(owner.botId, owner.threadId), AGENT_TOOLS_DIR);
+  if (![owner.botId, owner.threadId].every((id) => OWNER_ID.test(id))) throw new Error("Invalid bot or thread id for a chat's outputs.");
+  return join(TASK_WORKSPACES_DIR, owner.botId, owner.threadId, AGENT_TOOLS_DIR);
 }
 
 export function saveToolOutput(owner: Owner, text: string, options: SaveOptions = {}): ToolOutput {
@@ -19,7 +21,7 @@ export function saveToolOutput(owner: Owner, text: string, options: SaveOptions 
 
 export function managedOutputPath(owner: Owner, path: string): string | null {
   const name = MANAGED_PATH.exec(path.trim())?.[1] ?? (FILE_NAME.test(path.trim()) ? path.trim() : null);
-  if (!name || ![owner.botId, owner.threadId].every((id) => /^[A-Za-z0-9_-]{1,128}$/.test(id))) return null;
+  if (!name || ![owner.botId, owner.threadId].every((id) => OWNER_ID.test(id))) return null;
   return join(TASK_WORKSPACES_DIR, owner.botId, owner.threadId, AGENT_TOOLS_DIR, name);
 }
 
@@ -73,9 +75,9 @@ export function readToolOutput(owner: Owner, path: string, range: ReadRange = {}
   return { text: `${parts.join("\n")}\n${footer}` };
 }
 
-export function deleteThreadToolOutputs(threadId: string): void {
+function removeThreadOutputs(threadId: string): void {
   let bots: string[];
-  try { bots = readdirSync(TASK_WORKSPACES_DIR); } catch { return; }
+  try { bots = readdirSync(TASK_WORKSPACES_DIR).filter((name) => !name.startsWith(".")); } catch { return; }
   for (const bot of bots) {
     const dir = join(TASK_WORKSPACES_DIR, bot, threadId, AGENT_TOOLS_DIR);
     try {
@@ -88,5 +90,28 @@ export function deleteThreadToolOutputs(threadId: string): void {
       }
     }
     try { rmdirSync(dir); } catch {}
+  }
+}
+
+const DELETED_CHATS = join(TASK_WORKSPACES_DIR, DELETED_CHATS_DIR);
+const MARKER_KEPT_MS = 24 * 60 * 60 * 1000;
+
+/** Removes the managed output files every bot saved in a deleted chat, and keeps any of them from being saved again;
+ * nothing else in the chat's folders is touched. */
+export function deleteThreadToolOutputs(threadId: string): void {
+  if (!OWNER_ID.test(threadId)) return;
+  mkdirSync(DELETED_CHATS, { recursive: true, mode: 0o700 });
+  writeFileSync(join(DELETED_CHATS, threadId), "", { mode: 0o600 });
+  removeThreadOutputs(threadId);
+}
+
+/** Finishes deletions a stop cut short, and forgets chats deleted long enough ago that no turn of theirs still runs. */
+export function finishChatDeletions(now = Date.now()): void {
+  let markers: string[];
+  try { markers = readdirSync(DELETED_CHATS).filter((name) => OWNER_ID.test(name)); } catch { return; }
+  for (const threadId of markers) {
+    removeThreadOutputs(threadId);
+    const marker = join(DELETED_CHATS, threadId);
+    try { if (now - statSync(marker).mtimeMs > MARKER_KEPT_MS) unlinkSync(marker); } catch {}
   }
 }
