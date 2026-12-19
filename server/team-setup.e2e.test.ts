@@ -36,16 +36,12 @@ it("Clive sets up multi-provider teams at Ask with no card, keeps existing threa
     const state = async () => (await api("GET", "/api/bots")).bots;
     // The fixture pins its starter's name, but identity is the honest comparison: a name once collided with a random starter.
     const initialBotIds = new Set((await state()).map((bot: any) => bot.id));
-    let previousPid: number | undefined;
     const start = async (text: string) => {
       if (existsSync(gate)) unlinkSync(gate);
       await control("send", "--bot", chief.id, "--task", chief.threadId, "--text", text);
-      await expect.poll(() => {
-        if (!existsSync(fixture.fixtureDumpPath)) return false;
-        return JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).pid !== previousPid;
-      }, { timeout: 15_000 }).toBe(true);
-      const dump = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")); previousPid = dump.pid;
-      return agentsEnv(dump.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN as string;
+      const dump = () => existsSync(fixture.fixtureDumpPath) ? JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")) : null;
+      await expect.poll(() => JSON.stringify(dump()?.prompt ?? "").includes(text), { timeout: 15_000 }).toBe(true);
+      return agentsEnv(dump().mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN as string;
     };
     const finish = async () => {
       writeFileSync(gate, "finish");
@@ -109,7 +105,6 @@ it("Clive sets up multi-provider teams at Ask with no card, keeps existing threa
     const dumps = () => readdirSync(gates).filter((name) => /^dump-\d+\.json$/.test(name)).map((name) => JSON.parse(readFileSync(join(gates, name), "utf8")));
     await expect.poll(() => dumps().some((dump) => JSON.stringify(dump.prompt ?? "").includes(deletion.requestId)), { timeout: 20_000 }).toBe(true);
     await expect.poll(async () => !(await state()).find((bot: any) => bot.id === chief.id).busy, { timeout: 20_000 }).toBe(true);
-    if (existsSync(fixture.fixtureDumpPath)) previousPid = JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")).pid;
     expect((await state()).filter((bot: any) => initialBotIds.has(bot.id)).map((bot: any) => bot.id).sort())
       .toEqual([...initialBotIds].sort());
 
@@ -128,7 +123,7 @@ it("Clive sets up multi-provider teams at Ask with no card, keeps existing threa
     // the room's own turn: another of Clive's turns (its own chat) may write the shared dump around the same time
     const roomDump = () => dumps().find((dump) => agentsEnv(dump.mcpConfig?.mcpServers?.agents)?.DUSK_THREAD_ID === room.activeTaskId) ?? null;
     await expect.poll(roomDump, { timeout: 15_000 }).not.toBeNull();
-    const groupDump = roomDump(); previousPid = groupDump.pid;
+    const groupDump = roomDump();
     const roomPick = await api("POST", "/api/internal/create-bot", { name: "RoomHelper", role: "Room helper", instructions: "Help the room.", suggestion: true, greet: false },
       201, agentsEnv(groupDump.mcpConfig.mcpServers.agents).DUSK_COMMS_TOKEN);
     expect(roomPick).toMatchObject({ state: "applied", applied: true });
