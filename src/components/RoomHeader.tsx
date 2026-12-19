@@ -2,7 +2,6 @@ import type { RefObject } from "react";
 import { Pause, Plus, Search } from "../icons";
 
 import { cn } from "@/lib/cn";
-import { roomContextWarnings } from "@/lib/context-warning";
 import { effectiveDefaultResponder, jevRoomRoutingOn } from "@/lib/group-routing";
 import { t } from "@/lib/i18n";
 import { normalizeState } from "@/lib/mascot";
@@ -12,7 +11,6 @@ import { chosenResponder, responderChoice, responderTitle } from "@/lib/room-res
 import { roomSpeakerIds } from "@/lib/room-threads";
 import { useStore, type Bot, type Group } from "@/state/store";
 import { BotAvatar } from "./Avatar";
-import { RoomContextBadge } from "./ContextWarning";
 import { ConversationTurnLimit } from "./ConversationTurnLimit";
 import { useCaptionChrome } from "./DesktopCapabilities";
 import { ExportTranscriptMenu } from "./ExportTranscriptMenu";
@@ -61,12 +59,10 @@ export function DefaultResponderSelect({ group, members }: { group: Group; membe
 }
 
 function memberMauses(group: Group, members: Bot[]) {
-  const contextWarnings = roomContextWarnings(group, members);
   const speakersElsewhere = new Set(roomSpeakerIds(group).filter((id) => id !== group.busyBotId));
   return members.map((b) => {
     const busy = group.busyBotId === b.id;
     const queueTitle = busy ? undefined : roomMemberQueueTitle(group, members, b);
-    const contextWarning = contextWarnings.find((warning) => warning.bot.id === b.id);
     const busyElsewhere = !busy && speakersElsewhere.has(b.id);
     const held = !group.dm && Boolean(group.holds?.[b.id]);
     const task = b.tasks?.find((candidate) => candidate.threadId === group.threadId);
@@ -81,7 +77,7 @@ function memberMauses(group: Group, members: Bot[]) {
             ? t("room.holds.avatarHeld", { name: b.name })
             : queueTitle ?? (busyElsewhere
               ? t("room.memberWorkingElsewhere.chat", { name: b.name })
-              : [busy ? t("sidebar.preview.botWorking", { name: b.name }) : b.name, contextWarning && t("contextWarning.short", { percent: contextWarning.percent })].filter(Boolean).join(" · "))
+              : busy ? t("sidebar.preview.botWorking", { name: b.name }) : b.name)
         }
         className={cn(
           "relative inline-flex rounded-full",
@@ -102,7 +98,6 @@ function memberMauses(group: Group, members: Bot[]) {
             <Pause size={8} strokeWidth={3} aria-hidden="true" />
           </span>
         )}
-        {contextWarning && <RoomContextBadge percent={contextWarning.percent} />}
         {busy && (
           showPlace ? (
             <span

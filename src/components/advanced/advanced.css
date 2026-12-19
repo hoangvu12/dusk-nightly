@@ -1,5 +1,4 @@
-.adv-turn,
-.adv-compaction {
+.adv-turn {
   --adv-ease: cubic-bezier(0.23, 1, 0.32, 1);
   --adv-icon: 16px;
   --adv-gap: 8px;
@@ -119,7 +118,6 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.adv-compaction .adv-stats { font-family: var(--font-sans); font-size: 13px; }
 .adv-add { color: var(--color-success); }
 .adv-del,
 .adv-failed-text { color: var(--color-danger); }
@@ -305,7 +303,6 @@
   .adv-turn-head .adv-turn-now,
   .adv-trace-bar { display: none; }
   .adv-trace-foot { display: inline-flex; align-items: center; width: fit-content; margin: 2px 0 0; padding-inline-start: var(--adv-indent); min-height: 44px; }
-  .adv-context { min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; }
   .adv-turn-now-line {
     display: block;
     margin: -2px 0 2px;

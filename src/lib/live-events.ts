@@ -3,7 +3,6 @@ import type { ServerFrame } from "../../shared/wire";
 import { asleepAnswer, BACKGROUND_HEADERS, cloudAsleep, cloudGone, goneAnswer, markCloudAsleep, markCloudGone, noteCloudAwake, onCloudGone, onCloudPower, sleepingFrame } from "./cloud-power";
 import { recordBotTextMessage, recordRuntimeEvent } from "./voice-latency-probe";
 import { noteTurnEvent } from "@/state/turn-status";
-import { noteContextEvent } from "@/state/thread-context";
 import { noteReplyEvent, noteReplyLanded } from "@/state/live-reply";
 
 export const LIVE_EVENTS_PATH = "/api/events";
@@ -186,7 +185,6 @@ function tapLiveFrame(frame: ServerFrame): void {
   if (frame.kind === "runtime") {
     // The chat's status line reads every live runtime frame; none of them is stored.
     noteTurnEvent(frame.event);
-    noteContextEvent(frame.event);
     noteReplyEvent(frame.event);
     recordRuntimeEvent(frame.event);
   } else if (frame.kind === "message" && frame.message?.role === "bot" && frame.message?.kind === "text") {

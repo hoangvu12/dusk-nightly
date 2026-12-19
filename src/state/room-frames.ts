@@ -9,7 +9,7 @@ type GroupPatch = Partial<Group> & { id: string };
 /** A room frame's fields that describe the room as a whole, not the thread the server has open. */
 function roomFieldsOnly({
   threadId: _threadId, pinnedCwd: _pinnedCwd, pinnedMessageId: _pinnedMessageId, usage: _usage,
-  memberContext: _memberContext, busyBotId: _busyBotId, turnStartedAt: _turnStartedAt, ...room
+  busyBotId: _busyBotId, turnStartedAt: _turnStartedAt, ...room
 }: GroupPatch): GroupPatch {
   return { ...room, section: room.section };
 }
