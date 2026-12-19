@@ -38,6 +38,7 @@ import { repairToolArguments } from "../tool-argument-repair.ts"; import { TurnG
 import { KEY_REJECTED_REASON, keyRejected, noteKeyAccepted, noteKeyRejected, rejectsKey } from "../key-rejections.ts";
 import { cancelChatTool, interruptChatTurn, TOOL_CANCELLED, TOOL_INTERRUPTED, type ActiveChatTurn } from "./openai-chat-tool-cancel.ts";
 import { conversationSession, opencodeSessionHeaders } from "./opencode-session.ts";
+import { sendCall } from "../harness/status-calls.ts";
 
 export interface OpenAIChatMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -96,6 +97,8 @@ const MAX_CHAT_ROUNDS = 64;
 const MAX_TURN_TOOL_CALLS = 200;
 const MAX_ANNOUNCEMENT_NUDGES = 8;
 const STEP_LIMIT_ANSWER_MS = 90_000;
+
+const sendEndsTurn = (call: ChatToolCall) => { const send = sendCall(call.function.name, call.function.arguments); return send.kind === "send" && send.endTurn; };
 
 const UNREADABLE_CALL = "[dusk bot: your last tool call could not be read, so nothing ran. Call the tool again using only the tools you were given, with valid JSON arguments.]";
 
@@ -816,9 +819,11 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "tool", itemId: call.id, ok: result.ok, output });
             return { call, result, text, title, fatal, skipRepeatCount, cancelled: !abort.signal.aborted && callAbort.signal.aborted && result.text === TOOL_CANCELLED };
           };
+          let sentLast = false;
           for await (const results of chatToolBatches(completion.toolCalls, { session, signal: abort.signal,
             full: () => (turn.approvalModeNow?.() ?? turn.approvalMode) === "full", covered: approval.covered, execute: executeCall })) {
             for (const { call, result, text, title, skipRepeatCount, cancelled } of results) {
+              if (result.ok && sendEndsTurn(call)) sentLast = true;
               const repeatNote = skipRepeatCount ? undefined : repeats.noteAfter(call.function.name, call.function.arguments, result), shown = skipRepeatCount ? text : repeats.shown({ id: call.id, name: call.function.name, args: call.function.arguments }, result, text, messages);
               toolsRan += 1; steps.push({ title, ok: result.ok }); if (!result.ok && toolErrorClass(text) !== "exit_code" && !cancelled) { toolFailed = true; toolFailedEver = true; failedCalls.push(title); failedChange ||= call.function.name === ASK_USER_TOOL || effectfulCall(call.function.name, call.function.arguments); } else { okCalls += 1; if (result.ok && effectfulCall(call.function.name, call.function.arguments)) effectful += 1; } gates.ran(call.function.name, call.function.arguments, result.ok, text, title);
               messages.push({ role: "tool", tool_call_id: call.id, content: repeats.record(call.id, JSON.stringify({ ok: result.ok, result: repeatNote ? `${shown}\n\n${repeatNote}` : shown })) });
@@ -830,6 +835,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             if (repeats.stopped) { stopReason = "incomplete_action"; throw new ChatProtocolError(repeats.stopped, "repeat_stopped"); }
           }
           if (screenshotParts.length) messages.push({ role: "user", content: screenshotParts });
+          if (sentLast) { ok = true; break; }
         }
         if (!ok) {
           // out of steps: one more request, tools refused in words, so the turn still ends on an answer
