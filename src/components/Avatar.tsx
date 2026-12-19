@@ -143,7 +143,7 @@ function MausAvatarComponent(
 
   return (
     <span
-      className="inline-flex shrink-0"
+      className="inline-flex shrink-0 align-middle"
       onPointerMove={tracking ? onPointerMove : undefined}
       onPointerLeave={tracking ? onPointerLeave : undefined}
     >
