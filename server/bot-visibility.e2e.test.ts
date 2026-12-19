@@ -144,8 +144,8 @@ posixOnly("per-bot visibility on a shared workspace", () => {
       signIn: { admins: [BOSS], members: [ADA, BOB] },
       instances: {
         grok: { driver: "grokAgent", config: { cli: FAKE_CLI, fullAuto: false } },
-        // repeats its whole prompt back, so a test can read what a bot was told
-        grokecho: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "echo-gated" }, config: { cli: FAKE_CLI, fullAuto: false } },
+        // records every prompt it gets, so a test can read what a bot was told
+        groktold: { driver: "grokAgent", environment: { FAKE_ACP_DUMP: join(home, "told"), FAKE_ACP_DUMP_PROMPT: "1" }, config: { cli: FAKE_CLI, fullAuto: false } },
       },
     }));
     const role = (email: string) => (email === BOSS ? ["admin", "client"] as const : ["client"] as const);
@@ -478,17 +478,16 @@ posixOnly("per-bot visibility on a shared workspace", () => {
   });
 
   it("keeps a room fewer people can see out of a visible bot's recall, and refuses to mix audiences in a room", async () => {
-    // An engine that repeats its prompt shows exactly what the helpdesk was told.
-    expect((await api("PATCH", `/api/bots/${ids.pub}`, { modelSelection: { instanceId: "grokecho", model: "fake-model" } }, BOSS)).status).toBe(200);
-    const sent = await api("POST", `/api/bots/${ids.pub}/messages`, { text: "What have you been up to?", threadId: ids.pubThread }, BOB);
+    // An engine that records its prompts shows exactly what the helpdesk was told.
+    const asked = (await api("POST", `/api/bots/${ids.pub}/tasks`, { title: "Bob's question" }, BOB)).body.task.threadId as string;
+    expect((await api("PATCH", `/api/bots/${ids.pub}/tasks/${asked}`, { modelSelection: { instanceId: "groktold", model: "fake-model" } }, BOSS)).status).toBe(200);
+    const sent = await api("POST", `/api/bots/${ids.pub}/messages`, { text: "What have you been up to?", threadId: asked }, BOB);
     expect(sent.status, JSON.stringify(sent.body)).toBe(202);
-    const reply = await settledReply(ids.pubThread, "What have you been up to?");
-    expect(reply).not.toBeNull();
-    const answer = JSON.stringify(reply!.slice(reply!.findIndex((m) => m.text?.includes("What have you been up to?"))));
-    expect(answer).toContain("echo: ");
-    expect(answer).not.toContain("Pay questions");
-    expect(answer).not.toContain("SECRET-ROOM-42");
-    expect((await api("PATCH", `/api/bots/${ids.pub}`, { modelSelection: { instanceId: "grok", model: "fake-model" } }, BOSS)).status).toBe(200);
+    expect(await settledReply(asked, "What have you been up to?")).not.toBeNull();
+    const told = readFileSync(join(home, "told.prompts.jsonl"), "utf8");
+    expect(told).toContain("What have you been up to?");
+    expect(told).not.toContain("Pay questions");
+    expect(told).not.toContain("SECRET-ROOM-42");
     const minted = await fetch(`${BASE}/api/testing/internal-capability`, {
       method: "POST", headers: { "content-type": "application/json", "x-dusk-test-capability": CAPABILITY_KEY },
       body: JSON.stringify({ botId: ids.pub, threadId: ids.pubThread }),
@@ -619,7 +618,14 @@ posixOnly("per-bot visibility on a shared workspace", () => {
     // two with the same audience are teammates to each other.
     const benefits = await makeBot("Benefits Lynx", "People");
     expect((await api("PATCH", `/api/bots/${benefits.id}`, { visibility: { people: [ADA] } }, BOSS)).status).toBe(200);
-    const roster = async (id: string) => JSON.stringify((await api("GET", `/api/bots/${id}/system-prompt`, undefined, BOSS)).body);
+    const roster = async (id: string) => {
+      const { threadId } = (await api("GET", "/api/bots?messages=0", undefined, BOSS)).body.bots.find((bot: any) => bot.id === id);
+      const minted = await fetch(`${BASE}/api/testing/internal-capability`, {
+        method: "POST", headers: { "content-type": "application/json", "x-dusk-test-capability": CAPABILITY_KEY }, body: JSON.stringify({ botId: id, threadId }),
+      });
+      const listed = await fetch(`${BASE}/api/internal/agents?self=${id}`, { headers: { authorization: `Bearer ${(await minted.json() as { token: string }).token}` } });
+      return JSON.stringify(await listed.json());
+    };
     const hr = await roster(ids.hr);
     expect(hr).toContain("Benefits Lynx");
     expect(hr).not.toContain("Board Heron");
