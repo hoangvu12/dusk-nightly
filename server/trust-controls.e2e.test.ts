@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchVerificationServer, verificationServerEnvironment, type VerificationServer } from "../scripts/control-dusk.ts";
+import { recordsText } from "./records-block.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 
@@ -566,7 +567,7 @@ it("tells a scoped bot its multi-execute arguments were unreadable, not that it 
   expect(text).toContain("tools: [{ tool_slug, arguments }]");
   expect(relayed).toHaveLength(before);
   const resent = await relay(token, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: {} }] });
-  expect(resent.body.result.content[0].text).toBe("relay-ok");
+  expect(resent.body.result.content[0].text).toBe(recordsText("a connected app", "relay-ok"));
   expect(relayed).toHaveLength(before + 1);
 });
 

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { request } from "../scripts/mcp-server.ts";
+import { recordsBody } from "./records-block.ts";
 
 interface Seen { method: string; path: string; authorization: string | undefined; tregToken: string | undefined; idempotencyKey: string | undefined; body: unknown; startedAt: number; finishedAt?: number }
 const RELAY_PATH = "/api/cloud/services/x", PLAN_TOKEN = "dusk_x_e2e_fixture", OWN_KEY = "treg_e2e_own_key";
@@ -26,6 +27,11 @@ const PEOPLE_ROW = { id: "apollo.people.search", name: "Find people", method: "G
  * it is, a 503 `service_unavailable` when research is off there. */
 const PROBE = `${RELAY_PATH}/research/search`;
 const isProbe = (seen: Seen) => seen.method === "GET" && seen.path === PROBE;
+
+const ownFieldsAndRecords = (text: string) => {
+  const start = text.indexOf("[Records from ");
+  return { own: start > 0 ? JSON.parse(text.slice(0, start)) : {}, records: JSON.parse(recordsBody(text.slice(start))) };
+};
 
 /** treg at the root (own key, X-Treg-Token) and the relay under RELAY_PATH (plan token, bearer). Anything else is a 404. */
 async function serveStub(seen: Seen[], options: { researchOff?: boolean } = {}): Promise<{ server: Server; url: string }> {
@@ -106,7 +112,7 @@ async function withFixture(test: (f: any) => Promise<void>, options: { plan: boo
           results: evidence.filter((entry: any) => entry.step).map((entry: any) => {
             if (options.failing) return entry.response.result.content[0].text;
             expect(entry.response.result.isError, entry.response.result.content?.[0]?.text).toBeFalsy();
-            return JSON.parse(entry.response.result.content[0].text);
+            return ownFieldsAndRecords(entry.response.result.content[0].text);
           }),
         };
       },
@@ -151,8 +157,8 @@ it("with the person's own treg key, every bot has the tools by default and calls
   expect(bot.xResearch).toBeUndefined();
   const { tools, results } = await f.turn(bot, [SEARCH, PEOPLE]);
   expect(tools).toEqual(expect.arrayContaining(MOUNTED_RESEARCH_TOOLS));
-  expect(results[0].posts).toEqual([expect.objectContaining({ id: "2107987482155561188", author: "@maus", text: "Dusk searched X" })]);
-  expect(results[1]).toEqual({ result: { people: [{ name: "Maus" }] }, cost: "$0.0020", callId: "call-e2e" });
+  expect(results[0].records.posts).toEqual([expect.objectContaining({ id: "2107987482155561188", author: "@maus", text: "Dusk searched X" })]);
+  expect(results[1]).toEqual({ own: { cost: "$0.0020", callId: "call-e2e" }, records: { result: { people: [{ name: "Maus" }] } } });
   const calls = f.seen.filter((seen: Seen) => !seen.path.startsWith("/auth/") && !seen.path.startsWith("/orgs/"));
   expect(calls.map((seen: Seen) => [seen.method, seen.path, seen.tregToken, seen.authorization])).toEqual([
     ["POST", "/call/anyapi.x.search.posts", OWN_KEY, undefined],
@@ -172,8 +178,8 @@ it("with only a Cloud plan, calls go through the relay with the plan's token, an
   expect((await f.turn(off, [])).tools).not.toContain("x_search");
   const { tools, results } = await f.turn(on, [SEARCH, PEOPLE]);
   expect(tools).toEqual(expect.arrayContaining(MOUNTED_RESEARCH_TOOLS));
-  expect(results[0].newestId).toBe("2107987482155561188");
-  expect(results[1]).toEqual({ result: { people: [{ name: "Maus" }] }, cost: "$0.0020" });
+  expect(results[0].own.newestId).toBe("2107987482155561188");
+  expect(results[1]).toEqual({ own: { cost: "$0.0020" }, records: { result: { people: [{ name: "Maus" }] } } });
   // The server asked once, at start, whether research is on, with a request that spends nothing.
   expect(f.seen.filter(isProbe).map((seen: Seen) => seen.authorization)).toEqual([`Bearer ${PLAN_TOKEN}`]);
   const calls = f.seen.filter((seen: Seen) => !isProbe(seen));
@@ -214,5 +220,5 @@ it("with a Cloud plan whose relay has research off, bots get x_search and not th
   const { tools, results } = await f.turn(bot, [SEARCH]);
   expect(tools).toContain("x_search");
   for (const tool of ["web_search_many", "research_search", "research_endpoint", "research_call"]) expect(tools).not.toContain(tool);
-  expect(results[0].newestId).toBe("2107987482155561188");
+  expect(results[0].own.newestId).toBe("2107987482155561188");
 }, { plan: true, ownKey: false, researchOff: true }), 90_000);
