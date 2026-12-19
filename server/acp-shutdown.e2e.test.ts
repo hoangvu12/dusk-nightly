@@ -47,12 +47,8 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
     const { bot } = await cli("new-bot", "--name", "Shutdown probe");
     await cli("set-model", "--bot", bot.id, "--instance", "cline", "--model", "cline-default");
     await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "hello");
-    await expect.poll(() => {
-      try {
-        return readFileSync(join(dataDir, "events", `${bot.activeTaskId}.ndjson`), "utf8")
-          .includes('"delta":"half an answer, then silence"');
-      } catch { return false; }
-    }, { timeout: 15_000 }).toBe(true);
+    await expect.poll(async () => JSON.stringify(await cli("messages", "--bot", bot.id, "--task", bot.activeTaskId, "--limit", "20")),
+      { timeout: 15_000 }).toContain("half an answer, then silence");
 
     await stop();
     expect(server.exitCode).toBe(0);
