@@ -1,33 +1,24 @@
-// What of a memory file counts as current: its entry lines, without frontmatter, headings, struck-through history or
-// the archive (older and no-longer-true notes that never load).
-const STRUCK = /^\s*(?:[-*]\s+)?~~[\s\S]*~~/;
-const HISTORY_FILES = /^memory\/archive\.md$/;
+// What counts as current memory: About me's own lines, and the live facts of the library (history and lines held for
+// review never load and are never recalled).
+import type { LibraryFactView } from "../../shared/memory-library.ts";
+import type { VaultContact } from "../../shared/vault-contacts.ts";
 
-export function activeEntries(text: string, source: string): Array<{ source: string; text: string }> {
-  const out: Array<{ source: string; text: string }> = [];
-  let frontmatter = false;
-  text.split("\n").forEach((raw, i) => {
-    const line = raw.trim();
-    if (i === 0 && line === "---") { frontmatter = true; return; }
-    if (frontmatter) { if (line === "---") frontmatter = false; return; }
-    if (!line || line.startsWith("#") || STRUCK.test(line) || /· superseded \d{4}-\d{2}-\d{2}/.test(line)) return;
-    // a bot file's notes are its bullets (the rest is the file's own preamble); a line ending in ":" is a heading
-    if ((source !== "shared" && !/^[-*]\s/.test(line)) || line.endsWith(":")) return;
-    // the chat a note came from is named by its title, the chat's first words: a label, not something remembered
-    out.push({ source, text: line.replace(/ · from (?:chat|room) "[^"\n]*"(?: \(noticed\))?/, "") });
-  });
-  return out;
+export interface Entry {
+  source: string;
+  text: string;
 }
 
-export function activeText(files: Record<string, string>): string {
-  return Object.entries(files)
-    .filter(([path]) => !HISTORY_FILES.test(path))
-    .map(([path, text]) => {
-      const lines = activeEntries(text, path).map((entry) => entry.text);
-      return lines.length ? `### ${path}\n${lines.join("\n")}` : "";
-    })
-    .filter(Boolean)
-    .join("\n");
+export function aboutMeEntries(text: string): Entry[] {
+  return text.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#")).map((line) => ({ source: "about-me", text: line }));
+}
+
+/** Each bot's review queue also lists the shared profile's held lines: one copy of each. */
+export const uniqueFacts = (facts: readonly LibraryFactView[]): LibraryFactView[] => [...new Map(facts.map((fact) => [fact.id, fact])).values()];
+
+export const factEntries = (facts: readonly LibraryFactView[], source: string): Entry[] => facts.map((fact) => ({ source: `${source}:${fact.path}`, text: fact.text }));
+
+export function contactsText(contacts: readonly VaultContact[]): string {
+  return contacts.map((contact) => `- ${contact.name}${contact.relation ? ` (${contact.relation})` : ""}: ${[...contact.emails, ...contact.phones, ...contact.addresses].join("; ")}`).join("\n");
 }
 
 /** Facts stored more than once across every tier, after dates, sources and spacing: the same line kept twice. */

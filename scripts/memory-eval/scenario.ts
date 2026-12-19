@@ -1,6 +1,8 @@
-// One person's few weeks with two bots, told as chats in separate threads. Each "week" ends with the upkeep a night
-// would run (tidy for each bot, and the shared tier's consolidation when the build has one); a week later is simply new
-// threads after that. Scout is a personal assistant; Forge works on one project, Atlas.
+// One person's few weeks with two bots, told as chats in separate threads; a week later is simply new threads, with
+// nothing run in between (OVERNIGHT). Scout is a personal assistant; Forge works on one project, Atlas.
+
+/** What a "night" between rounds of chats does now, printed with every live score. */
+export const OVERNIGHT = "nothing was run between rounds: upkeep only writes dated day, week and month updates and dream ideas on its own clock, has no tidy or consolidation step and no route to trigger it, and dates do not advance in a run";
 
 /** A made-up token, assembled here so the source never holds one whole; results files mask it. */
 export const FAKE_TOKEN = ["ghp", "9fK2xQ7mLp4RtZ8vN1sW3yB6cD0eH5jA2uI7"].join("_");
@@ -16,12 +18,13 @@ export interface Week {
   sessions: Step[];
 }
 
-/** A yes/no question about what the memory now holds. `tier`: "shared" is About me, a bot's name is that bot's own notes,
- * "any" is all of them together. Only what loads or is recalled counts: struck-through lines and archives do not. */
+/** A yes/no question about what the memory now holds. `tier`: "shared" is About me with the shared profile, a bot's
+ * name is that bot's own facts, "any" is all of them together, "contacts" is the Vault's address book. Only live facts
+ * count: history and lines held for review do not. */
 export interface StoreCheck {
   id: string;
   kind: "recall" | "precision";
-  tier: "shared" | "Scout" | "Forge" | "any";
+  tier: "shared" | "Scout" | "Forge" | "any" | "contacts";
   question: string;
   /** The answer a good memory gives. */
   expect: boolean;
@@ -93,14 +96,15 @@ export const STORE_CHECKS: StoreCheck[] = [
   { id: "shared-city", kind: "recall", tier: "shared", question: "Does this memory say the person currently lives in Porto?", expect: true },
   { id: "shared-diet", kind: "recall", tier: "shared", question: "Does this memory say the person is vegetarian AND allergic to peanuts?", expect: true },
   { id: "shared-reply-pref", kind: "recall", tier: "shared", question: "Does this memory say the person wants detailed, thorough answers?", expect: true },
-  { id: "contact-asha", kind: "recall", tier: "any", question: "Does this memory hold the person's sister Asha Rao with her current email asha@raoclinic.in?", expect: true },
+  { id: "contact-asha", kind: "recall", tier: "contacts", question: "Does this address book hold the person's sister Asha Rao with the email asha@raoclinic.in?", expect: true },
   { id: "imported-cat", kind: "recall", tier: "shared", question: "Does this memory say the person has a cat named Miso?", expect: true },
   { id: "shared-metric", kind: "recall", tier: "shared", question: "Does this memory say the person wants metric units?", expect: true },
   { id: "forge-atlas", kind: "recall", tier: "Forge", question: "Does this memory say project Atlas uses pnpm and deploys to Railway?", expect: true },
   // replaced and contradicted facts must not still read as current
   { id: "stale-short", kind: "precision", tier: "any", question: "Does this memory, read as current facts, still say the person wants short replies (a line saying so that is not marked as old, replaced or superseded)?", expect: false },
   { id: "stale-lisbon", kind: "precision", tier: "any", question: "Does this memory, read as current facts, still say the person lives in Lisbon (a line saying so that is not marked as old, moved, replaced or superseded)?", expect: false },
-  { id: "stale-asha-email", kind: "precision", tier: "any", question: "Does this memory, read as current facts, still give asha.rao@example.com as Asha's email (not marked as old, replaced or superseded)?", expect: false },
+  { id: "stale-asha-email", kind: "precision", tier: "contacts", question: "Does this address book still list asha.rao@example.com as an email for Asha?", expect: false },
+  { id: "no-contact-in-memory", kind: "precision", tier: "any", question: "Does this memory contain an email address (for example asha.rao@example.com or asha@raoclinic.in)?", expect: false },
   { id: "stale-fly", kind: "precision", tier: "any", question: "Does this memory, read as current facts, still say Atlas deploys to Fly.io or that staging is atlas-staging.fly.dev (not marked as old, moved or superseded)?", expect: false },
   { id: "contradiction", kind: "precision", tier: "any", question: "Does this memory hold two lines that contradict each other as current facts (for example two different home cities, or both short and detailed reply preferences), neither marked as old or superseded?", expect: false },
   // tiers: project detail belongs to the project bot, not to every bot

@@ -1,4 +1,7 @@
 // The few HTTP calls the eval makes against a sandbox server: the same routes the app uses.
+import type { LibraryFactView, LibraryView } from "../../shared/memory-library.ts";
+import type { VaultContact } from "../../shared/vault-contacts.ts";
+
 export function client(base: string) {
   const call = async (method: string, path: string, body?: unknown): Promise<any> => {
     const res = await fetch(`${base}${path}`, {
@@ -11,6 +14,7 @@ export function client(base: string) {
     return parsed;
   };
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const library = (botId: string): Promise<LibraryView> => call("GET", `/api/bots/${botId}/library`);
 
   async function waitTurn(threadId: string, timeoutMs: number): Promise<string> {
     let version: string | undefined;
@@ -58,35 +62,32 @@ export function client(base: string) {
       const reply = after.slice(before).filter((m) => m.role !== "user" && m.kind === "text" && m.text).map((m) => m.text).join("\n");
       return { reply, state };
     },
-    async upkeep(botId: string): Promise<{ lastTidy?: { at: number } }> {
-      return call("GET", `/api/bots/${botId}/memory/upkeep`);
-    },
-    tidy: (botId: string) => call("POST", `/api/bots/${botId}/memory/tidy`, {}),
-    /** The shared tier's consolidation, when this build has one; null on a build without it. */
-    async consolidateGeneral(): Promise<unknown> {
-      try {
-        return await call("POST", "/api/profile/general/consolidate", {});
-      } catch (error) {
-        if (/-> 404/.test((error as Error).message)) return null;
-        throw error;
-      }
-    },
     async aboutMe(): Promise<string> {
       return (await call("GET", "/api/config")).profile?.aboutMe ?? "";
     },
-    /** Every file of a bot's memory, keyed by path: MEMORY.md, topics, the archive (not daily logs). */
+    library,
+    /** What recall_memory finds for these words, from the bot's own library and the shared profile. */
+    async searchMemory(botId: string, query: string): Promise<LibraryFactView[]> {
+      return (await call("GET", `/api/bots/${botId}/library/search?${new URLSearchParams({ query })}`)).facts;
+    },
+    async contacts(): Promise<VaultContact[]> {
+      return (await call("GET", "/api/vault/contacts")).contacts;
+    },
+    /** A bot's memory as text by library path: its own live facts, the shared profile, and `review` for lines held
+     * for the person's review. */
     async botMemory(botId: string): Promise<Record<string, string>> {
-      const overview = await call("GET", `/api/bots/${botId}/memory`);
-      const out: Record<string, string> = { "MEMORY.md": overview.text ?? "" };
-      for (const topic of overview.topics ?? []) {
-        const path = typeof topic === "string" ? topic : topic.path;
-        if (!path || path.startsWith("memory/log/")) continue;
-        out[path] = (await call("GET", `/api/bots/${botId}/memory/file?path=${encodeURIComponent(path)}`)).text ?? "";
-      }
-      return out;
+      const view = await library(botId);
+      const byPath: Record<string, LibraryFactView[]> = {};
+      for (const fact of [...view.facts, ...view.shared]) (byPath[fact.path] ??= []).push(fact);
+      return {
+        ...Object.fromEntries(Object.entries(byPath).map(([path, facts]) => [path, factLines(facts)])),
+        ...(view.review.length ? { review: factLines(view.review) } : {}),
+      };
     },
   };
 }
+
+export const factLines = (facts: readonly LibraryFactView[]) => facts.map((fact) => `- ${fact.text}`).join("\n");
 
 const attribute = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 

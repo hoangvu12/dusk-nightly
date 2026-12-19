@@ -6,8 +6,8 @@ import type { Gateway } from "./sandbox.ts";
 
 export type ProxyMode = "echo" | "forward" | "script";
 
-/** What one request was for: a chat turn (it carries tools or a system prompt) or a one-shot helper call, named by
- * the step marker its prompt opens with (tidy, merge, consolidate, ...). */
+/** What one request was for: a chat turn (it carries tools or a system prompt) or a one-shot helper call: "dream",
+ * an overnight "day update", "week update" or "month update", else "oneshot". */
 export type CallKind = "chat" | string;
 
 export interface Recorded {
@@ -57,21 +57,24 @@ const text = (content: unknown): string => {
 };
 
 const STEP = /You are the ([A-Z][A-Z -]+?) step of a memory system/;
+const UPDATE = /^You write .+?'s update for (?:the (week|month) |\d{4}-\d{2}-\d{2}:)/;
 
 export function callKind(body: { messages?: Message[]; tools?: unknown[] }): CallKind {
   const messages = body.messages ?? [];
   const first = text(messages.find((m) => m.role === "user")?.content);
   const step = STEP.exec(first);
   if (step) return step[1]!.toLowerCase().trim();
+  const update = UPDATE.exec(first);
+  if (update) return `${update[1] ?? "day"} update`;
   if ((body.tools?.length ?? 0) > 0 || messages.some((m) => m.role === "system")) return "chat";
   return "oneshot";
 }
 
-/** A canned answer for a helper call: an empty answer every memory step can parse, else a short title. */
+/** A canned answer for a helper call: an empty answer the dream and the updates can parse, else a short title. */
 function oneshotAnswer(kind: CallKind): string {
-  if (kind === "consolidate") return '{"same": [], "replaced": []}';
-  if (kind === "chat" || kind === "oneshot") return "Chat";
-  return "[]";
+  if (kind === "dream") return '{"ideas": []}';
+  if (kind.endsWith(" update")) return '{"spans": []}';
+  return "Chat";
 }
 
 const completion = (model: string, message: Record<string, unknown>, finish: string) => ({

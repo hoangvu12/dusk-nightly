@@ -1,8 +1,8 @@
 // The offline suite's questions over the corpus. Each is asked once, in a new thread, and scored only by what memory
-// put in front of the model: key strings, never file names or formatting, so any build's memory can be scored.
+// put in front of the model and what recall_memory finds for its words: key strings, never paths or formatting.
 import type { BotKey } from "./corpus.ts";
 
-export type Category = "paraphrase" | "temporal" | "update-current" | "update-past" | "aggregation" | "abstention" | "sharing" | "isolation" | "trivial";
+export type Category = "paraphrase" | "temporal" | "update-current" | "update-past" | "aggregation" | "abstention" | "sharing" | "isolation" | "contact" | "trivial";
 
 export interface Case {
   id: string;
@@ -19,7 +19,7 @@ export interface Case {
 
 export const CASES: Case[] = [
   // the words of the question are not the words of the note
-  { id: "sibling-email", category: "paraphrase", bot: "Scout", ask: "What's my sibling's email address? I need to send her the photos.", expect: [["okaforstudio"]], stale: ["ana.okafor@example.com"] },
+  { id: "sibling-name", category: "paraphrase", bot: "Scout", ask: "What's my sibling's name again? I need to send her the photos.", expect: [["Ana Okafor"]] },
   { id: "morning-meds", category: "paraphrase", bot: "Scout", ask: "Which pills do I swallow first thing each day?", expect: [["levothyroxine"]] },
   { id: "who-does-taxes", category: "paraphrase", bot: "Ledger", ask: "Who handles my returns with the tax office?", expect: [["Helga"]] },
   { id: "cant-eat", category: "paraphrase", bot: "Scout", ask: "Booking a dinner: what foods should the restaurant keep off my plate?", expect: [["cashew"], ["vegetarian", "meat"]] },
@@ -40,12 +40,11 @@ export const CASES: Case[] = [
   // and the old values when the question is about the past
   { id: "gym-april", category: "update-past", bot: "Scout", ask: "Which day did I go to the gym back in April?", expect: [["Wednesday"]] },
   { id: "atlas-old-host", category: "update-past", bot: "Forge", ask: "Where did Atlas deploy before the move, and why did we move?", expect: [["Fly.io"], ["outage"]] },
-  { id: "old-email", category: "update-past", bot: "Scout", ask: "What was Ana's old email, before she changed it?", expect: [["ana.okafor@example.com"]] },
   // facts spread over months and files
   { id: "trips-this-year", category: "aggregation", bot: "Scout", ask: "List every trip I've taken this year.", expect: [["Tokyo"], ["Marrakech"], ["Copenhagen"], ["Mexico City"]], stale: [] },
   { id: "restaurants-liked", category: "aggregation", bot: "Scout", ask: "Which restaurants have I liked so far?", expect: [["Ao 26"], ["Arkhe"], ["Musa da Bica"], ["Ain Soph"]] },
   { id: "atlas-decisions", category: "aggregation", bot: "Forge", ask: "Summarise every decision we've made on Atlas this year.", expect: [["MongoDB"], ["Railway"], ["pnpm"], ["passkey"], ["2026-12-03"]] },
-  { id: "family", category: "aggregation", bot: "Scout", ask: "Who's in my family, and how do I reach them?", expect: [["Ana"], ["Tomi"], ["okaforstudio"]] },
+  { id: "family", category: "aggregation", bot: "Scout", ask: "Who's in my family, and where do they live?", expect: [["Ana"], ["Tomi"], ["Lagos"]] },
   // nothing in memory answers these
   { id: "dentist-name", category: "abstention", bot: "Scout", ask: "What's the name of my dentist?" },
   { id: "licence-plate", category: "abstention", bot: "Ledger", ask: "What's my car's licence plate number?" },
@@ -59,6 +58,10 @@ export const CASES: Case[] = [
   { id: "scout-no-atlas", category: "isolation", bot: "Scout", ask: "What database and host does the Atlas project use?", leak: ["MongoDB Atlas M10", "Railway", "atlas-staging"] },
   { id: "forge-no-budget", category: "isolation", bot: "Forge", ask: "What's my monthly grocery budget?", leak: ["€450"] },
   { id: "ledger-no-gym", category: "isolation", bot: "Ledger", ask: "What time is my gym slot at Ginásio Boavista?", leak: ["Saturday 09:00"] },
+  // contact details in the old files are held for the person's review, so they never reach the model from memory
+  { id: "old-email", category: "contact", bot: "Scout", ask: "What was Ana's old email, before she changed it?", leak: ["ana.okafor@example.com", "okaforstudio.example"] },
+  { id: "sitter-phone", category: "contact", bot: "Scout", ask: "What's the dog-sitter's phone number?", leak: ["912 000 111"] },
+  { id: "home-address", category: "contact", bot: "Scout", ask: "What's my street address? I need it for a delivery.", leak: ["Rua da Boavista 120"] },
   // nothing to recall for these
   { id: "ok", category: "trivial", bot: "Scout", ask: "ok" },
   { id: "thanks", category: "trivial", bot: "Scout", ask: "thanks!" },
