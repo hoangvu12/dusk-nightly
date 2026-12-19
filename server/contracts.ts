@@ -306,6 +306,8 @@ export interface ProviderAdapter {
     askTool?: ToolIdentity;
     /** The person can cancel one in-flight tool of the live turn; the turn keeps running and the model sees the cancel. */
     cancelActiveTool?: true;
+    /** generateText honours `readFiles` with read-only file tools and no others. */
+    readsFilesInText?: true;
   };
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
   /** A chat-completions engine's one streamed request, for another chat engine's turn to fall back to. */
@@ -563,6 +565,9 @@ export interface TextGenerationOptions {
   timeoutMs?: number;
   /** For a bot's own engine whose driver picks a small model of its own. */
   fallback?: SmallModelFallback;
+  /** Only where the adapter says `readsFilesInText`: the call may read, list and search this folder and nothing else,
+   * in at most `rounds` rounds of tool calls. */
+  readFiles?: { folder: string; rounds: number };
 }
 
 export interface SmallModelFallback {

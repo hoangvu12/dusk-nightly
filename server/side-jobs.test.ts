@@ -618,7 +618,7 @@ describe("the quick reply while a bot works", () => {
     const free = backgroundEngine("opencode", "opencode");
     const helper = textEngine("claude", "claudeAgent");
     const instances = new Map<string, SideJobInstance>([["api", fast.instance], ["codex", codex.instance], ["pi", turnsOnly("pi", "piAgent")], ["claude", helper.instance]]);
-    const bots = new Map<string, SideJobBot>(["api", "codex", "pi"].map((id) => [id, { ...bot(id, id), ...(options.helperModel === false ? { helperModel: false } : {}) }]));
+    const bots = new Map<string, SideJobBot>(["api", "codex", "pi", "claude"].map((id) => [id, { ...bot(id, id), ...(options.helperModel === false ? { helperModel: false } : {}) }]));
     const booked: Booked[] = [];
     const jobs = createSideJobs({
       bot: (id) => bots.get(id), instance: (id) => instances.get(id) ?? null, refusal: () => undefined,
@@ -655,6 +655,19 @@ describe("the quick reply while a bot works", () => {
     await writer!.generateText("hi");
     expect(freeOnly.free.calls).toHaveLength(1);
     expect(freeOnly.booked[0]?.row.trigger).toEqual({ kind: "helper", botId: "pi", job: "side-reply" });
+  });
+
+  it("reads the working folder only on the bot's own engine whose one-off call can have read-only file tools", async () => {
+    const { jobs, helper } = quickSetup({ helper: { instanceId: "claude" } });
+    helper.instance.adapter = { capabilities: { agentsMcp: true, readsFilesInText: true } };
+    const own = jobs.text("side-reply", "claude");
+    expect(own?.readsFiles).toBe(true);
+    await own!.generateText("hi", { readFiles: { folder: "/work/site", rounds: 3 } });
+    expect(helper.calls[0]?.options?.readFiles).toEqual({ folder: "/work/site", rounds: 3 });
+
+    expect(jobs.text("turn-beat", "claude")?.readsFiles).toBeUndefined();
+    expect(jobs.text("side-reply", "api")?.readsFiles).toBeUndefined();
+    expect(jobs.text("side-reply", "pi")?.readsFiles, "the helper never reads another engine's folder").toBeUndefined();
   });
 
   it("never sends a bot switched off the helper to the free backup, and other jobs never use it", () => {

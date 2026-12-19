@@ -36,6 +36,8 @@ export interface SidePromptInput {
   recent: readonly SideLine[];
   message: string;
   notesNow: boolean;
+  /** The call can read and search the working folder. */
+  readsFolder: boolean;
 }
 
 const SOUL_CHARS = 800;
@@ -88,13 +90,16 @@ export function sideReplyPrompt(input: SidePromptInput): string {
     ">>>",
     "",
     "How to reply:",
-    "- A question about the task, its progress or you: answer it directly from where the work stands. Anything that needs looking up: say you'll check.",
+    "- A question about the task, its progress or you: answer it directly from where the work stands.",
+    input.readsFolder
+      ? "- A question about the files of the work (\"does this change the nav?\"): you may read and search the working folder for it, a quick look of a few steps, and answer from what you find; never change anything. Anything else that needs looking up: say you'll check."
+      : "- Anything that needs looking up: say you'll check.",
     `- A detail, correction or new request: acknowledge it and say it'll be handled in the work, and when, from where the work stands ("Sure, right after the tests."${input.notesNow ? "" : " or \"Got it, once this is done.\""}). Never decide what changes or say it is done.`,
     `- Write as ${name}, in the first person, in the language of the new message. To the person you are the one doing the work: never mention another process, a helper, a model, tools or the app.`,
     "- Text like a sharp friend: plain words and contractions, the answer first. Usually one short sentence, at most 40 words. No greeting, emoji, filler or recap, and never repeat their words back.",
     "- Answer only what they said. Say how the work is going only when they ask, and then in plain words (\"Going well, still running the tests.\").",
     `- When the work has not been heard from for ${ranFor(SILENT_MS)} or more, never say it is fine, going well or not stuck: say plainly how long it has been silent.`,
-    "- Never state results, numbers, prices or facts that are not given above, and never promise a time.",
+    `- Never state results, numbers, prices or facts that are not given above${input.readsFolder ? " or in the files you read" : ""}, and never promise a time.`,
     "",
     "Write the reply only.",
   ].join("\n");

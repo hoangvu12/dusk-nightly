@@ -3,7 +3,9 @@ import type { Checklist } from "../batch-checklist.ts";
 import { derivedLabel } from "../harness/derived-status.ts";
 import { burstNote, continuationNote, sideReplyPrompt, sideReplyText, steerNote, unsortedNote, type SideLine, type SideRunning } from "../side-reply-prompt.ts";
 
-export const SIDE_REPLY_TIMEOUT_MS = 12_000;
+export const SIDE_REPLY_TIMEOUT_MS = 15_000;
+export const FILE_LOOK_MS = 8_000;
+export const FILE_LOOK_ROUNDS = 3;
 /** How long a turn that has said and done nothing yet counts as just started: a message then is part of the same burst. */
 export const BURST_MS = 30_000;
 /** How long a burst waits for a turn the host has begun but the engine has not started yet, before queueing instead. */
@@ -13,7 +15,13 @@ const KEPT_STEPS = 12;
 const KEPT_SAID = 4;
 const RECENT_ROWS = 8;
 
-export type SideWriter = (prompt: string, options: { signal: AbortSignal; timeoutMs: number }) => Promise<string>;
+export type SideWriter = (prompt: string, options: { signal: AbortSignal; timeoutMs: number; readFiles?: { folder: string; rounds: number } }) => Promise<string>;
+
+export interface SideAuthor {
+  write: SideWriter;
+  /** The working folder the reply may read, where the engine gives its one-off call read-only file tools. */
+  folder?: string;
+}
 
 export interface SideRow {
   id: string;
@@ -63,7 +71,7 @@ export function repliesWhileWorking(facts: SideSendFacts): boolean {
 export type SideOutcome = "steered" | "queued" | "folded" | "dropped" | "fallback";
 
 export interface SideRepliesDeps<R extends SideRequest> {
-  writer(botId: string, threadId: string): SideWriter | null;
+  writer(botId: string, threadId: string): SideAuthor | null;
   bot(botId: string): { name: string; soul?: string } | null | undefined;
   transcript(threadId: string): readonly SideRow[];
   checklist(botId: string, threadId: string): Checklist | null;
@@ -79,6 +87,7 @@ export interface SideRepliesDeps<R extends SideRequest> {
   /** The quick reply, a bot message of its own outside any turn. */
   post(threadId: string, text: string): void;
   timeoutMs?: number;
+  fileLookMs?: number;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -120,6 +129,24 @@ function checklistState(list: Checklist | null): { title?: string; done: number;
   return { ...(list.title ? { title: list.title } : {}), done, total: list.items.length, ...(next ? { next } : {}) };
 }
 
+async function attempt(author: SideAuthor, prompt: string, timeoutMs: number, readFiles?: { folder: string; rounds: number }): Promise<string> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    const raw = await Promise.race([
+      author.write(prompt, { signal: abort.signal, timeoutMs, ...(readFiles ? { readFiles } : {}) }),
+      new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true })),
+    ]);
+    const reply = sideReplyText(raw);
+    if (!reply) throw new Error("unusable answer");
+    return reply;
+  } finally {
+    clearTimeout(timer);
+    abort.abort();
+  }
+}
+
 export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R>) {
   const now = deps.now ?? Date.now;
   const progress = new Map<string, Progress>();
@@ -130,13 +157,13 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
   const steerable = (request: R) => deps.busy(request.botId, request.threadId) && deps.canSteer(request.threadId);
 
   const write = async (request: R): Promise<string | null> => {
-    const writer = deps.writer(request.botId, request.threadId);
+    const author = deps.writer(request.botId, request.threadId);
     const bot = deps.bot(request.botId);
-    if (!writer || !bot) return null;
+    if (!author || !bot) return null;
     const rows = deps.transcript(request.threadId);
     const live = progress.get(request.threadId);
     const at = now();
-    const prompt = sideReplyPrompt({
+    const input = {
       name: bot.name,
       soul: bot.soul,
       task: {
@@ -153,28 +180,26 @@ export function createSideReplies<R extends SideRequest>(deps: SideRepliesDeps<R
       recent: recentLines(rows, request.messageId),
       message: request.text,
       notesNow: steerable(request),
-    });
+    };
     const timeoutMs = deps.timeoutMs ?? SIDE_REPLY_TIMEOUT_MS;
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), timeoutMs);
-    timer.unref?.();
     const startedAt = now();
+    const why = (error: unknown) => (error instanceof Error ? error.message.slice(0, 160) : "unknown");
+    if (author.folder) {
+      try {
+        const reply = await attempt(author, sideReplyPrompt({ ...input, readsFolder: true }), Math.min(deps.fileLookMs ?? FILE_LOOK_MS, timeoutMs), { folder: author.folder, rounds: FILE_LOOK_ROUNDS });
+        deps.log?.(`side reply: written in ${request.threadId} after ${now() - startedAt} ms, with the working folder`);
+        return reply;
+      } catch (error) {
+        deps.log?.(`side reply: no answer from the working folder in ${request.threadId} after ${now() - startedAt} ms (${why(error)}), answering without it`);
+      }
+    }
     try {
-      const raw = await Promise.race([
-        writer(prompt, { signal: abort.signal, timeoutMs }),
-        new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(new Error("timed out")), { once: true })),
-      ]);
-      const reply = sideReplyText(raw);
-      deps.log?.(reply
-        ? `side reply: written in ${request.threadId} after ${now() - startedAt} ms`
-        : `side reply: unusable answer in ${request.threadId}, the message takes its usual path`);
+      const reply = await attempt(author, sideReplyPrompt({ ...input, readsFolder: false }), timeoutMs - (now() - startedAt));
+      deps.log?.(`side reply: written in ${request.threadId} after ${now() - startedAt} ms`);
       return reply;
     } catch (error) {
-      deps.log?.(`side reply: none in ${request.threadId} (${error instanceof Error ? error.message.slice(0, 160) : "unknown"}), the message takes its usual path`);
+      deps.log?.(`side reply: none in ${request.threadId} (${why(error)}), the message takes its usual path`);
       return null;
-    } finally {
-      clearTimeout(timer);
-      abort.abort();
     }
   };
 

@@ -949,8 +949,29 @@ const STAND_INS: Record<Exclude<ScriptedHold, true>, string> = {
   network: `${ORPHAN_EXIT} const net = require("node:net"); const server = net.createServer(() => {}).listen(0, "127.0.0.1", () => { net.connect(server.address().port, "127.0.0.1"); }); setInterval(() => { if (orphaned()) process.exit(0); }, 500);`,
 };
 
+const foregroundShells = new Map<string, () => void>();
+const backgroundTasksOn = process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS !== "1";
+
+const answerBackgroundTasks = (request: { request_id?: unknown; request?: { tool_use_id?: unknown } }) => {
+  if (!backgroundTasksOn) {
+    out({ type: "control_response", response: { subtype: "error", request_id: request.request_id, error: "Background tasks are disabled in this session." } });
+    return;
+  }
+  const move = foregroundShells.get(String(request.request?.tool_use_id));
+  out({ type: "control_response", response: { subtype: "success", request_id: request.request_id, response: { backgrounded: Boolean(move) } } });
+  move?.();
+};
+
+/** As 2.1.353 does once a background command ends after the turn that moved it: a turn of its own. */
+const playTaskNotificationTurn = (usage: object) => {
+  out({ type: "system", subtype: "init", session_id: sessionId, model, permissionMode, tools, ...mcpStatus() });
+  out({ type: "assistant", message: { content: [{ type: "text", text: "The background command finished." }], usage } });
+  out({ type: "result", is_error: false, stop_reason: "end_turn", origin: { kind: "task-notification" }, total_cost_usd: runningCost.total, usage: { input_tokens: 10, output_tokens: 5 } });
+};
+
 /** The scripted calls in order, each streamed as 2.1.306 does with --include-partial-messages and each held one running
- * until FAKE_CLAUDE_RELEASE exists. */
+ * until FAKE_CLAUDE_RELEASE exists. A held Bash call is a foreground task (2.1.353's task_started); moved to the
+ * background, its tool_result says so, the steered messages are read and the next call starts while it runs on. */
 const playHeldCalls = (calls: ScriptedToolCall[], usage: object, done: () => void) => {
   const progressMs = Number(process.env.FAKE_CLAUDE_TOOL_PROGRESS_MS) || 30_000;
   const event = (e: unknown) => out({ type: "stream_event", event: e, parent_tool_use_id: null, session_id: "fake-session" });
@@ -973,10 +994,23 @@ const playHeldCalls = (calls: ScriptedToolCall[], usage: object, done: () => voi
     if (!call.hold) return answer();
     const standIn: ChildProcess | null = call.hold === true ? null : spawn(process.execPath, ["-e", STAND_INS[call.hold]], { stdio: "ignore" });
     const startedAt = Date.now();
+    const taskId = `task-${id}`;
     let beats = 0;
+    let background = false;
+    if (call.name === "Bash" && backgroundTasksOn) {
+      out({ type: "system", subtype: "task_started", task_id: taskId, tool_use_id: id, description: "held command", task_type: "local_bash", is_backgrounded: false });
+      foregroundShells.set(id, () => {
+        foregroundShells.delete(id);
+        background = true;
+        out({ type: "system", subtype: "task_updated", task_id: taskId, patch: { is_backgrounded: true } });
+        out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: false, content: `Command was manually backgrounded by user with ID: ${taskId}.` }] } });
+        replaySteered();
+        setTimeout(() => next(index + 1), 600);
+      });
+    }
     const poll = setInterval(() => {
       const elapsed = Date.now() - startedAt;
-      if (elapsed >= (beats + 1) * progressMs) {
+      if (!background && elapsed >= (beats + 1) * progressMs) {
         out({ type: "tool_progress", tool_use_id: `${id}-heartbeat-${beats}`, tool_name: call.name, parent_tool_use_id: id,
           elapsed_time_seconds: Math.round(elapsed / 1000), heartbeat: true });
         beats += 1;
@@ -985,7 +1019,10 @@ const playHeldCalls = (calls: ScriptedToolCall[], usage: object, done: () => voi
       if (!release || !existsSync(release)) return;
       clearInterval(poll);
       standIn?.kill();
-      answer();
+      foregroundShells.delete(id);
+      if (call.name === "Bash" && backgroundTasksOn) out({ type: "system", subtype: "task_notification", task_id: taskId, tool_use_id: id, status: "completed", summary: `Background command "held command" completed (exit code 0)` });
+      if (!background) return answer();
+      if (!turnRunning) playTaskNotificationTurn(usage);
     }, 100);
   };
   next(0);
@@ -1555,9 +1592,10 @@ process.stdin.on("data", (c) => {
       continue;
     }
     if ((prompt as { type?: unknown } | null)?.type === "control_request") {
-      const request = prompt as { request_id?: unknown };
+      const request = prompt as { request_id?: unknown; request?: { subtype?: unknown; tool_use_id?: unknown } };
       if (process.env.FAKE_CLAUDE_CONTROL_LOG) appendFileSync(process.env.FAKE_CLAUDE_CONTROL_LOG, `${line}\n`);
-      out({ type: "control_response", response: { subtype: "success", request_id: request.request_id } });
+      if (request.request?.subtype === "background_tasks") answerBackgroundTasks(request);
+      else out({ type: "control_response", response: { subtype: "success", request_id: request.request_id } });
       continue;
     }
     if ((prompt as { type?: unknown } | null)?.type === "control_response") {

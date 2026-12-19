@@ -74,7 +74,7 @@ import {
 } from "./local-inject.ts";
 import { appendNative } from "./native.ts";
 import type { KeepWarmContract } from "./claude-keepwarm.ts"; import { claudeForks } from "./claude-warm-summary.ts";
-import { BACKGROUND_CALL_TIMEOUT_MS, backgroundCallArgs, spawnBackgroundCall } from "./claude-background.ts";
+import { BACKGROUND_CALL_TIMEOUT_MS, backgroundCallArgs, spawnBackgroundCall } from "./claude-background.ts"; import { CLAUDE_SEND_NOW_FLOOR, claudeShellTasks, type ClaudeShellTasks } from "./claude-shell-tasks.ts";
 import { permissionLaunchCwd, shellRequest } from "./permission-command.ts"; import { readToolPaths } from "../own-file-reads.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts"; import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { claudeToolDraft } from "./tool-progress.ts"; import { turnTempDir, writeTurnFile } from "../disk-room.ts";
@@ -711,6 +711,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
        * "default" silently where auto is unavailable (Haiku 4.5, Sonnet 4.5, an org that disabled it) */
       nativePermissionMode: string | null;
       replaysUserMessages: boolean;
+      shells: ClaudeShellTasks;
       turn: {
         turnId: string;
         input: SendTurnInput;
@@ -1058,8 +1059,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         own.permissions = { blockReadsOutsideWorkingDirectories: botBox.enabled(), deny: claudeDenyRules(scope) };
         for (const dir of [...scope.readable, ...scope.readOnly]) if (existsSync(dir)) args.push("--add-dir", dir);
       }
-      // Approvals and browser credentials expire at the turn boundary; native background workers must not outlive it.
-      env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "1";
+      const movesCommandsToBackground = !turn.guestConfined && cliVersion !== null && versionAtLeast(cliVersion, CLAUDE_SEND_NOW_FLOOR);
+      if (!movesCommandsToBackground) env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "1";
       // Never for a guest: --restricted leaves project settings out, and a hook is a command.
       const userSetupDir = isolated && !turn.guestConfined ? turn.claudeUserSetupDir : undefined;
       const userInstructions = userSetupDir ? userInstructionsFor(userSetupDir) : null;
@@ -1259,6 +1260,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         sawInit: false,
         nativePermissionMode: null,
         replaysUserMessages,
+        shells: claudeShellTasks(movesCommandsToBackground ? (toolUseId) => {
+          const request = { type: "control_request", request_id: randomUUID(), request: { subtype: "background_tasks", tool_use_id: toolUseId } };
+          appendNative(threadId, { dir: "out", source: "claude.session", msg: request });
+          void writeControl(request);
+        } : null),
         turn: { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, pendingSteers: new Set(), deferred: null, continuationGrace: null, continuationSilence: null },
         idleTimer: null,
         closing: false,
@@ -1285,6 +1291,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           t.continuationSilence = null;
         }
         session.broker?.pause();
+        session.shells.turnEnded();
         // The CLI read the credential-bearing config at start; it must not sit on disk.
         if (session.mcpConfigPath) {
           try {
@@ -1354,6 +1361,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         }
         const subagentFrame: string | undefined = typeof o.parent_tool_use_id === "string" && o.parent_tool_use_id ? o.parent_tool_use_id : undefined;
         const viewedSubagent = subagentFrame && subagents.has(subagentFrame) ? subagentFrame : undefined;
+        const shellEnded = session.shells.frame(o);
+        if (shellEnded) {
+          emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "tool", itemId: shellEnded.toolUseId, ok: shellEnded.ok, output: shellEnded.summary });
+          if (!session.shells.running() && session.turn?.deferred) session.turn.armGrace?.();
+        }
         switch (o.type) {
           case "system":
             if (o.subtype === "init") {
@@ -1500,11 +1512,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           case "user": {
             // --replay-user-messages: a model call took this stdin message in.
             if (o.isReplay === true) {
-              if (typeof o.uuid === "string") session.turn?.pendingSteers.delete(o.uuid);
+              if (typeof o.uuid === "string") {
+                session.turn?.pendingSteers.delete(o.uuid);
+                session.shells.read(o.uuid);
+              }
               break;
             }
             for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
-              if (b.type === "tool_result") {
+              if (b.type === "tool_result" && !session.shells.inBackground(b.tool_use_id)) {
                 const started = subagentFrame ? undefined : subagents.get(b.tool_use_id);
                 const subagentId = subagentFrame ? viewedSubagent : started ? b.tool_use_id : undefined;
                 emit({ ...base(threadId, currentTurnId()), ...(subagentId ? { subagentId } : {}), type: "item.completed", itemType: "tool", itemId: b.tool_use_id, ok: !b.is_error, output: toolDetailPreview(b.content) });
@@ -1525,7 +1540,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             break;
           case "result": {
             // A synthetic task-notification completion is not the submitted user turn's result.
-            if (o.origin?.kind === "task-notification") break;
+            const turnHeldForMore = Boolean(session.turn?.deferred);
+            if (o.origin?.kind === "task-notification" && !turnHeldForMore) break;
             // After a long idle 2.1.295 answers a --resume it no longer has with an error result ("No
             // conversation found with session ID …") and stays up; end it so its close rebuilds once.
             if (o.is_error === true && sessionId && !session.sawInit && session.turn && !session.turn.settled) {
@@ -1579,7 +1595,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             // follows", 2.1.282) misses a stdin steer not yet queued: it said 0 and the CLI ran the
             // message 58 ms later. So 0 decides nothing.
             const queuedTurns = typeof o.queued_turn_count === "number" ? o.queued_turn_count : 0;
-            if (t && !t.settled && (queuedTurns > 0 || t.pendingSteers.size > 0)) {
+            if (t && !t.settled && (queuedTurns > 0 || t.pendingSteers.size > 0 || session.shells.running())) {
                 // Hold the result: a turn.completed now would revoke the turn's capabilities under
                 // the continuation (its internal tools would answer 401).
               if (!session.replaysUserMessages) t.pendingSteers.clear();
@@ -1594,8 +1610,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                 }, STEERED_CONTINUATION_GRACE_MS * steerGraceScale());
                 t.continuationGrace.unref?.();
               };
-              t.armGrace();
-              appendNative(threadId, { dir: "out", source: "claude.session", msg: { hold: `result: a steered message is still queued (queued_turn_count ${o.queued_turn_count ?? "absent"})` } });
+              if (!session.shells.running()) t.armGrace();
+              appendNative(threadId, { dir: "out", source: "claude.session", msg: { hold: session.shells.running() ? "result: a command still runs in the background" : `result: a steered message is still queued (queued_turn_count ${o.queued_turn_count ?? "absent"})` } });
               break;
             }
             settleResult(sumNativeTurnResults(t?.deferred ?? null, native));
@@ -1851,6 +1867,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         return "refused";
       }
       if (!turn.settled && turn.continuationGrace) turn.armGrace?.();
+      s.shells.steered(id);
       return "steered";
     };
 
@@ -1873,8 +1890,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       return { state: "available", version, ...auth, ...claudeBilling(env, auth.account), ...(update ? { update } : {}), ...(warning ? { warning } : {}) };
     };
 
-    /** One-shot call, prompt on stdin (approval summaries can hold secrets), no tools or MCP servers. */
-    const generateReview = async (prompt: string, signal?: AbortSignal, onUsage?: TextGenerationOptions["onUsage"], timeoutMs?: number, named?: string): Promise<string> => {
+    const generateReview = async (prompt: string, signal?: AbortSignal, onUsage?: TextGenerationOptions["onUsage"], timeoutMs?: number, named?: string, readFiles?: TextGenerationOptions["readFiles"]): Promise<string> => {
       await ensureCliVersion(environment());
       const renewal = await enterClaudeRenewal(environment(named ?? config.managedModels?.[0] ?? "claude-haiku-5-5"));
       return new Promise((resolve, reject) => {
@@ -1885,9 +1901,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         }
         const model = named ?? config.managedModels?.[0] ?? "claude-haiku-5-5";
         const env = environment(model);
-        const args = backgroundCallArgs({ model, outputFormat: onUsage ? "json" : "text", supports: (flag) => cliVersion !== null && claudeCliSupports(cliVersion, flag), isolated: !inheritsUserConfig(env) });
+        const args = backgroundCallArgs({ model, outputFormat: onUsage ? "json" : "text", supports: (flag) => cliVersion !== null && claudeCliSupports(cliVersion, flag), isolated: !inheritsUserConfig(env), ...(readFiles ? { readFiles } : {}) });
+        if (!args) {
+          renewal.release();
+          reject(new Error("This Claude Code cannot keep file reads inside one folder."));
+          return;
+        }
         let spawned: ReturnType<typeof spawnBackgroundCall>;
-        try { spawned = spawnBackgroundCall(config.cli, args, env); } catch (error) { renewal.release(); throw error; }
+        try { spawned = spawnBackgroundCall(config.cli, args, env, readFiles?.folder); } catch (error) { renewal.release(); throw error; }
         const { child, removeCwd } = spawned;
         renewal.track(child);
         let stdout = "";
@@ -2005,6 +2026,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           },
           localComputerMcp: true,
           hooks: true, askTool: { kind: "mcp", server: "dusk", name: "ask_user" },
+          readsFilesInText: true,
         },
         sendTurn: (turn) => authRecovery.send(turn, sendTurn),
         steer,
@@ -2031,7 +2053,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           return () => listeners.delete(listener);
         },
       },
-      generateText: (prompt, options) => generateReview(prompt, options?.signal, options?.onUsage, options?.timeoutMs, options?.model),
+      generateText: (prompt, options) => generateReview(prompt, options?.signal, options?.onUsage, options?.timeoutMs, options?.model, options?.readFiles),
       reviewPermission: generateReview,
       dispose: async () => {
         try {

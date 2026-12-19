@@ -46,7 +46,7 @@ export function helperSelection(cfg: HelperConfig, env: Record<string, string | 
 export type SideJob = "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "room-routing" | "turn-beat" | "frustration-summary" | "side-reply" | "suggestions" | "deliverable-check" | "new-chat-greeting" | "thread-title" | "import-schedule";
 
 export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "models" | "quickModelsUsable"> & {
-  adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp"> };
+  adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp" | "readsFilesInText"> };
 };
 
 export interface SideJobBot {
@@ -59,7 +59,9 @@ export interface SideJobBot {
 
 export interface SideJobText {
   via: "engine" | "helper";
-  generateText: (prompt: string, options?: Pick<TextGenerationOptions, "signal" | "timeoutMs">) => Promise<string>;
+  generateText: (prompt: string, options?: Pick<TextGenerationOptions, "signal" | "timeoutMs" | "readFiles">) => Promise<string>;
+  /** generateText takes `readFiles`: a side reply on a bot's own engine whose one-off call can have read-only file tools. */
+  readsFiles?: true;
 }
 
 export interface SideJobsDeps {
@@ -213,7 +215,8 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
         if (job === "setup-suggestions" || job === "room-routing" || job === "turn-beat" || job === "frustration-summary" || job === "side-reply" || job === "new-chat-greeting" || job === "thread-title" || job === "import-schedule") {
           const quick = quickModel(bot, own);
           const write = booked(job, bot, own, call, { kind: "upkeep", botId: bot.id, job }, () => ({ fallback: ownFallback(bot, own), ...quick }));
-          return { via: "engine", generateText: quick.model ? rememberRefusal(write, own, quick.model) : write };
+          const readsFiles = job === "side-reply" && own.adapter.capabilities.readsFilesInText === true ? { readsFiles: true as const } : {};
+          return { via: "engine", generateText: quick.model ? rememberRefusal(write, own, quick.model) : write, ...readsFiles };
         }
         return { via: "engine", generateText: booked(job, bot, own, call, { kind: "upkeep", botId: bot.id, job }, () => ({ fallback: ownFallback(bot, own) })) };
       }

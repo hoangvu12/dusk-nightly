@@ -2371,6 +2371,35 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.argv).not.toContain("--dangerously-skip-permissions");
   });
 
+  it.each([
+    { version: "2.1.353", moves: true },
+    { version: "2.1.351", moves: false },
+  ])("on Claude Code $version a message sent while a command runs moves it to the background: $moves", async ({ version, moves }) => {
+    const release = join(scratch, "release-tests"), controls = join(scratch, "send-now-controls.ndjson"), dump = join(scratch, "send-now.json");
+    await create(undefined, {
+      FAKE_CLAUDE_VERSION: version, FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_CONTROL_LOG: controls, FAKE_CLAUDE_RELEASE: release,
+      FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([{ name: "Bash", input: { command: "npm test" }, hold: true }]),
+    });
+    await instance.adapter.sendTurn({ threadId: "t-send-now", text: "add the section, then run the tests" });
+    const started = await recorder.until((e) => e.type === "item.started" && e.itemType === "tool") as { itemId: string };
+    await expect(instance.adapter.steer!("t-send-now", "also make the button green")).resolves.toBe("steered");
+    const toolEnds = () => recorder.events.filter((e) => e.type === "item.completed" && e.itemType === "tool" && e.itemId === started.itemId);
+    const moveRequests = () => (existsSync(controls) ? readFileSync(controls, "utf8").trim().split("\n") : []).map((line) => JSON.parse(line)).filter((frame) => frame.request?.subtype === "background_tasks");
+
+    if (moves) {
+      await recorder.until((e) => e.type === "item.completed" && e.itemType === "assistant_text");
+      expect(moveRequests()).toEqual([expect.objectContaining({ request: { subtype: "background_tasks", tool_use_id: started.itemId } })]);
+      expect(toolEnds(), "the command still runs, in the background").toEqual([]);
+      expect(recorder.events.filter((e) => e.type === "turn.completed"), "the turn waits for its command").toEqual([]);
+    }
+    writeFileSync(release, "done");
+    await recorder.until((e) => e.type === "turn.completed");
+    expect(toolEnds()).toEqual([expect.objectContaining({ ok: true })]);
+    expect(recorder.events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
+    expect(moveRequests()).toHaveLength(moves ? 1 : 0);
+    expect(JSON.parse(readFileSync(dump, "utf8")).env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe(moves ? undefined : "1");
+  });
+
   it("lets a Bash call ask for up to ten minutes, unless the person set their own cap", async () => {
     const dump = join(scratch, "bash-timeout.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: dump });
@@ -3915,6 +3944,30 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(existsSync(seen.cwd)).toBe(false);
   });
 
+  it("gives a call that reads a folder only the read-only file tools, confined to that folder, for a few rounds", async () => {
+    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.296" });
+    const dump = join(scratch, "reads-folder.json"), folder = join(scratch, "site");
+    mkdirSync(folder);
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    await expect(instance.generateText!("does this change the nav?", { readFiles: { folder, rounds: 3 } })).resolves.toBe("fake generated text");
+    const { argv, cwd } = JSON.parse(readFileSync(dump, "utf8")) as { argv: string[]; cwd: string };
+    expect(argv[argv.indexOf("--tools") + 1]).toBe("Read,Glob,Grep");
+    expect(argv[argv.indexOf("--allowedTools") + 1]).toBe("Read,Glob,Grep");
+    expect(argv).toEqual(expect.arrayContaining(["--restricted", "--strict-mcp-config"]));
+    expect(argv[argv.indexOf("--max-turns") + 1]).toBe("4");
+    expect(realpathSync(cwd)).toBe(realpathSync(folder));
+    expect(argv, "the prompt goes over stdin").not.toContain("does this change the nav?");
+    expect(existsSync(folder), "the folder is the bot's, not a temp one").toBe(true);
+  });
+
+  it("refuses a call that reads a folder on a Claude Code that cannot confine it", async () => {
+    await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.250" });
+    const dump = join(scratch, "reads-folder-old.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    await expect(instance.generateText!("does this change the nav?", { readFiles: { folder: scratch, rounds: 3 } })).rejects.toThrow("cannot keep file reads inside one folder");
+    expect(existsSync(dump)).toBe(false);
+  });
+
   it("runs every one-off call on Haiku 5.5 without thinking or hooks, by settings, and leaves a chat turn as it was", async () => {
     await create(undefined, { FAKE_CLAUDE_VERSION: "2.1.296" });
     const dump = join(scratch, "no-thinking.json");
@@ -3973,7 +4026,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
 
   it("turns thinking off only for Haiku: a background call on a larger model keeps its own thinking", () => {
     const settingsFor = (model: string) => {
-      const args = backgroundCallArgs({ model, outputFormat: "text", supports: () => true, isolated: true });
+      const args = backgroundCallArgs({ model, outputFormat: "text", supports: () => true, isolated: true })!;
       return JSON.parse(args[args.indexOf("--settings") + 1]!);
     };
     expect(settingsFor("claude-haiku-5-5")).toEqual({ alwaysThinkingEnabled: false, disableAllHooks: true });

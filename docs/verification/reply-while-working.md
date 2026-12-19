@@ -14,6 +14,21 @@
   question gets a one-line answer, a detail or correction a short
   acknowledgement, a new request when it fits in ("Sure, right after the
   tests."), and a change is left to the work.
+- Where the engine gives a one-off call tools (Claude Code), the responder may
+  also read and search the chat's working folder to answer a question about the
+  files ("does this change the nav?"): Read, Glob and Grep only, confined to
+  that folder by `--restricted`, at most 3 rounds of tool calls
+  (`--max-turns 4`) and 8 s. Past either, or on any error, the reply is written
+  again without the folder in the time left. Codex (its only file access in
+  `codex exec` is its shell), ACP engines, API bots and the helper answer
+  without files.
+- On Claude Code 2.1.352 and later, a message that reaches the turn while a
+  shell command has run for a few seconds in the foreground moves that command
+  to the background (the `background_tasks` control request, at most twice per
+  message), so the turn reads the message at once instead of after the command.
+  The command keeps running as an open step; the turn ends only once it has, so
+  nothing the turn started outlives it. Older Claude Code and other engines
+  keep the message for the next step.
 - Every message then reaches the running turn at its next step with a note that
   quotes the reply as already said, so the turn decides whether it changes the
   work and says only what is new. An engine that cannot take input mid-turn
@@ -21,7 +36,7 @@
   the turn ended is dropped, and the next turn answers the message itself.
 - Side replies stay in the chat but are left out of the history a rebuilt
   session replays.
-- No quick reply (no writer, an error, a timeout after 12 s, an unreadable
+- No quick reply (no writer, an error, a timeout after 15 s, an unreadable
   answer): the message goes into the running turn with a neutral note (take it
   in, or do it as well if it is a separate ask, and keep the earlier task going
   unless told to stop), or is queued first when the turn cannot take it.
@@ -63,7 +78,7 @@ thread, in a call of its own beside the turn:
 | Engine | Quick reply |
 |---|---|
 | API bots (OpenAI-compatible, OpenRouter, Groq, Cerebras, Mistral, ...) | the bot's own provider in a separate request, on the engine's fastest model (`fastModelFor`) |
-| Claude | a separate one-shot `claude -p` process on the person's Claude sign-in, on Claude Haiku (`claude-haiku-5-5`) without tools |
+| Claude | a separate one-shot `claude -p` process on the person's Claude sign-in, on Claude Haiku (`claude-haiku-5-5`), in the chat's working folder with only Read, Glob and Grep, or without tools when that look fails |
 | Codex | a separate one-shot `codex exec` in an empty folder, on the small model Codex's background route picks |
 | ACP engines (OpenCode, Gemini, Kimi, Qwen, Copilot, ...) | a separate one-shot ACP session in its own process, on the engine's default model |
 | Pi, Muse Code, Antigravity (no one-off call) | the helper model when one is set, else OpenCode's free backup when installed and the bot's helper switch is not off |

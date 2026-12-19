@@ -19,7 +19,7 @@ const toolStart = (title: string, input: unknown, id = title) =>
 
 const said = (text: string) => event({ type: "item.completed", itemType: "assistant_text", itemId: `t${Math.random()}`, text });
 
-function setup(options: { reply?: string | (() => Promise<string>); steers?: boolean; steerOutcome?: SteerOutcome; writer?: boolean; checklist?: Checklist | null; threads?: SideRunning[]; timeoutMs?: number; pauses?: boolean; fresh?: boolean; now?: () => number } = {}) {
+function setup(options: { reply?: string | ((options: Parameters<SideWriter>[1]) => Promise<string>); steers?: boolean; steerOutcome?: SteerOutcome; writer?: boolean; checklist?: Checklist | null; threads?: SideRunning[]; timeoutMs?: number; pauses?: boolean; fresh?: boolean; now?: () => number; folder?: string; fileLookMs?: number } = {}) {
   const turn = { running: true, steered: [] as string[], queued: [] as string[], paused: [] as string[] };
   const posts: string[] = [];
   const prompts: string[] = [];
@@ -27,13 +27,13 @@ function setup(options: { reply?: string | (() => Promise<string>); steers?: boo
     { id: "m1", role: "user", kind: "text", text: "find me the three cheapest flights to Goa next week" },
     { id: "m2", role: "bot", kind: "text", text: "On it, comparing fares now." },
   ];
-  const writer: SideWriter = vi.fn(async (prompt: string) => {
+  const writer: SideWriter = vi.fn(async (prompt: string, writing: Parameters<SideWriter>[1]) => {
     prompts.push(prompt);
     const reply = options.reply ?? "Yes, I'm doing this myself. I'm comparing fares right now.";
-    return typeof reply === "string" ? reply : reply();
+    return typeof reply === "string" ? reply : reply(writing);
   });
   const replies = createSideReplies<SideRequest>({
-    writer: () => (options.writer === false ? null : writer),
+    writer: () => (options.writer === false ? null : { write: writer, ...(options.folder ? { folder: options.folder } : {}) }),
     bot: () => ({ name: "Pepper", soul: "A travel helper." }),
     transcript: () => rows,
     checklist: () => options.checklist ?? null,
@@ -49,6 +49,7 @@ function setup(options: { reply?: string | (() => Promise<string>); steers?: boo
     post: (_threadId, text) => { posts.push(text); },
     ...(options.pauses ? { pause: async (_request: SideRequest, prompt: string) => { turn.paused.push(prompt); turn.running = false; } } : {}),
     timeoutMs: options.timeoutMs,
+    fileLookMs: options.fileLookMs,
     ...(options.now ? { now: options.now } : {}),
   });
   // a turn that has already said something, unless the test is about one that just started
@@ -280,6 +281,37 @@ describe("side reply routing", () => {
     expect(await unusable.send("hi?")).toBe("fallback");
     expect(unusable.turn).toMatchObject({ running: true, queued: [] });
     expect(unusable.turn.steered[0]).toContain("Keep the earlier task going");
+  });
+
+  it("lets the responder read the working folder where its engine can, and never elsewhere", async () => {
+    const reads = setup({ folder: "/work/site", reply: async (writing) => (writing.readFiles ? "No, the nav stays the same." : "I'll check.") });
+    expect(await reads.send("does this change the nav?")).toBe("steered");
+    expect(reads.writer).toHaveBeenCalledTimes(1);
+    expect(reads.writer).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ readFiles: { folder: "/work/site", rounds: 3 } }));
+    expect(reads.prompts[0]).toContain("you may read and search the working folder");
+    expect(reads.posts).toEqual(["No, the nav stays the same."]);
+
+    const cannot = setup({ reply: async (writing) => (writing.readFiles ? "No, the nav stays the same." : "I'll check.") });
+    await cannot.send("does this change the nav?");
+    expect(cannot.writer).toHaveBeenCalledWith(expect.any(String), expect.not.objectContaining({ readFiles: expect.anything() }));
+    expect(cannot.prompts[0]).not.toContain("working folder");
+    expect(cannot.posts).toEqual(["I'll check."]);
+  });
+
+  it("writes the reply without the folder when a look in it runs over its time or rounds", async () => {
+    const answer = async (writing: Parameters<SideWriter>[1], look: () => Promise<string>) => {
+      if (writing.readFiles) return look();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return "Not sure yet, I'll check after the tests.";
+    };
+    const slow = setup({ folder: "/work/site", timeoutMs: 300, fileLookMs: 20, reply: (writing) => answer(writing, () => new Promise(() => {})) });
+    expect(await slow.send("does this change the nav?")).toBe("steered");
+    expect(slow.posts).toEqual(["Not sure yet, I'll check after the tests."]);
+    expect(slow.prompts[1]).not.toContain("working folder");
+
+    const overRounds = setup({ folder: "/work/site", reply: (writing) => answer(writing, () => Promise.reject(new Error("Reached maximum number of turns (4)"))) });
+    expect(await overRounds.send("does this change the nav?")).toBe("steered");
+    expect(overRounds.posts).toEqual(["Not sure yet, I'll check after the tests."]);
   });
 
   it("queues the message as the person's next line when no quick reply comes and the turn cannot take it", async () => {

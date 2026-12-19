@@ -7797,7 +7797,11 @@ const sideSteer = async (send: SideSend, prompt: string): Promise<SteerOutcome> 
   return outcome;
 };
 const sideReplies = createSideReplies<SideSend>({
-  writer: (botId, threadId) => { const id = runningTurnEngines.get(threadId)?.instanceId ?? botForThread(botId, threadId)?.modelSelection.instanceId; const instance = id ? registry.get(id) : undefined; return instance ? sideJobs.text("side-reply", botId, { instance })?.generateText ?? null : null; },
+  writer: (botId, threadId) => {
+    const id = runningTurnEngines.get(threadId)?.instanceId ?? botForThread(botId, threadId)?.modelSelection.instanceId; const instance = id ? registry.get(id) : undefined;
+    const text = instance ? sideJobs.text("side-reply", botId, { instance }) : null, folder = text?.readsFiles ? store.taskByThread(botId, threadId)?.cwd : undefined;
+    return text ? { write: text.generateText, ...(folder && existsSync(folder) ? { folder } : {}) } : null;
+  },
   bot: (botId) => store.bot(botId),
   transcript: (threadId) => store.activePath(threadId),
   checklist: (botId, threadId) => { const dir = checklistDir(TASK_WORKSPACES_DIR, botId, threadId); return dir ? readChecklist(dir) : null; },
