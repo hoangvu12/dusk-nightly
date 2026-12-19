@@ -29,15 +29,18 @@ export const workerThread = linkRoute("worker-thread",
     since: z.string().min(1).optional(),
     offset: z.number().int().min(0).optional(),
     origin: workOriginSchema.optional(),
+    tree: z.boolean().optional(),
   }),
-  z.object({ text: z.string(), label: z.string(), device: z.string(), stopped: z.boolean().optional() }));
+  z.object({ text: z.string(), label: z.string(), device: z.string(), stopped: z.boolean().optional(),
+    nested: z.object({ stopped: z.array(z.string()), failed: z.array(z.string()) }).optional() }));
 
 type Request = z.output<typeof workerThread.input>;
 type Done = z.output<typeof workerThread.output>;
+type Sweep = { stopped: string[]; finished: string[]; failed: string[]; told: string[] };
 
 export interface WorkerThreadsDeps {
   link: DeviceLink;
-  store: Pick<Store, "botByThread" | "taskByThread" | "activePath" | "appendMessage" | "tasks">;
+  store: Pick<Store, "botByThread" | "taskByThread" | "activePath" | "appendMessage">;
   families: WorkerFamilies;
   state(botId: string, threadId: string): "running" | "queued" | "waiting-on-you" | "idle";
   answerableQuestion(threadId: string): { requestId: string; question: string } | undefined;
@@ -143,14 +146,16 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     const done = (text: string): Done => ({ text, label, device: link.name });
     if (input.action === "read") return done(read(bot, input.threadId, where, input.since, input.offset));
     if (input.action === "stop") {
-      if (deps.state(bot.id, input.threadId) === "idle") return { ...done(`${where} is not running: there is nothing to stop.`), stopped: false };
+      const swept = input.tree ? await stopUnder(bot, input.threadId, { ownJobs: true }) : undefined;
+      const nested = swept && { nested: { stopped: swept.stopped, failed: swept.failed } };
+      if (deps.state(bot.id, input.threadId) === "idle") return { ...done(`${where} is not running: there is nothing to stop.`), stopped: false, ...nested };
       for (let attempt = 0; attempt < 2 && deps.state(bot.id, input.threadId) !== "idle"; attempt += 1) {
         await deps.stop(bot.id, input.threadId);
         for (let waited = 0; waited < STOP_SETTLE_MS && deps.state(bot.id, input.threadId) !== "idle"; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100));
       }
       deps.stopped(input.threadId);
       if (deps.state(bot.id, input.threadId) !== "idle") throw new DeviceLinkError(502, `${where} was told to stop twice and still shows ${STATE_WORDS[deps.state(bot.id, input.threadId)]}.`);
-      return { ...done(`Stopped the running turn of ${where}. The thread stays: message_thread starts it again.`), stopped: true };
+      return { ...done(`Stopped the running turn of ${where}. The thread stays: message_thread starts it again.`), stopped: true, ...nested };
     }
     const sent = await message(bot, input, where);
     deps.messaged(input.threadId);
@@ -233,8 +238,7 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
     }
   }
 
-  async function stopAll(from: BotRecord, fromThreadId: string, stopHandOffs: () => string[]): Promise<string> {
-    const teammates = stopHandOffs().map((name) => `the hand-off to ${name}`);
+  async function stopUnder(from: BotRecord, fromThreadId: string, { ownJobs = false } = {}): Promise<Sweep> {
     const under = (threadId: string): boolean => {
       const seen = new Set<string>();
       for (let up = parentOf(threadId); up && up.deviceId === undefined && up.botId === from.id && !seen.has(up.threadId); up = parentOf(up.threadId)) {
@@ -243,23 +247,33 @@ export function createWorkerThreads(deps: WorkerThreadsDeps) {
       }
       return false;
     };
-    const local = store.tasks(from.id).filter((task) => under(task.threadId));
+    const local = (from.tasks ?? []).filter((task) => under(task.threadId));
     const threads = [
       ...local,
       ...families.started.filter((record) => record.parent.botId === from.id && (record.parent.threadId === fromThreadId || local.some((task) => task.threadId === record.parent.threadId))),
     ];
-    const jobs = deps.stopJobs(from.id, local.map((task) => task.threadId));
-    const stopped = [...teammates, ...jobs.stopped.map((label) => `background job ${label}`)], finished: string[] = [], failed: string[] = jobs.failed.map((label) => `background job ${label}`), told: string[] = [];
+    const jobs = deps.stopJobs(from.id, [...(ownJobs ? [fromThreadId] : []), ...local.map((task) => task.threadId)]);
+    const sweep: Sweep = { stopped: jobs.stopped.map((label) => `background job ${label}`), finished: [], failed: jobs.failed.map((label) => `background job ${label}`), told: [] };
     await Promise.all(threads.map(async ({ threadId, title }) => {
       try {
-        const done = await route({ botId: from.id, threadId, action: "stop", from: { botId: from.id, name: from.name, threadId: fromThreadId, label: "", device: link.name } }, { botId: from.id });
-        if (done.stopped === undefined) told.push(done.text);
-        else (done.stopped ? stopped : finished).push(`${done.label} on ${done.device}`);
+        const done = await route({ botId: from.id, threadId, action: "stop", from: { botId: from.id, name: from.name, threadId: fromThreadId, label: "", device: link.name },
+          ...(owned(threadId) ? {} : { tree: true }) }, { botId: from.id });
+        if (done.stopped === undefined) sweep.told.push(done.text);
+        else (done.stopped ? sweep.stopped : sweep.finished).push(`${done.label} on ${done.device}`);
+        sweep.stopped.push(...done.nested?.stopped ?? []);
+        sweep.failed.push(...done.nested?.failed ?? []);
       } catch (error) {
         if (!(error instanceof DeviceLinkError)) throw error;
-        failed.push(`#${title}: ${error.message}`);
+        sweep.failed.push(`#${title}: ${error.message}`);
       }
     }));
+    return sweep;
+  }
+
+  async function stopAll(from: BotRecord, fromThreadId: string, stopHandOffs: () => string[]): Promise<string> {
+    const teammates = stopHandOffs().map((name) => `the hand-off to ${name}`);
+    const { stopped: threads, finished, failed, told } = await stopUnder(from, fromThreadId);
+    const stopped = [...teammates, ...threads];
     const lines = [
       ...(stopped.length ? [`Stopped: ${stopped.join("; ")}.`] : []),
       ...(finished.length ? [`Already finished: ${finished.join("; ")}.`] : []),

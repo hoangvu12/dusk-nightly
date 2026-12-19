@@ -184,7 +184,8 @@ export function createRemoteThreads(deps: RemoteThreadsDeps) {
     bot: (id) => asBots.get(id),
     botByThread: (threadId) => {
       const bot = hostedFor(threadId);
-      return bot && taskOf(bot.botId, threadId) ? asBots.get(bot.botId) : undefined;
+      if (bot) return taskOf(bot.botId, threadId) ? asBots.get(bot.botId) : undefined;
+      return [...asBots.values()].find((one) => one.tasks?.some((task) => task.threadId === threadId && task.openedBy !== undefined));
     },
     computerAllowed: (threadId) => hosted.get(threadId)?.computerAllowed,
     save,
