@@ -31,7 +31,9 @@ holds that error and the rest of the turn back and:
 
 1. writes **one** checkpoint of everything but the two latest exchanges and the
    message being answered, with the bot's own one-off text call or the helper
-   model (`side-jobs.ts`, booked to the usage ledger either way). The writer
+   model, or, for an engine with neither (Codex, Pi), the engine's own isolated
+   background call: no tools, no session, booked as the bot's upkeep
+   (`side-jobs.ts`, booked to the usage ledger either way). The writer
    reads every part of the older history in order, each call carrying the
    draft so far; if any call fails, nothing is written;
 2. if the turn had not yet streamed text, called a tool or asked anything, runs
@@ -40,15 +42,42 @@ holds that error and the rest of the turn back and:
 3. otherwise shows the error as "ran out of room partway through this reply",
    with the checkpoint already written for the next message.
 
-With no checkpoint possible (an engine with no one-off text call and no helper,
-a failed writer call, nothing old enough to fold) the error says the
+With no checkpoint possible (no writer at all, a failed writer call, nothing
+old enough to fold) the error says the
 conversation is too long and offers editing the message or a reset. A second
 overflow on the retry ends the same way: there is never a second retry.
 
 Claude Code is launched with `DISABLE_AUTO_COMPACT=1`, so it does not
 summarize on its own; its `PreCompact`/`SessionStart` hooks still hand back the
-latest digests if it compacts anyway. Codex, Pi and ACP agents keep their own
-compaction; when an ACP agent reports one, its session is resent as before.
+latest digests if it compacts anyway. ACP agents keep their own compaction;
+when one reports it, its session is resent as before.
+
+### Codex and Pi compact on their own
+
+Neither can be stopped from compacting its own session, so each compaction is
+taken once as the session's boundary and dusk writes no summary of its own for
+it:
+
+- **Codex** always compacts in the foreground before a request would overflow
+  (by 90% of the window at the latest). dusk's launch turns off the rest where
+  the installed Codex knows the setting: `model_post_turn_compact_threshold_percent=0`
+  from 0.156.0 and `features.async_compaction=false` from 0.163.0
+  (`codex-compaction-args.ts`). A `contextCompaction` item, or the older
+  `thread/compacted` notice, makes the next turn send the bot's context note
+  again.
+- **Pi**'s switch (`set_auto_compaction`) writes Pi's global settings and also
+  turns off its compact-and-retry on overflow, so dusk leaves it on.
+  `compaction_start`/`compaction_end` drop the prompt receipt, so the next turn
+  sends the whole standing prompt again.
+
+When either engine compacted successfully during a turn and that turn still
+ends as too long, the error carries `nativeCompacted` and the coordinator
+shows the "too long" error at once: no second summary, no retry. When Pi's own
+compaction failed, the overflow goes through the steps above as usual.
+
+The driver tests cover both: `codex.test.ts` (fake modes `compacted` and
+`compacted-overflow`, and the version gate on the launch flags) and
+`pi.test.ts` (`compaction-overflow` and `compaction-failed-overflow`).
 
 ## Reset
 
@@ -279,5 +308,6 @@ Old `context.compactAt`, `autoCompact`, `idleCompactHours`, `rebuildBytes` and
 `freshSession`, are read and ignored. Summed input tokens across tool rounds are
 never treated as context size. A mid-reply overflow after the turn acted is not
 retried, so a long tool turn on Claude Code can end with that error and the
-next message picks up from the checkpoint. Pi and Codex bots without a helper
-model have no checkpoint writer and reach the "too long" error instead.
+next message picks up from the checkpoint. A Codex older than 0.156.0 gets
+neither launch flag and may still compact in the background or after a reply;
+each compaction is still taken as a boundary.
