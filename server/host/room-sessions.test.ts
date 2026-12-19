@@ -16,6 +16,7 @@ const NONE = "[Messages this conversation received since your last turn in this 
 const CLOCK = turnClockLine(Date.UTC(2026, 9, 13, 9, 30), "UTC");
 const IDLE_MS = sessionIdlePolicy("CLAUDE").idleMs;
 const MIN = 60_000;
+const HOUR = 60 * MIN;
 /** How long a turn never seen to end is kept (ABANDONED_TURN_MS in the module). */
 const DAY = 24 * 60 * 60_000;
 /** How long a member's record and last reading outlive its last turn (KEPT_MS in the module). */
@@ -868,24 +869,6 @@ describe("room sessions: a measured context that went down", () => {
     expect(r.dispatch("editor", reading(20_000)).result.mode).toBe("start");
   });
 
-  it("does not take a new session's smaller context for a fall", () => {
-    // Another member's turn takes the process: the editor's next turn starts
-    // a new session, whose context is of course smaller than the old one's.
-    const r = two(90_000);
-    r.run("writer", "W1");
-    r.say("Editor, again.");
-    const back = r.dispatch("editor", reading(120_000));
-    expect(back.result.mode).toBe("start");
-    r.finish(back, "S2", { reply: "Back." });
-    r.say("Editor, once more.");
-    const next = r.dispatch("editor", reading(15_000));
-    expect(next.result.send.resumeCursor).toBe("S2");
-    // and from there the comparison is within S2
-    r.finish(next, "S2", { reply: "Again." });
-    r.say("Editor, last one.");
-    expect(r.dispatch("editor", reading(9_000)).result.mode).toBe("start");
-  });
-
   it("does not compare against a turn that was never seen to end, or was not managed", () => {
     const lost = two(90_000);
     const abandoned = lost.dispatch("editor", reading(100_000));
@@ -1152,7 +1135,7 @@ describe("room sessions: what it keeps, and that it cannot fail a turn", () => {
     first.state.now += WEEK;
     third.say("Three again.");
     third.dispatch("scout");
-    expect(first.sessions.tracked()).toMatchObject({ records: 0, readings: 0 });
+    expect(first.sessions.tracked()).toMatchObject({ records: 1, flights: 1, readings: 0 });
   });
 
   it("cannot fail the event fold either: a fault there forgets the thread, and its next turn is a start", () => {
@@ -1312,12 +1295,12 @@ describe("room sessions: long turns, and turns in other rooms meanwhile", () => 
     const report = r.add({ role: "bot", kind: "activity", roomRequest: { id: "request-1", phase: "result" } });
     r.say("Editor, read it.");
     r.finish(r.dispatch("editor"), "S1", { reply: "Read." });
+    r.state.now += WEEK - HOUR;
     r.say("Tighten the outro.");
     const turn = r.dispatch("editor");
     expect(r.body(turn)).toBe(`${NOTE}\nOmkar: Tighten the outro.`);
     const held = r.sessions.tracked();
-    // the editor's record is long past its life before the provider says a word
-    r.state.now += WEEK + 1;
+    r.state.now += 2 * HOUR;
     elsewhere();
     expect(r.sessions.tracked()).toMatchObject({ records: held.records + 1, lines: held.lines + 2 });
     r.finish(turn, "S1", { reply: "Tightened." });

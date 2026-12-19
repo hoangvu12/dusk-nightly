@@ -93,8 +93,8 @@ const BUDGET_BASELINE: Record<string, number> = {
   "default+dusk": 88096,
   "skills+voice+dusk": 91859,
   "default+no-computer-pick": 85825,
-  "default+room": 70581,
-  "non-chief+room": 62856,
+  "default+room": 64052,
+  "non-chief+room": 56327,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';
@@ -306,7 +306,10 @@ describe("agents proxy tools/list golden", () => {
     const names = (name: string) => toolsOf(wires[name]!).map((tool) => tool.name);
     expect(names("default+no-computer-pick")).toEqual(names("default").filter((tool) => tool !== "select_computer"));
     for (const name of ["default", "non-chief"]) {
-      expect(names(`${name}+room`), name).toEqual(names(name).filter((tool) => !["select_computer", "connect_ai_key", "manage_dusk", "get_bot", "dusk_action", "manage_bot_skills", "show_widget", "show_html", "show_products", "show_ui", "react", "wait_until", "list_waits", "cancel_wait", "background_job"].includes(tool)));
+      const groupTools = ["list_group_bots", "read_group_chat"];
+      expect(names(`${name}+room`).filter((tool) => !groupTools.includes(tool)), name).toEqual(names(name).filter((tool) => !["select_computer", "connect_ai_key", "manage_dusk", "get_bot", "dusk_action", "manage_bot_skills", "show_widget", "show_html", "show_products", "show_ui", "react", "wait_until", "list_waits", "cancel_wait", "background_job", "request_credential", "use_secret", "request_sign_in", "fill_login", "request_screen_access", "mcp_server"].includes(tool)));
+      expect(names(`${name}+room`), name).toEqual(expect.arrayContaining(groupTools));
+      expect(names(name), name).not.toEqual(expect.arrayContaining(groupTools));
       expect(names(`${name}+room`), name).toContain("start_thread");
     }
     for (const [name, profile] of Object.entries(PROFILES)) {
