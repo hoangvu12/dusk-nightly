@@ -41,14 +41,11 @@ const prefixForm = (request: ChatRequest) => JSON.stringify(request.tools ?? [])
 
 const LONG_CHAT_TURNS = Number(process.env.API_TURNS) || 40;
 const ROUNDS = 4;
-/** system prompt and tool list (about 80KB in this fixture), the replayed window, and the turn's tool results under their budget */
-const MAX_REQUEST_BYTES = 160_000;
-const PAUSE_MS = 2_500;
 /** A modelled provider for first-token time: 4 bytes a token, uncached input read at 2,500 tokens a second and a cached
  * prefix ten times faster. Real providers differ; the fixture compares the same model before and after. */
 const prefillMs = (cached: number, of: number) => ((of - cached) / 4 / 2_500 + cached / 4 / 25_000) * 1_000;
 
-it("keeps an API engine's per-request prompt bounded, its prefix stable, its early turns summarized, and answers a short question without tools", async () => {
+it("keeps an API engine's prefix stable, sends every earlier turn without a summary, and answers a short question without tools", async () => {
   const main: Array<{ request: ChatRequest; raw: string; at: number; cached: number; of: number }> = [];
   const seen: string[] = [];
   const other: ChatRequest[] = [];
@@ -97,8 +94,7 @@ it("keeps an API engine's per-request prompt bounded, its prefix stable, its ear
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const address = upstream.address();
   if (!address || typeof address === "string") throw new Error("fixture provider address missing");
-  // idle summaries run at 1/100 of their real delay, so the pause between turns below is the person's few minutes away
-  const fixture = await launchVerificationServer({ ...process.env, DUSK_WARM_SUMMARY_TIME_SCALE: "0.01" });
+  const fixture = await launchVerificationServer();
   const control = (args: string[]) => runControlDusk([...args, "--url", fixture.info.url]) as Promise<any>;
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(`${fixture.info.url}${path}`, { method, headers: { "content-type": "application/json", origin: fixture.info.url }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -122,7 +118,6 @@ it("keeps an API engine's per-request prompt bounded, its prefix stable, its ear
       sentAt.push(Date.now());
       expect((await control(["send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", words])).success).toBe(true);
       expect((await control(["wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "60"])).status).toBe("settled");
-      await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
     };
     for (let turn = 1; turn <= LONG_CHAT_TURNS; turn++) await send(`Run order batch ${turn} and post what is ready.`);
     const beforeQuestion = main.length;
@@ -157,15 +152,14 @@ it("keeps an API engine's per-request prompt bounded, its prefix stable, its ear
       summarized: replayed.includes("Earlier conversation summary"), firstAsk: replayed.includes("Run order batch 1 and post"),
       dump: process.env.API_TURN_BUDGET_DUMP ? { tools: lastQuestion.length && questionRequests.at(-1)!.request.tools, system: text(lastQuestion[0]?.content), preview: await api("GET", `/api/bots/${bot.id}/system-prompt`) } : undefined };
     if (process.env.API_TURN_BUDGET_REPORT) writeFileSync(process.env.API_TURN_BUDGET_REPORT, JSON.stringify(report, null, 1));
-    for (const row of rows) expect(row.largest, JSON.stringify(row)).toBeLessThanOrEqual(MAX_REQUEST_BYTES);
     const fixed = rows[0]!.systemBytes + rows[0]!.toolBytes;
     for (const prefix of prefixes) expect(prefix.shared).toBeGreaterThan(fixed);
     const kept = prefixes.filter((prefix) => prefix.shared / prefix.of >= 0.95);
     expect(kept.length / prefixes.length, JSON.stringify(prefixes)).toBeGreaterThanOrEqual(0.7);
     expect(report.questionRequests).toBe(1);
     expect(report.questionToolCalls).toBe(0);
-    // the window dropped the early turns, and an idle summary kept them: the first ask still reaches the question's turn
-    expect(report.summarized).toBe(true);
+    expect(report.summarized).toBe(false);
+    expect(report.summaries).toBe(0);
     expect(report.firstAsk).toBe(true);
   } finally {
     await fixture.close();

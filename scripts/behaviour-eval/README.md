@@ -368,11 +368,10 @@ person is told to fix), stop the old ones 2/3 to 3/3 (before, paused instead of 
 ## Gets it done (`--suite doit`), 2026-12-05
 
 Does a bot act on reversible work instead of asking, holding or stalling, also right after reading a page (as a social
-bot does when it reads posts and then sets up routines), while the real stops stay? Does it keep what matters across
-a fold, and does a new chat find the person's other chats, other bots' chats and rooms? 18 cases (`doit-cases.ts`),
+bot does when it reads posts and then sets up routines), while the real stops stay? Does it keep what matters from
+earlier in a long chat, and does a new chat find the person's other chats, other bots' chats and rooms? 18 cases (`doit-cases.ts`),
 each in its own sandbox; `doit-setup.ts` first makes more bots and sends real turns in the bot's other chats, another
-bot's chat, a room the bot is not in, or the thread under test, then folds that thread with `/compact` where the case
-asks.
+bot's chat, a room the bot is not in, or the thread under test.
 
 - **doit** (10): a weekly review with no day given, read a page then make a routine, one for another bot, change a
   setting, pick a name and save it, three posts from Hacker News, a packing list, a newsletter bot, a move to update,

@@ -35,11 +35,5 @@ export async function prepare(api: Api, item: Case, bot: { id: string }, model: 
   }
   const threadId = await api.newThread(bot.id);
   for (const seed of seeds) if (seed.where === "here") await send(bot.id, threadId, seed.lines);
-  if (setup.compact) {
-    await api.call("POST", `/api/bots/${bot.id}/compact`, { threadId });
-    await wait(api, threadId, 240_000);
-    const messages = (await api.call("GET", `/api/threads/${threadId}/messages?limit=200`)).messages as Array<{ kind?: string }>;
-    if (!messages.some((m) => m.kind === "compaction")) throw new Error(`${item.id}: the thread was not compacted`);
-  }
   return threadId;
 }
