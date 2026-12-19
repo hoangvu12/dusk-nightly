@@ -7,7 +7,7 @@ import type { DevicesView } from "../shared/device-link.ts";
 import { runControlDusk } from "../scripts/control-dusk.ts";
 import { OFFLINE_WITHIN_MS } from "./device-link/link.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
-import { launchLinkedServers, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
+import { launchLinkedServers, recentlyOfflineError, type LinkedServer, type LinkedServers } from "./testing/linked-servers.ts";
 
 const windows = process.platform === "win32";
 const ENV_KEYS = ["FAKE_CLAUDE_MCP_TOOLS_FILE", "FAKE_CLAUDE_REPLIES"] as const;
@@ -128,6 +128,6 @@ describe("run_command on another Device", () => {
     await serverA.stop();
     await expect.poll(async () => (await api<DevicesView>(desktopD, "GET", "/api/devices")).devices.find((device) => device.id === serverA.id)?.online, { timeout: OFFLINE_WITHIN_MS + 2_000 }).toBe(false);
     expect(await runCommand(bot, { device: "server-a", command: "hostname" }))
-      .toEqual({ ok: false, text: "server-a is offline. Online now: desktop-d (this device)." });
+      .toEqual({ ok: false, text: expect.stringMatching(recentlyOfflineError("server-a", ". Online now: desktop-d (this device).")) });
   }, 120_000);
 });
