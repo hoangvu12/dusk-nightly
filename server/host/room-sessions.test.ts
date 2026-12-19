@@ -1135,7 +1135,7 @@ describe("room sessions: what it keeps, and that it cannot fail a turn", () => {
     first.state.now += WEEK;
     third.say("Three again.");
     third.dispatch("scout");
-    expect(first.sessions.tracked()).toMatchObject({ records: 1, flights: 1, readings: 0 });
+    expect(first.sessions.tracked()).toMatchObject({ records: 1, flights: 1, readings: 1 });
   });
 
   it("cannot fail the event fold either: a fault there forgets the thread, and its next turn is a start", () => {

@@ -36,6 +36,13 @@
           "end_turn": {
             "type": "boolean",
             "description": "true ends the turn: send it after any call it reports on; an ack may carry it when you'll only wait after starting the work; false while more follows."
+          },
+          "to": {
+            "type": "string",
+            "enum": [
+              "dm"
+            ],
+            "description": "Group rooms only: \"dm\" sends this bubble privately to your own person instead of to everyone in the room."
           }
         },
         "required": [

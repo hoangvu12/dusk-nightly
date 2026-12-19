@@ -3,7 +3,7 @@ import type { Message } from "@/state/store";
 import { optimisticMessageId } from "@/state/optimistic-send";
 import { CONTINUE_CLIP, continueDraft } from "./room-continue";
 
-const nova = { botId: "nova", name: "Nova", color: "lime" } as Message["from"];
+const nova: Message["from"] = { botId: "nova", name: "Nova", color: "green" };
 let at = 0;
 const line = (over: Partial<Message>): Message => ({ id: `m${++at}`, role: "user", kind: "text", at, ...over }) as Message;
 
