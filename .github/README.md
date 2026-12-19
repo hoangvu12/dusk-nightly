@@ -18,9 +18,12 @@ assembled from upstream plus a patch queue. It is kept for its history.
 ## The fork's own files
 
 - `.github/workflows/nightly.yml`: the nightly. Upstream's workflows are
-  left out of this repo; some run on a push to any branch.
-- `.github/actions/nightly-tree`: stamps the nightly version and installs
-  dependencies in each job.
+  left out of this repo: some run on a push to main or on a release, and
+  would publish under this repo.
+- `.github/actions/nightly-tree`: in each job, puts back upstream's workflow
+  files from the upstream commit last merged (upstream's tests read them;
+  nothing commits them), stamps the nightly version and installs
+  dependencies.
 - `.github/nightly/version.py`: the nightly version, upstream `0.2.48` →
   `0.2.49-nightly.YYYYMMDDHHMM`.
 - `.github/nightly/merge-upstream.sh`: merges upstream in.

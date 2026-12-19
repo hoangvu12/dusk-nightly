@@ -36,6 +36,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.version }}
+      upstream-commit: ${{ steps.version.outputs.upstream-commit }}
       build: ${{ steps.changed.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,6 +48,8 @@ jobs:
         id: version
         working-directory: src
         run: |
+          git fetch --quiet --no-tags --filter=blob:none https://github.com/DuskBotAI/duskbot.git main
+          echo "upstream-commit=$(git merge-base HEAD FETCH_HEAD)" >> "$GITHUB_OUTPUT"
           echo "upstream=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
           echo "version=$(python3 .github/nightly/version.py --next "$(date -u +%Y%m%d%H%M)")" >> "$GITHUB_OUTPUT"
           echo "fingerprint=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
@@ -113,6 +116,7 @@ jobs:
       - uses: ./src/.github/actions/nightly-tree
         with:
           version: ${{ needs.prepare.outputs.version }}
+          upstream-commit: ${{ needs.prepare.outputs.upstream-commit }}
       - working-directory: src
         run: |
           pnpm i18n:check
@@ -139,6 +143,7 @@ jobs:
       - uses: ./src/.github/actions/nightly-tree
         with:
           version: ${{ needs.prepare.outputs.version }}
+          upstream-commit: ${{ needs.prepare.outputs.upstream-commit }}
       - working-directory: src
         run: node --input-type=commonjs -e "require('electron')"
       - working-directory: src
@@ -166,6 +171,7 @@ jobs:
       - uses: ./src/.github/actions/nightly-tree
         with:
           version: ${{ needs.prepare.outputs.version }}
+          upstream-commit: ${{ needs.prepare.outputs.upstream-commit }}
       - working-directory: src
         run: pnpm test:packaged-server
       - working-directory: src
@@ -187,6 +193,7 @@ jobs:
       - uses: ./src/.github/actions/nightly-tree
         with:
           version: ${{ needs.prepare.outputs.version }}
+          upstream-commit: ${{ needs.prepare.outputs.upstream-commit }}
       - name: package (unsigned)
         working-directory: src
         run: |
@@ -250,6 +257,7 @@ jobs:
       - uses: ./src/.github/actions/nightly-tree
         with:
           version: ${{ needs.prepare.outputs.version }}
+          upstream-commit: ${{ needs.prepare.outputs.upstream-commit }}
       - name: build and pack
         working-directory: src
         run: |
@@ -302,6 +310,7 @@ jobs:
       - uses: ./src/.github/actions/nightly-tree
         with:
           version: ${{ needs.prepare.outputs.version }}
+          upstream-commit: ${{ needs.prepare.outputs.upstream-commit }}
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -395,6 +404,7 @@ jobs:
       - uses: ./src/.github/actions/nightly-tree
         with:
           version: ${{ needs.prepare.outputs.version }}
+          upstream-commit: ${{ needs.prepare.outputs.upstream-commit }}
           install: "false"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:

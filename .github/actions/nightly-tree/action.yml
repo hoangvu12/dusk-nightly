@@ -1,9 +1,12 @@
 name: nightly tree
-description: In the checkout at src/, stamp the nightly version and install its dependencies with Node 24 and pnpm.
+description: In the checkout at src/, put back upstream's workflow files, stamp the nightly version and install its dependencies with Node 24 and pnpm.
 
 inputs:
   version:
     description: The nightly version stamped into package.json
+    required: true
+  upstream-commit:
+    description: The upstream commit last merged into the fork, whose workflow files upstream's tests read
     required: true
   install:
     description: Run pnpm install
@@ -12,6 +15,14 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: upstream's workflow files, which its tests read
+      shell: bash
+      working-directory: src
+      env:
+        UPSTREAM_COMMIT: ${{ inputs.upstream-commit }}
+      run: |
+        git fetch --quiet --depth 1 --no-tags https://github.com/DuskBotAI/duskbot.git "$UPSTREAM_COMMIT"
+        git checkout FETCH_HEAD -- .github/workflows
     - name: stamp the nightly version
       shell: bash
       working-directory: src
