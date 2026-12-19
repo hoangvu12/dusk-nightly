@@ -417,7 +417,7 @@
     },
     {
       "name": "use_tool",
-      "description": "Run one dusk bot tool that find_tool gave you, by its exact name, with its input as arguments. It runs exactly as if you had called it directly: the same permissions, limits and refusals apply, and its result comes back unchanged. Read the tool's description and input schema from find_tool before the first call.",
+      "description": "Run one dusk bot tool that find_tool gave you, by its exact name, with its input as arguments. It runs exactly as if you had called it directly: the same permissions, limits and refusals apply, and its result comes back unchanged. Read the tool's description and input schema from find_tool before the first call. write_to_file saves the result to a file and gives you only its path: read it with read_file, or pass it whole to another tool as an argument \"$file:<path>\".",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -430,6 +430,10 @@
             "type": "object",
             "additionalProperties": true,
             "description": "The tool's input, as the input schema find_tool returned describes it. Leave out for a tool that takes none."
+          },
+          "write_to_file": {
+            "type": "boolean",
+            "description": "Save the result to a file, even a small one."
           }
         },
         "required": [
