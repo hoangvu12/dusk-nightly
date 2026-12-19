@@ -29,9 +29,7 @@ describe("group tools", () => {
   });
 
   it("pages the room conversation backwards from the newest", () => {
-    const newest = call(GROUP_CHAT_PATH, "a", "room-t", "?limit=20");
-    expect(newest).toMatchObject({ status: 200, body: { earlier: "m25" } });
-    expect((newest as { body: { messages: unknown[] } }).body.messages).toEqual(lines.slice(25));
+    expect(call(GROUP_CHAT_PATH, "a", "room-t", "?limit=20")).toEqual({ status: 200, body: { room: "Launch", messages: lines.slice(25), earlier: "m25" } });
     const oldest = call(GROUP_CHAT_PATH, "a", "room-t", "?before=m25&limit=100");
     expect(oldest).toEqual({ status: 200, body: { room: "Launch", messages: lines.slice(0, 25) } });
   });

@@ -11367,7 +11367,8 @@ async function runClaimedGroupMemberTurn(
       .filter((b): b is NonNullable<typeof b> => Boolean(b) && b!.id !== bot.id);
     const missed = unreachedMentionLines(
       replyText, members,
-      reachablePeers(store.bots, bot).filter((peer) => !group.memberIds.includes(peer.id)), threadLanguage(threadId),
+      store.bots.filter((peer) => peer.id !== bot.id && !peer.hidden && peerAllowed({ visibility: bot.visibility }, peer)
+        && !group.memberIds.some((id) => id === peer.id || store.bot(id)?.teamCopyOf === peer.id)), threadLanguage(threadId),
     ); for (const line of placesElsewhere.missed(replyText, store.bots)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: false } });
     for (const line of missed) {
       store.appendMessage(threadId, {
@@ -15293,7 +15294,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         }
         // A Chief gathers only bots it can reach; which sidebar section a room is filed in is the person's choice.
         const allowedIds = new Set([chief.id, ...reachablePeers(store.bots, chief).map((bot) => bot.id)]);
-        const allowedRoster = (ids: string[]) => ids.includes(chief.id) && ids.every((id) => allowedIds.has(id));
+        const allowedRoster = (ids: string[]) => ids.some((id) => id === chief.id || store.bot(id)?.teamCopyOf === chief.id) && ids.every((id) => allowedIds.has(id));
         if (path === "/api/internal/create-room" && body.section !== undefined && (typeof body.section !== "string" || sectionKey(body.section) !== sectionKey(chief.section))) {
           return json(res, 403, { error: "a new room is made in your own section; move it after with action move_section" });
         }
