@@ -134,7 +134,7 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         return json(res, 400, { error: "requireAvailableModel requires modelSelection" });
       }
       const profileInput = Object.fromEntries(
-        ["name", "title", "description"]
+        ["name", "title", "description", "look"]
           .filter((key) => body[key] !== undefined)
           .map((key) => [key, body[key]]),
       );
@@ -182,10 +182,11 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       // Checked again beside the synchronous write: an await above let another request take the same id.
       if (kept.id && "error" in keptBotIds(kept, store)) return json(res, 409, { error: "a bot with this id already exists here" });
       // A bot moved in from another computer keeps its own look; a new one named no look starts in a fresh one.
-      const look = kept.id || settings.color || settings.mascotBody ? undefined : freshLook(store.bots);
+      const fresh = kept.id || settings.color || settings.mascotBody || profile.patch.look ? undefined : freshLook(store.bots);
       const name = typeof profile.patch.name === "string" && !kept.id ? takeImportName(profile.patch.name, new Set(store.bots.map((other) => other.name.toLowerCase())), 80) : profile.patch.name;
       const bot = store.createBot({ ...profile.patch, ...(name === undefined ? {} : { name }), soul: settings.soul, section, modelSelection: selection,
-        toolScope: settings.toolScope ?? undefined, color: settings.color ?? look?.color, mascotBody: settings.mascotBody ?? look?.mascotBody,
+        toolScope: settings.toolScope ?? undefined, color: settings.color ?? fresh?.color, mascotBody: settings.mascotBody ?? fresh?.mascotBody,
+        ...(fresh ? { look: fresh.look } : {}),
         ...(deps.team && creator ? { createdBy: creator } : {}), ...(reportsTo ? { reportsTo } : {}),
         ...(created?.ok ? { visibility: created.visibility } : {}) },
         // `greeting: false`: the chat starts empty, as Grok Bot's new chat is; the app's Create New Bot asks for that.

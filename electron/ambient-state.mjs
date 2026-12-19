@@ -4,7 +4,8 @@
 import { DISPLAY_CHOICES, ISLAND_SIZE_IDS } from "./ambient-geometry.mjs";
 
 export const AMBIENT_STATUSES = Object.freeze(["idle", "thinking", "working", "talking", "needs-you", "done", "error"]);
-const COLORS = new Set(["green", "blue", "red", "orange", "purple", "cyan", "pink", "yellow", "teal", "coral", "brown", "silver", "chrome"]);
+const COLORS = new Set(["green", "blue", "red", "orange", "purple", "cyan", "pink", "yellow", "teal", "coral", "brown", "silver", "chrome",
+  "plum", "lavender", "indigo", "lime", "grey"]);
 const ID = /^[\w.:-]{1,128}$/;
 const BODY = /^[a-z0-9-]{1,40}$/;
 const MAX_BOTS = 40;

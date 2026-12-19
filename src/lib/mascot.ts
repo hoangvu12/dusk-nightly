@@ -32,6 +32,11 @@ export const MASCOT_INK: Record<MausColor, string> = {
   brown: "#a8672f",
   silver: "#a3aab3",
   chrome: "#b3bac4",
+  plum: "#604878",
+  lavender: "#9078c0",
+  indigo: "#4744e2",
+  lime: "#7ac70f",
+  grey: "#786c90",
 };
 
 /** Each bot colour's base paint for avatars, messages, mentions, and identity tokens. */
@@ -51,10 +56,15 @@ export const MAUS_COLOR_LABEL: Record<MausColor, LocaleKey> = {
   brown: "mascotColor.brown",
   silver: "mascotColor.silver",
   chrome: "mascotColor.chrome",
+  plum: "mascotColor.plum",
+  lavender: "mascotColor.lavender",
+  indigo: "mascotColor.indigo",
+  lime: "mascotColor.lime",
+  grey: "mascotColor.grey",
 };
 
-/** The bot colours a picker offers: the ones the electric palette paints. Older greys and brown still draw. */
-export const PICKER_COLORS: MausColor[] = ["blue", "cyan", "teal", "green", "yellow", "orange", "coral", "red", "pink", "purple"];
+/** The bot colours a picker offers. Older greys and brown still draw. */
+export const PICKER_COLORS: MausColor[] = ["blue", "cyan", "teal", "green", "yellow", "orange", "coral", "red", "pink", "purple", "plum", "lavender", "indigo", "lime", "grey"];
 
 /** Bodies in picker rows of five. */
 export function rowsOfFive<T>(items: readonly T[]): T[][] {

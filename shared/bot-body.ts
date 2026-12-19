@@ -43,8 +43,8 @@ export function wearsBody(current: unknown, id: BotBodyId): boolean {
   return duskBody(current) === duskBody(id);
 }
 
-/** The costume each bot colour wears (ten costumes, so brown keeps its own body) when "Dress my bots up" is on with the Halloween skin. */
-export const COSTUME_FOR_COLOR: Record<Exclude<MausColor, "silver" | "chrome" | "brown">, HalloweenBodyId> = {
+/** The costume each of the ten first bot colours wears when "Dress my bots up" is on with the Halloween skin; every other colour keeps its own body. */
+export const COSTUME_FOR_COLOR: Partial<Record<MausColor, HalloweenBodyId>> = {
   orange: "pumpkin",
   purple: "ghost",
   teal: "witch",

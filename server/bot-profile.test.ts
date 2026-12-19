@@ -131,6 +131,18 @@ describe("mascotBody", () => {
   });
 });
 
+describe("look", () => {
+  it("accepts a known tako look from an owner and from a paired device", () => {
+    for (const strict of [true, false]) expect(parseBotProfilePatch({ look: "wizard" }, strict)).toEqual({ ok: true, patch: { look: "wizard" } });
+  });
+
+  it("refuses a look this version does not know, naming the ones it does", () => {
+    const refused = parseBotProfilePatch({ look: "monocle" } as never, true);
+    expect(refused.ok).toBe(false);
+    expect(!refused.ok && refused.error).toMatch(/^look must be plain, halo, top-hat, .*, or shades$/);
+  });
+});
+
 describe("mascotFaceColor", () => {
   it.each(["white", "black", null] as const)("accepts %s at both profile boundaries", (mascotFaceColor) => {
     for (const strict of [true, false]) {

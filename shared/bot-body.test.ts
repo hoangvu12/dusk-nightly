@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { BOT_BODY_IDS, COSTUME_FOR_COLOR, DEFAULT_BOT_BODY, bodyShapeFor, botBodyId, botBodySchema, isHalloweenBody, wearsBody } from "./bot-body.ts";
 import { COSTUME_BODY, DUSK_BODY_IDS, HALLOWEEN_BODY_IDS, LEGACY_BODY_IDS, duskBody } from "./body-migration.ts";
-import { MAUS_COLOR_NAMES } from "./wire.ts";
 
 describe("bot bodies", () => {
   it("offers our bodies and the Halloween ones", () => {
@@ -53,8 +52,8 @@ describe("bot bodies", () => {
     expect(isHalloweenBody(null)).toBe(false);
   });
 
-  it("gives every bot colour but silver, chrome and brown its own costume", () => {
-    const dressed = MAUS_COLOR_NAMES.filter((color) => color !== "silver" && color !== "chrome" && color !== "brown");
+  it("gives each of the ten first bot colours its own costume", () => {
+    const dressed = ["green", "blue", "red", "orange", "purple", "cyan", "pink", "yellow", "teal", "coral"];
     expect(Object.keys(COSTUME_FOR_COLOR).sort()).toEqual([...dressed].sort());
     expect(new Set(Object.values(COSTUME_FOR_COLOR)).size).toBe(dressed.length);
     for (const body of Object.values(COSTUME_FOR_COLOR)) expect(isHalloweenBody(body)).toBe(true);

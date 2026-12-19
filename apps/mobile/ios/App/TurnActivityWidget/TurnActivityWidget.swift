@@ -23,7 +23,7 @@ private enum Palette {
         let colors: [String: UInt32] = [
             "green": 0x10A760, "blue": 0x286EF9, "red": 0xEF3A3F, "orange": 0xFB7C01, "purple": 0x894EF0, "cyan": 0x04A2ED,
             "pink": 0xF12B93, "yellow": 0xE5A915, "teal": 0x26CB96, "coral": 0xF75E51, "brown": 0xA8672F, "silver": 0xA3AAB3,
-            "chrome": 0xB3BAC4,
+            "chrome": 0xB3BAC4, "plum": 0x7A5E96, "lavender": 0x9078C0, "indigo": 0x5B58F0, "lime": 0x7AC70F, "grey": 0x786C90,
         ]
         return Color(hex: colors[name] ?? 0x894EF0)
     }

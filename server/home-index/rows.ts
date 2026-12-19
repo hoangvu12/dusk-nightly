@@ -16,7 +16,7 @@ export const taskRow = z.object({
 
 export const botRow = owned.extend({
   name: z.string(), title: shown,
-  color: shown, mascotExpression: shown, mascotBody: shown, mascotFaceColor: shown,
+  color: shown, mascotExpression: shown, mascotBody: shown, look: shown, mascotFaceColor: shown,
   avatarUrl: shown, avatarCrop: shown, avatarZoom: shown, avatarFocusX: shown, avatarFocusY: shown,
   defaultBot: z.object({ person: z.string().optional() }).passthrough().optional(),
   movedTo: z.object({ state: z.enum(["moving", "moved"]) }).passthrough().optional(),
