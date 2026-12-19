@@ -843,7 +843,6 @@
     "src/components/connect-apps/ConnectAppsWindow.dom.test.ts": 5,
     "src/components/vps-link/AddVpsFlow.dom.test.ts": 6,
     "src/lib/direct-socket.e2e.test.ts": 13,
-    "src/lib/mascot-motion.test.ts": 8,
     "src/lib/notes-import.e2e.test.ts": 18,
     "src/lib/screen-direct.e2e.test.ts": 16,
     "src/locales/hard-coded-case.test.ts": 5,

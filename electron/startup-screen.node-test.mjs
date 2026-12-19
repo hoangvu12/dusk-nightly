@@ -86,7 +86,7 @@ test("the card script parses and carries the plan it was given", () => {
 
 test("the tako painter the card's page carries runs on its own, from its source alone", () => {
   const calls = [];
-  const g = new Proxy({}, { get: (_, name) => (...args) => calls.push(name), set: () => true });
+  const g = new Proxy({}, { get: (_, name) => () => calls.push(name), set: () => true });
   const standalone = new Function("Path2D", `return ${paintTako.toString()}`)(class {});
   for (const pose of [null, "idle", "working", "happy", "thinking"]) standalone(g, TAKO_BODY, "#000", "#fff", pose);
   assert.equal(calls.filter((name) => name === "fill").length, 3 + 5 + 5 + 3 + 5);

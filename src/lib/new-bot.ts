@@ -66,7 +66,7 @@ async function createNewBot(section: string | undefined, bots: readonly Bot[], t
     return { bot, warnings: [] as string[], startsOnAsk: false };
   }
   const template = startingTemplate(await readBotDefaults(request), true);
-  if (look) Object.assign(template.profile, { name: look.name, color: look.color });
+  if (choices) Object.assign(template.profile, { name: choices.name, color: choices.color });
   template.profile.name = freeName(template.profile.name!.trim(), bots);
   if (section !== undefined) template.profile.section = section;
   const draft = new BotCreationDraft(template, () => {}, request);
