@@ -141,6 +141,8 @@ export const NOT_ACTIONS: readonly ({ route: string; reason: string } | { prefix
   { route: "/api/webhooks/public-origin", reason: "set by the desktop app" },
   { route: "/api/dashboard/experience", reason: "sent by the app on its own" },
   { route: "/api/dashboard/usage-notes", reason: "sent by the app on its own" },
+  { route: "/api/instances/refresh-models", reason: "sent by the app on its own when a model picker opens or it comes back" },
+  { route: "/api/artifacts/link", reason: "the desktop app linking a self-hosted server to its owner's account" },
   { route: "/api/team-map", reason: "no screen calls it" },
   { route: "/api/app-tokens/callback", reason: "an OAuth callback" },
   { route: "/api/app-tokens", reason: "a prefix check; its routes are entries" },
