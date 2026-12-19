@@ -2,7 +2,7 @@ import { takoLookId } from "../../shared/tako-looks.ts";
 import { TAKO_LOOKS } from "./looks.ts";
 import type { TakoEye, TakoPose } from "./poses.ts";
 
-export const TAKO_VIEWBOX = "-58 -74 116 116";
+export const TAKO_VIEWBOX = "-40 -43 80 80";
 
 const BRIM_LINE_WIDTH = 2.3;
 const EYE_X = 11.5, EYE_Y = -2, LENS_X = 12.5, LENS_Y = -2.5;
@@ -16,7 +16,7 @@ const pill = (x: number, y: number, w: number, h: number, turn = 0) =>
 const squashed = (cx: number, cy: number, open: number, inner: string) =>
   `<g transform="translate(${f(cx)} ${f(cy)}) scale(1 ${f(Math.max(0.15, clamp01(open)))}) translate(${f(-cx)} ${f(-cy)})">${inner}</g>`;
 
-const EYE_DROP: Partial<Record<TakoEye, number>> = { sad: 9, sleepy: 4 };
+const EYE_DROP: Partial<Record<TakoEye, number>> = { sad: 9, angry: 3, sleepy: 4 };
 
 function eye(kind: TakoEye, side: number, p: TakoPose, paint: string): string {
   const x = side * EYE_X + p.lookX, y = EYE_Y + p.lookY;
@@ -28,6 +28,7 @@ function eye(kind: TakoEye, side: number, p: TakoPose, paint: string): string {
   if (kind === "happy") return line(`M ${f(x - 6.5)} ${f(y + 3)} Q ${f(x)} ${f(y - 8)} ${f(x + 6.5)} ${f(y + 3)}`);
   if (kind === "squeeze") return line(`M ${f(x + side * 5)} ${f(y - 6)} L ${f(x - side * 4)} ${f(y)} L ${f(x + side * 5)} ${f(y + 6)}`);
   if (kind === "sad") return pill(x, y + 9, 6.5, 12, side * -28);
+  if (kind === "angry") return pill(x, y + 3, 6.5, 12, side * 28);
   if (kind === "sleepy") return pill(x, y + 4, 13, 5.5);
   if (kind === "round") return pill(x, y, 10 * narrow, Math.max(2.6, 10.5 * open));
   return pill(x, y, 7 * narrow, Math.max(2.6, 16 * open));
@@ -39,6 +40,7 @@ const LENS: Record<Exclude<TakoEye, "happy">, LensShape> = {
   pill: CALM_LENS,
   round: CALM_LENS,
   sad: { w: 19, h: 13, r: 5, drop: 1.5, turn: 14 },
+  angry: { w: 19, h: 13, r: 5, drop: 1.5, turn: -14 },
   sleepy: { w: 19, h: 6.5, r: 3.25, drop: 1.5, turn: 0 },
   squeeze: { w: 18, h: 18, r: 9, drop: 0, turn: 0 },
 };

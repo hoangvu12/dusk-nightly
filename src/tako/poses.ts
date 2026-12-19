@@ -1,6 +1,6 @@
 import type { MarkGaze, MarkReaction, MarkState } from "../components/mascot-engine.ts";
 
-export type TakoEye = "pill" | "round" | "happy" | "squeeze" | "sad" | "sleepy";
+export type TakoEye = "pill" | "round" | "happy" | "squeeze" | "sad" | "angry" | "sleepy";
 
 export interface TakoPose {
   x: number; y: number; tilt: number; scaleX: number; scaleY: number; lookX: number; lookY: number;
@@ -28,6 +28,11 @@ const MOTIONS = {
   } },
   thinking: { seconds: 4, stillAt: 1.2, pose(t) {
     return { dots: hold(t, 0, 0.35, 3.65, 4), litDot: (t * 2.5) % 3 };
+  } },
+  pondering: { seconds: 4, stillAt: 1, pose(t) {
+    const bob = sine(t, 2);
+    return { lookY: -4, lookX: 1.5 * sine(t, 4), y: 1.2 * bob, scaleY: 1 - 0.012 * bob, scaleX: 1 + 0.008 * bob,
+      open: 1 - pulse(t, 2.6, 0.16), earRaiseL: 6, earRaiseR: 6, ripple: 1.8, ripplePhase: (TAU * t) / 2 };
   } },
   talking: { seconds: 3, stillAt: 0.19, pose(t) {
     const beat = Math.abs(Math.sin((Math.PI * t) / 0.375));
@@ -142,15 +147,15 @@ const MOTIONS = {
     return { eye: wide > 0.5 ? "round" : "pill", y: -7 * jolt, scaleY: 1 + 0.08 * jolt + 0.02 * wide, scaleX: 1 - 0.05 * jolt,
       open: 1 - pulse(t, 2.6, 0.2), earRaiseL: 24 * wide + 6 * jolt, earRaiseR: 24 * wide + 6 * jolt, ripple: 2.5 + 3 * jolt, ripplePhase: (TAU * t) / 1.5 };
   } },
-  suspicious: { seconds: 4, stillAt: 1, pose(t) {
-    const scan = sine(t, 4);
-    return { eye: "sleepy", lookX: 5 * scan, x: 1.2 * scan, earRaiseL: -14 + 8 * clamp01(-scan), earRaiseR: -14 + 8 * clamp01(scan),
-      scaleY: 0.985, scaleX: 1.01, ripple: 1.2, ripplePhase: (TAU * t) / 4 };
+  suspicious: { seconds: 4, stillAt: 1.2, pose(t) {
+    const glance = hold(t, 0.5, 0.8, 1.9, 2.2) - hold(t, 2.4, 2.7, 3.4, 3.7);
+    return { eye: "sleepy", lookX: 6 * glance, x: 1.2 * glance, earRaiseL: 10 + 8 * clamp01(-glance), earRaiseR: 10 + 8 * clamp01(glance),
+      scaleY: 0.99 + 0.01 * sine(t, 4), ripple: 1.2, ripplePhase: (TAU * t) / 4 };
   } },
-  angry: { seconds: 2, stillAt: 0.5, pose(t) {
-    const fume = hold(t, 0, 0.25, 1.7, 2), huff = pulse(t % 1, 0.1, 0.3);
-    return { eye: fume > 0.5 ? "sleepy" : "pill", lookY: -2 * fume, x: 1.4 * sine(t, 0.1) * fume, scaleY: 1 - 0.05 * fume + 0.04 * huff, scaleX: 1 + 0.04 * fume - 0.02 * huff,
-      earRaiseL: -22 * fume + 8 * huff, earRaiseR: -22 * fume + 8 * huff, ripple: 4, ripplePhase: (TAU * t) / 0.3 };
+  angry: { seconds: 2.5, stillAt: 1, pose(t) {
+    const fume = hold(t, 0, 0.2, 2.2, 2.5), shake = sine(t, 0.1) * (1 - seg(t, 0.15, 0.6)), huff = pulse(t, 1.4, 0.35);
+    return { eye: fume > 0.5 ? "angry" : "pill", lookY: 1 * fume, x: 1.6 * shake * fume, scaleY: 1 - 0.03 * fume + 0.03 * huff, scaleX: 1 + 0.02 * fume - 0.015 * huff,
+      earRaiseL: 14 * fume + 6 * huff, earRaiseR: 14 * fume + 6 * huff, ripple: 3, ripplePhase: (TAU * t) / 0.5 };
   } },
   confused: { seconds: 4, stillAt: 2, pose(t) {
     const tip = sine(t, 4), left = clamp01(-tip), right = clamp01(tip);
@@ -206,6 +211,14 @@ export const MOTION_OF: Record<MarkState, TakoMotionName> = {
   writing: "working", alerting: "needsYou", bouncing: "excited", "powering-down": "drowsy", humming: "happy",
   notifying: "happy", dragging: "surprised", logo: "logo", showcase: "happy", turntable: "idle",
 };
+
+export const DOTS_MIN_PX = 28;
+
+export function takoMotion(state: string | null | undefined, dotsShown: boolean): TakoMotionName {
+  const named = state && Object.hasOwn(MOTION_OF, state) ? MOTION_OF[state as MarkState]
+    : state && Object.hasOwn(MOTIONS, state) ? state as TakoMotionName : "idle";
+  return named === "thinking" && !dotsShown ? "pondering" : named;
+}
 
 const wrap = (t: number, seconds: number) => ((t % seconds) + seconds) % seconds;
 
