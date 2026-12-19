@@ -68,7 +68,7 @@ function FactRow({ fact, writer, action }: { fact: LibraryFactView; writer?: boo
 }
 
 function NameLabel({ name }: { name: string }) {
-  return <div className="px-2 pt-2.5 pb-0.5 text-[12px] font-medium leading-4 text-ink-secondary">{name}</div>;
+  return <div className="-mb-2 px-2 pt-2.5 text-[12px] font-medium leading-4 text-ink-secondary">{name}</div>;
 }
 
 function FactList({ facts, named, writer, editable, library }: {
@@ -277,6 +277,7 @@ export function MemoryLibrary({ bot, library }: { bot: Bot; library: MemoryLibra
     return <Card data-sheet-group="memory">{readFailed ? <MemoryReadError readAgain={reload} /> : <NoteRow>{t("botPanel.ui.commonChecking")}</NoteRow>}</Card>;
   }
   const groups = libraryGroups(view);
+  const hints = groups.map((group) => groupHint(group, bot.name));
   return (
     <>
       {readFailed && <Card><MemoryReadError readAgain={reload} /></Card>}
@@ -290,8 +291,9 @@ export function MemoryLibrary({ bot, library }: { bot: Bot; library: MemoryLibra
           <Card data-sheet-group="memory">
             <ArtState data-art-state="memory" art="notebook" title={t("empty.memory.title")} className="py-6">{t("empty.memory.hint", { name: bot.name })}</ArtState>
           </Card>
-        ) : groups.map((group) => (
-          <Card key={group.id} data-sheet-group={`memory-${group.id}`} label={t(GROUP_TITLE[group.id])} footnote={groupHint(group, bot.name)}>
+        ) : groups.map((group, index) => (
+          <Card key={group.id} data-sheet-group={`memory-${group.id}`} label={t(GROUP_TITLE[group.id])}
+            footnote={hints[index] === hints[index + 1] ? undefined : hints[index]}>
             <FactList facts={group.facts} named={group.id !== "rules" && group.id !== "about"} writer={group.id === "about"} editable={editable && !group.readOnly} library={library} />
           </Card>
         ))}
