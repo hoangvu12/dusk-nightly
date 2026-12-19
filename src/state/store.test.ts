@@ -1392,6 +1392,17 @@ describe("optimistic sent messages", () => {
       expect(visibleMessages({ messages: shown.messages, activeLeafId: question.id }).map((message) => message.id)).toEqual([root.id, question.id]);
       expect(visibleMessages({ messages: [...shown.messages], activeLeafId: answer.id })).not.toBe(branch);
     });
+
+    it("shows a bot's chat from the person's latest reset on, with or without an open branch", () => {
+      const reset = (id: string, parentId: string): Message => ({ id, parentId, role: "bot", kind: "compaction", at: 5,
+        compaction: { by: "person", cleared: true, summary: "", firstKeptId: "", foldedThroughId: "", tokensBefore: 0 } });
+      const said = (id: string, parentId: string): Message => ({ id, parentId, role: "user", kind: "text", text: id, at: 6 });
+      const first = reset("reset-1", answer.id), between = said("between", first.id), second = reset("reset-2", between.id), after = said("after", second.id);
+      const messages = [root, question, answer, first, between, second, after];
+      expect(visibleMessages({ messages, activeLeafId: after.id }).map((message) => message.id)).toEqual(["after"]);
+      expect(visibleMessages({ messages: [...messages], activeLeafId: null }).map((message) => message.id)).toEqual(["after"]);
+      expect(visibleMessages({ messages: messages.slice(0, 6), activeLeafId: second.id })).toEqual([]);
+    });
   });
 
   it("uses the same immediate reconciliation for a channel", () => {

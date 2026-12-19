@@ -83,7 +83,7 @@ import "@/styles/composer.css";
 import { ComposerReplyStrip, ComposerSelectionQuote } from "./ReplyQuote";
 import { SelectionAskPill } from "./SelectionAskPill";
 import { setSelectionQuote, useSelectionQuote, withSelectionQuote } from "@/lib/selection-quote";
-import { ComposerVoiceStrip } from "./ComposerVoiceStrip"; import { ComposerContextRing } from "./ComposerContextRing";
+import { ComposerVoiceStrip } from "./ComposerVoiceStrip";
 import { useSendHold } from "./use-send-hold";
 import { useSlotHandoff } from "./use-slot-handoff";
 import { VoiceFirstRunSheet } from "./VoiceFirstRunSheet";
@@ -113,7 +113,7 @@ import {
 } from "@/lib/composer-commands";
 import { useSlashSkills } from "@/lib/use-slash-skills";
 import { botCommandText } from "@/lib/bot-button";
-import { chatCommandRows, runChatCommand, startNewChat } from "@/lib/composer-chat-commands";
+import { chatCommandRows, ranAsChatCommand, startChatOver } from "@/lib/composer-chat-commands";
 import { randomUuid } from "@/lib/random-uuid";
 import { noteSendLaunch } from "./bubble-entrance";
 
@@ -396,7 +396,7 @@ export const Composer = memo(function Composer({
   const inlineCommand = useMemo(() => {
     const found = inlineSlashCommand(text, builtInCommands.flatMap((command) => command.kind === "command" ? [command.id] : []));
     if (!found) return undefined;
-    const hintKey = found.id === "new" ? null : found.id === "goal" && group ? "composer.commandHint.goalRoom" : `composer.commandHint.${found.id}` as const;
+    const hintKey = found.id === "new" || found.id === "clear" ? null : found.id === "goal" && group ? "composer.commandHint.goalRoom" : `composer.commandHint.${found.id}` as const;
     return { end: found.end, color: group ? "var(--color-accent)" : botCommandText(bot?.color ?? "green"), hint: found.hint && hintKey ? t(hintKey) : null };
   }, [text, builtInCommands, group, bot?.color, locale]);
 
@@ -456,19 +456,13 @@ export const Composer = memo(function Composer({
     });
   };
 
-  const pickCommand = (command: ComposerSlashCommand | undefined, enter = false) => {
+  const pickCommand = (command: ComposerSlashCommand | undefined) => {
     if (!slash || !command) return;
-    // Enter on /compact runs it at once; a click or Tab puts it in the field so a focus can follow
-    if (enter && bot && !attachments.length && !replyTo && !quote && command.kind === "command" && command.id === "compact" && !text.slice(slash.end).trim()) {
-      setDismissedSlashAt(slash.start);
-      runChatCommand({ text: "/compact", target: { botId: bot.id }, threadId, busy, dispatch, clear: clearField, restore: editText });
-      return;
-    }
     // More opens in place: the highlight stays on its row, now the first of the other tools' skills
-    if (command.kind === "more") { setSlashMoreAt(slash.start); return; } if (command.kind === "command" && command.id === "new" && !text.slice(slash.end).trim()) { setDismissedSlashAt(slash.start); const target = group ? { groupId: group.id } : bot ? { botId: bot.id } : null; if (target) startNewChat(target, threadId, dispatch, clearField); return; }
+    if (command.kind === "more") { setSlashMoreAt(slash.start); return; } if (command.kind === "command" && (command.id === "new" || command.id === "clear") && !text.slice(slash.end).trim()) { setDismissedSlashAt(slash.start); const target = group ? { groupId: group.id } : bot ? { botId: bot.id } : null; if (target) startChatOver(target, threadId, dispatch, clearField); return; }
     const spaceAfter = /^\s/.test(text.slice(slash.end)) ? "" : " ";
     const replacement = command.kind === "skill" ? `${command.label}${spaceAfter}`
-      : command.id === "goal" ? "/goal " : command.id === "learn" ? "/learn " : command.id === "setup" ? "/setup " : command.id === "compact" ? "/compact " : command.id === "new" ? "/new" : "";
+      : command.id === "goal" ? "/goal " : command.id === "learn" ? "/learn " : command.id === "setup" ? "/setup " : command.label;
     const next = replaceComposerSlashTrigger(text, slash, replacement);
     editText(next.text);
     setCaret(next.caret);
@@ -698,7 +692,7 @@ export const Composer = memo(function Composer({
   const send = (followUp: FollowUp | undefined = followUpFor(false)) => {
     if (locked || attachmentPending || unsentUpload) return;
     const chatTarget = group ? (group.dm ? null : { groupId: group.id }) : bot ? { botId: bot.id } : null;
-    if (chatTarget && !attachments.length && !replyTo && !quote && runChatCommand({ text, target: chatTarget, threadId, busy, dispatch, clear: clearField, restore: editText })) return;
+    if (chatTarget && !attachments.length && !replyTo && !quote && ranAsChatCommand({ text, target: chatTarget, threadId, dispatch, clear: clearField })) return;
     if (
       attachments.some((attachment) => attachment.kind === "image") &&
       !imageTargetsSupport(effectiveText, effectiveChannelMode)
@@ -1063,7 +1057,7 @@ export const Composer = memo(function Composer({
               }
               if (e.key === "Enter" || e.key === "Tab") {
                 e.preventDefault();
-                pickCommand(commandCandidates[highlight], e.key === "Enter");
+                pickCommand(commandCandidates[highlight]);
                 return;
               }
               if (e.key === "Escape") {
@@ -1142,7 +1136,7 @@ export const Composer = memo(function Composer({
               className={singleRow ? "flex-1 py-1.5" : "mb-px mt-[3px] flex-1"}
             />
           )}
-          <div ref={actionsRef} data-composer-actions className={cn("flex items-center", simpleDock ? "relative gap-2" : cn("gap-1", singleRow && "relative"), !singleRow && !simpleDock && "@max-[30rem]/composer:ml-auto", stacked && "ml-auto")}>{followUpHinted && <FollowUpKeyHint id={followUpHintId} enter={steersNow ? "steer" : "queue"} sendKey={sendKey} />}{simpleDock && !locked && !group && <ComposerContextRing usage={bot?.tasks?.find((task) => task.threadId === threadId)?.usage} />}
+          <div ref={actionsRef} data-composer-actions className={cn("flex items-center", simpleDock ? "relative gap-2" : cn("gap-1", singleRow && "relative"), !singleRow && !simpleDock && "@max-[30rem]/composer:ml-auto", stacked && "ml-auto")}>{followUpHinted && <FollowUpKeyHint id={followUpHintId} enter={steersNow ? "steer" : "queue"} sendKey={sendKey} />}
         {!locked && recording && (
           <button
             type="button"

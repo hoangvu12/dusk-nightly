@@ -124,33 +124,35 @@ describe("composer slash commands", () => {
 
   it("puts a row whose name starts with the search above rows that only match it in their description", () => {
     const commands = [
-      { kind: "command" as const, id: "goal" as const, label: "/goal" as const, description: "Keep working until it's complete" },
-      { kind: "command" as const, id: "compact" as const, label: "/compact" as const, description: "Shorten the chat" },
+      { kind: "command" as const, id: "goal" as const, label: "/goal" as const, description: "Keep working until it's clear" },
+      { kind: "command" as const, id: "clear" as const, label: "/clear" as const, description: "Reset this conversation" },
     ];
-    const skills = skillSlashCommands([{ name: "notes", description: "Compiles notes." }, { name: "compose", description: "Writes." }]);
+    const skills = skillSlashCommands([{ name: "notes", description: "Clears notes." }, { name: "clean", description: "Tidies." }]);
     const more = () => ({ label: "More", description: "Other tools" });
-    expect(slashMenuRows(commands, skills, "comp", false, more).map((row) => row.label)).toEqual(["/compact", "/compose", "/goal", "/notes"]);
+    expect(slashMenuRows(commands, skills, "cl", false, more).map((row) => row.label)).toEqual(["/clear", "/clean", "/goal", "/notes"]);
   });
 });
 
 describe("inlineSlashCommand", () => {
-  const all: ComposerSlashCommandId[] = ["goal", "learn", "setup", "new", "compact"];
+  const all: ComposerSlashCommandId[] = ["goal", "learn", "setup", "new", "clear"];
   it("names a command at the start of the field once it is complete, and whether its argument is empty", () => {
     expect(inlineSlashCommand("/goal", all)).toEqual({ id: "goal", end: 5, hint: false });
     expect(inlineSlashCommand("/goal ", all)).toEqual({ id: "goal", end: 5, hint: true });
-    expect(inlineSlashCommand("/compact ", all)).toEqual({ id: "compact", end: 8, hint: true });
-    expect(inlineSlashCommand("/compact keep the pricing", all)).toEqual({ id: "compact", end: 8, hint: false });
+    expect(inlineSlashCommand("/setup ", all)).toEqual({ id: "setup", end: 6, hint: true });
+    expect(inlineSlashCommand("/setup my inbox", all)).toEqual({ id: "setup", end: 6, hint: false });
     expect(inlineSlashCommand("/GOAL x", all)?.id).toBe("goal");
   });
   it("is not a command while partial, longer, inside a sentence, or not offered", () => {
     expect(inlineSlashCommand("/goa", all)).toBeNull();
     expect(inlineSlashCommand("/goalie", all)).toBeNull();
     expect(inlineSlashCommand("see /goal", all)).toBeNull();
-    expect(inlineSlashCommand("/compact", ["goal"])).toBeNull();
+    expect(inlineSlashCommand("/clear", ["goal"])).toBeNull();
   });
-  it("leaves /new with words after it as ordinary text", () => {
+  it("leaves /new and /clear with words after them as ordinary text", () => {
     expect(inlineSlashCommand("/new", all)).toEqual({ id: "new", end: 4, hint: false });
     expect(inlineSlashCommand("/new ", all)).toEqual({ id: "new", end: 4, hint: false });
     expect(inlineSlashCommand("/new ideas", all)).toBeNull();
+    expect(inlineSlashCommand("/clear ", all)).toEqual({ id: "clear", end: 6, hint: false });
+    expect(inlineSlashCommand("/clear the table", all)).toBeNull();
   });
 });

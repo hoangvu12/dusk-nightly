@@ -65,10 +65,6 @@ function tokenLine(node: TraceNode): string | null {
   const lines = [t("trace.tokensHover", { input: formatTokens(tokens.input), cached: formatTokens(tokens.cachedInput), output: formatTokens(tokens.output) })];
   if (tokens.cacheWrite) lines.push(t("trace.cacheWrite", { tokens: formatTokens(tokens.cacheWrite) }));
   if (tokens.reasoning) lines.push(t("trace.reasoning", { tokens: formatTokens(tokens.reasoning) }));
-  const context = node.kind === "turn" || node.kind === "step" ? node : null;
-  if (context?.contextTokens && context.contextWindow) {
-    lines.push(t("trace.context", { tokens: formatTokens(context.contextTokens), window: formatTokens(context.contextWindow) }));
-  }
   if (node.kind === "turn" && node.usageStatus !== "complete") lines.push(t("trace.partialHint"));
   return lines.join("\n");
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { botUsage, cachedInput, cachedUsageNote, headlineTokens, tokensColumnLabel, contextChip, contextDetail, contextShare, costCaption, formatTaskTokens, formatTokens, formatUsd, uncachedInput, lastTurnDetail, sumUsage, usageChip, usageDetail } from "./usage";
+import { botUsage, cachedInput, cachedUsageNote, headlineTokens, tokensColumnLabel, costCaption, formatTaskTokens, formatTokens, formatUsd, uncachedInput, lastTurnDetail, sumUsage, usageChip, usageDetail } from "./usage";
 
 describe("usage formatting", () => {
   it("keeps output independent of the input headline, including a fully cached turn", () => {
@@ -144,19 +144,6 @@ describe("usage formatting", () => {
     expect(usageChip({ ...longThread, costUsd: 4.2 })).toBe("$4.20");
     expect(usageChip({ input: 1_900_000, output: 12_000, costUsd: null, turns: 12 })).toBe("1.9M input");
     expect(usageChip({ input: 0, output: 0, costUsd: null, turns: 0 })).toBe("");
-  });
-
-  it("reads the context figure against the window with ccusage's thresholds", () => {
-    const base = { input: 0, output: 0, costUsd: null, turns: 1 };
-    expect(contextShare(base)).toBeNull();
-    expect(contextShare({ ...base, context: { tokens: 142_000 } })).toEqual({ tokens: 142_000, window: undefined, percent: undefined, tone: "quiet" });
-    expect(contextShare({ ...base, context: { tokens: 142_000, window: 272_000 } })).toMatchObject({ percent: 52, tone: "warning" });
-    expect(contextShare({ ...base, context: { tokens: 230_000, window: 272_000 } })).toMatchObject({ percent: 85, tone: "danger" });
-    expect(contextShare({ ...base, context: { tokens: 40_000, window: 200_000 } })).toMatchObject({ percent: 20, tone: "quiet" });
-    expect(contextChip({ ...base, context: { tokens: 142_000, window: 272_000 } })).toBe("52% context used");
-    expect(contextChip({ ...base, context: { tokens: 142_000 } })).toBe("142k context used");
-    expect(contextDetail({ ...base, context: { tokens: 142_000, window: 272_000 } })).toBe("Context 142k (52% of 272k)");
-    expect(contextDetail({ ...base, context: { tokens: 142_000 } })).toBe("Context 142k");
   });
 
   it("says what the last message alone cost", () => {

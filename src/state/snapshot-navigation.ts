@@ -1,26 +1,32 @@
+import { sinceCleared } from "../../shared/chat-commands";
 import { optimisticMessageId } from "./optimistic-send";
 import type { Bot, Group, Message } from "./store";
 import { reconcileTranscript } from "./transcript-cache";
 
 // One branch per transcript array and leaf: every sidebar row, the composer and the chat ask for it on each store
 // change, and an unchanged transcript keeps the same array (so memos keyed on it hold).
-const branches = new WeakMap<readonly Message[], { leafId: string; path: Message[] }>();
+const branches = new WeakMap<readonly Message[], { leafId: Bot["activeLeafId"]; path: Message[] }>();
 
-export function visibleMessages(bot: Pick<Bot, "messages" | "activeLeafId">): Message[] {
-  const leafId = bot.activeLeafId;
-  if (!leafId) return bot.messages;
-  const cached = branches.get(bot.messages);
-  if (cached?.leafId === leafId) return cached.path;
-  const byId = new Map(bot.messages.map((m) => [m.id, m]));
-  if (!byId.has(leafId)) return bot.messages;
+function branchTo(messages: Message[], leafId: Bot["activeLeafId"]): Message[] {
+  if (!leafId) return messages;
+  const byId = new Map(messages.map((m) => [m.id, m]));
+  if (!byId.has(leafId)) return messages;
   const path: Message[] = [];
   let cur = byId.get(leafId);
   while (cur) {
     path.push(cur);
     cur = cur.parentId ? byId.get(cur.parentId) : undefined;
   }
-  path.reverse();
-  branches.set(bot.messages, { leafId, path });
+  return path.reverse();
+}
+
+export function visibleMessages(bot: Pick<Bot, "messages" | "activeLeafId">): Message[] {
+  const cached = branches.get(bot.messages);
+  if (cached && cached.leafId === bot.activeLeafId) return cached.path;
+  const branch = branchTo(bot.messages, bot.activeLeafId);
+  const kept = bot.messages.some((message) => message.compaction?.cleared) ? new Set(sinceCleared(bot.messages)) : null;
+  const path = kept ? branch.filter((message) => kept.has(message)) : branch;
+  branches.set(bot.messages, { leafId: bot.activeLeafId, path });
   return path;
 }
 
@@ -75,7 +81,6 @@ export function keepGroupNavigation(previous: Group | undefined, incoming: Group
     pinnedCwd: previous.pinnedCwd,
     pinnedMessageId: previous.pinnedMessageId,
     usage: previous.usage,
-    memberContext: previous.memberContext,
     busyBotId: previous.busyBotId,
     turnStartedAt: previous.turnStartedAt,
   };

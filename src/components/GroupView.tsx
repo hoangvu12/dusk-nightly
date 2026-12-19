@@ -61,7 +61,6 @@ import { RoomComposer } from "./bot-access/RoomComposer";
 import { ChatErrorBanner, ChatNotice } from "./ChatErrorBanner"; import { ComposerNoticeSlot } from "./ComposerNoticeSlot";
 import { FailedReplyCard, FoldedNoticesContext, foldedNoticeIds, useTrailingRows } from "./FailedReplyCard";
 import { TranscriptCardSlot } from "./TranscriptCardSlot";
-import { RoomContextWarnings } from "./ContextWarning";
 import { ChatFindBar } from "./ChatFindBar";
 import { botTextForDisplay, isPureLeakedBotText } from "../../shared/system-message-guard.ts";
 import { QuotedText, ThreadReplyQuote } from "./ReplyQuote";
@@ -1020,7 +1019,6 @@ export function GroupView({ group: room }: { group: Group }) {
 
       {findOpen && <ChatFindBar threadId={group.threadId} onClose={() => setFindOpen(false)} />}
       <ChatNotice notice={state.notice} />
-      {!setupPending && <RoomContextWarnings group={group} members={members} />}
 
 
       {!setupPending && !simpleHeader && <RoomBulletin group={group} remoteClient={remoteClient} />}

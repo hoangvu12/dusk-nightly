@@ -201,8 +201,8 @@ describe("the phone's direct link", () => {
     expect(resendableSend("POST", "/api/bots/b1/messages", json, send)).toBe("send_0123456789abcdef");
     expect(resendableSend("POST", "/api/groups/g1/messages?x=1", json, send)).toBe("send_0123456789abcdef");
     expect(resendableSend("POST", "/api/bots/b1/messages/m1/edit", json, send)).toBeNull();
-    expect(resendableSend("POST", "/api/bots/b1/compact", json, send)).toBeNull();
-    expect(resendableSend("POST", "/api/bots/b1/messages", json, body({ text: "/compact focus", sendId: "send_0123456789abcdef" }))).toBeNull();
+    expect(resendableSend("POST", "/api/bots/b1/clear", json, send)).toBeNull();
+    expect(resendableSend("POST", "/api/bots/b1/messages", json, body({ text: "/clear", sendId: "send_0123456789abcdef" }))).toBeNull();
     expect(resendableSend("PUT", "/api/bots/b1/messages", json, send)).toBeNull();
     expect(resendableSend("POST", "/api/bots/b1/messages", { "content-type": "text/plain" }, send)).toBeNull();
     expect(resendableSend("POST", "/api/bots/b1/messages", json, body({ sendId: "short" }))).toBeNull();

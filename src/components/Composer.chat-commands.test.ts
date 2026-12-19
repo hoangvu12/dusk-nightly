@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
-// /new and /compact in the real composer: they act on the chat instead of being sent to the bot.
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Group } from "@/state/store";
 import { restoreComposerDraft } from "@/lib/drafts";
-import { clearCompactRefusal, compactRefused } from "@/lib/compact-busy";
 
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 const spies = vi.hoisted(() => ({ dispatch: vi.fn(), api: vi.fn(async () => ({ ok: true })) }));
@@ -29,7 +27,7 @@ import { Composer } from "./Composer";
 let bot: Bot;
 const draftId = "bot:cmd-bot:cmd-thread";
 
-describe("/new and /compact in the composer", () => {
+describe("chat commands in the composer", () => {
   let root: Root;
   let container: HTMLDivElement;
 
@@ -71,66 +69,52 @@ describe("/new and /compact in the composer", () => {
     vi.unstubAllGlobals();
   });
 
-  it("starts a new chat on /new, sends nothing and empties the field", () => {
-    fill("/new");
+  const dialog = () => document.body.querySelector<HTMLElement>('[role="alertdialog"]');
+  const dialogButton = (label: string) => [...dialog()!.querySelectorAll("button")].find((button) => button.textContent?.trim() === label)!;
+  const asked = () => vi.waitFor(() => expect(dialog()?.textContent).toContain("Reset this conversation?"));
+  const resetCall = ["/api/bots/cmd-bot/clear", { method: "POST", body: JSON.stringify({ threadId: "cmd-thread" }) }];
+
+  it.each(["/clear", "/new", "/reset"])("asks before resetting on %s, sends nothing and empties the field", async (text) => {
+    fill(text);
     enter();
-    expect(actions()).toContainEqual({ type: "newTask", botId: "cmd-bot", from: "cmd-thread" });
-    expect(actions().some((action) => action.type === "send")).toBe(false);
+    await asked();
+    expect(document.activeElement).toBe(dialogButton("Cancel"));
+    expect(spies.api).not.toHaveBeenCalled();
+    expect(actions().some((action) => action.type === "send" || action.type === "newTask")).toBe(false);
     expect(input().value).toBe("");
+    dialogButton("Reset").click();
+    await vi.waitFor(() => expect(spies.api).toHaveBeenCalledWith(...resetCall));
+    await vi.waitFor(() => expect(dialog()).toBeNull());
   });
 
-  it("starts a new chat when /new is picked from the / menu", () => {
-    fill("/ne");
-    const row = options().find((option) => option.textContent?.includes("/new"));
-    expect(row?.textContent).toContain("Memory carries over");
+  it("leaves the conversation alone when the reset is cancelled", async () => {
+    fill("/clear");
+    enter();
+    await asked();
+    dialogButton("Cancel").click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(spies.api).not.toHaveBeenCalled();
+  });
+
+  it("asks the same when /clear is picked from the / menu", async () => {
+    fill("/cl");
+    const row = options().find((option) => option.textContent?.includes("/clear"));
+    expect(row?.textContent).toContain("Reset this conversation");
     flushSync(() => row!.click());
-    expect(actions()).toContainEqual({ type: "newTask", botId: "cmd-bot", from: "cmd-thread" });
+    await asked();
+    dialogButton("Reset").click();
+    await vi.waitFor(() => expect(spies.api).toHaveBeenCalledWith(...resetCall));
+    await vi.waitFor(() => expect(dialog()).toBeNull());
   });
 
-  it("compacts with the focus typed after /compact, and sends nothing", () => {
-    fill("/compact keep the vendor emails");
+  it("says so when the reset is refused", async () => {
+    spies.api.mockRejectedValueOnce(new Error("Atlas is still replying"));
+    fill("/clear");
     enter();
-    expect(spies.api).toHaveBeenCalledWith("/api/bots/cmd-bot/compact", { method: "POST", body: JSON.stringify({ threadId: "cmd-thread", focus: "keep the vendor emails" }) });
-    expect(actions().some((action) => action.type === "send")).toBe(false);
-    expect(input().value).toBe("");
-  });
-
-  it("puts /compact in the field from the menu so a focus can follow, and a second Enter compacts", () => {
-    fill("/comp");
-    flushSync(() => options().find((option) => option.textContent?.includes("/compact"))!.click());
-    expect(input().value).toBe("/compact ");
-    expect(spies.api).not.toHaveBeenCalled();
-    fill("/compact ");
-    enter();
-    expect(spies.api).toHaveBeenCalledWith("/api/bots/cmd-bot/compact", { method: "POST", body: JSON.stringify({ threadId: "cmd-thread" }) });
-  });
-
-  it("compacts on one Enter with the / menu open on /compact, and with it closed", () => {
-    fill("/compact");
-    expect(options()[0]?.getAttribute("aria-selected") === "true" && options()[0]?.textContent).toContain("/compact");
-    enter();
-    expect(spies.api).toHaveBeenCalledWith("/api/bots/cmd-bot/compact", { method: "POST", body: JSON.stringify({ threadId: "cmd-thread" }) });
-    expect(actions().some((action) => action.type === "send")).toBe(false);
-    expect(input().value).toBe("");
-    spies.api.mockClear();
-    fill("/compact");
-    flushSync(() => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    expect(options()).toHaveLength(0);
-    enter();
-    expect(spies.api).toHaveBeenCalledTimes(1);
-    expect(input().value).toBe("");
-  });
-
-  it("offers to stop the reply when /compact is sent mid-reply, never as an error", () => {
-    clearCompactRefusal();
-    render(true);
-    fill("/compact ");
-    enter();
-    expect(spies.api).not.toHaveBeenCalled();
-    expect(actions().some((action) => action.type === "error")).toBe(false);
-    expect(compactRefused(bot.threadId)).toBe(true);
-    expect(compactRefused("another-thread")).toBe(false);
-    clearCompactRefusal();
+    await asked();
+    dialogButton("Reset").click();
+    await vi.waitFor(() => expect(actions().some((action) => action.type === "error")).toBe(true));
+    await vi.waitFor(() => expect(dialog()).toBeNull());
   });
 
   it("sends /new with words after it as an ordinary message", () => {
@@ -151,7 +135,7 @@ describe("/new and /compact in the composer", () => {
   };
 
   it("shows a built-in command as plain coloured text, no chip, with its hint after it while its argument is empty", () => {
-    for (const [text, name, words] of [["/compact ", "/compact", "What to keep (optional)"], ["/setup ", "/setup", "What to set up (optional)"], ["/learn ", "/learn", "What to learn (optional)"], ["/goal ", "/goal", "Describe what the bot should finish"]] as const) {
+    for (const [text, name, words] of [["/setup ", "/setup", "What to set up (optional)"], ["/learn ", "/learn", "What to learn (optional)"], ["/goal ", "/goal", "Describe what the bot should finish"]] as const) {
       type(text);
       expect(command()?.textContent, text).toBe(name);
       expect(hint(), text).toBe(words);
@@ -160,23 +144,14 @@ describe("/new and /compact in the composer", () => {
       expect(command()?.textContent, text).toBe(name);
       expect(hint(), `${text} without its space`).toBeUndefined();
     }
-    for (const text of ["/new", "/new "]) {
+    for (const text of ["/clear", "/clear "]) {
       type(text);
-      expect(command()?.textContent, text).toBe("/new");
+      expect(command()?.textContent, text).toBe("/clear");
       expect(hint(), text).toBeUndefined();
     }
     type("/goal ");
     expect(container.querySelector("[data-goal-chip]")).toBeNull();
     expect(input().value).toBe("/goal ");
-  });
-
-  it("drops the hint once an argument is typed, keeps the colour, and sends /compact's focus", () => {
-    type("/compact keep the pricing decisions and Ram's feedback");
-    expect(command()?.textContent).toBe("/compact");
-    expect(hint()).toBeUndefined();
-    input().setSelectionRange(input().value.length, input().value.length);
-    enter();
-    expect(spies.api).toHaveBeenCalledWith("/api/bots/cmd-bot/compact", { method: "POST", body: JSON.stringify({ threadId: "cmd-thread", focus: "keep the pricing decisions and Ram's feedback" }) });
   });
 
   it("colours the command the moment it is complete, and plain text again once a character is deleted", () => {
@@ -191,8 +166,8 @@ describe("/new and /compact in the composer", () => {
     expect(command()).toBeNull();
   });
 
-  it("leaves /new with words after it, and commands that are not at the start, uncoloured", () => {
-    type("/new ideas for the launch");
+  it("leaves /clear with words after it, and commands that are not at the start, uncoloured", () => {
+    type("/clear the table please");
     expect(command()).toBeNull();
     type("tell me about /goal ");
     expect(command()).toBeNull();
@@ -213,7 +188,7 @@ describe("/new and /compact in the composer", () => {
     expect(container.querySelector("[data-goal-chip]")).toBeNull();
   });
 
-  it("in a room, /new opens a new room conversation and /compact is not offered", () => {
+  it("in a room, /new opens a new room conversation and no reset is offered", () => {
     const room: Group = { id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id], defaultResponder: { kind: "member", botId: bot.id },
       bulletin: "", unread: false, createdAt: 1, setupCompletedAt: 1, messages: [] };
     flushSync(() => root.render(createElement(Composer, { group: room, members: [bot] })));
@@ -222,13 +197,15 @@ describe("/new and /compact in the composer", () => {
     flushSync(() => input().dispatchEvent(new KeyboardEvent("keyup", { key: "/", bubbles: true })));
     const labels = options().map((option) => option.querySelector(".truncate")?.textContent);
     expect(labels).toContain("/new");
-    expect(labels).not.toContain("/compact");
+    expect(labels).not.toContain("/clear");
     flushSync(() => restoreComposerDraft("group:room:room-thread", { text: "/new", attachments: [] }));
     input().setSelectionRange(4, 4);
     flushSync(() => input().dispatchEvent(new KeyboardEvent("keyup", { key: "w", bubbles: true })));
     enter();
     expect(actions()).toContainEqual({ type: "newGroupTask", groupId: "room" });
     expect(actions().some((action) => action.type === "sendGroup")).toBe(false);
+    expect(dialog()).toBeNull();
+    expect(spies.api).not.toHaveBeenCalled();
     restoreComposerDraft("group:room:room-thread", { text: "", attachments: [] });
   });
 });

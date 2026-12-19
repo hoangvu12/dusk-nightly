@@ -96,31 +96,6 @@ export function cachedUsageNote(total: TaskUsage): string | null {
   });
 }
 
-export type ContextTone = "quiet" | "warning" | "danger";
-
-export function contextShare(u: TaskUsage): { tokens: number; window?: number; percent?: number; tone: ContextTone } | null {
-  const ctx = u.context;
-  if (!ctx || !hasFiniteCost(ctx.tokens) || ctx.tokens <= 0) return null;
-  const window = hasFiniteCost(ctx.window) && ctx.window > 0 ? ctx.window : undefined;
-  const percent = window ? Math.min(999, Math.round((ctx.tokens / window) * 100)) : undefined;
-  const tone: ContextTone = percent === undefined ? "quiet" : percent >= 80 ? "danger" : percent >= 50 ? "warning" : "quiet";
-  return { tokens: ctx.tokens, window, percent, tone };
-}
-
-export function contextChip(u: TaskUsage): string {
-  const share = contextShare(u);
-  if (!share) return "";
-  return t("chat.usage.contextShort", { value: share.percent === undefined ? formatTokens(share.tokens) : `${share.percent}%` });
-}
-
-export function contextDetail(u: TaskUsage): string | null {
-  const share = contextShare(u);
-  if (!share) return null;
-  return share.window && share.percent !== undefined
-    ? t("chat.usage.contextOfWindow", { tokens: formatTokens(share.tokens), percent: String(share.percent), window: formatTokens(share.window) })
-    : t("chat.usage.context", { tokens: formatTokens(share.tokens) });
-}
-
 export function lastTurnDetail(u: TaskUsage): string | null {
   const last = u.lastTurn;
   if (!last || !hasFiniteCost(last.input)) return null;

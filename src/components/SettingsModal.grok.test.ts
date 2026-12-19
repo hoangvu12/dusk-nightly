@@ -132,7 +132,7 @@ describe("Settings, drawn as Grok Bot's", () => {
     expect(groups(html), "the phone app's developer switch is only for a build that hides it").toEqual(["What you see", "Controls", "Developer", "Everything else"]);
     const switches = [...html.matchAll(/aria-checked="(true|false)"[^>]*data-advanced-switch="([^"]+)"|data-advanced-switch="([^"]+)"[^>]*aria-checked="(true|false)"/g)]
       .map((match) => `${match[2] ?? match[3]}:${match[1] ?? match[4]}`);
-    expect(switches).toEqual(["advancedMode:false", "advancedSteps:false", "advancedContext:false", "advancedCompactions:false",
+    expect(switches).toEqual(["advancedMode:false", "advancedSteps:false",
       "advancedModelName:false", "advancedTurnUsage:false", "advancedStopStep:false", "advancedStopInComposer:false", "advancedTrace:false", "advancedTurnTiming:false", "acpPlanLines:false"]);
     expect([...html.matchAll(/data-settings-open="([^"]+)"/g)].map((match) => match[1])).toEqual([]);
     expect([...html.matchAll(/data-settings-advanced="([^"]+)"/g)].map((match) => match[1]))
