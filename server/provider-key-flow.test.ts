@@ -6,6 +6,10 @@ import { launchVerificationServer } from "../scripts/control-dusk.ts";
 import { fixtureApi } from "../scripts/testing/preview-fixture.ts";
 import { openSse } from "./testing/sse.ts";
 
+let sends = 0;
+const sendReply = (text: string) => `data: ${JSON.stringify({ choices: [{ index: 0, finish_reason: "tool_calls", delta: { tool_calls: [{ index: 0, id: `send-${++sends}`, type: "function",
+  function: { name: "agents_send_message", arguments: JSON.stringify({ text, end_turn: true }) } }] } }] })}\n\ndata: [DONE]\n\n`;
+
 it("saving and replacing a workspace key reaches an existing bot's next request without leaking keys", async () => {
   const received: string[] = [];
   let reply = 0;
@@ -21,8 +25,11 @@ it("saving and replacing a workspace key reaches an existing bot's next request 
     let raw = "";
     for await (const chunk of req) raw += chunk;
     // the turn streams; the short acknowledgement written beside it does not, and gets SKIP
-    const turn = (JSON.parse(raw) as { stream?: boolean }).stream !== false;
-    if (turn) received.push(key);
+    const request = JSON.parse(raw) as { stream?: boolean; messages: Array<{ role: string; content?: unknown }> };
+    const turn = request.stream !== false;
+    const last = request.messages.at(-1);
+    const asked = last?.role === "user" && String(last.content).includes("Reply briefly for the credential test.");
+    if (turn && asked) received.push(key);
     if (!["Bearer fixture-first-key", "Bearer fixture-replacement-key"].includes(key)) {
       res.writeHead(401, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { message: "Invalid fixture credential" } }));
@@ -34,7 +41,7 @@ it("saving and replacing a workspace key reaches an existing bot's next request 
       return;
     }
     res.writeHead(200, { "content-type": "text/event-stream" });
-    res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: `fixture reply ${++reply}` } }] })}\n\ndata: [DONE]\n\n`);
+    res.end(asked ? sendReply(`fixture reply ${++reply}`) : `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Done." }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
   });
   await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
   const address = provider.address();
@@ -120,7 +127,7 @@ it("switching the workspace endpoint moves discovery and existing chats without 
     }
     if (req.url !== "/v1/chat/completions") { res.writeHead(404).end(); return; }
     res.writeHead(200, { "content-type": "text/event-stream" });
-    res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: `${name} provider reply` } }] })}\n\ndata: [DONE]\n\n`);
+    res.end(sendReply(`${name} provider reply`));
   }));
   const urls = await Promise.all(providers.map(async (provider) => {
     await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
