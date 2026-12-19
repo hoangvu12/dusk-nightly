@@ -18,9 +18,6 @@ export const QUIET = "min-h-11 rounded-full px-3 text-[13px] leading-[18px] text
 /** A tonal choice: a soft fill, no outline, a deeper fill on hover and while chosen. */
 export const TILE = "rounded-2xl bg-ink/[0.035] transition-[background-color,transform] duration-150 ease-[ease] hover:bg-ink/[0.06] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none motion-reduce:active:scale-100";
 
-// the brand's lilac, a shade deeper than the pastel so the mark reads on the light canvas
-export const BRAND_LILAC: [string, string, string] = ["#d0cefb", "#b99af2", "#d0cefb"];
-
 /** Back, and how far along the setup is, over every step but the first. */
 export function FunnelBar({ at, count, onBack }: { at: number; count: number; onBack: (() => void) | null }) {
   // on macOS Back starts clear of the traffic lights, which sit over the window's top left corner (the rail beside the
@@ -119,7 +116,7 @@ export function WelcomeStep({ onStart, cloud }: { onStart: () => void; cloud?: {
   const reduced = usePrefersReducedMotion();
   const art = cloud?.picture
     ? <img src={cloud.picture} alt="" data-welcome-picture="" className="size-[72px] rounded-full object-cover" />
-    : <MausAvatar color="purple" gradient={BRAND_LILAC} size={72} state="excited" animated={!reduced} label={DEFAULT_BOT_NAME} />;
+    : <MausAvatar color="plum" size={72} state="excited" animated={!reduced} label={DEFAULT_BOT_NAME} />;
   return (
     <div className="flex min-h-full w-full flex-col">
       <StepFrame

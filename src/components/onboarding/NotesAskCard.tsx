@@ -10,11 +10,11 @@ import { usePrefersReducedMotion } from "../mascot-clock";
 import { useDialogKeys } from "../ui/GrokDialog";
 import { SIMPLE_BUTTONS, SIMPLE_CARD } from "../SettingsPrimitives";
 import "../../styles/settings.css";
-import { BRAND_LILAC, useCascade } from "./FunnelSteps";
+import { useCascade } from "./FunnelSteps";
 import { markNotesAskShown, shareSessionNotes } from "./notes-ask";
 
 /** the mascot's colour, which the yes button wears too */
-const MASCOT: MausColor = "purple";
+const MASCOT: MausColor = "plum";
 const YES = botButton(MASCOT, "ui-button", "");
 
 /** The one ask about session summaries, over the app. They stay off unless "Share summaries" is pressed. */
@@ -54,7 +54,7 @@ export function NotesAskCard({ onDone }: { onDone: (yes: boolean) => void }) {
         <section className="settings-panel min-h-0">
           <div className="settings-pane-header" style={{ flexWrap: "nowrap", justifyContent: "flex-start", gap: 8 }}>
             <motion.div aria-hidden="true" className="flex shrink-0 items-end pl-2.5" {...rise(0)}>
-              <MausAvatar color={MASCOT} gradient={BRAND_LILAC} size={28} state="excited" animated={!reduced} label={DEFAULT_BOT_NAME} />
+              <MausAvatar color={MASCOT} size={28} state="excited" animated={!reduced} label={DEFAULT_BOT_NAME} />
             </motion.div>
             <motion.h2 id={titleId} className="settings-pane-title !pl-0" {...rise(1)}>
               {t("notesAsk.title")}
