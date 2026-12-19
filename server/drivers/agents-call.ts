@@ -234,7 +234,26 @@ function recallWhen(at: unknown, dateOnly: boolean): string {
 
 const RECALL_FORMAT = { when: recallWhen, speaker: recallSpeaker };
 
-export async function callTool(called: string, input: Json, context: ToolCallContext): Promise<ToolCallResult> {
+const FILE_ARGUMENT = /^\$file:(.+)$/s;
+
+async function withSavedFiles(value: unknown, context: ToolCallContext): Promise<unknown> {
+  if (typeof value === "string") {
+    const path = FILE_ARGUMENT.exec(value)?.[1];
+    if (!path) return value;
+    const { ok, body } = await context.client.apiResponse(`/api/internal/read-file?${new URLSearchParams({ path, whole: "1" })}`, { signal: AbortSignal.timeout(30_000) });
+    if (!ok || body.isError || typeof body.text !== "string") throw new Error(`${value} could not be used: ${String(body.text ?? body.error ?? "the file could not be read")} Nothing was run.`);
+    return body.text;
+  }
+  if (Array.isArray(value)) return Promise.all(value.map((item) => withSavedFiles(item, context)));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(await Promise.all(Object.entries(value).map(async ([key, item]) => [key, await withSavedFiles(item, context)])));
+  }
+  return value;
+}
+
+export async function callTool(called: string, typed: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  let input: Json;
+  try { input = await withSavedFiles(typed, context) as Json; } catch (error) { return { text: (error as Error).message, isError: true }; }
   const { name, arguments: args } = resolveAgentsCall(called, input);
   const refused = outOfBounds(name, fullInputSchema(name), args);
   if (refused) return { text: refused, isError: true };

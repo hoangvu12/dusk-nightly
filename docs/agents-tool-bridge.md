@@ -10,7 +10,13 @@ two more:
 - `use_tool({ name, arguments })` runs one of them. The call goes down the same
   path as a call to the tool by its own name, so the same refusals, limits and
   results apply. Nothing about a tool is checked by `use_tool` that a direct
-  call is not checked for.
+  call is not checked for. With `write_to_file: true` the result goes to the
+  chat's agent-tools folder even when it is small, and only its path, size and
+  line count come back.
+
+Any dusk bot tool argument whose whole value is `$file:<path>` of a file saved
+in the same chat runs with that file's text in its place. Other paths are
+refused before anything runs.
 
 The list is then 14.5 to 15.4 KB, 65 to 74% smaller. What a turn may call does
 not change: the tools behind `use_tool` are exactly the ones the turn would

@@ -30,18 +30,23 @@ const READ_DEFAULT_LINES = 2_000;
 
 export interface ReadRange { offset?: number; limit?: number; column?: number }
 
-export function readToolOutput(owner: Owner, path: string, range: ReadRange = {}): { text: string; isError?: boolean } {
+/** A saved output file's whole text, or why the caller cannot have it. */
+export function savedOutputText(owner: Owner, path: string): { text: string; isError?: true } {
   const file = managedOutputPath(owner, path);
   if (!file) return { isError: true, text: `${READ_FILE_TOOL} reads the output files saved in this chat (paths ending in ${AGENT_TOOLS_DIR}/<id>.txt). Use your file or shell tools for other files.` };
-  let content: string;
   try {
     plainDir(dirname(file));
-    const stat = lstatSync(file);
-    if (!stat.isFile()) throw new Error("not a file");
-    content = readFileSync(file, "utf8");
+    if (!lstatSync(file).isFile()) throw new Error("not a file");
+    return { text: readFileSync(file, "utf8") };
   } catch {
     return { isError: true, text: `No saved output at ${path} in this chat. It may belong to another chat, or its chat was deleted.` };
   }
+}
+
+export function readToolOutput(owner: Owner, path: string, range: ReadRange = {}): { text: string; isError?: boolean } {
+  const saved = savedOutputText(owner, path);
+  if (saved.isError) return saved;
+  const content = saved.text;
   const lines = content.split("\n");
   if (content.endsWith("\n")) lines.pop();
   const total = lines.length;

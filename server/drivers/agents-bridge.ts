@@ -28,7 +28,7 @@ export interface BridgeAnswer {
 }
 
 /** What one bridge call comes to: the tool to run, or the answer to give. */
-export type BridgeRoute = { name: string; arguments: Json } | { answer: BridgeAnswer };
+export type BridgeRoute = { name: string; arguments: Json; writeToFile?: true } | { answer: BridgeAnswer };
 
 const EVERY_TURN_TOOLS = ["set_status", "send_message"];
 const SECRET_TOOLS = ["request_credential", "use_secret"];
@@ -145,7 +145,7 @@ function namesList(names: readonly string[], maxChars: number): string {
 }
 
 const FIND_USAGE = `${FIND_TOOL} needs { "query": "what you want to do, in a few words" }, for example "schedule a routine", or a tool's exact name.`;
-const USE_USAGE = `${USE_TOOL} needs { "name": "the tool's exact name", "arguments": { ... } }, with arguments a JSON object as the tool's input schema describes it. Find the name and the schema with ${FIND_TOOL}.`;
+const USE_USAGE = `${USE_TOOL} needs { "name": "the tool's exact name", "arguments": { ... } }, with arguments a JSON object as the tool's input schema describes it and write_to_file, if given, true or false. Find the name and the schema with ${FIND_TOOL}.`;
 const HOW_TO_RUN = `Run one with ${USE_TOOL}({ "name": "...", "arguments": { ... } }), with arguments that fit its inputSchema. Follow its description as you would for a tool in your list.`;
 
 export interface ToolBridge {
@@ -183,13 +183,14 @@ export function createToolBridge(tools: readonly BridgeTool[]): ToolBridge {
     },
     {
       name: USE_TOOL,
-      description: `Run one dusk bot tool that ${FIND_TOOL} gave you, by its exact name, with its input as arguments. It runs exactly as if you had called it directly: the same permissions, limits and refusals apply, and its result comes back unchanged. Read the tool's description and input schema from ${FIND_TOOL} before the first call.`,
+      description: `Run one dusk bot tool that ${FIND_TOOL} gave you, by its exact name, with its input as arguments. It runs exactly as if you had called it directly: the same permissions, limits and refusals apply, and its result comes back unchanged. Read the tool's description and input schema from ${FIND_TOOL} before the first call. write_to_file saves the result to a file and gives you only its path: read it with read_file, or pass it whole to another tool as an argument "$file:<path>".`,
       inputSchema: {
         type: "object",
         additionalProperties: false,
         properties: {
           name: { type: "string", description: `The tool's exact name, as ${FIND_TOOL} gave it.` },
           arguments: { type: "object", additionalProperties: true, description: `The tool's input, as the input schema ${FIND_TOOL} returned describes it. Leave out for a tool that takes none.` },
+          write_to_file: { type: "boolean", description: "Save the result to a file, even a small one." },
         },
         required: ["name"],
       },
@@ -226,13 +227,14 @@ export function createToolBridge(tools: readonly BridgeTool[]): ToolBridge {
   function use(args: unknown): BridgeRoute {
     const name = record(args) && typeof args.name === "string" ? args.name : "";
     const input = record(args) ? args.arguments : undefined;
-    if (!name.trim() || (input != null && !record(input))) return { answer: { text: USE_USAGE, isError: true } };
+    const writeToFile = record(args) ? args.write_to_file : undefined;
+    if (!name.trim() || (input != null && !record(input)) || (writeToFile !== undefined && typeof writeToFile !== "boolean")) return { answer: { text: USE_USAGE, isError: true } };
     // Security: a name outside the profile is passed on, so the proxy's one unknown-tool check refuses it
     // exactly as it would a direct call.
     if (profile.has(name) && calledByItsOwnName(name)) {
       return { answer: { text: `${name} is in your tool list: call it directly, not through ${USE_TOOL}. Nothing was run.`, isError: true } };
     }
-    return { name, arguments: input ?? {} };
+    return { name, arguments: input ?? {}, ...(writeToFile ? { writeToFile } : {}) };
   }
 
   async function route(name: string, args: Json): Promise<BridgeRoute | undefined> {

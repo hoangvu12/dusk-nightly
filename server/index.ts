@@ -11,7 +11,7 @@ import { existsSync, realpathSync, rmSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { rm as removeDirectory } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { agentToolsDir, deleteThreadToolOutputs, readToolOutput, saveToolOutput } from "./tool-output.ts";
+import { agentToolsDir, deleteThreadToolOutputs, readToolOutput, savedOutputText, saveToolOutput } from "./tool-output.ts";
 import { FILE_MAX_BYTES } from "./tool-output-file.ts";
 import { join } from "node:path";
 import { aboutYouPrompt } from "./about-you.ts";
@@ -14111,6 +14111,7 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
         return json(res, 200, saveToolOutput(internalCapability, body.text, { force: body.force === true }));
       }
       if (method === "GET" && path === "/api/internal/read-file") {
+        if (url.searchParams.get("whole") === "1") return json(res, 200, savedOutputText(internalCapability, url.searchParams.get("path") ?? ""));
         const number = (key: string) => url.searchParams.has(key) ? Number(url.searchParams.get(key)) : undefined;
         const [offset, limit, column] = [number("offset"), number("limit"), number("column")];
         if ([offset, limit, column].some((n) => n !== undefined && !Number.isSafeInteger(n)) || (limit ?? 1) < 1 || (column ?? 1) < 1) {
