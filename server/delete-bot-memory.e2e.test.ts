@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
@@ -6,7 +6,7 @@ import { launchVerificationServer, runControlDusk } from "../scripts/control-dus
 import type { WireBot } from "../shared/wire.ts";
 
 it("deletes the memory journal and memory index with the bot", async () => {
-  const fixture = await launchVerificationServer();
+  const fixture = await launchVerificationServer(process.env, undefined, undefined, undefined, { scripted: true });
   const control = (...args: string[]) => runControlDusk([...args, "--url", fixture.info.url]);
   const api = async <T = unknown>(path: string, method = "GET", body?: unknown, status = 200): Promise<T> => {
     const response = await fetch(fixture.info.url + path, {
@@ -40,9 +40,11 @@ it("deletes the memory journal and memory index with the bot", async () => {
     const keptJournal = join(fixture.info.dataDir, "memory-journal", `${kept.id}.ndjson`);
     expect(existsSync(journalPath)).toBe(true);
     expect(existsSync(keptJournal)).toBe(true);
-    await control("send", "--bot", bot.id, "--text", "Remember the vendor list.");
+    const search = (query: string) => ({ steps: [{ tool: "session_search", arguments: { query, scope: "memory" } }], reply: "Found it." });
+    writeFileSync(join(fixture.info.dataDir, "room-plan.json"), JSON.stringify({ [bot.id]: search("vendor"), [kept.id]: search("notes") }));
+    await control("send", "--bot", bot.id, "--text", "Find the vendor list.");
     expect(await control("wait", "--bot", bot.id, "--timeout", "30")).toMatchObject({ status: "settled" });
-    await control("send", "--bot", kept.id, "--text", "Remember the other notes.");
+    await control("send", "--bot", kept.id, "--text", "Find the other notes.");
     expect(await control("wait", "--bot", kept.id, "--timeout", "30")).toMatchObject({ status: "settled" });
     expect(memoryRows(bot.id)).toBeGreaterThan(0);
     const keptRows = memoryRows(kept.id);
