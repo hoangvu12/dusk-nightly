@@ -455,8 +455,6 @@
   "startedWork.working.one": "Arbeitet an {count} Sache",
   "startedWork.working.many": "Arbeitet an {count} Sachen",
   "server.rooms.held": "{bot} ist angehalten (von dir gestoppt). Erwähne ihn mit @ oder schreib „resume“",
-  "server.rooms.finishedNoSummary": "{bot} ist ohne Zusammenfassung fertig geworden",
-  "server.rooms.finishedNoSummaryAsking": "{bot} ist ohne Zusammenfassung fertig geworden, ich frage nach einem kurzen Ergebnis",
   "server.rooms.turnStalled.one": "{bot} kam im Raum {count} Minute lang nicht voran und wurde gestoppt",
   "server.rooms.turnStalled.many": "{bot} kam im Raum {count} Minuten lang nicht voran und wurde gestoppt",
   "server.rooms.compactedRequested": "Kontext von {bot} komprimiert ({percent} % voll): neue Sitzung mit den letzten Nachrichten des Raums",

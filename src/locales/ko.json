@@ -278,8 +278,6 @@
   "startedWork.working.one": "{count}개 작업 중",
   "startedWork.working.many": "{count}개 작업 중",
   "server.rooms.held": "{bot}은(는) 보류 중이에요(회원님이 멈췄어요). @로 멘션하거나 “resume”이라고 입력하세요",
-  "server.rooms.finishedNoSummary": "{bot}이(가) 요약 없이 끝냈어요",
-  "server.rooms.finishedNoSummaryAsking": "{bot}이(가) 요약 없이 끝냈어요. 짧은 결과를 요청하는 중이에요",
   "server.rooms.turnStalled.one": "대화방에서 {bot}의 차례가 {count}분 동안 진전이 없어 중지됐어요",
   "server.rooms.turnStalled.many": "대화방에서 {bot}의 차례가 {count}분 동안 진전이 없어 중지됐어요",
   "server.rooms.compactedRequested": "{bot}의 컨텍스트를 압축했어요({percent}% 사용): 대화방의 최근 메시지로 새 세션 시작",

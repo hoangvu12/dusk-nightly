@@ -1,5 +1,4 @@
 import type { WireMessage as Message } from "../shared/wire.ts";
-import { serverLine } from "./server-lines.ts";
 
 export function roomTurnNarrationIds(messages: readonly Message[]): Set<string> {
   const settled = new Set<string>();
@@ -18,8 +17,4 @@ export function roomTurnNarrationIds(messages: readonly Message[]): Set<string> 
     ) narration.add(message.id);
   }
   return narration;
-}
-
-export function finishedWithoutSummaryLine(name: string, reasking: boolean, language?: string): string {
-  return serverLine(language, reasking ? "server.rooms.finishedNoSummaryAsking" : "server.rooms.finishedNoSummary", { bot: name });
 }

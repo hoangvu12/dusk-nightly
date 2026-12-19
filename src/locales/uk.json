@@ -213,8 +213,6 @@
   "startedWork.working.one": "У роботі: {count}",
   "startedWork.working.many": "У роботі: {count}",
   "server.rooms.held": "{bot} призупинений (ви його зупинили). Згадайте його через @ або напишіть «resume»",
-  "server.rooms.finishedNoSummary": "{bot} завершив без підсумку",
-  "server.rooms.finishedNoSummaryAsking": "{bot} завершив без підсумку, прошу короткий результат",
   "server.rooms.turnStalled.one": "Хід бота {bot} у кімнаті не просувався {count} хвилину й був зупинений",
   "server.rooms.turnStalled.many": "Хід бота {bot} у кімнаті не просувався {count} хв і був зупинений",
   "server.rooms.compactedRequested": "Контекст бота {bot} стиснуто (заповнено на {percent}%): нова сесія з останніми повідомленнями кімнати",

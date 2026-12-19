@@ -250,8 +250,6 @@
   "startedWork.working.one": "Al lavoro su {count} cosa",
   "startedWork.working.many": "Al lavoro su {count} cose",
   "server.rooms.held": "{bot} è in pausa (fermato da te). Menzionalo con @ o scrivi «resume»",
-  "server.rooms.finishedNoSummary": "{bot} ha finito senza un riepilogo",
-  "server.rooms.finishedNoSummaryAsking": "{bot} ha finito senza un riepilogo: gli chiedo un breve risultato",
   "server.rooms.turnStalled.one": "Il turno di {bot} nella stanza non è andato avanti per {count} minuto ed è stato fermato",
   "server.rooms.turnStalled.many": "Il turno di {bot} nella stanza non è andato avanti per {count} minuti ed è stato fermato",
   "server.rooms.compactedRequested": "Contesto di {bot} compattato (pieno al {percent}%): nuova sessione con i messaggi recenti della stanza",

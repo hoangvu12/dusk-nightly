@@ -86,7 +86,7 @@ import { RoomTurnDeadline, RoomTurnStallRegistry, effectiveRoomTurnTimeoutMinute
 import { roomTurnEnd, type RoomClaimEnd } from "./room-turn-end.ts";
 import { applyHoldDirective, classifyHoldDirective, heldMemberLine, rememberHeldMessage, stopWordPlacement } from "./room-holds.ts";
 import { createPersonStop } from "./host/person-stop.ts"; import { createTurnOrder } from "./host/turn-order.ts"; import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts"; import { settleParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts"; import type { DirectSendInput, DirectSendReceipt } from "./direct-send.ts";
-import { AWAITED_SENT_NEXT, PEER_MESSAGE_MAX } from "./peer-brief.ts"; import { ALL_DELIVERED, WAIT_IN_ROOM, waitForHelpers } from "./coordinate-wait.ts"; import { crossReadTarget, roomSharedWith } from "./cross-bot-read.ts"; import { finishedWithoutSummaryLine, roomTurnNarrationIds } from "./room-reply.ts"; import { createStreamedReply, runsNotice } from "./host/streamed-reply.ts"; import { createTurnSends, resumeOnce, UNDELIVERED_NOTE } from "./host/turn-sends.ts"; import { sentEvent } from "./harness/status-calls.ts"; import { answeredAboveNote, cleanBotVoice, mentionCueNote, roomTalkRules, roomTurnVoiceNote } from "./group-voice.ts"; import { asksFor, MentionChain } from "./room-mention-chain.ts"; import { teammatesNote } from "./teammates-note.ts";
+import { AWAITED_SENT_NEXT, PEER_MESSAGE_MAX } from "./peer-brief.ts"; import { ALL_DELIVERED, WAIT_IN_ROOM, waitForHelpers } from "./coordinate-wait.ts"; import { crossReadTarget, roomSharedWith } from "./cross-bot-read.ts"; import { roomTurnNarrationIds } from "./room-reply.ts"; import { createStreamedReply, runsNotice } from "./host/streamed-reply.ts"; import { createTurnSends, resumeOnce } from "./host/turn-sends.ts"; import { sentEvent } from "./harness/status-calls.ts"; import { answeredAboveNote, cleanBotVoice, mentionCueNote, roomTalkRules, roomTurnVoiceNote } from "./group-voice.ts"; import { asksFor, MentionChain } from "./room-mention-chain.ts"; import { teammatesNote } from "./teammates-note.ts";
 import { pickComputer } from "./computer-selection.ts";
 import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
 import { chartRenderer, compileChart, dataEngine, validateVegaLite } from "./data/deps.ts";
@@ -4429,7 +4429,6 @@ async function waitForGroupMemberBot(
 }
 
 const heldInterrupts = new Set<string>();
-const summaryReasks = new Set<string>();
 
 function roomHeld(group: GroupRecord | null | undefined, botId: string): boolean {
   return Boolean(group && !group.dm && group.holds?.[botId]);
@@ -11095,7 +11094,7 @@ async function runClaimedGroupMemberTurn(
     { id: "skills", label: "Skills index", text: workspace ? skillsHost.skillsIndex(bot, threadId, instance) : "" },
     { id: "skill-instructions", label: "Skill instructions", text: renderSkillInstructions(selectedSkills, { includeRoot: Boolean(workspace) }) },
     { id: "playbooks", label: "Playbooks", text: installedPlaybookInstructions(text, bot.playbooks) },
-  ], integrations.agents, { talkingStyle: cfg.talkingStyle });
+  ], integrations.agents, { talkingStyle: cfg.talkingStyle, room: true });
 
   // Claim /learn only after setup succeeded, so a failed first responder does not consume it.
   if (skillAuthoring) skillAuthoringClaim.claimed = true;
@@ -11127,7 +11126,6 @@ async function runClaimedGroupMemberTurn(
     return false;
   }
   const turnTexts: string[] = [];
-  let turnCompletedOk = false;
   let providerTurnId: string | undefined;
   let abandoned = false;
   const retirementOwner = `room-abandoned:${randomUUID()}`;
@@ -11180,7 +11178,6 @@ async function runClaimedGroupMemberTurn(
       deadline.observe(e);
       if (e.type === "item.completed" && e.itemType === "assistant_text" && e.sent) turnTexts.push(e.text);
       else if (e.type === "turn.completed") {
-        turnCompletedOk = e.ok;
         const end = roomTurnEnd(e, Boolean(orchestration), roomClaimFailure);
         if (orchestration && end.stopReason !== undefined) {
           orchestration.result.stopReason = roomClaimFailure ? end.stopReason : stoppedTurnText(threadId, e.turnId, undefined, end.stopReason);
@@ -11361,45 +11358,6 @@ async function runClaimedGroupMemberTurn(
   if (outcome === "provider_failed" || outcome === "parked") {
     if (skillAuthoring) skillAuthoringClaim.claimed = false;
     return false;
-  }
-
-  if (
-    !orchestration &&
-    outcome === "settled" &&
-    turnCompletedOk &&
-    turnSends.missed(threadId) &&
-    !isCancelled?.() &&
-    !roomHeld(store.group(group.id), bot.id)
-  ) {
-    const reaskKey = `${threadId}:${bot.id}`;
-    const reasking = !summaryReasks.has(reaskKey);
-    store.appendMessage(threadId, {
-      role: "bot",
-      kind: "activity",
-      from: { botId: bot.id, name: bot.name, color: bot.color },
-      tool: { name: finishedWithoutSummaryLine(bot.name, reasking, threadLanguage(threadId)), ok: false },
-    });
-    if (!reasking) return true;
-    summaryReasks.add(reaskKey); turnSends.resuming(threadId);
-    try {
-      return await runGroupMemberTurn(
-        groupId,
-        threadId,
-        bot.id,
-        hop,
-        spoken,
-        UNDELIVERED_NOTE,
-        onDispatchError,
-        isCancelled,
-        onProviderHandshakeStarted,
-        onProviderHandshakeSettled,
-        skillAuthoringClaim,
-        undefined,
-        operation,
-      );
-    } finally {
-      summaryReasks.delete(reaskKey);
-    }
   }
 
   const roomRootId = orchestration?.coordination?.id ?? internalGeneration;

@@ -277,8 +277,6 @@
   "startedWork.working.one": "正在處理 {count} 項",
   "startedWork.working.many": "正在處理 {count} 項",
   "server.rooms.held": "{bot} 已暫停（由你停止）。用 @ 提及它，或輸入「resume」",
-  "server.rooms.finishedNoSummary": "{bot} 結束了，但沒有摘要",
-  "server.rooms.finishedNoSummaryAsking": "{bot} 結束了，但沒有摘要；正在請它給出簡短結果",
   "server.rooms.turnStalled.one": "{bot} 在房間裡的回合 {count} 分鐘沒有進展，已停止",
   "server.rooms.turnStalled.many": "{bot} 在房間裡的回合 {count} 分鐘沒有進展，已停止",
   "server.rooms.compactedRequested": "已壓縮 {bot} 的脈絡（已用 {percent}%）：以房間的最近訊息開始新工作階段",

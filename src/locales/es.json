@@ -407,8 +407,6 @@
   "startedWork.working.one": "Trabajando en {count} cosa",
   "startedWork.working.many": "Trabajando en {count} cosas",
   "server.rooms.held": "{bot} está en pausa (lo detuviste tú). Menciónalo con @ o escribe «resume»",
-  "server.rooms.finishedNoSummary": "{bot} terminó sin un resumen",
-  "server.rooms.finishedNoSummaryAsking": "{bot} terminó sin un resumen; le pido un resultado breve",
   "server.rooms.turnStalled.one": "El turno de {bot} en la sala no avanzó durante {count} minuto y se detuvo",
   "server.rooms.turnStalled.many": "El turno de {bot} en la sala no avanzó durante {count} minutos y se detuvo",
   "server.rooms.compactedRequested": "Se compactó el contexto de {bot} ({percent} % lleno): nueva sesión con los mensajes recientes de la sala",

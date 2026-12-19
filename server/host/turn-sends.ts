@@ -129,10 +129,6 @@ export function createTurnSends(deps: TurnSendsDeps) {
       if (missed) log(`reply delivery: ${engine} ended with its reply private; resuming once`);
       return missed;
     },
-    missed(threadId: string): boolean {
-      const turn = turns.get(threadId);
-      return turn !== undefined && replyStayedPrivate(turn);
-    },
     resuming(threadId: string): void {
       resuming.add(threadId);
     },

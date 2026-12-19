@@ -26,7 +26,6 @@ describe("a turn whose reply stayed private", () => {
     sends.tool(THREAD);
     sends.privateText(THREAD, "Fares are up 4% this week.");
     expect(sends.endedNeedingResume(THREAD, "codex")).toBe(true);
-    expect(sends.missed(THREAD)).toBe(true);
 
     sends.resuming(THREAD);
     sends.mark(started);

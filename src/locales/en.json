@@ -459,8 +459,6 @@
   "startedWork.working.one": "Working on {count} thing",
   "startedWork.working.many": "Working on {count} things",
   "server.rooms.held": "{bot} is held (stopped by you): @mention it or say resume",
-  "server.rooms.finishedNoSummary": "{bot} finished without a summary",
-  "server.rooms.finishedNoSummaryAsking": "{bot} finished without a summary, asking for a short result",
   "server.rooms.turnStalled.one": "{bot}'s room turn made no progress for {count} minute and was stopped",
   "server.rooms.turnStalled.many": "{bot}'s room turn made no progress for {count} minutes and was stopped",
   "server.rooms.compactedRequested": "Compacted {bot}'s context ({percent}% full): fresh session with the room's recent messages",

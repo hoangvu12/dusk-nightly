@@ -9,7 +9,7 @@ import { loginLabel, type LoginPlace } from "../shared/logins.ts";
 import { SECRET_RUN_COMMAND } from "./secret-run-command.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
 import { TALK_HABITS_PROMPT, workHabitsPrompt } from "./reply-habits.ts";
-import { SEND_RULES_PROMPT } from "./send-rules.ts";
+import { ROOM_SEND_RULES_PROMPT, SEND_RULES_PROMPT } from "./send-rules.ts";
 import { characterPrompt } from "./character.ts";
 import { talkingStylePrompt } from "./talking-style.ts";
 import { generalForPrompt } from "./general-memory.ts";
@@ -80,7 +80,7 @@ export function buildSystemPrompt(
   soul: string,
   parts: PromptPart[],
   agents?: { env?: Record<string, string | undefined> },
-  opts?: { opened?: boolean; replyStyle?: ReplyStyle; talkingStyle?: TalkingStyle; quickUpdates?: boolean },
+  opts?: { opened?: boolean; replyStyle?: ReplyStyle; talkingStyle?: TalkingStyle; quickUpdates?: boolean; room?: boolean },
 ): { text: string; sections: PromptSection[]; stable: string; volatile: string } {
   const ordered: PromptPart[] = [
     { id: "persona", label: "Identity", text: persona },
@@ -89,11 +89,11 @@ export function buildSystemPrompt(
     // ahead of every section that names a tool
     { id: "tool-map", label: "Where facts come from", text: agents ? agentsToolMap(agents.env) : "" },
     { id: "tool-bridge", label: "Tool search", text: agentsToolBridged(agents) ? AGENTS_TOOL_BRIDGE_PROMPT : agents ? AGENTS_TOOL_SEARCH_PROMPT : "" },
-    { id: "send-rules", label: "How replies reach them", text: agents && !opts?.opened ? SEND_RULES_PROMPT : "" },
+    { id: "send-rules", label: "How replies reach them", text: !agents || opts?.opened ? "" : opts?.room ? ROOM_SEND_RULES_PROMPT : SEND_RULES_PROMPT },
     { id: "talking-style", label: "Talking style", text: talkingStylePrompt(opts?.talkingStyle) },
     { id: "reply-style", label: "Reply style", text: replyStylePrompt(opts?.replyStyle) },
     { id: "talk-habits", label: "How to text", text: TALK_HABITS_PROMPT },
-    { id: "reply-habits", label: "How to work", text: workHabitsPrompt(opts?.quickUpdates === true) },
+    { id: "reply-habits", label: "How to work", text: workHabitsPrompt(opts?.quickUpdates === true, opts?.room === true) },
     ...parts,
   ];
   // setup overrides the standing instructions, so it sits right after them

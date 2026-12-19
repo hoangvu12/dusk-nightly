@@ -301,8 +301,6 @@
   "startedWork.working.one": "正在处理 {count} 项",
   "startedWork.working.many": "正在处理 {count} 项",
   "server.rooms.held": "{bot} 已暂停（由你停止）。用 @ 提及它，或输入「resume」",
-  "server.rooms.finishedNoSummary": "{bot} 结束了，但没有总结",
-  "server.rooms.finishedNoSummaryAsking": "{bot} 结束了，但没有总结；正在请它给出简短结果",
   "server.rooms.turnStalled.one": "{bot} 在群组聊天中的回合 {count} 分钟没有进展，已停止",
   "server.rooms.turnStalled.many": "{bot} 在群组聊天中的回合 {count} 分钟没有进展，已停止",
   "server.rooms.compactedRequested": "已压缩 {bot} 的上下文（已用 {percent}%）：用群组聊天的最近消息开启新会话",

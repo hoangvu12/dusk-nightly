@@ -243,8 +243,6 @@
   "startedWork.working.one": "Trabalhando em {count} coisa",
   "startedWork.working.many": "Trabalhando em {count} coisas",
   "server.rooms.held": "{bot} está em pausa (parado por você). Mencione-o com @ ou digite “resume”",
-  "server.rooms.finishedNoSummary": "{bot} terminou sem um resumo",
-  "server.rooms.finishedNoSummaryAsking": "{bot} terminou sem um resumo; pedindo um resultado curto",
   "server.rooms.turnStalled.one": "A vez de {bot} na sala ficou sem progresso por {count} minuto e foi interrompida",
   "server.rooms.turnStalled.many": "A vez de {bot} na sala ficou sem progresso por {count} minutos e foi interrompida",
   "server.rooms.compactedRequested": "Contexto de {bot} compactado ({percent}% cheio): nova sessão com as mensagens recentes da sala",

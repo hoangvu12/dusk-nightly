@@ -251,8 +251,6 @@
   "startedWork.working.one": "{count} 件を作業中",
   "startedWork.working.many": "{count} 件を作業中",
   "server.rooms.held": "{bot} は保留中です（あなたが停止しました）。@ でメンションするか「resume」と送ってください",
-  "server.rooms.finishedNoSummary": "{bot} は要約なしで終了しました",
-  "server.rooms.finishedNoSummaryAsking": "{bot} は要約なしで終了しました。短い結果を求めています",
   "server.rooms.turnStalled.one": "ルームでの {bot} のターンが {count} 分間進まなかったため停止しました",
   "server.rooms.turnStalled.many": "ルームでの {bot} のターンが {count} 分間進まなかったため停止しました",
   "server.rooms.compactedRequested": "{bot} のコンテキストを圧縮しました（{percent}% 使用）：ルームの最近のメッセージで新しいセッションを開始",

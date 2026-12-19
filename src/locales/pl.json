@@ -251,8 +251,6 @@
   "startedWork.working.one": "W toku: {count}",
   "startedWork.working.many": "W toku: {count}",
   "server.rooms.held": "{bot} jest wstrzymany (zatrzymany przez ciebie). Wspomnij go przez @ albo napisz „resume”",
-  "server.rooms.finishedNoSummary": "{bot} skończył bez podsumowania",
-  "server.rooms.finishedNoSummaryAsking": "{bot} skończył bez podsumowania; proszę o krótki wynik",
   "server.rooms.turnStalled.one": "Tura bota {bot} w pokoju nie robiła postępów przez {count} minutę i została zatrzymana",
   "server.rooms.turnStalled.many": "Tura bota {bot} w pokoju nie robiła postępów przez {count} min i została zatrzymana",
   "server.rooms.compactedRequested": "Skompaktowano kontekst bota {bot} (zapełniony w {percent}%): nowa sesja z ostatnimi wiadomościami pokoju",

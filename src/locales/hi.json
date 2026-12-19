@@ -212,8 +212,6 @@
   "startedWork.working.one": "{count} काम चल रहा है",
   "startedWork.working.many": "{count} काम चल रहे हैं",
   "server.rooms.held": "{bot} रोका गया है (आपने रोका)। @ से उसका ज़िक्र करें या “resume” लिखें",
-  "server.rooms.finishedNoSummary": "{bot} ने बिना सारांश के काम पूरा किया",
-  "server.rooms.finishedNoSummaryAsking": "{bot} ने बिना सारांश के काम पूरा किया; छोटा नतीजा माँगा जा रहा है",
   "server.rooms.turnStalled.one": "रूम में {bot} की बारी {count} मिनट तक आगे नहीं बढ़ी और रोक दी गई",
   "server.rooms.turnStalled.many": "रूम में {bot} की बारी {count} मिनट तक आगे नहीं बढ़ी और रोक दी गई",
   "server.rooms.compactedRequested": "{bot} का संदर्भ कंप्रेस किया ({percent}% भरा): रूम के हाल के मैसेज के साथ नया सेशन",

@@ -251,8 +251,6 @@
   "startedWork.working.one": "В работе: {count}",
   "startedWork.working.many": "В работе: {count}",
   "server.rooms.held": "{bot} приостановлен (вы его остановили). Упомяните его через @ или напишите «resume»",
-  "server.rooms.finishedNoSummary": "{bot} закончил без итога",
-  "server.rooms.finishedNoSummaryAsking": "{bot} закончил без итога, прошу краткий результат",
   "server.rooms.turnStalled.one": "Ход бота {bot} в группе не продвигался {count} минуту и был остановлен",
   "server.rooms.turnStalled.many": "Ход бота {bot} в группе не продвигался {count} мин и был остановлен",
   "server.rooms.compactedRequested": "Контекст бота {bot} сжат (заполнен на {percent}%): новая сессия с последними сообщениями группы",

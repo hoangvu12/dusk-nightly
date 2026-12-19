@@ -12,28 +12,28 @@ describe("the room's talk rules", () => {
   it("never tells a bot to tag the person as @you, and names them when their name is known", () => {
     const named = roomTalkRules({ person: "Sidd" });
     expect(named).toContain('Talk to Sidd as "you"');
-    expect(named).toContain("tag them once as @Sidd");
     expect(named).not.toMatch(/write @you\b/);
     expect(named).toContain('never write "@you"');
-    const unnamed = roomTalkRules({});
-    expect(unnamed).toContain('the person as "you"');
-    expect(unnamed).not.toContain("tag them once");
-    expect(roomTalkRules({ person: "Sidd", dm: true })).not.toContain("tag them once");
-    for (const rules of [named, unnamed]) {
+    expect(roomTalkRules({})).toContain('the person as "you"');
+    for (const rules of [named, roomTalkRules({})]) {
       expect(rules).not.toContain(EM);
-      expect(rules).toContain("Don't repeat what a teammate already said");
       expect(rules).toContain("[reacted 👍 to …]");
     }
   });
 
-  it("tells a bot missing something another member has to pull that member in, not answer with a gap", () => {
-    expect(roomTalkRules({ person: "Sidd" })).toContain("don't answer with a gap and don't ask the person for it: first @mention the teammate");
-    expect(roomTalkRules({ person: "Sidd", dm: true })).not.toContain("answer with a gap");
+  it("makes a bot one participant: no recap or narration, silence when it adds nothing, and no personal accounts here", () => {
+    const rules = roomTalkRules({ person: "Sidd" });
+    expect(rules).toContain("You are one participant in a group chat");
+    expect(rules).toContain("Never recap the conversation, narrate your work, repeat what someone already said or speak for a teammate");
+    expect(rules).toContain("speak only when you add something new, and finish rather than keep the conversation going");
+    expect(rules).toContain("@everyone addresses the whole room");
+    expect(rules).toContain("This room shares nobody's personal accounts or memory");
+    expect(roomTalkRules({ person: "Sidd", dm: true })).not.toContain("personal accounts");
   });
 
   it("reminds every room turn of the voice, and tells a bot answering at once who else is answering", () => {
     const alone = roomTurnVoiceNote({});
-    expect(alone).toMatch(/no name prefix, no em dashes, no status-report lines/);
+    expect(alone).toContain("Send only what adds something; sending nothing is fine.");
     expect(alone).not.toContain("same time");
     const together = roomTurnVoiceNote({ alsoAnswering: ["Quill", "Echo", "Nova"] });
     expect(together).toContain("Quill, Echo and Nova are answering this same message at the same time");
@@ -42,16 +42,14 @@ describe("the room's talk rules", () => {
     expect(together).not.toContain(EM);
   });
 
-  it("tells a teammate woken by an @mention to do only its part, and the asker's closing turn to wrap up or pass", () => {
+  it("tells a teammate woken by an @mention to do only its part, and lets either turn end in silence", () => {
     const handed = mentionCueNote({ by: { name: "Ada" }, closing: false }, "Sidd");
     expect(handed).toContain("Ada @mentioned you just above");
     expect(handed).toContain("not the whole request again");
-    expect(handed).toContain("end with @Ada once");
+    expect(handed).toContain("If you have nothing to add, send nothing.");
     const closing = mentionCueNote({ by: { name: "Ben" }, closing: true }, "Sidd");
-    expect(closing).toContain("last turn on this request");
-    expect(closing).toContain("give Sidd one short wrap-up");
-    expect(closing).toContain("won't be woken");
-    expect(closing).toContain("send nothing");
+    expect(closing).toContain("send what is still owed");
+    expect(closing).toContain("if Ben already answered Sidd fully, send nothing");
     expect(answeredAboveNote([])).toBe("");
     expect(answeredAboveNote(["Ada", "Ben"])).toContain("Ada and Ben already answered this message");
     for (const note of [handed, closing, answeredAboveNote(["Ada"])]) expect(note).not.toContain(EM);

@@ -212,8 +212,6 @@
   "startedWork.working.one": "Travaille sur {count} tâche",
   "startedWork.working.many": "Travaille sur {count} tâches",
   "server.rooms.held": "{bot} est en pause (arrêté par vous). Mentionnez-le avec @ ou écrivez « resume »",
-  "server.rooms.finishedNoSummary": "{bot} a terminé sans résumé",
-  "server.rooms.finishedNoSummaryAsking": "{bot} a terminé sans résumé : je lui demande un bref résultat",
   "server.rooms.turnStalled.one": "Le tour de {bot} dans le salon n'a pas avancé pendant {count} minute et a été arrêté",
   "server.rooms.turnStalled.many": "Le tour de {bot} dans le salon n'a pas avancé pendant {count} minutes et a été arrêté",
   "server.rooms.compactedRequested": "Contexte de {bot} compacté ({percent} % plein) : nouvelle session avec les messages récents du salon",
