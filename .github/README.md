@@ -1,8 +1,12 @@
 # dusk nightly
 
-A personal, noncommercial fork of [dusk bot](https://github.com/DuskBotAI/duskbot)
-for one person's own devices. `main` is upstream's code with the fork's
-changes as ordinary commits; upstream is merged in as it releases.
+**Forked from [DuskBotAI/duskbot](https://github.com/DuskBotAI/duskbot)** at
+upstream 0.2.48.
+
+A personal, noncommercial fork of dusk bot for one person's own devices.
+`main` holds upstream's full history with the fork's changes as ordinary
+commits on top. The fork now goes its own way: upstream changes come in only
+when picked, with `.github/nightly/merge-upstream.sh`.
 
 dusk bot is licensed under the PolyForm Noncommercial License 1.0.0
 ([LICENSE](../LICENSE)):
