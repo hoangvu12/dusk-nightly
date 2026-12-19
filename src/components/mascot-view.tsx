@@ -56,7 +56,8 @@ export const DuskMark = forwardRef<DuskMarkHandle, DuskMarkProps>(function DuskM
   const bot = useRef<TakoBot | null>(null);
   const [held, setHeld] = useState<string | null>(null);
   const shown = held ?? (expression !== undefined ? expressionState(expression) : emphasized && state === "idle" ? "surprised" : state);
-  const moving = animated && !usePrefersReducedMotion();
+  const reducedMotion = usePrefersReducedMotion();
+  const moving = animated && !reducedMotion;
   const paint = { ink: surfaceInk(colour), face: eyes || "#fff", look: lookId };
   const still = stillTakoMarkup(shown, paint, gaze);
   const [firstFrame] = useState(still);
