@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlDusk } from "../scripts/control-dusk.ts";
 import { agentsEnv, connectMcp, type McpConnection } from "./testing/mounted-mcp.ts";
 
-it("bounds a real roster, retrieves its tail, isolates owners and expires stopped capabilities", async () => {
+it("bounds a real skill read, retrieves its tail, isolates owners and expires stopped capabilities", async () => {
   const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "hang" });
   const connections: McpConnection[] = [];
   const evidence: unknown[] = [];
@@ -35,15 +35,14 @@ it("bounds a real roster, retrieves its tail, isolates owners and expires stoppe
   };
   try {
     expect((await cli("doctor")).ok).toBe(true);
-    const record = (await cli("new-bot", "--name", "Roster reader")).bot;
+    const record = (await cli("new-bot", "--name", "Skill reader")).bot;
     const bot = { ...record, threadId: record.activeTaskId };
-    // A large real roster, not a fake HTTP response; no turns run on these profiles, so no model capacity is used.
-    for (let i = 0; i < 70; i++) {
-      expect((await api("/api/bots", { name: `Roster-${String(i).padStart(2, "0")} ${"n".repeat(80)}`,
-        title: "t".repeat(190), description: "d".repeat(150), computer: "off" })).status).toBe(201);
-    }
+    const steps = Array.from({ length: 70 }, (_, i) => `- Step-${String(i).padStart(2, "0")} ${"s".repeat(440)}`);
+    const skill = `---\nname: long-checklist\ndescription: A long checklist.\n---\n\n${steps.join("\n")}\n`;
+    expect((await api(`/api/bots/${bot.id}/skill-template`, { name: "long-checklist", description: "A long checklist.", source: "e2e",
+      text: skill, enabled: true })).status).toBe(201);
     const first = await held(bot);
-    const result = await first.tool("list_bots");
+    const result = await first.tool("read_skill", { name: "long-checklist" });
     expect(result.isError).toBeFalsy();
     const preview = result.content[0].text as string;
     expect(preview.length).toBeLessThan(17_000);
@@ -63,9 +62,9 @@ it("bounds a real roster, retrieves its tail, isolates owners and expires stoppe
       expect(page.body.nextOffset).toBeGreaterThan(offset);
       offset = page.body.nextOffset;
     }
-    expect(tail).toMatch(/Roster-\d+/);
-    for (let i = 0; i < 70; i++) expect(preview.slice(0, 16_000) + tail).toContain(`Roster-${String(i).padStart(2, "0")}`);
-    evidence.push({ preview, read, tailIncludesLastBot: true });
+    expect(tail).toMatch(/Step-\d+/);
+    for (let i = 0; i < 70; i++) expect(preview.slice(0, 16_000) + tail).toContain(`Step-${String(i).padStart(2, "0")}`);
+    evidence.push({ preview, read, tailIncludesLastStep: true });
     expect((await api(`/api/internal/tool-result?id=${id}`)).status).toBe(401);
     const sibling = (await api(`/api/bots/${bot.id}/tasks`, { title: "Sibling scope" })).body.task;
     const second = await held(bot, sibling.threadId);
@@ -83,7 +82,7 @@ it("bounds a real roster, retrieves its tail, isolates owners and expires stoppe
       .tasks.find((t: any) => t.threadId === bot.threadId).busy).toBe(false);
     const resumed = await held(bot);
     expect((await resumed.tool("tool_result_read", { id, offset: 16_000 })).isError).toBeFalsy();
-    evidence.push({ checks: ["real roster capped", "tail retrievable", "unauthenticated refused", "sibling thread refused",
+    evidence.push({ checks: ["real skill read capped", "tail retrievable", "unauthenticated refused", "sibling thread refused",
       "other bot refused", "spoofed thread refused", "oversize save refused", "stopped capability revoked", "next turn can read own result"] });
   } finally {
     try {
