@@ -297,6 +297,24 @@ jobs:
           cache-dependency-path: |
             src/apps/mobile/android/**/*.gradle*
             src/apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
+      - name: fetch Maven Central through Google's mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/central-mirror.gradle <<'GRADLE'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def useMirror = { RepositoryHandler repos ->
+            repos.all { repo ->
+              if (repo instanceof MavenArtifactRepository && repo.url.toString().startsWith('https://repo.maven.apache.org/maven2')) {
+                repo.url = mirror
+              }
+            }
+          }
+          settingsEvaluated { settings ->
+            useMirror(settings.pluginManagement.repositories)
+            useMirror(settings.dependencyResolutionManagement.repositories)
+          }
+          allprojects { project -> useMirror(project.repositories); useMirror(project.buildscript.repositories) }
+          GRADLE
       - name: build and sign the APK
         id: build
         working-directory: src
