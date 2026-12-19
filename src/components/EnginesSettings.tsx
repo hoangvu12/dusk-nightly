@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
-import { Check, Loader2 } from "../icons";
+import { Check, KeyRound, Loader2 } from "../icons";
 
 import { api, useStore, type InstanceInfo } from "@/state/store";
 import { EngineCard, EngineSections, RefreshEngines, engineReady } from "./EngineLibrary";
@@ -16,7 +16,6 @@ import { DEVICE_SIGN_IN_COPY, deviceSignInProvider } from "./DeviceSignIn";
 import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
 import { CacheKeepWarmSettings } from "./CacheKeepWarmSettings";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { PixelIcon } from "./ui/PixelIcon";
 import { Select } from "./Select";
 import { Card, FormDialog, FormField, ItemRow, NavRow, NoteRow, useSubPage } from "./ListRows";
 import { textFieldCls } from "./ui/GrokDialog";
@@ -262,7 +261,7 @@ function AntigravityAccountAction({ instance, action }: { instance: InstanceInfo
       </button>
     </ItemRow>
     {error && <NoteRow tone="danger">{error}</NoteRow>}
-    <ConfirmDialog open={confirming} art={<PixelIcon name="key" size={28} />} title={t(remove ? "accounts.removeTitle" : "accounts.signOutTitle", { name: instance.displayName })}
+    <ConfirmDialog open={confirming} art={<KeyRound size={24} className="text-ink-secondary" />} title={t(remove ? "accounts.removeTitle" : "accounts.signOutTitle", { name: instance.displayName })}
       body={t(remove ? "confirm.accountRemove" : "confirm.signOutStopsWork")}
       confirmLabel={label} tone="neutral" pending={running} onCancel={() => { if (!running) setConfirming(false); }} onConfirm={() => void run()} />
   </>;
@@ -508,7 +507,7 @@ export function HiddenEngines() {
       ))}
       {error && <NoteRow tone="danger">{error}</NoteRow>}
     </Card>
-    <ConfirmDialog open={removing !== null} art={<PixelIcon name="key" size={28} />} title={t("accounts.removeTitle", { name: removing?.displayName ?? "" })}
+    <ConfirmDialog open={removing !== null} art={<KeyRound size={24} className="text-ink-secondary" />} title={t("accounts.removeTitle", { name: removing?.displayName ?? "" })}
       body={t("confirm.accountRemove")} confirmLabel={t("accounts.remove")} tone="neutral" pending={false}
       onCancel={() => setRemoving(null)} onConfirm={() => { if (removing) remove(removing); }} /></div>
   );

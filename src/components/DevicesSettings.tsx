@@ -8,6 +8,7 @@ import type { DevicesView, WireDevice } from "../../shared/device-link";
 import { FormDialog, FormField, NavRow, NoteRow, SwitchRow } from "./ListRows";
 import { SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 import { textFieldCls } from "./ui/GrokDialog";
+import { Laptop } from "../icons";
 
 const POLL_MS = 3_000;
 
@@ -55,7 +56,7 @@ export function DevicesGroup() {
     <SettingsGroup label={t("settings.devices.title")} hint={t("settings.devices.hint")} block="devices">
       <SettingsRows>
         {view.devices.map((device) => (
-          <NavRow key={device.id} data-device-row={device.id} pixel="laptop" title={device.name} hint={statusOf(device)}
+          <NavRow key={device.id} data-device-row={device.id} icon={Laptop} title={device.name} hint={statusOf(device)}
             value={device.alwaysOn ? t("settings.devices.alwaysOn") : undefined} disabled={!device.online} onClick={() => edit(device)} />
         ))}
         {!view.tailnet && <NoteRow>{t("settings.devices.noTailscale")}</NoteRow>}

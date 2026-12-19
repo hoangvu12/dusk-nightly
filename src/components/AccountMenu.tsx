@@ -13,7 +13,6 @@ import { UserFace } from "./UserAvatar";
 import { Heading, PRIMARY, QUIET, SCREEN, SHEET } from "./cloud-buy/parts";
 import { codeDigits, SignInScreen } from "./cloud-buy/SignInScreen";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { PixelIcon } from "./ui/PixelIcon";
 import { Icon } from "./Icon";
 import "../styles/settings.css";
 import type { SidebarMenuItem } from "./SidebarPopoverMenu";
@@ -43,7 +42,7 @@ export function switchNote(result: Pick<RailOpenResult | AccountSwitchResult, "o
 
 /** Signing out of dusk cloud asks first, over whatever is open (the accounts sheet sits at z-[60]): what happens, in one line. */
 export function CloudSignOutConfirm({ open, pending = false, onCancel, onConfirm }: { open: boolean; pending?: boolean; onCancel: () => void; onConfirm: () => void }) {
-  return <ConfirmDialog open={open} art={<PixelIcon name="cloud" size={28} />} title={t("accounts.signOutConfirmTitle")}
+  return <ConfirmDialog open={open} art={<Icon name="cloud" size={24} className="text-ink-secondary" />} title={t("accounts.signOutConfirmTitle")}
     body={t("accounts.signOutConfirmBody")} confirmLabel={t("accounts.signOut")} tone="neutral" pending={pending} layer="z-[70]"
     onCancel={onCancel} onConfirm={onConfirm} />;
 }
@@ -280,7 +279,7 @@ function AccountCard({ account }: { account: AccountRow }) {
       {account.name && <p dir="auto" className="truncate text-[15px] font-semibold leading-5 text-ink" title={account.name}>{account.name}</p>}
       <p className={cn("truncate leading-5", account.name ? "text-[13px] text-ink-secondary" : "text-[15px] font-semibold text-ink")} title={account.email}>{account.email}</p>
       {plan && <p data-accounts-plan={account.plan?.status} className="mt-1.5 flex min-w-0 items-center gap-1.5 text-[12px] font-medium leading-4 text-ink-secondary">
-        <PixelIcon name={paid ? "cloud" : "sparkle"} size={14} />
+        <Icon name={paid ? "cloud" : "sparkle"} size={14} />
         <span className="truncate">{plan}</span>
       </p>}
       {account.signIn && <p className="mt-1 text-[12px] leading-4 text-warning">{t("accounts.needsSignIn")}</p>}

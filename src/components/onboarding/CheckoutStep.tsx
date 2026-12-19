@@ -6,7 +6,7 @@ import type { CloudAccountState } from "../../../electron/cloud-account.mjs";
 import { track } from "@/lib/analytics";
 import { continueInBrowser, stopWaitingInBrowser } from "@/lib/account-intent";
 import { t } from "@/lib/i18n";
-import { PlaceArt } from "../ui/PlaceArt";
+import { Cloud } from "../../icons";
 import { cloudBought } from "./funnel";
 import { PRIMARY, StepFrame } from "./FunnelSteps";
 
@@ -90,7 +90,7 @@ export function CheckoutStep({ start, onPaid, onMac }: {
   const email = account?.status === "connected" ? account.account?.email : undefined;
   return (
     <StepFrame
-      art={<PlaceArt name="cloud" size={60} className="place-mark" />}
+      art={<Cloud size={32} className="place-mark text-ink-secondary" />}
       title={t("funnel.checkout.title")}
       sub={line === "signIn" ? t("funnel.checkout.subSignIn") : t("funnel.checkout.sub")}
       footer={<>

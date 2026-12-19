@@ -11,7 +11,7 @@ import { useCloudPlan } from "./ProIntroduction";
 import { SettingsRows } from "./SettingsPrimitives";
 import { ADD_PLACE_PAGE, PLACE_INSTALL_PAGE, PLACE_SERVER_PAGE, PLACE_WAY_PAGE } from "./settings-page-ids";
 import { Tag } from "./cloud-buy/parts";
-import { PlaceArt } from "./ui/PlaceArt";
+import { Cloud, Server } from "../icons";
 
 export const isAddPlacePage = (at: string | undefined) => at === ADD_PLACE_PAGE || at === PLACE_SERVER_PAGE || at === PLACE_INSTALL_PAGE || Boolean(at?.startsWith(PLACE_WAY_PAGE));
 
@@ -35,7 +35,7 @@ export function AddPlacePage() {
     <div data-settings-block="add-place" className="flex flex-col gap-5">
       <CloudWay />
       <SettingsRows>
-        <NavRow data-settings-open="add-own-server" pixel="server" title={t("placeSetup.server")} hint={t("placeSetup.serverSub")}
+        <NavRow data-settings-open="add-own-server" icon={Server} title={t("placeSetup.server")} hint={t("placeSetup.serverSub")}
           onClick={() => sub.open(PLACE_SERVER_PAGE, t("placeSetup.server"))} />
       </SettingsRows>
     </div>
@@ -63,7 +63,7 @@ function CloudWay() {
   };
   return (
     <section data-add-place="cloud" aria-labelledby="add-place-cloud" className="flex items-start gap-4 rounded-2xl bg-ink/[0.035] p-5">
-      <PlaceArt name="cloud" size={44} className="-mt-0.5" />
+      <Cloud size={24} className="mt-0.5 shrink-0 text-ink-secondary" />
       <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
         <span className="flex items-center gap-2">
           <h3 id="add-place-cloud" className="text-[15px] font-semibold leading-5 text-ink">{t("pro.name")}</h3>

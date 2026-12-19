@@ -19,7 +19,7 @@ import { BackLink, Checklist, Heading, Tag } from "./cloud-buy/parts";
 import { Choice, RailSheet } from "./PlaceAddSheet";
 import { vpsProgress } from "./vps-link/progress";
 import { message, useNow } from "./vps-link/parts";
-import { PlaceArt, type PlaceArtName } from "./ui/PlaceArt";
+import { Icon, type IconName } from "./Icon";
 import "../styles/place-setup.css";
 
 /** The ways a server of one's own connects besides the plain relay line, in the order they are offered (Cloudflare first,
@@ -93,8 +93,8 @@ export function PlaceSetup({ onClose, start, choices, onAccount, onBuy, onServer
       {view === "choose" && <div className={BODY}>
         <Heading title={t("placeSetup.title")} />
         <div className="flex flex-col gap-3 sm:flex-row">
-          {canBuy && <Choice kind="cloud" art icon={<PlaceArt name="cloud" size={44} />} title={t("rail.buy")} sub={t("placeSetup.cloudSub")} tag={t("rail.recommended")} onClick={cloud} />}
-          {server && <Choice kind="server" art icon={<PlaceArt name="server" size={44} />} title={t("placeSetup.server")} sub={t("placeSetup.serverSub")} onClick={() => { step("server"); if (onServer) { onClose(); onServer(); } else setView("server"); }} />}
+          {canBuy && <Choice kind="cloud" art icon={<Icon name="cloud" size={24} className="text-ink-secondary" />} title={t("rail.buy")} sub={t("placeSetup.cloudSub")} tag={t("rail.recommended")} onClick={cloud} />}
+          {server && <Choice kind="server" art icon={<Icon name="server" size={24} className="text-ink-secondary" />} title={t("placeSetup.server")} sub={t("placeSetup.serverSub")} onClick={() => { step("server"); if (onServer) { onClose(); onServer(); } else setView("server"); }} />}
         </div>
         {(organization || account) && <div className="-mt-1 flex flex-wrap gap-x-4">
           {organization && <button type="button" data-place-add-choice="organization" className={QUIET} onClick={() => setView("organization")}>
@@ -155,8 +155,8 @@ function CopyLine({ text, label }: { text: string; label: string }) {
   </div>;
 }
 
-const PHASE_ART: Record<ReturnType<typeof installPhase>, PlaceArtName> = {
-  starting: "waiting", waiting: "waiting", found: "found", connecting: "setup", done: "connected", failed: "error", expired: "expired",
+const PHASE_ICON: Record<ReturnType<typeof installPhase>, IconName> = {
+  starting: "hourglass", waiting: "hourglass", found: "search", connecting: "settings-gear", done: "link", failed: "exclamation-circle", expired: "clock",
 };
 
 const STEP_WORD = { waiting: "placeSetup.step.waiting", found: "placeSetup.step.found", connecting: "placeSetup.step.connecting", done: "placeSetup.step.done" } as const;
@@ -209,7 +209,7 @@ export function InstallSetup({ way, title: named, onBack, onClose }: { way?: Lin
     return <div className={onBack ? BODY : INLINE} data-install-phase="found">
       {onBack && <BackLink label={t("rail.back")} onClick={onBack} />}
       <div className="flex items-start gap-4">
-        <span className="place-mark grid size-12 shrink-0 place-items-center rounded-[12px] bg-ink/[0.04]"><PlaceArt name="server" size={33} /></span>
+        <span className="place-mark grid size-12 shrink-0 place-items-center rounded-[12px] bg-ink/[0.04] text-ink-secondary"><Icon name="server" size={20} /></span>
         <Heading title={t("placeSetup.found.title", { name: home.name })} sub={t("placeSetup.found.body")} />
       </div>
       {error && <p role="alert" className="text-[13px] leading-[18px] text-danger">{error}</p>}
@@ -272,8 +272,8 @@ export function InstallSetup({ way, title: named, onBack, onClose }: { way?: Lin
   return <div className={onBack ? BODY : INLINE} data-install-phase={phase}>
     {onBack && <BackLink label={t("rail.back")} onClick={onBack} />}
     <div className="flex items-start gap-4">
-      <span key={PHASE_ART[phase]} data-phase-art={PHASE_ART[phase]} className="place-mark grid size-12 shrink-0 place-items-center rounded-[12px] bg-ink/[0.04]">
-        <PlaceArt name={PHASE_ART[phase]} size={33} />
+      <span key={PHASE_ICON[phase]} className={cn("place-mark grid size-12 shrink-0 place-items-center rounded-[12px] bg-ink/[0.04]", phase === "failed" ? "text-danger" : "text-ink-secondary")}>
+        <Icon name={PHASE_ICON[phase]} size={20} />
       </span>
       {headed ? <Heading title={title} sub={sub ?? undefined} />
         : <p className="self-center text-[14px] leading-5 text-ink-secondary [text-wrap:pretty]">{sub}</p>}
@@ -284,7 +284,7 @@ export function InstallSetup({ way, title: named, onBack, onClose }: { way?: Lin
     {line && <CopyLine text={line} label={t("vpsLink.copyAria")} />}
     {phase === "starting" && <p role="status" className="flex min-h-11 items-center rounded-[12px] bg-inset px-3.5 text-[13px] text-ink-secondary motion-safe:animate-pulse">{t("vpsLink.command.making")}</p>}
     {phase === "done" && via && <p data-setup-via={via} className="place-reveal -mt-1 flex items-center gap-2 text-[13px] leading-[18px] text-ink-secondary">
-      <PlaceArt name={shown.mode === "direct" ? "direct" : "relay"} size={22} />{t(`placeSetup.via.${via}`)}
+      <Icon name={shown.mode === "direct" ? "arrows-left-right" : "globe"} size={16} />{t(`placeSetup.via.${via}`)}
     </p>}
     {fellBack && <p data-setup-fell-back="" role="status" className="place-reveal -mt-2 text-[13px] leading-[18px] text-warning [text-wrap:pretty]">
       {t("placeSetup.fellBack", { way: capitalized(t(fellBack.title)) })}{reason ? ` ${reason}` : ""}

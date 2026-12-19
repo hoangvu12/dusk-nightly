@@ -18,6 +18,7 @@ import { SettingRow, SettingsGroup, SettingsRows, Switch } from "./SettingsPrimi
 import { NavRow, NoteRow, useSubPage } from "./ListRows";
 import { useStore } from "@/state/store";
 import { PHONE_ADVANCED_PAGE } from "./settings-page-ids";
+import { SlidersHorizontal } from "../icons";
 
 export {
   companionAccountActionError,
@@ -148,7 +149,7 @@ export function CompanionSection({ profileEmail = "", focusRequest = 0 }: { prof
 
   const advancedRow = (
     <SettingsRows>
-      <NavRow data-panel-page={PHONE_ADVANCED_PAGE} pixel="sliders" title={t("settings.w6.phone.advanced")} onClick={() => sub.open(PHONE_ADVANCED_PAGE, t("settings.w6.phone.advanced"))} />
+      <NavRow data-panel-page={PHONE_ADVANCED_PAGE} icon={SlidersHorizontal} title={t("settings.w6.phone.advanced")} onClick={() => sub.open(PHONE_ADVANCED_PAGE, t("settings.w6.phone.advanced"))} />
     </SettingsRows>
   );
   // while the computer's own link loads, the page is already the one it settles into: no row comes and goes above Advanced
@@ -274,7 +275,7 @@ export function CompanionSection({ profileEmail = "", focusRequest = 0 }: { prof
         <SettingsGroup label={t("remote.devices.title")} block="paired-devices">
           {state.devices.map((device) => (
             <SettingsRows key={device.id}>
-              <SettingRow icon="phone" title={device.name} subtitle={t("remote.devices.lastSeen", { when: relative(device.lastSeenAt) })}>
+              <SettingRow icon="device-mobile" title={device.name} subtitle={t("remote.devices.lastSeen", { when: relative(device.lastSeenAt) })}>
                 <button
                   type="button"
                   disabled={c.busy}

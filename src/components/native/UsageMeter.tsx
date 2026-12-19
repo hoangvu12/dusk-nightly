@@ -1,7 +1,6 @@
 import { useState } from "react";
 
 import { cn } from "@/lib/cn";
-import { PixelIcon } from "../ui/PixelIcon";
 import { t } from "@/lib/i18n";
 import { upperFirst } from "@/lib/lower-first";
 import { reportsUsage, rowShare, usageRows, useEngineLimits, windowLabel, type EngineLimit } from "@/lib/limit-resets";
@@ -135,7 +134,7 @@ export function UsageBanner({ engine, onSeeUsage }: { engine: string | undefined
   return (
     <div role="status" data-usage-banner={out ? "danger" : "warning"}
       className={cn("flex items-center gap-2.5 rounded-[14px] py-2 pe-2 ps-3 backdrop-blur-md", out ? "bg-[color-mix(in_srgb,color-mix(in_srgb,var(--color-danger)_7%,var(--color-app))_85%,transparent)]" : "bg-[color-mix(in_srgb,color-mix(in_srgb,var(--color-ink)_4%,var(--color-app))_85%,transparent)]")}>
-      <PixelIcon name={out ? "batteryFull" : "battery"} />
+      <Icon name="gauge" size={16} className={out ? "text-danger" : "text-ink-secondary"} />
       <div className="min-w-0 flex-1">
         <div className="text-[13px] leading-[18px] tracking-[-0.08px] text-ink">
           {out ? t("nativeUsage.banner.out", { engine: limit.name })

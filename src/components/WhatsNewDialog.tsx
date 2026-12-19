@@ -6,9 +6,9 @@ import updateScene from "../assets/whats-new/update-scene.webp";
 import { RELEASES_URL, openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { NOTES_SHOWN_FIRST, changesIn, groupChanges, type Release, type ReleaseKind } from "@/lib/release-notes";
+import { NOTES_SHOWN_FIRST, changesIn, groupChanges, type Release, type ReleaseIcon, type ReleaseItem, type ReleaseKind } from "@/lib/release-notes";
 import { MausAvatar } from "./Avatar";
-import { ChangeIcon } from "./ui/ChangeIcon";
+import { Icon, type IconName } from "./Icon";
 import { useDialogKeys } from "./ui/GrokDialog";
 import { SIMPLE_BUTTONS } from "./SettingsPrimitives";
 import "../styles/settings.css";
@@ -18,6 +18,20 @@ import { ScrimMotion, SheetMotion, useDialogMotion } from "./ui/SheetMotion";
 const KIND_LABEL: Record<ReleaseKind, "whatsNew.kind.new" | "whatsNew.kind.better" | "whatsNew.kind.fixed"> = {
   new: "whatsNew.kind.new", better: "whatsNew.kind.better", fixed: "whatsNew.kind.fixed",
 };
+
+const CHANGE_ICON: Record<ReleaseIcon, IconName> = {
+  spark: "sparkle", bolt: "lightning", check: "check", cloud: "cloud", chat: "chat-bubbles", phone: "device-mobile", file: "folder",
+  photo: "image", key: "key", moon: "moon", eraser: "trash", bell: "bell", eye: "eye",
+};
+const KIND_ICON: Record<ReleaseKind, ReleaseIcon> = { new: "spark", better: "bolt", fixed: "check" };
+
+function ChangeIcon({ item }: { item: ReleaseItem }) {
+  return (
+    <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center text-ink-secondary">
+      <Icon name={CHANGE_ICON[item.icon ?? KIND_ICON[item.kind ?? "new"]]} size={16} />
+    </span>
+  );
+}
 
 /** the pixel scene over the notes: speech-bubble kites in a morning sky, with the mascot waking among them */
 export function UpdateArt({ updated, className, children }: { updated: boolean; className?: string; children?: React.ReactNode }) {
@@ -55,7 +69,7 @@ export function UpdateNotes({ releases, label, heading, phone = false }: { relea
           <ul className="m-0 flex list-none flex-col p-0">
             {group.items.map((item, index) => (
               <li key={`${group.kind}-${index}`} className={cn("flex items-start gap-2.5 py-[5px] text-pretty text-ink", text)}>
-                <ChangeIcon icon={item.icon} kind={item.kind} />
+                <ChangeIcon item={item} />
                 <span className="pt-0.5">{item.text}</span>
               </li>
             ))}

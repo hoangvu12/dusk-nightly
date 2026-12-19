@@ -15,7 +15,7 @@ export function DataSharingRows() {
   const notes = counts && signals.notes === true;
   return (
     <>
-      <SettingRow icon="chart" title={t("settings.dataSharing.improve")} subtitle={<>
+      <SettingRow icon="chart-bars" title={t("settings.dataSharing.improve")} subtitle={<>
         {t("settings.dataSharing.improveHint")}{" "}
         <button type="button" role="link" data-privacy-link="" onClick={() => void openExternalLink(PRIVACY_SUMMARY_URL)}
           className="relative rounded-sm text-current no-underline underline-offset-2 before:absolute before:-inset-y-1 before:inset-x-0 hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
@@ -26,7 +26,7 @@ export function DataSharingRows() {
         message={failed ? <p role="alert" className="text-danger">{t("settings.dataSharing.error")}</p> : null}>
         <Switch checked={counts} data-help-improve="" aria-label={t("settings.dataSharing.improve")} onClick={() => void set({ enabled: !counts })} />
       </SettingRow>
-      <SettingRow icon="bubble" title={t("settings.dataSharing.notes")} subtitle={<>
+      <SettingRow icon="chat-bubbles" title={t("settings.dataSharing.notes")} subtitle={<>
         {t("settings.dataSharing.notesHint")}
         {" "}{t(counts ? "settings.dataSharing.notesDeletes" : "settings.dataSharing.notesNeedsImprove")}
       </>}>

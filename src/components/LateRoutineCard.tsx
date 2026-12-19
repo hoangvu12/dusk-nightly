@@ -21,7 +21,7 @@ export function LateRoutineCard({ late, now, onStart, onNotNow }: { late: LateRo
   useUpsellShown("app_late_routine");
   const device = deviceWord();
   const missed = late.ranAt === null;
-  return <NoticeCard titleId="late-routine-title" notice="late-routine" icon={AlarmClock} pixel="clock"
+  return <NoticeCard titleId="late-routine-title" notice="late-routine" icon={AlarmClock}
     title={t(missed ? "routines.late.titleMissed" : "routines.late.title", { name: late.name })} onDismiss={onNotNow}>
     <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">
       {missed ? t("routines.late.bodyMissed", { due: clock(late.dueAt, now), device })
@@ -38,7 +38,7 @@ export function LateRoutineCard({ late, now, onStart, onNotNow }: { late: LateRo
 export function AsleepWorkCard({ slept, onStart, onNotNow }: { slept: AsleepWork; onStart: () => void; onNotNow: () => void }) {
   useUpsellShown("app_asleep");
   const device = deviceWord();
-  return <NoticeCard titleId="asleep-work-title" notice="asleep-work" icon={AlarmClock} pixel="laptop"
+  return <NoticeCard titleId="asleep-work-title" notice="asleep-work" icon={AlarmClock}
     title={t("notices.asleep.title", { name: slept.name, device })} onDismiss={onNotNow}>
     <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">{t("notices.asleep.body", { device })}</p>
     <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -55,7 +55,7 @@ export const sleepDeviceWord = () => t(`vpsLink.device.${sleepDevice(typeof wind
 export function RoutineSleepCard({ sleep, onCloud, onKeepAwake, onDismiss }: { sleep: RoutineSleep; onCloud: () => void; onKeepAwake: () => void; onDismiss: () => void }) {
   useUpsellShown("app_late_routine");
   const device = sleepDeviceWord();
-  return <NoticeCard titleId="routine-sleep-title" notice="routine-sleep" icon={AlarmClock} pixel="laptop"
+  return <NoticeCard titleId="routine-sleep-title" notice="routine-sleep" icon={AlarmClock}
     title={t("routines.sleep.title", { device })} onDismiss={onDismiss}>
     <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">
       {sleep.reason === "missed" ? t("routines.sleep.bodyMissed", { count: sleep.count }) : t("routines.sleep.bodySlept")}

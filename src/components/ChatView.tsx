@@ -263,7 +263,7 @@ export function ErrorRow({
       <ChatErrorCard
         className="w-fit max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))]"
         tone={plain?.tone}
-        icon={plain?.tone === "info" ? "batteryFull" : undefined}
+        icon={plain?.tone === "info" ? "gauge" : undefined}
         title={headline}
         details={!plain && headline !== message ? details : null}
         actions={button}

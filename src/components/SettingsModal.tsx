@@ -23,7 +23,6 @@ import { CloudAccountSettings } from "./CloudAccountSettings";
 import { TransferSettings } from "./vps-link/TransferSettings";
 import { vpsLinkAvailable } from "@/lib/vps-link";
 import { Icon } from "./Icon";
-import { SettingGlyph, type SettingGlyphName } from "./ui/SettingGlyph";
 import { SIMPLE_BUTTONS } from "./SettingsPrimitives";
 import { PaneHeader, PanelSections, SubPageContext, WipeStack, type SubPage } from "./ListRows";
 import {
@@ -47,11 +46,6 @@ export { openBotSettings, openSettings, settingsLocation, SETTINGS_PANES, type S
 
 // a client of another server still updates this app itself (Updates)
 const REMOTE_SECTIONS: readonly AppSettingsSection[] = ["appearance", "companion", "desktopWorkspaces", "looks", "voice", "updates", "about"];
-
-const RAIL_GLYPH: Record<SettingsPane, SettingGlyphName> = {
-  general: "gear", voice: "mic", artifacts: "artifact", texting: "bubble", computer: "laptop", permissions: "shield", vault: "key",
-  models: "sparkle", bots: "team", usage: "chart", updates: "download", advanced: "sliders",
-};
 
 const RAIL_GROUPS: ReadonlyArray<{ id: string; labelKey: LocaleKey; panes: readonly SettingsPane[] }> = [
   { id: "you", labelKey: "settings.rail.you", panes: ["general", "voice", "artifacts"] },
@@ -357,7 +351,7 @@ export function SettingsModal() {
                     onClick={() => go(entry.sections.find(has)!)}
                     className="settings-nav-item"
                   >
-                    <SettingGlyph name={RAIL_GLYPH[entry.id]} size={phone ? 24 : 18} className="-mx-px" mono />
+                    <Icon name={entry.icon} size={phone ? 20 : 16} className="text-ink-secondary" />
                     <span>{t(entry.labelKey)}</span>
                     <Icon name="chevron-right" size={14} className="settings-nav-chevron" />
                   </button>

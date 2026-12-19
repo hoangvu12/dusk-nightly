@@ -10,7 +10,7 @@ import {
 } from "react";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
-import { AlertTriangle, Check, Loader2 } from "../icons";
+import { AlertTriangle, Check, Loader2, Zap } from "../icons";
 import { PairingQr } from "./PairingQr";
 import { phonePairingLink } from "../../shared/pairing-link";
 import {
@@ -957,7 +957,7 @@ export function PhoneSetupFlowView({ controller }: { controller: PhoneSetupContr
   if (c.phase === "intro") {
     return (
       <>
-        <FlowRow icon="bolt" title={t("settings.w6.phone.title")} detail={phoneAccessStatus(c.state)}>
+        <FlowRow icon={Zap} title={t("settings.w6.phone.title")} detail={phoneAccessStatus(c.state)}>
           <button type="button" data-phone-pairing-action onClick={c.start} disabled={!c.state || c.busy || c.accountBusy} className="ui-button">
             {c.state?.devices.length ? t("settings.w6.phone.pairAnother") : t("settings.w6.phone.pair")}
           </button>

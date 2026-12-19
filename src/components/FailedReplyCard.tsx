@@ -134,7 +134,7 @@ export function FailedReplyCard({ rows, group = false, botId: ownBotId, threadId
       : t("failedReply.limitHold.pausedUnknown", { ai });
     return (
       <div className="mb-2 w-full px-5" data-failed-reply="" data-limit-hold="">
-        <ChatErrorCard tone="info" icon="batteryFull" title={title} onDismiss={close}
+        <ChatErrorCard tone="info" icon="gauge" title={title} onDismiss={close}
           actions={heldBotId && threadId && (
             <button type="button" onClick={() => dispatch({ type: "interrupt", botId: heldBotId, threadId })} className={QUIET_CARD_ACTION}>{t("failedReply.stopWaiting")}</button>
           )} />
@@ -289,7 +289,7 @@ export function FailedReplyCard({ rows, group = false, botId: ownBotId, threadId
     <div className="mb-2 w-full px-5" data-failed-reply="" {...(limited ? { "data-limit-notice": "" } : {})}>
       <ChatErrorCard
         tone={limited ? "info" : undefined}
-        icon={limited ? "batteryFull" : signInNotice ? "key" : lead.kind === "place" ? "offline" : undefined}
+        icon={limited ? "gauge" : signInNotice ? "key" : lead.kind === "place" ? "display-x" : undefined}
         title={title}
         onDismiss={close}
         actions={actions.length > 0 && actions.slice(0, lead.kind === "blocker" ? 3 : 2).map((action, index) => (

@@ -2,7 +2,7 @@
 // (recorded as app_computer_move), and after payment the bots move by themselves; kept here before: one tap moves them.
 // While they move the sheet says how far it got, and Stop or Move back is the way back. Opened from any bot's Computer tab.
 import { useEffect, useRef, useState } from "react";
-import { Loader2 } from "../../icons";
+import { ArrowLeftRight, Cloud, Loader2 } from "../../icons";
 
 import { cloudPlanView, moneyBackLine, offerTrialDays, usd } from "@/lib/cloud-plan";
 import { MOVE_IN_PROGRESS, cloudMoveStage, moveFollowUp, moveIntended, readMoveIntent, writeMoveIntent, type CloudMoveStage, type CloudMoveTarget } from "@/lib/cloud-move";
@@ -13,7 +13,6 @@ import { useCloudOffer } from "@/lib/use-cloud-offer";
 import { vpsCloudMoveBridge } from "@/lib/vps-cloud-move";
 import { useStore } from "@/state/store";
 import { GrokDialog, mdPrimaryCls, mdSecondaryCls } from "../ui/GrokDialog";
-import { PlaceArt } from "../ui/PlaceArt";
 import { deviceWord } from "../vps-link/parts";
 import { useCloudDesktop } from "./CloudDesktop";
 import { Perk, Progress } from "./cloud-move-parts";
@@ -106,7 +105,7 @@ export function CloudMoveSheet({ target, onClose }: { target: CloudMoveTarget; o
     : { label: offering ? t("notice.notNow") : t("botPanel.ui.commonClose"), act: onClose };
 
   return (
-    <GrokDialog data-panel-modal="cloud-move" art={<PlaceArt name={back || target === "home" ? "direct" : "cloud"} size={44} />} title={<span className="block whitespace-normal">{title}</span>} width={440} onClose={onClose}
+    <GrokDialog data-panel-modal="cloud-move" art={back || target === "home" ? <ArrowLeftRight size={24} className="text-ink-secondary" /> : <Cloud size={24} className="text-ink-secondary" />} title={<span className="block whitespace-normal">{title}</span>} width={440} onClose={onClose}
       footer={<>
         <button type="button" className={mdSecondaryCls} disabled={busy && secondary.act !== onClose} onClick={secondary.act}>{secondary.label}</button>
         {primary && <button type="button" data-cloud-move-action={stage} className={mdPrimaryCls} disabled={busy} onClick={primary.act}>

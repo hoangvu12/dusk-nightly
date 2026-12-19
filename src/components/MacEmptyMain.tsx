@@ -7,7 +7,7 @@ import { t } from "@/lib/i18n";
 import { usePlaces } from "@/lib/places";
 import { useVpsLink, type VpsWhere } from "@/lib/vps-link";
 import { GrokDialog, mdPrimaryCls, mdSecondaryCls, rowHintCls } from "./ui/GrokDialog";
-import { PlaceArt } from "./ui/PlaceArt";
+import { Icon } from "./Icon";
 import { askConfirm } from "./ConfirmDialog";
 import { deviceWord, message } from "./vps-link/parts";
 import { bringAsk, moveBackAsk, moveBackLine } from "./vps-link/TransferSettings";
@@ -77,7 +77,7 @@ export function MacEmptyMain({ from, onClose }: { from: ElsewherePlace; onClose:
     <GrokDialog
       data-mac-empty={from.id}
       width={560}
-      art={<PlaceArt name={from.why === "cloud" || from.why === "team" ? "cloud" : "server"} size={44} />}
+      art={<Icon name={from.why === "cloud" || from.why === "team" ? "cloud" : "server"} size={24} className="text-ink-secondary" />}
       title={<span title={name}>{t("macEmpty.title", { name })}</span>}
       description={t(back ? "macEmpty.body" : "macEmpty.bodyOpen", { device })}
       onClose={onClose}

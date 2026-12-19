@@ -7,6 +7,7 @@ import { api, type ConfigStatus } from "@/state/store";
 import { FormDialog, FormField, NavRow } from "./ListRows";
 import { textFieldCls } from "./ui/GrokDialog";
 import { friendlyError } from "@/lib/plain-error";
+import { Laptop } from "../icons";
 
 /** What a paired phone calls this computer; empty keeps the default. The row shows it, a small form changes it. */
 export function ComputerNameRow({ saved, onSaved }: { saved: string; onSaved: (name: string) => void }) {
@@ -34,7 +35,7 @@ export function ComputerNameRow({ saved, onSaved }: { saved: string; onSaved: (n
 
   return (
     <>
-      <NavRow data-computer-name="" data-settings-open="computer-name" pixel="laptop" title={t("remote.computerName.title")} value={saved || t("settings.s2.pairing.defaultName")}
+      <NavRow data-computer-name="" data-settings-open="computer-name" icon={Laptop} title={t("remote.computerName.title")} value={saved || t("settings.s2.pairing.defaultName")}
         onClick={() => { setDraft(saved); setError(null); setOpen(true); }} />
       <AnimatePresence>{open && (
         <FormDialog key="computer-name" data-panel-modal="computer-name" title={t("remote.computerName.title")} description={t(phoneAppEnabled() ? "remote.computerName.help" : "remote.computerName.helpNoPhone")} busy={saving}

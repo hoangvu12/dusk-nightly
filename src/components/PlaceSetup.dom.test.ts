@@ -188,7 +188,6 @@ it("every way to connect is one row in order, Cloudflare first and recommended, 
   expect(first.hasAttribute("data-autofocus")).toBe(true);
   expect(first.textContent).toContain("Recommended");
   expect([...document.querySelectorAll("[data-setup-method]")].filter((row) => row.textContent?.includes("Recommended"))).toHaveLength(1);
-  expect(q("[data-setup-method] [data-place-art]")).toBeNull();
   for (const row of document.querySelectorAll("[data-setup-method]")) expect(row.querySelectorAll("span.block").length).toBe(1);
 });
 
@@ -347,7 +346,6 @@ it("this computer with no bots names the server they are on, switches there, or 
   await act(async () => { root.render(createElement(MacEmptyMain, { from: { id: "vps-1", name: "my-vps", why: "moved" }, onClose })); });
   await settle();
   expect(q("[role=dialog] h2")?.textContent).toBe("Your bots are on my-vps");
-  expect(q("[role=dialog] [data-place-art=server]")).toBeTruthy();
   expect(byText("New bot")).toBeUndefined();
   expect(q("[data-mac-empty-open]")?.textContent).toBe("Switch to my-vps");
   await click(q("[data-mac-empty-open]"));
@@ -397,7 +395,6 @@ it("bots on a place they can't come back from are switched to, with nothing to b
   vi.stubGlobal("duskDesktop", { elsewhere: { open } });
   await act(async () => { root.render(createElement(MacEmptyMain, { from: { id: "team", name: "Studio", why: "team" }, onClose: vi.fn() })); });
   await settle();
-  expect(q("[role=dialog] [data-place-art=cloud]")).toBeTruthy();
   expect(q("[data-mac-empty-back]")).toBeNull();
   await click(q("[data-mac-empty-open]"));
   expect(open).toHaveBeenCalledWith("team");

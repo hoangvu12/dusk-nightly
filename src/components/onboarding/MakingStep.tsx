@@ -8,7 +8,7 @@ import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { Checklist, ProgressBar } from "../cloud-buy/parts";
 import { PRIMARY, QUIET, StepFrame } from "./FunnelSteps";
-import { PlaceArt } from "../ui/PlaceArt";
+import { Cloud } from "../../icons";
 
 const STEPS = [
   ["reserving", "cloudHome.step.reserving"], ["storage", "cloudHome.step.storage"],
@@ -73,7 +73,7 @@ export function MakingView({ making, opening, openFailed, onOpen, onPlan, onHere
   const progress = ready ? 1 : making.kind === "setting-up" ? making.progress : 0.04;
   return (
     <StepFrame
-      art={<PlaceArt name="cloud" size={60} className="place-mark" />}
+      art={<Cloud size={32} className="place-mark text-ink-secondary" />}
       title={ready ? t("funnel.making.readyTitle") : t("funnel.making.title")}
       sub={ready ? t("funnel.making.readySub") : making.kind === "failed" ? t("funnel.making.failed") : making.kind === "payment" ? t("funnel.making.payment") : t("funnel.making.sub")}
       footer={ready && openFailed ? (

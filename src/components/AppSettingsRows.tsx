@@ -90,7 +90,7 @@ export function TalkingStyleRow() {
   const saved = talkingStyleOf(state.config?.talkingStyle);
   useEffect(() => { if (pending === saved) setPending(null); }, [pending, saved]);
   return (
-    <SettingRow icon="bubble" title={t("settings.talkingStyle.title")} subtitle={tOptional("settings.docs.talkingStyle.hint")} message={error ? <p role="alert" className="text-danger">{error}</p> : null}>
+    <SettingRow icon="chat-bubbles" title={t("settings.talkingStyle.title")} subtitle={tOptional("settings.docs.talkingStyle.hint")} message={error ? <p role="alert" className="text-danger">{error}</p> : null}>
       <SettingsSelect
         variant="segmented"
         value={pending ?? saved}
@@ -126,7 +126,7 @@ export function QuickUpdatesRow() {
   };
   return (
     <SettingRow
-      icon="bolt"
+      icon="lightning"
       title={t("settings.quickUpdates.title")}
       subtitle={tPreferred("settings.docs.quickUpdates.hint", "settings.quickUpdates.subtitle")}
       message={error ? <p role="alert" className="text-danger">{error}</p> : null}
@@ -197,7 +197,7 @@ export function LanguageRow({ simple = false }: { simple?: boolean }) {
 export function SendKeyRow({ simple = false }: { simple?: boolean }) {
   const sendKey = useSendKey();
   return (
-    <SettingRow icon="enter" title={t("settings.sendKey.title")} subtitle={simple ? tOptional("settings.docs.sendKey.hint") : t("settings.sendKey.subtitle", { key: sendKeyLabel("mod-enter") })}>
+    <SettingRow icon="keyboard" title={t("settings.sendKey.title")} subtitle={simple ? tOptional("settings.docs.sendKey.hint") : t("settings.sendKey.subtitle", { key: sendKeyLabel("mod-enter") })}>
       <SettingsSelect
         variant="segmented"
         value={sendKey}
@@ -216,7 +216,7 @@ export function SendKeyRow({ simple = false }: { simple?: boolean }) {
 export function BotOrderRow() {
   const order = useSidebarBotOrder();
   return (
-    <SettingRow icon="stack" title={t("settings.botOrder.title")} subtitle={t(order === "recent" ? "settings.botOrder.hint" : "settings.botOrder.hintCustom")}>
+    <SettingRow icon="layers" title={t("settings.botOrder.title")} subtitle={t(order === "recent" ? "settings.botOrder.hint" : "settings.botOrder.hintCustom")}>
       <SettingsSelect value={order} aria-label={t("settings.botOrder.title")} onChange={(event) => setSidebarBotOrder(parseSidebarBotOrder(event.target.value))}>
         <option value="recent">{t("settings.botOrder.recent")}</option>
         <option value="custom">{t("settings.botOrder.custom")}</option>
@@ -239,7 +239,7 @@ export function SidebarFeedbackRow() {
   const hidden = useSidebarFeedbackHidden();
   const title = t("settings.sidebarFeedback.title");
   return (
-    <SettingRow icon="megaphone" title={title} subtitle={t("settings.sidebarFeedback.hint")}>
+    <SettingRow icon="smiley-happy" title={title} subtitle={t("settings.sidebarFeedback.hint")}>
       <Switch
         checked={!hidden}
         aria-label={title}
@@ -253,7 +253,7 @@ export function PeerRepliesRow() {
   const shown = useShowPeerReplies();
   const title = t("settings.peerReplies.title");
   return (
-    <SettingRow icon="team" title={title} subtitle={t("settings.peerReplies.hint")}>
+    <SettingRow icon="people" title={title} subtitle={t("settings.peerReplies.hint")}>
       <Switch checked={shown} aria-label={title} data-settings-switch="peer-replies" onClick={() => setShowPeerReplies(!shown)} />
     </SettingRow>
   );
@@ -264,7 +264,7 @@ export function FollowUpRow({ simple = false }: { simple?: boolean }) {
   const followUp = useFollowUpDefault();
   const key = alternateSendLabel(useSendKey());
   return (
-    <SettingRow icon="stack" title={t("settings.followUp.title")} subtitle={simple ? tOptional("settings.docs.followUp.hint") : t("settings.followUp.subtitle", { key })}>
+    <SettingRow icon="layers" title={t("settings.followUp.title")} subtitle={simple ? tOptional("settings.docs.followUp.hint") : t("settings.followUp.subtitle", { key })}>
       <SettingsSelect
         value={followUp}
         aria-label={t("settings.followUp.title")}

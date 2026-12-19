@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PairingQr } from "./PairingQr";
 import { requireUserPresence } from "@/lib/user-presence";
-import { KeyRound } from "../icons";
+import { Globe, KeyRound, Shield } from "../icons";
 
 import { t } from "@/lib/i18n";
 import { copyText, type CopyFeedback } from "@/lib/copy-text";
@@ -277,7 +277,7 @@ export function ServerPairingCard({ initialSession = null, cloudHome = false, fo
             {error ? <p role="alert" className="m-0 text-[13px] leading-[18px] text-danger">{error}</p> : null}
           </div>
           {!cloudHome && (
-            <ItemRow pixel="shield" title={t("settings.s2.pairing.access")} hint={t("settings.mobile.accessHint")}>
+            <ItemRow icon={Shield} title={t("settings.s2.pairing.access")} hint={t("settings.mobile.accessHint")}>
               <SettingsSelect data-settings-select="pairing-scope" value={scope} aria-label={t("settings.s2.pairing.access")}
                 options={[{ value: "admin", label: t("remote.serverPairing.scope.admin") }, { value: "client", label: t("remote.serverPairing.scope.client") }]}
                 onChange={(event) => setScope(event.target.value === "client" ? "client" : "admin")} />
@@ -288,7 +288,7 @@ export function ServerPairingCard({ initialSession = null, cloudHome = false, fo
         {(listed.length > 0 || sessionError) && (
           <RowsCard label={t("remote.serverPairing.signedInDevices")} data-settings-block="paired-sessions">
             {listed.map((device) => (
-              <ItemRow key={device.id} pixel="globe" title={device.label}
+              <ItemRow key={device.id} icon={Globe} title={device.label}
                 hint={`${scopeName(device)} · ${t("remote.serverPairing.seen", { when: lastSeen(device.lastSeenAt, now) })}${device.id === current ? ` · ${t("remote.serverPairing.thisBrowser")}` : ""}`}>
                 {device.id === current ? null : (
                   <button type="button" disabled={signingOut !== null} onClick={() => void signOut(device.id)} className="ui-button">{t("remote.serverPairing.signOut")}</button>
@@ -354,7 +354,7 @@ export function ServerPairingCard({ initialSession = null, cloudHome = false, fo
       {!cloudHome && computerName !== null && (
         <RowsCard label={t("settings.mobile.thisComputer")} data-settings-block="pair-code">
           <ComputerNameRow saved={computerName} onSaved={setComputerName} />
-          <ItemRow pixel="shield" title={t("settings.s2.pairing.access")} hint={t("settings.mobile.accessHint")}>
+          <ItemRow icon={Shield} title={t("settings.s2.pairing.access")} hint={t("settings.mobile.accessHint")}>
             <SettingsSelect data-settings-select="pairing-scope" value={scope} aria-label={t("settings.s2.pairing.access")}
               options={[{ value: "admin", label: t("remote.serverPairing.scope.admin") }, { value: "client", label: t("remote.serverPairing.scope.client") }]}
               onChange={(event) => setScope(event.target.value === "client" ? "client" : "admin")} />
@@ -366,7 +366,7 @@ export function ServerPairingCard({ initialSession = null, cloudHome = false, fo
         {listed.length === 0 ? (
           <NoteRow>{t("remote.serverPairing.noDevices")}</NoteRow>
         ) : listed.map((device) => (
-          <ItemRow key={device.id} pixel="globe" title={device.label}
+          <ItemRow key={device.id} icon={Globe} title={device.label}
             hint={`${scopeName(device)} · ${t("remote.serverPairing.seen", { when: lastSeen(device.lastSeenAt, now) })}${device.id === current ? ` · ${t("remote.serverPairing.thisBrowser")}` : ""}`}>
             {device.id === current ? null : (
               <button type="button" disabled={signingOut !== null} onClick={() => void signOut(device.id)} className="ui-button">{t("remote.serverPairing.signOut")}</button>

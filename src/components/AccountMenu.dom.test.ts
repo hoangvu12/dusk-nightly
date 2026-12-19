@@ -31,7 +31,7 @@ it("the accounts sheet asks before signing out of dusk cloud, with art and what 
   expect(bridge.signOut).not.toHaveBeenCalled();
   expect(dialog()?.textContent).toContain("Sign out of dusk cloud?");
   expect(dialog()?.textContent).toContain("Your plan and your cloud bots keep going.");
-  expect(dialog()?.querySelector("svg, canvas, img, [data-pixel-icon]")).not.toBeNull();
+  expect(dialog()?.querySelector("svg, canvas, img")).not.toBeNull();
   await act(async () => { (button("Cancel") ?? button("Cancel")!).click(); });
   expect(dialog()).toBeNull();
   expect(bridge.signOut).not.toHaveBeenCalled();

@@ -63,7 +63,6 @@ import { UsageDisplayRow } from "./usage/UsageDisplayRow";
 import { UsageGraph } from "./usage/UsageGraph";
 import { ProfileAvatar, ProfileFields } from "./ProfileSettings";
 import { SettingRow, SettingsGroup, SettingsRows } from "./SettingsPrimitives";
-import { PixelIcon } from "./ui/PixelIcon";
 import { RoutineWakeRow } from "./routines/RoutineWakeRow";
 import { Card as RowsCard, FormDialog, ItemRow, NavRow, SwitchRow, useSubPage } from "./ListRows";
 import { DataSharingRows, SHARED_DATA_PAGE } from "./DataSharingRows";
@@ -177,7 +176,7 @@ export function AccountRows() {
 export function AccentRow() {
   const bot = useColorUserBubbles();
   return (
-    <SettingRow icon="droplet" title={t("settings.accent.title")} subtitle={tOptional("settings.docs.accent.hint")}>
+    <SettingRow icon="palette" title={t("settings.accent.title")} subtitle={tOptional("settings.docs.accent.hint")}>
       <SettingsSelect
         variant="segmented"
         value={bot ? "bot" : "neutral"}
@@ -283,7 +282,7 @@ export function AdvancedFold({ open, onToggle, children }: { open: boolean; onTo
 function ImportRow() {
   const sub = useSubPage();
   return (
-    <SettingRow icon={<PixelIcon name="parcel" size={24} />} title={t("settings.import.rowTitle")} subtitle={t("settings.import.rowHint")}>
+    <SettingRow icon="box" title={t("settings.import.rowTitle")} subtitle={t("settings.import.rowHint")}>
       <button type="button" data-panel-page="import" className="ui-button" onClick={() => sub.open("import", t("settings.import.rowTitle"))}>{t("settings.w6c.import.start")}</button>
     </SettingRow>
   );

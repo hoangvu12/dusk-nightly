@@ -10,6 +10,7 @@ import { Segmented } from "./bot-panel/rows";
 import { FormDialog, FormField, NavRow, NoteRow } from "./ListRows";
 import { SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 import { fieldLabelCls, textAreaCls, textFieldCls } from "./ui/GrokDialog";
+import { Laptop } from "../icons";
 
 const POLL_MS = 3_000;
 const EMPTY: NewComputer = { kind: "ssh", login: "key", name: "", address: "", secret: "" };
@@ -55,7 +56,7 @@ export function ComputersGroup() {
     <SettingsGroup label={t("settings.computers.title")} hint={t("settings.computers.hint")} block="computers">
       <SettingsRows>
         {computers.map((computer) => (
-          <NavRow key={computer.id} data-computer-row={computer.id} pixel="laptop" title={computer.name} hint={computer.address}
+          <NavRow key={computer.id} data-computer-row={computer.id} icon={Laptop} title={computer.name} hint={computer.address}
             value={t("settings.computers.remove")} onClick={() => open({ removing: computer })} />
         ))}
         {!computers.length && <NoteRow>{t("settings.computers.empty")}</NoteRow>}

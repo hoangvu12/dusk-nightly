@@ -8,14 +8,12 @@ import { openCloudMove } from "@/lib/cloud-move";
 import { sellsDuskCloud } from "@/lib/cloud-sales";
 import { desktopShowsOtherServer } from "@/lib/other-server";
 import { useVpsCloudMove } from "@/lib/vps-cloud-move";
-import { Trash2 } from "../icons";
+import { Cloud, Plus, Trash2 } from "../icons";
 import { CloudMoveRow } from "./CloudMoveSettings";
 import { askConfirm } from "./ConfirmDialog";
 import { openServerMenu, useWorkspacePlace } from "./DesktopWorkspaceSwitcher";
 import { NavRow, NoteRow } from "./ListRows";
-import { Icon } from "./Icon";
-import { PixelIcon, type PixelIconName } from "./ui/PixelIcon";
-import type { SettingGlyphName } from "./ui/SettingGlyph";
+import { Icon, type IconName } from "./Icon";
 import { SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 
 type Health = "online" | "offline" | "problem" | "setting-up";
@@ -54,7 +52,7 @@ export function placeTitle(name: string, kind: string): string {
   return /^[0-9a-f]{12,}$/i.test(name.trim()) ? kind : name;
 }
 
-export const KIND_ICON: Record<RailPlace["kind"], PixelIconName & SettingGlyphName> = { computer: "laptop", server: "server", cloud: "cloud", team: "team", account: "cloud" };
+export const KIND_ICON: Record<RailPlace["kind"], IconName> = { computer: "laptop", server: "server", cloud: "cloud", team: "people", account: "cloud" };
 
 /** What a place is, from the window's own word for it when there is no list of places to read: a Cloud that is home,
  * this computer's own data, a team's Cloud (it carries a role), or else a server connected by hand. */
@@ -75,7 +73,7 @@ function WorkspaceRow({ place, onOpen, onRemove, busy }: { place: RailPlace; onO
   const body = (
     <>
       <span aria-hidden="true" className="relative flex size-6 shrink-0 items-center justify-center">
-        <PixelIcon name={KIND_ICON[place.kind]} size={24} />
+        <Icon name={KIND_ICON[place.kind]} size={15} className="text-ink-secondary" />
         <span data-workspace-dot={health} className={cn("absolute -bottom-0.5 -right-0.5 size-2 rounded-full ring-2 ring-app", DOT[health])} />
       </span>
       <span className="min-w-0 flex-1">
@@ -151,7 +149,7 @@ export function WorkspacesGroup({ onAdd }: { onAdd: () => void }) {
     void bridge.open(place.id).catch(fallback).catch(() => setError(t("connectedWorkspaces.switchError"))).finally(() => setBusy(false));
   };
   const remove = async (place: RailPlace) => {
-    if (busy || !await askConfirm({ art: <PixelIcon name={KIND_ICON[place.kind]} size={28} />, title: t("settings.docs.ws.removeTitle", { name: place.name }), body: t("settings.docs.ws.removeBody"), confirmLabel: t("confirm.remove"), tone: "neutral" })) return;
+    if (busy || !await askConfirm({ art: <Icon name={KIND_ICON[place.kind]} size={24} className="text-ink-secondary" />, title: t("settings.docs.ws.removeTitle", { name: place.name }), body: t("settings.docs.ws.removeBody"), confirmLabel: t("confirm.remove"), tone: "neutral" })) return;
     setBusy(true); setError("");
     const outcome = await removePlace(place.id);
     if (outcome !== "removed" && outcome !== "gone") setError(t("settings.docs.ws.removeFailed", { name: place.name }));
@@ -166,11 +164,11 @@ export function WorkspacesGroup({ onAdd }: { onAdd: () => void }) {
             onRemove={place.removable ? () => void remove(place) : undefined} />
         ))}
         <CloudMoveRow otherwise={!hasCloud && canBuy
-          ? <NavRow data-settings-open="get-cloud" pixel={<PixelIcon name="cloud" size={24} />} title={t("settings.docs.ws.getCloud")} hint={t("settings.docs.ws.getCloudHint")}
+          ? <NavRow data-settings-open="get-cloud" icon={Cloud} title={t("settings.docs.ws.getCloud")} hint={t("settings.docs.ws.getCloudHint")}
               onClick={() => dispatch({ type: "openCloudAdd", source: "app_settings" })} />
-          : serverMove ? <NavRow data-settings-open="server-cloud-move" pixel={<PixelIcon name="cloud" size={24} />} title={t("vpsMove.title")} hint={t("vpsMove.perk.server")} onClick={moveServer} />
+          : serverMove ? <NavRow data-settings-open="server-cloud-move" icon={Cloud} title={t("vpsMove.title")} hint={t("vpsMove.perk.server")} onClick={moveServer} />
           : null} />
-        {thisComputerPage() && <NavRow data-settings-open="add-workspace" pixel={<PixelIcon name="plus" size={24} />} title={t("settings.docs.ws.add")} hint={t("settings.docs.ws.addHint")} onClick={onAdd} />}
+        {thisComputerPage() && <NavRow data-settings-open="add-workspace" icon={Plus} title={t("settings.docs.ws.add")} hint={t("settings.docs.ws.addHint")} onClick={onAdd} />}
         {(error || here.error) && <NoteRow tone="danger">{error || here.error}</NoteRow>}
       </SettingsRows>
     </SettingsGroup>

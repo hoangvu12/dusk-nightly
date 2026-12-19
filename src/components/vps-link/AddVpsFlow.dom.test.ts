@@ -449,7 +449,6 @@ describe("Settings > Transfer", () => {
     const ask = document.querySelector("[role=alertdialog]");
     expect(ask?.querySelector("h2")?.textContent).toBe("Bring your bots back to this Mac?");
     expect(ask?.textContent).toContain("A backup is saved first");
-    expect(ask?.querySelector("[data-confirm-art] [data-place-art=direct]")).toBeTruthy();
     expect(fake.bridge.moveBack).not.toHaveBeenCalled();
     await click(button("Bring them back"));
     expect(fake.bridge.moveBack).toHaveBeenCalledTimes(1);

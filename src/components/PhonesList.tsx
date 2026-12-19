@@ -34,7 +34,7 @@ export function PhonesList() {
           return (
             <SettingRow
               key={phone.key}
-              icon="phone"
+              icon="device-mobile"
               title={`${name} · ${phonePlatformLabel(platform)}`}
               subtitle={[phone.online ? t("remote.phones.online") : t("remote.phones.offline", { when: relative(phone.seen) }), ...caps].join(" · ")}
             >

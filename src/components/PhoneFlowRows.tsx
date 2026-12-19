@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import { PairingQr } from "./PairingQr";
 
-import { Check, Loader2 } from "../icons";
+import { Check, Loader2, type GlyphIcon } from "../icons";
 import { t } from "@/lib/i18n";
 import { relayUnavailableMessage, useRelayPairing } from "@/lib/phone-relay";
 import { useStore } from "@/state/store";
 import type { PhoneSetupController } from "./PhoneSetupFlow";
-import { PixelIcon, type PixelIconName } from "./ui/PixelIcon";
+import { RowIcon } from "./ListRows";
 
 const ROW = "flex min-h-12 flex-wrap items-center justify-between gap-x-5 gap-y-2 px-3.5 py-2.5";
 const LABEL = "min-w-0 flex-1 basis-48";
@@ -15,10 +15,10 @@ const SECONDARY = "text-[13px] leading-[18px] tracking-[-0.08px] text-ink-second
 export const FIELD = "h-8 w-56 max-w-full rounded-[10px] border border-transparent bg-menu px-3 text-[13px] text-ink outline-none placeholder:text-ink-tertiary focus:border-transparent disabled:opacity-50";
 
 /** One Grok row: a label, an optional short line under it, and what sits on the right. */
-export function FlowRow({ title, detail, alert, icon, children }: { title: ReactNode; detail?: ReactNode; alert?: boolean; icon?: PixelIconName; children?: ReactNode }) {
+export function FlowRow({ title, detail, alert, icon, children }: { title: ReactNode; detail?: ReactNode; alert?: boolean; icon?: GlyphIcon; children?: ReactNode }) {
   return (
     <div className={ROW}>
-      {icon && <PixelIcon name={icon} size={24} className="-me-1 shrink-0" />}
+      {icon && <RowIcon icon={icon} />}
       <div className={LABEL}>
         <div className={TITLE}>{title}</div>
         {detail && <div role={alert ? "alert" : undefined} className={SECONDARY}>{detail}</div>}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { Apple, ChevronLeft } from "../icons";
+import { Apple, ChevronLeft, CircleAlert, Clock, Link, Smartphone } from "../icons";
 import { PairingQr } from "./PairingQr";
 
 import { cleanPairSignIn, pairingQrLink, universalSignInLink, type MobileDevice, type MobilePairingRequest, type MobilePairingResponse } from "../../shared/mobile-link";
@@ -15,7 +15,6 @@ import { api, ApiError } from "@/state/store";
 import { lastSeen, minutesLeft } from "../lib/pairing-time";
 import { haptic } from "../mobile/haptics";
 import { Card as RowsCard, ItemRow, NoteRow, reducedMotion, WIPE_MS } from "./ListRows";
-import { PlaceArt, type PlaceArtName } from "./ui/PlaceArt";
 import { StoreMark } from "./ui/StoreMarks";
 import { PRIMARY, QUIET, TILE } from "./onboarding/FunnelSteps";
 import type { PairedDevice } from "./ServerPairingCard";
@@ -467,9 +466,9 @@ export function MobilePairingCard({ remote, cloudHome = false, email, direct, ch
   const signInEmail = offer?.email ?? accountEmail ?? (email?.trim() || undefined);
   const failed = error !== null && offer === null && !busy;
 
-  const heading = (live: boolean, title: ReactNode, sub?: ReactNode, art?: PlaceArtName) => (
+  const heading = (live: boolean, title: ReactNode, sub?: ReactNode, linked = false) => (
     <div className="flex flex-col items-center text-center">
-      {art && <PlaceArt name={art} size={52} className="place-mark mb-4" />}
+      {linked && <Link size={32} className="place-mark mb-4 text-ink-secondary" />}
       <h3 id={live ? stepId : undefined} ref={live ? stepHeading : undefined} tabIndex={-1} className="m-0 text-balance text-[22px] font-normal leading-7 tracking-[-0.02em] text-ink outline-none">{title}</h3>
       {sub && <p className="m-0 mt-1.5 max-w-[400px] text-pretty text-[14px] leading-5 text-ink-secondary">{sub}</p>}
     </div>
@@ -594,9 +593,10 @@ export function MobilePairingCard({ remote, cloudHome = false, email, direct, ch
   );
 
   // a code that could not be made, or ended, fills the card in place of its rows: one picture, one line, one way on
-  const notice = (art: PlaceArtName, line: ReactNode, action: string, attrs: Record<string, string>, role: "alert" | "status", onAction = () => void create(true)) => (
+  const failedMark = <CircleAlert size={24} className="text-danger" />;
+  const notice = (art: ReactNode, line: ReactNode, action: string, attrs: Record<string, string>, role: "alert" | "status", onAction = () => void create(true)) => (
     <div {...attrs} className="flex w-full flex-1 flex-col items-center justify-center gap-3 text-center">
-      <PlaceArt name={art} size={44} />
+      {art}
       <p role={role} className="m-0 max-w-[300px] text-pretty text-[14px] leading-5 text-ink-secondary">{line}</p>
       <button type="button" data-phone-new-code="" onClick={onAction} disabled={busy} className="ui-button ui-button-pill min-h-11">{action}</button>
     </div>
@@ -605,7 +605,7 @@ export function MobilePairingCard({ remote, cloudHome = false, email, direct, ch
   const copyCommand = async () => { if (await copyText(PHONE_ACCESS_COMMAND) !== "failed") setCommandCopied(true); };
   const unreachableBlock = (
     <div data-pairing-unreachable="" className="flex w-full flex-1 flex-col items-center justify-center gap-3 text-center">
-      <PlaceArt name="error" size={44} />
+      {failedMark}
       <p role="alert" className="m-0 max-w-[320px] text-pretty text-[14px] leading-5 text-ink-secondary">{t("settings.phone.unreachable")}</p>
       <code className="select-all rounded-[10px] bg-ink/[0.06] px-3 py-1.5 font-mono text-[13px] text-ink">{PHONE_ACCESS_COMMAND}</code>
       <div className="flex items-center gap-2">
@@ -616,11 +616,11 @@ export function MobilePairingCard({ remote, cloudHome = false, email, direct, ch
   );
   const signInForRelay = () => void window.duskDesktop?.cloudPlan?.signIn?.().then(() => create(true), () => {});
   const failedBlock = unreachable === "server" ? unreachableBlock
-    : unreachable === "sign-in" ? notice("error", t("settings.phone.signInToPair"), t("phone.relay.signInAction"), { "data-pairing-failed": "" }, "alert", signInForRelay)
-    : unreachable === "computer" ? notice("error", t("settings.phone.computerUnreachable"), t("settings.phone.tryAgain"), { "data-pairing-failed": "" }, "alert")
-    : notice("error", error, t(signInFix ? "phone.relay.signInAction" : "settings.phone.tryAgain"), { "data-pairing-failed": "" }, "alert",
+    : unreachable === "sign-in" ? notice(failedMark, t("settings.phone.signInToPair"), t("phone.relay.signInAction"), { "data-pairing-failed": "" }, "alert", signInForRelay)
+    : unreachable === "computer" ? notice(failedMark, t("settings.phone.computerUnreachable"), t("settings.phone.tryAgain"), { "data-pairing-failed": "" }, "alert")
+    : notice(failedMark, error, t(signInFix ? "phone.relay.signInAction" : "settings.phone.tryAgain"), { "data-pairing-failed": "" }, "alert",
     signInFix ? () => void cloudCodes?.signIn?.().finally(() => setSignInFix(false)) : undefined);
-  const expiredBlock = notice("expired", t("settings.mobile.expired"), t("settings.mobile.newCode"), { "data-phone-expired": "" }, "status");
+  const expiredBlock = notice(<Clock size={24} className="text-ink-secondary" />, t("settings.mobile.expired"), t("settings.mobile.newCode"), { "data-phone-expired": "" }, "status");
 
   const offerTile = (label: string) => qrTile(offer?.qr ?? null, label);
 
@@ -639,7 +639,7 @@ export function MobilePairingCard({ remote, cloudHome = false, email, direct, ch
   const declinedCard = (
     <div data-phone-card="" className="flex min-h-[384px] w-full flex-col items-center rounded-[24px] bg-ink/[0.035] p-6">
       <div data-phone-sign-in-declined="" className="flex w-full flex-1 flex-col items-center justify-center gap-3 text-center">
-        <PlaceArt name="phone" size={44} />
+        <Smartphone size={24} className="text-ink-secondary" />
         <p role="status" className="m-0 max-w-[300px] text-pretty text-[14px] leading-5 text-ink-secondary">{t("settings.phone.signInDeclined")}</p>
         <button type="button" data-phone-plain-qr="" onClick={withoutSignIn} className="ui-button ui-button-pill min-h-11">{t("settings.phone.plainQr")}</button>
         <button type="button" data-phone-include-sign-in="" onClick={includeSignIn} className={quietButton}>{t("settings.phone.includeSignIn")}</button>
@@ -649,7 +649,7 @@ export function MobilePairingCard({ remote, cloudHome = false, email, direct, ch
   const signInCard = (
     <div data-phone-card="" className="flex min-h-[384px] w-full flex-col items-center rounded-[24px] bg-ink/[0.035] p-6">
       <div data-phone-sign-in-first="" className="flex w-full flex-1 flex-col items-center justify-center gap-3 text-center">
-        <PlaceArt name="phone" size={44} />
+        <Smartphone size={24} className="text-ink-secondary" />
         <p role="status" className="m-0 max-w-[300px] text-pretty text-[14px] leading-5 text-ink-secondary">{t("settings.phone.signInFirst")}</p>
         <button type="button" data-phone-sign-in="" onClick={signInDesktop} className="ui-button ui-button-pill min-h-11">{t("phone.relay.signInAction")}</button>
       </div>
@@ -682,7 +682,7 @@ export function MobilePairingCard({ remote, cloudHome = false, email, direct, ch
 
   const doneStep = (live: boolean) => (
     <div role={live ? "status" : undefined} data-phone-linked="" className="flex flex-col items-center gap-6">
-      {heading(live, cloudHome ? t("settings.phone.cloudLinked") : t("mobile.desktop.linked", { name: pairedName ?? "" }), t("mobile.desktop.linkedHint"), "connected")}
+      {heading(live, cloudHome ? t("settings.phone.cloudLinked") : t("mobile.desktop.linked", { name: pairedName ?? "" }), t("mobile.desktop.linkedHint"), true)}
       <button type="button" data-primary="" onClick={() => (direct ? direct.onDone() : go("home"))} className={PRIMARY}>{t("common.done")}</button>
     </div>
   );
@@ -702,7 +702,7 @@ export function MobilePairingCard({ remote, cloudHome = false, email, direct, ch
 
   const top = view === "home" ? (cloudHome ? (
     <RowsCard label={t("settings.phone.linkedTitle")} action={<LinkAnother onClick={() => go(start())} />}>
-      <ItemRow pixel="phone" title={t("settings.phone.cloudHome")} hint={signInEmail ? t("settings.phone.cloudHomeHint", { email: signInEmail }) : t("settings.phone.cloudHomeHintAny")} />
+      <ItemRow icon={Smartphone} title={t("settings.phone.cloudHome")} hint={signInEmail ? t("settings.phone.cloudHomeHint", { email: signInEmail }) : t("settings.phone.cloudHomeHintAny")} />
     </RowsCard>
   ) : null) : (
     <section aria-labelledby={stepId} data-phone-flow={view} className="flex w-full flex-col">
@@ -716,7 +716,7 @@ export function MobilePairingCard({ remote, cloudHome = false, email, direct, ch
       {(devices ?? []).length === 0 ? (
         <NoteRow>{t("remote.serverPairing.noDevices")}</NoteRow>
       ) : (devices ?? []).map((device) => (
-        <ItemRow key={device.id} pixel="phone" title={device.name} hint={t("settings.mobile.seen", { when: lastSeen(device.lastSeenAt, now) })}>
+        <ItemRow key={device.id} icon={Smartphone} title={device.name} hint={t("settings.mobile.seen", { when: lastSeen(device.lastSeenAt, now) })}>
           <span className={pill}>{t(platformLabelKey(device.platform))}</span>
           {device.relay && <span className={pill}>{t("settings.mobile.relay")}</span>}
           <button type="button" onClick={() => void remove(device.id)} disabled={removing !== null} aria-label={t("mobile.desktop.removePhone", { name: device.name })} className="ui-button mobile-press min-h-11 min-w-11 rounded-full">{t("settings.mobile.remove")}</button>

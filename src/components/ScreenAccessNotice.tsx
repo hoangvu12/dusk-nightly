@@ -61,7 +61,7 @@ export function ScreenAccessCard({ onDismiss }: { onDismiss: () => void }) {
   const recheck = () => { void window.duskDesktop?.localControl?.retry?.().catch(() => {}); };
   return (
     <div className="mb-2 w-full px-5" data-screen-access="">
-      <ChatErrorCard tone="info" icon="offline" title={t("screenAccess.title")} onDismiss={onDismiss}
+      <ChatErrorCard tone="info" icon="display-x" title={t("screenAccess.title")} onDismiss={onDismiss}
         actions={bridge && <button type="button" data-screen-access-allow="" onClick={() => setAsking(true)} className={CARD_ACTION}>{t("screenAccess.allow")}</button>} />
       <AnimatePresence>{asking && bridge && <MacPermissionsDialog key="mac-permissions-dialog" bridge={bridge} onClose={() => { setAsking(false); recheck(); }} onAllowed={recheck}
         relaunch={typeof window.duskDesktop?.relaunch === "function" ? () => void window.duskDesktop!.relaunch!() : null} />}</AnimatePresence>

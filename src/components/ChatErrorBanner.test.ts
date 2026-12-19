@@ -18,9 +18,7 @@ describe("ChatErrorBanner", () => {
     expect(markup).toContain("Clipboard has no image");
     expect(markup).toContain('aria-label="Dismiss"');
     expect(markup).toContain('type="button"');
-    // a neutral borderless card; only the pixel stop glyph says it is an error
     expect(markup).toContain("border-transparent bg-(--color-notice)");
-    expect(markup).toContain('data-pixel-icon="stop"');
     expect(markup).not.toMatch(/bg-danger|border-danger|text-\[12px\]/);
   });
 

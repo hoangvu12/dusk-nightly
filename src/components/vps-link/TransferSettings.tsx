@@ -9,8 +9,7 @@ import { formatBytes, useVpsLink, type VpsBackup, type VpsMoveBack, type VpsWher
 import { Card, CopyRow, ItemRow, NavRow, NoteRow } from "../ListRows";
 import { askConfirm, type ConfirmRequest } from "../ConfirmDialog";
 import { smallButtonCls } from "../ui/GrokDialog";
-import { PlaceArt } from "../ui/PlaceArt";
-import { PixelIcon } from "../ui/PixelIcon";
+import { ArrowLeftRight, Clock, Server } from "../../icons";
 import { deviceWord, message } from "./parts";
 
 function backupWhen(at: number): string {
@@ -25,13 +24,13 @@ function backupContents(backup: VpsBackup): string {
 
 /** Asking before the bots come back from a server: what is kept, and that routines arrive paused. */
 export function moveBackAsk(name: string, device: string): ConfirmRequest {
-  return { art: <PlaceArt name="direct" size={44} />, title: t("vpsLink.transfer.moveBackTitle", { name, device }), body: t("vpsLink.transfer.moveBackBody"),
+  return { art: <ArrowLeftRight size={24} className="text-ink-secondary" />, title: t("vpsLink.transfer.moveBackTitle", { name, device }), body: t("vpsLink.transfer.moveBackBody"),
     confirmLabel: t("vpsLink.transfer.moveBackAction"), tone: "neutral" };
 }
 
 /** Asking before bots come here from a saved server this computer never moved to. */
 export function bringAsk(name: string, device: string): ConfirmRequest {
-  return { art: <PlaceArt name="direct" size={44} />, title: t("vpsLink.transfer.bringTitle", { name, device }), body: t("vpsLink.transfer.bringBody", { name }),
+  return { art: <ArrowLeftRight size={24} className="text-ink-secondary" />, title: t("vpsLink.transfer.bringTitle", { name, device }), body: t("vpsLink.transfer.bringBody", { name }),
     confirmLabel: t("vpsLink.transfer.moveBackAction"), tone: "neutral" };
 }
 
@@ -125,7 +124,7 @@ export function TransferSettings() {
                 </>}
               </>}
               <NavRow title={t("vpsLink.transfer.forget", { name: server.name })} hint={t("vpsLink.transfer.forgetHint")} danger drill={false} disabled={busy}
-                onClick={() => void perform({ art: <PlaceArt name="server" size={33} />, title: t("vpsLink.transfer.forgetTitle", { name: server.name }), body: t("vpsLink.transfer.forgetBody"), confirmLabel: t("vpsLink.transfer.forgetAction"), tone: "neutral" }, () => bridge.forget())} />
+                onClick={() => void perform({ art: <Server size={24} className="text-ink-secondary" />, title: t("vpsLink.transfer.forgetTitle", { name: server.name }), body: t("vpsLink.transfer.forgetBody"), confirmLabel: t("vpsLink.transfer.forgetAction"), tone: "neutral" }, () => bridge.forget())} />
             </>
           : cloud
             ? <NavRow data-settings-open="cloud-add" title={t("vpsLink.transfer.toCloud")} hint={t("vpsLink.transfer.toCloudHint", { device })}
@@ -156,7 +155,7 @@ export function TransferSettings() {
             : backups.map((backup) => (
               <ItemRow key={backup.id} title={backupWhen(backup.at)} hint={`${t(`vpsLink.transfer.reason.${backup.reason}`)} · ${backupContents(backup)}`}>
                 <button type="button" className={smallButtonCls} disabled={busy} aria-label={t("vpsLink.transfer.restoreAria", { when: backupWhen(backup.at) })}
-                  onClick={() => void perform({ art: <PixelIcon name="clock" size={28} />, title: t("vpsLink.transfer.restoreTitle", { when: backupWhen(backup.at) }), body: t("vpsLink.transfer.restoreBody"), confirmLabel: t("vpsLink.transfer.restore"), tone: "neutral" }, () => bridge.restore(backup.id))}>
+                  onClick={() => void perform({ art: <Clock size={24} className="text-ink-secondary" />, title: t("vpsLink.transfer.restoreTitle", { when: backupWhen(backup.at) }), body: t("vpsLink.transfer.restoreBody"), confirmLabel: t("vpsLink.transfer.restore"), tone: "neutral" }, () => bridge.restore(backup.id))}>
                   {t("vpsLink.transfer.restore")}
                 </button>
               </ItemRow>

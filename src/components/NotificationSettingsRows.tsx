@@ -82,7 +82,7 @@ export function DeviceNotificationsRow({ permission, onPermission }: { permissio
 function NotificationSoundsRow({ silenced }: { silenced: boolean }) {
   const enabled = useNotificationSounds();
   return (
-    <SettingRow icon="speaker" title={t("settings.notificationSound.playTitle")} subtitle={silenced ? t("settings.notificationSound.needsNotifications") : undefined}>
+    <SettingRow icon="volume" title={t("settings.notificationSound.playTitle")} subtitle={silenced ? t("settings.notificationSound.needsNotifications") : undefined}>
       <Switch
         checked={enabled && !silenced}
         disabled={silenced}
@@ -110,7 +110,7 @@ export function NotificationSoundPickerRow({ silenced = false }: { silenced?: bo
   const [sound, setSound] = useState<UiSoundName>(chosenSound);
   if (!enabled) return null;
   return (
-    <SettingRow icon="note" title={t("settings.notificationSound.title")}>
+    <SettingRow icon="music" title={t("settings.notificationSound.title")}>
       <SettingsSelect
         value={sound}
         disabled={silenced}

@@ -1,13 +1,12 @@
 import { t } from "@/lib/i18n";
 import { AnimatePresence } from "motion/react";
 import { useEffect, useRef, useState } from "react";
-import { Trash2 } from "../icons";
+import { Laptop, Trash2 } from "../icons";
 import { Card as RowsCard, FormDialog, FormField, ItemRow, NavRow, NoteRow, SwitchRow, pillCls } from "./ListRows";
 import { CloudTile } from "./cloud-buy/parts";
 import { cloudColor } from "@/lib/cloud-look";
 import { askConfirm } from "./ConfirmDialog";
 import { textFieldCls } from "./ui/GrokDialog";
-import { PixelIcon } from "./ui/PixelIcon";
 import { onlyServerLocalLink, openPlaceSetup, pastedPairingLink } from "@/lib/place-setup";
 import { vpsLinkAvailable } from "@/lib/vps-link";
 
@@ -71,7 +70,7 @@ export function ConnectedWorkspacesSettings() {
         return <ItemRow key={entry.id} title={entry.name} hint={<>{entry.dataDir}{entry.missing && <> · <span>{t("connectedWorkspaces.missing")}</span></>}</>}>
           {active ? current : <button type="button" className="ui-button" disabled={busy} aria-label={t("connectedWorkspaces.switchTo", { name: entry.name })}
             onClick={() => void perform(async () => {
-              if (!await askConfirm({ art: <PixelIcon name="laptop" size={28} />, title: t("connectedWorkspaces.switchTitle", { name: entry.name }), body: t("connectedWorkspaces.switchBody"), confirmLabel: t("connectedWorkspaces.switchAction"), tone: "neutral" })) return;
+              if (!await askConfirm({ art: <Laptop size={24} className="text-ink-secondary" />, title: t("connectedWorkspaces.switchTitle", { name: entry.name }), body: t("connectedWorkspaces.switchBody"), confirmLabel: t("connectedWorkspaces.switchAction"), tone: "neutral" })) return;
               const result = await bridge.switch(entry.id);
               if (result && result.ok === false) throw new Error(t("connectedWorkspaces.switchError"));
               return true;

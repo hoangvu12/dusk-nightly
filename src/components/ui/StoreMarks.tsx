@@ -1,8 +1,8 @@
 import { cn } from "@/lib/cn";
 
 /* the store marks in the app's pixel style: the rainbow apple and the green robot, drawn with gpt-image, snapped to their
-   native grid, then put in the brand pastels with each stripe outlined in a deeper shade of its own colour (PlaceArt's
-   rule). a row is a string; "." is empty. */
+   native grid, then put in the brand pastels with each stripe outlined in a deeper shade of its own colour. a row is a
+   string; "." is empty. */
 const COLORS: Record<string, string> = {
   g: "#a6dd6c", y: "#f6dc62", o: "#f8b766", R: "#ef8282", v: "#b99af2", b: "#7cc6f2",
   6: "#5f9e34", 4: "#d19a1c", 5: "#c97f2c", 7: "#c94f4f", 2: "#8a6fd0", 1: "#3f8fc9",

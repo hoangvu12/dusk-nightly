@@ -12,7 +12,6 @@ import { AboutMeSettings } from "./AboutMeSettings";
 import { profileInitials, type PersonFace } from "./SidebarProfileMenu";
 import { UserFace } from "./UserAvatar";
 import { User } from "../icons";
-import { SettingGlyph } from "./ui/SettingGlyph";
 
 const PHOTO_MIN_SIDE = 64;
 const PHOTO_MAX_SIDE = 8192;
@@ -232,7 +231,7 @@ export function ProfileAvatar({ profile, small = false, face }: { profile?: { na
   if (face) return <UserFace account={face} size={small ? 28 : 44} className="shrink-0" />;
   const initials = profileInitials(profile);
   const photo = profile?.avatarUrl && failed !== profile.avatarUrl ? profile.avatarUrl : null;
-  if (small && !photo && initials === "?") return <span aria-hidden="true" className="me-2 flex size-6 shrink-0 items-center justify-center"><SettingGlyph name="person" /></span>;
+  if (small && !photo && initials === "?") return <span aria-hidden="true" className="me-2 flex size-6 shrink-0 items-center justify-center text-ink-secondary"><User size={15} /></span>;
   return (
     <span className={cn("flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-ink/[0.06] font-medium text-ink-secondary", small ? "size-7 text-[11px]" : "size-11 text-[15px]")}>
       {photo ? <img src={photo} alt="" onError={() => setFailed(photo)} className="size-full object-cover" />

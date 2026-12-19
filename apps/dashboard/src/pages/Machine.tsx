@@ -3,7 +3,7 @@ import type { ComputerReport, WorkspaceDetail } from "../../../../shared/dashboa
 import { ago, bytes, duration, percent, rate } from "../lib/format";
 import { Badge, Bar, Button, Card, cx, KV, SectionTitle } from "../ui/kit";
 import { BotMascot, Mascot } from "../ui/Mascot";
-import { PixelIcon, type PixelIconName } from "@/components/ui/PixelIcon";
+import { Box, Gauge, Globe, Server, Zap, type GlyphIcon } from "@/icons";
 import { appLink, openApp } from "../lib/app-link";
 import { pastelIndex } from "../ui/Avatar";
 import { Spark } from "../ui/Spark";
@@ -58,12 +58,13 @@ export function ComputerRow({ c, detail, now }: { c: ComputerReport; detail: Wor
   );
 }
 
-const SERVICE_ICON: Record<string, PixelIconName> = { server: "server", docker: "parcel", link: "globe", phone: "bolt" };
+const SERVICE_ICON: Record<string, GlyphIcon> = { server: Server, docker: Box, link: Globe, phone: Zap };
 
 function ServiceRow({ id, name, tone, state }: { id: string; name: string; tone: string; state: string }) {
+  const Glyph = SERVICE_ICON[id] ?? Gauge;
   return (
     <li className="flex items-center gap-3 py-2.5">
-      <PixelIcon name={SERVICE_ICON[id] ?? "gauge"} size={22} />
+      <Glyph size={16} className="shrink-0 text-ink-3" />
       <span className="min-w-0 flex-1 truncate text-14 text-ink">{name.toLowerCase()}</span>
       <span className="inline-flex min-w-0 items-center gap-2 truncate text-13 text-ink-3"><span className={cx("live-dot !size-1.5 shrink-0", tone)} aria-hidden />{state}</span>
     </li>

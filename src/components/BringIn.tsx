@@ -2,7 +2,7 @@
 // its own Bring in, and the prompt for AIs online below it (BringPrompt): copy it, paste it there, and its answer comes in
 // when it is pasted or dropped into any chat, or saved to Downloads.
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { Check, CircleAlert, Copy, ChevronDown } from "../icons";
+import { Check, CircleAlert, Copy, ChevronDown, Laptop } from "../icons";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { copyNotesPrompt, looksLikeNotes, notesInFiles } from "@/lib/assistant-notes";
@@ -13,7 +13,6 @@ import { GrokBotMark } from "./GrokBotMark";
 import { useNotesIntake, type NotesSay } from "./NotesWaiting";
 import { ClaudeMark, CodexMark, CursorMark, GeminiMark, HermesMark } from "./ProviderIcons";
 import { OpenClawMark } from "./OpenClawMark";
-import { PixelIcon } from "./ui/PixelIcon";
 
 /** The app's own mark, by the find's tool or app name; dusk bot's earlier self is its mascot. */
 function FindMark({ find, size = 18 }: { find: LocalFind; size?: number }) {
@@ -26,7 +25,7 @@ function FindMark({ find, size = 18 }: { find: LocalFind; size?: number }) {
   if (/cursor/.test(name)) return <CursorMark size={size} />;
   if (/dusk|openmausbot|opengrokbot/.test(name)) return <MausAvatar color="chrome" size={size + 4} trackPointer={false} animated={false} label="" />;
   if (/grok/.test(name)) return <GrokBotMark size={size} />;
-  return <PixelIcon name="laptop" size={size} />;
+  return <Laptop size={size} className="text-ink-secondary" />;
 }
 
 const listFormat = (parts: string[]) => new Intl.ListFormat(activeLocale(), { style: "long", type: "conjunction" }).format(parts);

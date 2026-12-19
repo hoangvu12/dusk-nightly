@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type MouseEventHandler, type ReactElement, type ReactNode, type Ref } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type MouseEventHandler, type ReactNode, type Ref } from "react";
 import { Check, ChevronRight, Copy, type GlyphIcon } from "../icons";
 
 import { cn } from "@/lib/cn";
@@ -13,7 +13,6 @@ import { DialogPane, fieldLabelCls, GrokDialog, rowButtonCls, rowPrimaryCls } fr
 import { SelectPill, type SelectPillOption } from "./ui/SelectPill";
 import { Toggle } from "./ui/Toggle";
 import { ArtState, HeadArt, type ArtName } from "./ui/Art";
-import { SettingGlyph, type SettingGlyphName } from "./ui/SettingGlyph";
 
 /* The one row list the side panel, Settings and the settings sheets all draw: a small grey label over a white 12px card,
    30px rows inside it with the name on the left in ink, the value on the right in secondary ink, a small chevron, and a
@@ -130,13 +129,11 @@ function RowValue({ value, id }: { value?: ReactNode; id?: string }) {
 }
 
 /** A row that goes somewhere or does one thing: the name, its value, a chevron (or an out arrow for a web page). */
-export function NavRow({ title, hint, value, icon, pixel, onClick, drill = true, external = false, danger = false, disabled, tooltip, ...rest }: {
+export function NavRow({ title, hint, value, icon, onClick, drill = true, external = false, danger = false, disabled, tooltip, ...rest }: {
   title: ReactNode;
   hint?: ReactNode;
   value?: ReactNode;
   icon?: GlyphIcon;
-  /** a one-colour pixel glyph (or a drawn mark of the same size) in the row's leading slot */
-  pixel?: SettingGlyphName | ReactElement;
   onClick: () => void;
   drill?: boolean;
   external?: boolean;
@@ -168,7 +165,6 @@ export function NavRow({ title, hint, value, icon, pixel, onClick, drill = true,
       className={cn(rowCls, focusCls, "w-full cursor-pointer text-left enabled:hover:bg-ink/[0.035] enabled:active:bg-ink/[0.05] disabled:cursor-default disabled:opacity-45")}
     >
       {icon && <RowIcon icon={icon} />}
-      {pixel && <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center">{typeof pixel === "string" ? <SettingGlyph name={pixel} /> : pixel}</span>}
       <RowText title={title} hint={hint} tone={danger ? "danger" : undefined} titleId={`${id}-title`} hintId={`${id}-hint`} />
       <RowValue value={value} id={`${id}-value`} />
       {external
@@ -179,13 +175,11 @@ export function NavRow({ title, hint, value, icon, pixel, onClick, drill = true,
 }
 
 /** A row that only shows something: the name and its value, or a control of its own on the right. */
-export function ItemRow({ title, hint, value, icon, pixel, tone, children, ...rest }: {
+export function ItemRow({ title, hint, value, icon, tone, children, ...rest }: {
   title: ReactNode;
   hint?: ReactNode;
   value?: ReactNode;
   icon?: GlyphIcon;
-  /** a one-colour pixel glyph (or a drawn mark of the same size) in the row's leading slot */
-  pixel?: SettingGlyphName | ReactElement;
   tone?: "danger" | "warn";
   children?: ReactNode;
   onClick?: MouseEventHandler<HTMLDivElement>;
@@ -195,7 +189,6 @@ export function ItemRow({ title, hint, value, icon, pixel, tone, children, ...re
   return (
     <div {...rest} className={rowCls}>
       {icon && <RowIcon icon={icon} />}
-      {pixel && <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center">{typeof pixel === "string" ? <SettingGlyph name={pixel} /> : pixel}</span>}
       <RowText title={title} hint={hint} tone={tone} />
       <RowValue value={value} />
       {children}

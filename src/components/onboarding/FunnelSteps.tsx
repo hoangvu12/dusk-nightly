@@ -7,7 +7,6 @@ import { t } from "@/lib/i18n";
 import { MausAvatar } from "../Avatar";
 import { usePrefersReducedMotion } from "../mascot-clock";
 import { Art, type ArtName } from "../ui/Art";
-import { PlaceArt, type PlaceArtName } from "../ui/PlaceArt";
 import { DEFAULT_BOT_NAME } from "@/lib/default-bot";
 import { MAC_TRAFFIC_LIGHT_CLEAR_X, useDesktopCapabilities } from "../DesktopCapabilities";
 
@@ -105,10 +104,9 @@ export function StepFrame({ art, title, sub, children, footer, wide = false }: {
   );
 }
 
-/** Pixel art from either set, at the step's size. */
-export function StepArt({ art, place }: { art?: ArtName; place?: PlaceArtName }) {
-  if (place) return <PlaceArt name={place} size={60} className="place-mark" />;
-  return art ? <Art name={art} size="xl" className="place-mark h-16" /> : null;
+/** Pixel art at the step's size. */
+export function StepArt({ art }: { art: ArtName }) {
+  return <Art name={art} size="xl" className="place-mark h-16" />;
 }
 
 /** The hello. On a cloud the desktop app set up it greets the person by the name and picture that computer knows. */
