@@ -24,7 +24,7 @@ try {
   await page.addInitScript((layout) => {
     const now = Date.now();
     const chat = Array.from({ length: 40 }, (_, index) => ({ id: `m${index}`, from: index % 2 ? "bot" : "you", text: `message ${index}: a line long enough to wrap once in the card`, at: now - (40 - index) * 60_000 }));
-    const bot = (id, name, fields = {}) => ({ id, threadId: `t-${id}`, name, color: "blue", body: null, face: null, avatar: null, status: "done", detail: "", line: "Done.", at: now - 60_000, unread: false, asks: 0, approval: null, waits: null, question: null, step: null, chat, ...fields });
+    const bot = (id, name, fields = {}) => ({ id, threadId: `t-${id}`, name, color: "blue", look: null, face: null, avatar: null, status: "done", detail: "", line: "Done.", at: now - 60_000, unread: false, asks: 0, approval: null, waits: null, question: null, step: null, chat, ...fields });
     // the summary carries each bot's newest few; the long stretch comes once the card says which chat it shows
     let viewing = null;
     let feed = () => {};

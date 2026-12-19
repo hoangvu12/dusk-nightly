@@ -25,7 +25,7 @@ try {
     const now = Date.now();
     const names = ["Tally", "Bolt", "Ada", "Bram", "Quillington", "Echo", "Nova"];
     const bots = Array.from({ length: 40 }, (_, index) => ({
-      id: `b${index}`, threadId: `t${index}`, name: `${names[index % names.length]}${index}`, color: "blue", body: null, face: null, avatar: null,
+      id: `b${index}`, threadId: `t${index}`, name: `${names[index % names.length]}${index}`, color: "blue", look: null, face: null, avatar: null,
       status: index % 5 === 0 ? "working" : index % 7 === 0 ? "done" : "idle", detail: "", line: "Booked the 9:40 to Lisbon.", at: now - index * 3_600_000,
       unread: index % 7 === 0, asks: 0, approval: null, waits: null, question: null,
     }));

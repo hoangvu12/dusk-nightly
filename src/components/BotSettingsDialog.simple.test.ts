@@ -1,4 +1,4 @@
-import { DUSK_BODY_IDS } from "../../shared/body-migration";
+import { TAKO_LOOK_IDS } from "../../shared/tako-looks";
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import type { MemoryDoc } from "@/lib/memory";
 import type { Bot, BotSettingsSection, InstanceInfo } from "@/state/store";
 import type { ManagedSkill } from "./bot-settings/SkillsSection";
 import type { BotApps } from "./bot-settings/useBotApps";
+import { lookName } from "./LookGrid";
 
 // Hook-by-call-order harness: component state survives between renders, effects never run, and handlers are read off
 // the element tree.
@@ -528,27 +529,27 @@ describe("the hero", () => {
 describe("the avatar editor", () => {
   const editor = (bot: Bot) => capture(() => AvatarEditorCard({ bot, activeState: "idle", onPatch: patch, onClose }));
 
-  it("shows the twenty pixel bodies and the electric colours by name", () => {
+  it("shows every look and the colours by name", () => {
     const bot = makeBot();
     const rendered = editor(bot);
-    expect([...rendered.html.matchAll(/aria-label="(\w+) character shape"/g)].map((match) => match[1]))
-      .toEqual(DUSK_BODY_IDS.map((id) => id[0]!.toUpperCase() + id.slice(1)));
-    expect([...rendered.html.matchAll(/aria-label="(\w+) character color"/g)].map((match) => match[1]))
-      .toEqual(["Blue", "Cyan", "Teal", "Green", "Yellow", "Orange", "Coral", "Red", "Pink", "Purple"]);
-    expect(rendered.html.toLowerCase()).not.toContain("more looks");
-    expect(find(rendered, "aria-label", "Kit character shape").props["aria-pressed"]).toBe(true);
-    expect(find(editor(makeBot({ mascotBody: "teardrop" as Bot["mascotBody"] })), "aria-label", "Drip character shape").props["aria-pressed"]).toBe(true);
-    click(find(rendered, "aria-label", "Pip character shape"));
-    expect(patch).toHaveBeenLastCalledWith({ mascotBody: "pip" });
+    expect([...rendered.html.matchAll(/aria-label="([^"]+) look"/g)].map((match) => match[1]))
+      .toEqual(TAKO_LOOK_IDS.map(lookName));
+    expect([...rendered.html.matchAll(/aria-label="([^"]+) character color"/g)].map((match) => match[1]))
+      .toEqual(["Blue", "Cyan", "Teal", "Green", "Yellow", "Orange", "Coral", "Red", "Pink", "Purple", "Plum", "Lavender", "Indigo", "Lime", "Tako grey"]);
+    expect(find(rendered, "aria-label", "Plain look").props["aria-pressed"]).toBe(true);
+    expect(find(editor(makeBot({ look: "no-such-look" })), "aria-label", "Plain look").props["aria-pressed"]).toBe(true);
+    expect(find(editor(makeBot({ look: "wizard" })), "aria-label", "Wizard look").props["aria-pressed"]).toBe(true);
+    click(find(rendered, "aria-label", "Top hat look"));
+    expect(patch).toHaveBeenLastCalledWith({ look: "top-hat" });
     click(find(rendered, "aria-label", "Blue character color"));
     expect(patch).toHaveBeenLastCalledWith({ color: "blue" });
     expect(rendered.html).not.toContain("Silver character color");
   });
 
-  it("switches back to the mascot when a body is picked over a picture", () => {
+  it("switches back to the mascot when a look is picked over a picture", () => {
     const bot = makeBot({ avatarUrl: "/api/attachments/cat.webp", avatarCrop: "circle" });
-    click(find(editor(bot), "aria-label", "Starry character shape"));
-    expect(patch).toHaveBeenLastCalledWith({ mascotBody: "starry", avatarCrop: "mascot" });
+    click(find(editor(bot), "aria-label", "Crown look"));
+    expect(patch).toHaveBeenLastCalledWith({ look: "crown", avatarCrop: "mascot" });
   });
 
   it("shows only the character shapes and colors: no tabs, generator, upload or reset", () => {

@@ -3,7 +3,7 @@ import { MOOD_EMOJI, dockOrder, finishedSince, focusBot, islandBots, moodOf, ran
 import type { AmbientBot, AmbientStatus } from "./types";
 
 const bot = (id: string, status: AmbientStatus, at = 0, fields: Partial<AmbientBot> = {}): AmbientBot => ({
-  id, threadId: `t-${id}`, name: id, color: "blue", body: null, face: null, avatar: null, status, detail: "", line: "", at, unread: status === "done", asks: 0, approval: null,
+  id, threadId: `t-${id}`, name: id, color: "blue", look: null, face: null, avatar: null, status, detail: "", line: "", at, unread: status === "done", asks: 0, approval: null,
   waits: status === "needs-you" ? "other" : null, question: null, ...fields,
 });
 
