@@ -1,167 +1,65 @@
-// the dusk logo: kit, the white pixel cat, in front of a sunrise, one cell per pixel of a 33 by 33 grid
+// the Takodachi logo: a white tako on a plum tile, big, tilted and looking up; and the tako alone in one colour for trays
 
-export const LOGO_SIZE = 33;
-export const KIT = "#ffffff";
-export const EYE = "#212121";
+export const PLUM = "#604878";
+export const INK = "#ffffff";
 
-const PALETTE = ["#06bafd", "#212121", "#3cd0fd", "#43d1fd", "#87e2fc", "#90e4fc", "#c2ecfc", "#c6f43a", "#c9f63f", "#ccf746", "#d0cefb", "#ffffff"];
-const ROWS = [
-  "000000000000000000000000000000000",
-  "000000000000000000000000000000000",
-  "000000000000000000000000000000000",
-  "000000000000000000000000000000000",
-  "222222222222222222222222222222222",
-  "222222222222222222222222222222222",
-  "22222222b22222222222222b222222222",
-  "22222222bb222222222222bb222222222",
-  "2222222bbbb2222222222bbbb22222222",
-  "2222222bbbbb22222222bbbbb22222222",
-  "2222222bbbbbb222222bbbbbb22222222",
-  "2222222bbbbbbbbbbbbbbbbbb22222222",
-  "3333333bbbbbbbbbbbbbbbbbb33333333",
-  "3333333bbbbbbbbbbbbbbbbbb33333333",
-  "3333333bbbbbbbbbbbbbbbbbb33333333",
-  "444444bbbbbbbbbbbbbbbbbbbb4444444",
-  "444444bbbb111bbbbbb111bbbb4444444",
-  "555555bbbb111bbbbbb111bbbb5555555",
-  "666666bbbb111bbbbbb111bbbb6666666",
-  "666666bbbb111bbbbbb111bbbb6666666",
-  "666666bbbb111bbbbbb111bbbb6666666",
-  "aaaaaabbbb111bbbbbb111bbbb6888888",
-  "8aaa88bbbbbbbbbbbbbbbbbbbb8888888",
-  "877788bbbbbbbbbbbbbbbbbbbb8888887",
-  "8777888bbbbbbbbbbbbbbbbbb88888887",
-  "88888887bbbbbbbbbbbbbbbb888887888",
-  "7888778888bbbbbbbbbbbb77787887888",
-  "788877888888888888888888888888888",
-  "788877778888888888788888888888887",
-  "888888888888888888788778877888778",
-  "888888778888887888888887787888888",
-  "888888778888887888888888787888888",
-  "788788888888888888899888887887888",
-];
+const BODY_START = [34, 22];
+const WAVES = [[25.5, 34, 17, 22], [8.5, 34, 0, 22], [-8.5, 34, -17, 22], [-25.5, 34, -34, 22]];
+const DOME = [[-41, -8, -25, -31, 0, -31], [25, -31, 41, -8, 34, 22]];
+const EARS = [-1, 1].map((side) => ({ cx: side * 25, cy: -25, rx: 13.5, ry: 8.5, tilt: -side * 32 }));
+const LOGO_EYES = [{ cx: -8.5, cy: -9, w: 7.4, h: 17 }, { cx: 14.5, cy: -9.6, w: 6.66, h: 15.3 }];
+const MARK_EYES = [{ cx: -11.5, cy: -6, w: 8, h: 17 }, { cx: 11.5, cy: -6, w: 8, h: 17 }];
 
-/** the logo as rows of hex colours */
-export const LOGO = ROWS.map((row) => [...row].map((c) => PALETTE[parseInt(c, 16)]));
+const n = (v) => String(+v.toFixed(3));
 
-const isKit = (c) => c === KIT || c === EYE;
-
-/** the sunrise alone: each kit cell takes the scene colour beside it on its row */
-export const SCENE = LOGO.map((row) => row.map((c, x) => {
-  if (!isKit(c)) return c;
-  for (let d = 1; d < row.length; d++) {
-    if (x - d >= 0 && !isKit(row[x - d])) return row[x - d];
-    if (x + d < row.length && !isKit(row[x + d])) return row[x + d];
-  }
-  return c;
-}));
-
-const DUSK = {
-  "#06bafd": "#002537", "#3cd0fd": "#00313f", "#43d1fd": "#013240", "#87e2fc": "#0f3d48", "#90e4fc": "#133e49",
-  "#c2ecfc": "#234652", "#c6f43a": "#2b5214", "#c9f63f": "#2d5316", "#ccf746": "#2e5517", "#d0cefb": "#36315c",
-};
-
-/** the sunrise after dark, for the macOS dark icon appearance */
-export const SCENE_DARK = SCENE.map((row) => row.map((c) => DUSK[c]));
-
-/** kit alone, the scene left empty */
-export const KIT_ONLY = LOGO.map((row) => row.map((c) => (isKit(c) ? c : null)));
-
-/** svg rects for a grid of colours (null is empty), each run of one colour on a row merged into one rect */
-export function cells(grid, { x = 0, y = 0, cell = 1 } = {}) {
-  let out = "";
-  grid.forEach((row, j) => {
-    for (let i = 0; i < row.length; ) {
-      const c = row[i];
-      let k = i + 1;
-      while (k < row.length && row[k] === c) k++;
-      if (c) out += `<rect x="${+(x + i * cell).toFixed(3)}" y="${+(y + j * cell).toFixed(3)}" width="${+((k - i) * cell).toFixed(3)}" height="${+cell.toFixed(3)}" fill="${c}"/>`;
-      i = k;
-    }
+/** One path for the whole tako, placed by a similarity (`scale` then `rotate` degrees, then moved to x, y): body and ears
+ * wind clockwise and the eyes counter-clockwise, so a non-zero fill leaves the eyes as holes where the ears overlap the body. */
+function takoPath(eyes, { x = 0, y = 0, scale = 1, rotate = 0 } = {}) {
+  const cos = Math.cos((rotate * Math.PI) / 180), sin = Math.sin((rotate * Math.PI) / 180);
+  const p = (px, py) => `${n(x + scale * (px * cos - py * sin))} ${n(y + scale * (px * sin + py * cos))}`;
+  const body = `M${p(...BODY_START)}${WAVES.map(([cx, cy, ex, ey]) => `Q${p(cx, cy)} ${p(ex, ey)}`).join("")}${DOME.map(([a, b, c, d, e, f]) => `C${p(a, b)} ${p(c, d)} ${p(e, f)}`).join("")}Z`;
+  const ears = EARS.map(({ cx, cy, rx, ry, tilt }) => {
+    const dx = rx * Math.cos((tilt * Math.PI) / 180), dy = rx * Math.sin((tilt * Math.PI) / 180);
+    const arc = `A${n(rx * scale)} ${n(ry * scale)} ${n(tilt + rotate)} 0 1 `;
+    return `M${p(cx + dx, cy + dy)}${arc}${p(cx - dx, cy - dy)}${arc}${p(cx + dx, cy + dy)}Z`;
   });
-  return `<g shape-rendering="crispEdges">${out}</g>`;
+  const holes = eyes.map(({ cx, cy, w, h }) => {
+    const r = w / 2, top = cy - h / 2 + r, bottom = cy + h / 2 - r;
+    const arc = `A${n(r * scale)} ${n(r * scale)} 0 0 0 `;
+    return `M${p(cx + r, top)}${arc}${p(cx - r, top)}L${p(cx - r, bottom)}${arc}${p(cx + r, bottom)}Z`;
+  });
+  return body + ears.join("") + holes.join("");
 }
 
-/** the whole logo filling a box of `size` at (x, y), its corners rounded by `radius` */
-export function logoTile({ size = 1024, x = 0, y = 0, radius = 0, grid = LOGO, id = "logo-tile" } = {}) {
-  const cell = size / LOGO_SIZE;
-  if (!radius) return cells(grid, { x, y, cell });
-  return `<clipPath id="${id}"><rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${radius}"/></clipPath><g clip-path="url(#${id})">${cells(grid, { x, y, cell })}</g>`;
+const TILE = { x: 66, y: 88, scale: 2.05, rotate: -9 };
+// the tile's tako at 0.8 about (64, 64), moved down 6, so the ears stay inside a circle
+const ROUND = { x: 65.6, y: 89.2, scale: 1.64, rotate: -9 };
+
+/** the tako of the logo as one path in a 128 unit tile, eyes cut out; `round` is the smaller one for circle masks */
+export function logoTako({ round = false, unit = 1 } = {}) {
+  const place = round ? ROUND : TILE;
+  return takoPath(LOGO_EYES, { x: place.x * unit, y: place.y * unit, scale: place.scale * unit, rotate: place.rotate });
+}
+
+/** the logo's art in a 128 unit tile, unclipped: the tako runs past the tile's edges */
+export function logoArt({ round = false } = {}) {
+  // the smaller tako leaves the tile's bottom edge, so its body is carried on below it
+  const below = round ? `<rect x="-20" y="114.8" width="168" height="64" fill="${INK}"/>` : "";
+  return `<rect width="128" height="128" fill="${PLUM}"/><path fill="${INK}" d="${logoTako({ round })}"/>${below}`;
+}
+
+/** the logo filling a box of `size` at (x, y), clipped to it with its corners rounded by `radius` */
+export function logoTile({ size = 1024, x = 0, y = 0, radius = 0, round = false, id = "logo-tile" } = {}) {
+  return `<clipPath id="${id}"><rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${radius}"/></clipPath>`
+    + `<g clip-path="url(#${id})"><g transform="translate(${x} ${y}) scale(${n(size / 128)})">${logoArt({ round })}</g></g>`;
+}
+
+const MARK_LEFT = -37.31, MARK_TOP = -35.16, MARK_BOTTOM = 28;
+
+/** the whole tako upright as one path, `width` wide and centred on (cx, cy), eyes cut out: trays and Android's one-colour icons */
+export function markPath({ cx, cy, width }) {
+  const scale = width / (-2 * MARK_LEFT);
+  return takoPath(MARK_EYES, { x: cx, y: cy - scale * ((MARK_TOP + MARK_BOTTOM) / 2), scale });
 }
 
 export const svg = (w, h, inner, extra = "") => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"${extra}>${inner}</svg>`;
-
-/** kit simplified to read in a 16 px menu bar: # is body, . is empty (the eyes are holes) */
-export const KIT_GLYPH = [
-  "................",
-  "................",
-  "..#..........#..",
-  "..##........##..",
-  "..###......###..",
-  "..############..",
-  ".##############.",
-  ".###..####..###.",
-  ".###..####..###.",
-  ".###..####..###.",
-  ".###..####..###.",
-  ".##############.",
-  ".##############.",
-  "..############..",
-  "...##########...",
-  "................",
-];
-
-/** Closed seam-free SVG / Android VectorDrawable contour path for a `#`/`.` glyph grid (outer loops clockwise, holes
- * counter-clockwise, so both non-zero and even-odd fills cut out the eyes cleanly). */
-export function glyphPath(glyph, { x = 0, y = 0, scale = 1 } = {}) {
-  const filled = (cx, cy) => cy >= 0 && cy < glyph.length && cx >= 0 && cx < glyph[cy].length && glyph[cy][cx] === "#";
-  const next = new Map();
-  const add = (x1, y1, x2, y2) => {
-    const key = `${x1},${y1}`;
-    const list = next.get(key) ?? [];
-    list.push([x2, y2]);
-    next.set(key, list);
-  };
-  for (let cy = 0; cy < glyph.length; cy++) {
-    for (let cx = 0; cx < glyph[cy].length; cx++) {
-      if (!filled(cx, cy)) continue;
-      if (!filled(cx, cy - 1)) add(cx, cy, cx + 1, cy);
-      if (!filled(cx + 1, cy)) add(cx + 1, cy, cx + 1, cy + 1);
-      if (!filled(cx, cy + 1)) add(cx + 1, cy + 1, cx, cy + 1);
-      if (!filled(cx - 1, cy)) add(cx, cy + 1, cx, cy);
-    }
-  }
-  const n = (v) => String(+(v).toFixed(3));
-  const loops = [];
-  for (const [startKey, edges] of next) {
-    while (edges.length) {
-      const [sx, sy] = startKey.split(",").map(Number);
-      const pts = [[sx, sy]];
-      let [cx, cy] = edges.pop();
-      let dx = cx - sx, dy = cy - sy;
-      while (cx !== sx || cy !== sy) {
-        pts.push([cx, cy]);
-        const list = next.get(`${cx},${cy}`);
-        // At a corner touching diagonally, turn right first so loops stay disjoint.
-        const pick = list.length === 1 ? 0 : list.findIndex(([nx, ny]) => (nx - cx) === -dy && (ny - cy) === dx);
-        const [nx, ny] = list.splice(pick >= 0 ? pick : 0, 1)[0];
-        dx = nx - cx;
-        dy = ny - cy;
-        cx = nx;
-        cy = ny;
-      }
-      const corners = pts.filter((p, i) => {
-        const a = pts[(i - 1 + pts.length) % pts.length];
-        const b = pts[(i + 1) % pts.length];
-        return (p[0] - a[0]) * (b[1] - p[1]) !== (p[1] - a[1]) * (b[0] - p[0]);
-      });
-      let d = `M${n(x + corners[0][0] * scale)},${n(y + corners[0][1] * scale)}`;
-      for (let i = 1; i < corners.length; i++) {
-        const [, py] = corners[i - 1], [qx, qy] = corners[i];
-        d += qy === py ? `H${n(x + qx * scale)}` : `V${n(y + qy * scale)}`;
-      }
-      loops.push(`${d}Z`);
-    }
-  }
-  return loops.join(" ");
-}
