@@ -1,18 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { nothingNewToCompact } from "./chat-commands.ts";
+import { parseChatCommand, sinceCleared } from "./chat-commands.ts";
 
-const text = (role: "user" | "bot", words: string, extra = {}) => ({ kind: "text", role, text: words, ...extra });
-const record = { kind: "compaction", role: "bot" };
-
-describe("/compact with nothing new", () => {
-  it("has nothing to fold in an empty chat, or one with only the bot's greeting", () => {
-    expect(nothingNewToCompact([])).toBe(true);
-    expect(nothingNewToCompact([text("bot", "Fresh start.", { newChatGreeting: true })])).toBe(true);
+describe("parseChatCommand", () => {
+  it("reads /clear, /new and /reset alone, with a chat app's handle, as the reset", () => {
+    for (const text of ["/clear", "/new", " /reset ", "/NEW@dusk_bot"]) expect(parseChatCommand(text), text).toEqual({ kind: "clear" });
   });
 
-  it("has nothing new right after a compaction, a stopped reply's row included, and something once words follow", () => {
-    expect(nothingNewToCompact([text("user", "hi"), record, { kind: "activity", role: "bot" }])).toBe(true);
-    expect(nothingNewToCompact([text("user", "hi"), record, text("user", "and the Q3 numbers?")])).toBe(false);
-    expect(nothingNewToCompact([text("user", "hi")])).toBe(false);
+  it("leaves everything else as words for the bot, /compact included", () => {
+    for (const text of ["/new please", "start /new", "/compact", "/compress the vendor emails", "/newer", "hello"]) expect(parseChatCommand(text), text).toBeNull();
+  });
+});
+
+describe("sinceCleared", () => {
+  const said = (id: string) => ({ id, kind: "text" });
+  const reset = (id: string) => ({ id, kind: "compaction", compaction: { cleared: true as const } });
+
+  it("keeps only what came after the latest reset", () => {
+    expect(sinceCleared([said("a"), reset("r1"), said("b"), reset("r2"), said("c")]).map((m) => m.id)).toEqual(["c"]);
+  });
+
+  it("keeps everything without a reset, a summary checkpoint included", () => {
+    const messages = [said("a"), { id: "s", kind: "compaction", compaction: {} }, said("b")];
+    expect(sinceCleared(messages)).toEqual(messages);
   });
 });
