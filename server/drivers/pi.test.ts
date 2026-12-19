@@ -10,6 +10,7 @@ import type { ProviderInstance, RuntimeEvent } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { overflowsInput } from "../context-overflow.ts";
+import { parsePiCatalog } from "./pi-catalog.ts";
 import { encodeInjectId, localHost } from "./local-inject.ts";
 import { buildMcpServers } from "./pi-mcp-servers.ts";
 import {
@@ -17,7 +18,6 @@ import {
   decodePiFrame,
   ensurePiInjectModel,
   fetchPiModels,
-  parsePiCatalog,
   PiDriver,
   PiRpcChunks,
   piLineReader,

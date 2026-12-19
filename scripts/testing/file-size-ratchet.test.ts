@@ -22,7 +22,6 @@ const LINES: Record<string, number> = {
   "server/routine-requests.ts": 1469,
   "src/components/GroupView.tsx": 1182,
   "server/skills.ts": 1385,
-  "server/drivers/pi.ts": 1036,
   "src/components/PhoneSetupFlow.tsx": 1091,
   "src/components/AttachmentPreview.tsx": 1073,
   // DELIBERATE EXCEPTION (2026-11-14): these files were over their limit while several agents were editing them at
@@ -40,7 +39,7 @@ const LINES: Record<string, number> = {
   "server/index.ts": 16977,
   "electron/main.mjs": 3817,
   "src/state/store.tsx": 3450,
-  "server/drivers/codex.ts": 1861,
+  "server/drivers/codex.ts": 1839,
   "server/vps-computer.ts": 1499,
   "scripts/mcp-server.ts": 1427,
   "electron/vps-link-protocol.mjs": 1360,

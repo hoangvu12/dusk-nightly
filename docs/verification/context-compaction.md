@@ -62,7 +62,7 @@ it:
   (by 90% of the window at the latest). dusk's launch turns off the rest where
   the installed Codex knows the setting: `model_post_turn_compact_threshold_percent=0`
   from 0.156.0 and `features.async_compaction=false` from 0.163.0
-  (`codex-compaction-args.ts`). A `contextCompaction` item, or the older
+  (`server/drivers/codex-launch-args.ts`). A `contextCompaction` item, or the older
   `thread/compacted` notice, makes the next turn send the bot's context note
   again.
 - **Pi**'s switch (`set_auto_compaction`) writes Pi's global settings and also
@@ -75,9 +75,9 @@ ends as too long, the error carries `nativeCompacted` and the coordinator
 shows the "too long" error at once: no second summary, no retry. When Pi's own
 compaction failed, the overflow goes through the steps above as usual.
 
-The driver tests cover both: `codex.test.ts` (fake modes `compacted` and
+The driver tests cover both: `server/drivers/codex.test.ts` (fake modes `compacted` and
 `compacted-overflow`, and the version gate on the launch flags) and
-`pi.test.ts` (`compaction-overflow` and `compaction-failed-overflow`).
+`server/drivers/pi.test.ts` (`compaction-overflow` and `compaction-failed-overflow`).
 
 ## Reset
 
