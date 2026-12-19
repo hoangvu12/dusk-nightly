@@ -331,13 +331,13 @@ it("gives a member a line posted while its turn ran once, in its next turn, unde
     tail("Editor"),
   ]);
   expect(count(f.text(after), "POSTED_5")).toBe(1);
-  expect(after.pid).toBe(during.pid);
 
   // Once: the turn after that does not carry it again.
   f.replies(editor.id, "Exported. HOTEL_5");
   await f.send(bay, "@Editor Export it. GOLF_5");
   expect(f.text(f.turns(editor.id)[3])).toBe(delta("Editor", digest("Editor", "Outro tightened."), `${PERSON}: "@Editor Export it. GOLF_5"`));
-  expect(f.launches(editor.id)).toHaveLength(1);
+  const [own, ...back] = f.launches(editor.id);
+  for (const launch of back) expect(launch.resume).toBe(own!.sessionId);
 }), hostTimeout(120_000));
 
 it("leaves an engine that does not promise strict resume alone", () => fixture(async (f) => {

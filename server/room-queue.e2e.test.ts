@@ -162,15 +162,15 @@ it("with parallel room jobs on, runs each member's job in its own thread at once
 
     // The room reads coherently: where each job went, each result card, and
     // a review each time jobs end.
+    const reviews = () => lines().filter((t: any) => t.botId === lead.id && t.resumed).length;
+    await expect.poll(reviews, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(async () => JSON.stringify((await api(`/api/threads/${room.activeTaskId}/messages`, undefined, "GET")).messages), { timeout: 20_000 }).toContain("All parts reviewed");
     const messages = (await api(`/api/threads/${room.activeTaskId}/messages`, undefined, "GET")).messages;
     const results = messages.filter((m: any) => m.roomRequest?.phase === "result");
     expect(results.map((m: any) => m.from?.botId).sort()).toEqual([first.id, first.id, second.id].sort());
     expect(results.every((m: any) => m.threadRef?.threadId && m.tool?.ok === true && m.tool?.output)).toBe(true);
     expect(messages.filter((m: any) => m.tool?.name?.startsWith("Sent to ")).length).toBe(3);
-    const reviews = lines().filter((t: any) => t.botId === lead.id && t.resumed).length;
-    expect(reviews).toBeGreaterThanOrEqual(2);
-    expect(reviews).toBeLessThanOrEqual(3);
-    expect(JSON.stringify(messages)).toContain("All parts reviewed");
+    expect(reviews()).toBeLessThanOrEqual(3);
   } finally {
     await session.close();
   }

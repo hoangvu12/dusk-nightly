@@ -248,6 +248,8 @@ const botFieldsSchema = z.object({
   defaultBot: z.object({ person: z.string().max(320).optional() }).strict().nullable().optional(),
   sidebarHidden: z.boolean().nullable().optional(),
   welcomed: z.boolean().nullable().optional(),
+  teamBot: z.literal(true).nullable().optional(),
+  teamCopyOf: z.string().regex(/^[\w-]{1,128}$/u).nullable().optional(),
 }).strict();
 const skillFileSchema = z.object({ path: z.string().max(400).refine(validRelative), content: z.string().max(512 * 1024), executable: z.boolean() });
 const importedSkillSchema = z.object({ name: z.string().refine(isSkillName), skillMd: z.string().max(512 * 1024), files: z.array(skillFileSchema).max(200),
@@ -271,6 +273,8 @@ function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown): void {
   set("pinned", fields.pinned ?? undefined);
   set("sidebarHidden", fields.sidebarHidden ?? undefined);
   set("welcomed", fields.welcomed ?? undefined);
+  set("teamBot", fields.teamBot ?? undefined);
+  set("teamCopyOf", fields.teamCopyOf ?? undefined);
   set("fallback", fields.fallback ? fields.fallback.filter((entry) => deps.instanceExists(entry.instanceId)) : undefined);
   if (fields.projects) {
     const arriving = new Set(fields.projects.map((project) => project.id));

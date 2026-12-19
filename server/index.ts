@@ -15087,7 +15087,10 @@ const handleRequestInner = async (req: IncomingMessage, res: ServerResponse) => 
           const opened = openRoomThread({ store, turn: internalCapability, room, name: parsed.data.name, savingCredential: phoneSecretSubmissions.hasGroup(room.id) });
           return json(res, opened.status, opened.body);
         }
-        const asked = chiefRoomPatch({ ...parsed.data, action }, room, { chiefId: chief.id, reachable: (id) => allowedIds.has(id), sections: store.sections });
+        const asked = chiefRoomPatch({ ...parsed.data, action }, room, {
+          isChief: (id) => id === chief.id || store.bot(id)?.teamCopyOf === chief.id,
+          seatOf: (id) => store.bots.find((bot) => bot.teamCopyOf === id && !bot.hidden)?.id ?? id,
+          reachable: (id) => allowedIds.has(id), sections: store.sections });
         if (!("patch" in asked)) return json(res, asked.status, asked.body);
         const { group: updated, queued } = changeChannel(room.id, asked.patch, { botId: chief.id, threadId: internalCapability.threadId });
         const answer = chiefRoomAnswer(action, updated, queued);

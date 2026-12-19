@@ -10,7 +10,7 @@ const refuse = (status: number, error: string): Answer => ({ status, body: { err
 
 /** manage_room's change for one room as a channel patch, or the refusal; members build on a roster still queued. */
 export function chiefRoomPatch(ask: ChiefRoomAsk, room: GroupRecord, ctx: {
-  chiefId: string; reachable: (id: string) => boolean; sections: readonly string[];
+  isChief: (id: string) => boolean; seatOf: (id: string) => string; reachable: (id: string) => boolean; sections: readonly string[];
 }): { patch: Record<string, unknown> } | Answer {
   const { action, memberIds, name, bulletin, description, section } = ask;
   if (section !== undefined && action !== "move_section") return refuse(400, "section goes with action move_section only");
@@ -28,9 +28,10 @@ export function chiefRoomPatch(ask: ChiefRoomAsk, room: GroupRecord, ctx: {
     return "error" in moved ? refuse(400, moved.error) : { patch: { section: moved.section ?? null } };
   }
   if (!memberIds || memberIds.some((id) => !ctx.reachable(id))) return refuse(403, "memberIds must name only yourself or active bots you can reach (list_bots)");
-  const next = action === "add_members" ? [...new Set([...roster, ...memberIds])]
-    : action === "remove_members" ? roster.filter((id) => !memberIds.includes(id)) : memberIds;
-  if (!next.includes(ctx.chiefId) || !next.every(ctx.reachable)) return refuse(403, "keep yourself in the room; only the user can remove its managing Chief");
+  const seats = memberIds.map(ctx.seatOf);
+  const next = action === "add_members" ? [...new Set([...roster, ...seats])]
+    : action === "remove_members" ? roster.filter((id) => !seats.includes(id)) : seats;
+  if (!next.some(ctx.isChief) || !next.every(ctx.reachable)) return refuse(403, "keep yourself in the room; only the user can remove its managing Chief");
   return { patch: { memberIds: next } };
 }
 

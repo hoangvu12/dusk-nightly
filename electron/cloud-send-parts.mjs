@@ -27,6 +27,7 @@ export const MOVE_BOT_PARTS = Object.freeze({
   playbooks: ["playbooks"],
   package: ["installedPackage"],
   library: ["assignedSkills"],
+  teamBot: ["teamBot", "teamCopyOf"],
 });
 /** Each server stores a picture under its own name, so the picture is compared by its bytes. */
 export const PICTURE_PART = "picture";
