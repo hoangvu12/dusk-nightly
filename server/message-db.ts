@@ -8,7 +8,7 @@ import { peerProvenanceAuthor, type WorkOrigin } from "./peer-provenance.ts";
 import type { ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
 import type { Message } from "./store.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
-import { ensureFactStore, ensureMemoryIndex } from "./message-db-memory-index.ts";
+import { ensureFactStore, ensureLibraryStore, ensureMemoryIndex } from "./message-db-memory-index.ts";
 import { MessageSearchWorker } from "./message-search-worker.ts";
 import { readableJson, rowToMessage, threadPreviewRows, threadRowsBefore, type ThreadRows, type ThreadTailRows } from "./message-db-rows.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
@@ -104,6 +104,7 @@ function schemaOn(db: DatabaseSync): DatabaseSync {
   ensureMessageSearchIndex(db);
   ensureMemoryIndex(db);
   ensureFactStore(db);
+  ensureLibraryStore(db);
   return db;
 }
 
